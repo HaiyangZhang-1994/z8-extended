@@ -1,0 +1,109 @@
+{
+  "schema": "v71r4.cardslot/v1",
+  "compiler": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "source_sha256": "38bccd2c3fb9537ebd419f7403c9c427c5f66f76d0ee53b8616693a1f6a46b1a",
+  "cave_addr": "0x401fe300",
+  "cave_ceiling": "0x401fef00",
+  "cave_bytes": 3020,
+  "cave_end": "0x401feecc",
+  "cave_free_before_font_overlay": 52,
+  "cave_sha256": "a984bd4de2eb092fed8aac727c80a8e77c87d7c54c42211f4f75555a9ad29f48",
+  "symbols": {
+    "BODY_mkdir": "0x402ddbe0",
+    "BODY_open": "0x402dd4fc",
+    "BODY_opendir": "0x402ddc70",
+    "BODY_read": "0x402dd6cc",
+    "BODY_remove": "0x402dda50",
+    "BODY_rename": "0x402dda00",
+    "BODY_write": "0x402dd790",
+    "OUTLINED_FUNCTION_0": "0x401fee20",
+    "OUTLINED_FUNCTION_1": "0x401fee3c",
+    "OUTLINED_FUNCTION_2": "0x401fee4c",
+    "OUTLINED_FUNCTION_3": "0x401fee58",
+    "OUTLINED_FUNCTION_4": "0x401fee68",
+    "OUTLINED_FUNCTION_5": "0x401fee80",
+    "OUTLINED_FUNCTION_6": "0x401fee98",
+    "OUTLINED_FUNCTION_7": "0x401feea0",
+    "classify": "0x401fed44",
+    "dc_civac": "0x401fe834",
+    "dc_cvac": "0x401fe9a8",
+    "dc_ivac": "0x401fe85c",
+    "dcache_line": "0x401fe810",
+    "dir_ok": "0x401fedc4",
+    "drive": "0x401feab0",
+    "fenestra": "0x401fe374",
+    "hook_mkdir": "0x401fe57c",
+    "hook_open": "0x401fe338",
+    "hook_opendir": "0x401fe508",
+    "hook_read": "0x401fe5cc",
+    "hook_remove": "0x401fe40c",
+    "hook_rename": "0x401fe45c",
+    "hook_write": "0x401fe934",
+    "o_mkdir": "0x401fe320",
+    "o_open": "0x401fe300",
+    "o_opendir": "0x401fe318",
+    "o_read": "0x401fe328",
+    "o_remove": "0x401fe308",
+    "o_rename": "0x401fe310",
+    "o_write": "0x401fe330",
+    "ram": "0x401fe7dc",
+    "read_bounce": "0x401fe884",
+    "route": "0x401fe9d0",
+    "slow_mkdir": "0x401fe5a0",
+    "slow_open": "0x401fe3c0",
+    "slow_opendir": "0x401fe534",
+    "slow_remove": "0x401fe430",
+    "slow_rename": "0x401fe494"
+  },
+  "hooks": {
+    "open": {
+      "entry": "0x402dd4f8",
+      "orig_insn": "str x22, [sp, #-0x30]!",
+      "orig_hex": "f60f1df8",
+      "branch": "9083fc17",
+      "target": "0x401fe338"
+    },
+    "remove": {
+      "entry": "0x402dda4c",
+      "orig_insn": "str x20, [sp, #-0x20]!",
+      "orig_hex": "f40f1ef8",
+      "branch": "7082fc17",
+      "target": "0x401fe40c"
+    },
+    "rename": {
+      "entry": "0x402dd9fc",
+      "orig_insn": "stp x21, x20, [sp, #-0x20]!",
+      "orig_hex": "f553bea9",
+      "branch": "9882fc17",
+      "target": "0x401fe45c"
+    },
+    "opendir": {
+      "entry": "0x402ddc6c",
+      "orig_insn": "stp x21, x20, [sp, #-0x20]!",
+      "orig_hex": "f553bea9",
+      "branch": "2782fc17",
+      "target": "0x401fe508"
+    },
+    "mkdir": {
+      "entry": "0x402ddbdc",
+      "orig_insn": "str x20, [sp, #-0x20]!",
+      "orig_hex": "f40f1ef8",
+      "branch": "6882fc17",
+      "target": "0x401fe57c"
+    },
+    "read": {
+      "entry": "0x402dd6c8",
+      "orig_insn": "stp x25, x24, [sp, #-0x40]!",
+      "orig_hex": "f963bca9",
+      "branch": "c183fc17",
+      "target": "0x401fe5cc"
+    },
+    "write": {
+      "entry": "0x402dd78c",
+      "orig_insn": "sub sp, sp, #0x60",
+      "orig_hex": "ff8301d1",
+      "branch": "6a84fc17",
+      "target": "0x401fe934"
+    }
+  }
+}

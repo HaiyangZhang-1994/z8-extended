@@ -1,0 +1,560 @@
+{
+  "schema": "v71r7r30-nofenestra-winlab.delivery-verification/v1",
+  "version": "v71r7r30-nofenestra-winlab",
+  "identity": "04.15.p0",
+  "package_filename": "Z_8_0415.bin",
+  "package_bytes": 99051117,
+  "package_sha256": "0ed1277d043aa1003b6709644ddb35d5632adda48e1c7ab87b282f9a7df9a6f7",
+  "main_bytes": 81807709,
+  "main_sha256": "e2ba197f50e1d58100bcc75fa7caa8dc769fc058b77936cb9d95964f3565cf20",
+  "build_id": "0x834b413a",
+  "fenestra_free": true,
+  "usb_diag_readonly": true,
+  "r30_sq_dual_pipeline_fixes": [
+    "hook2_moved_to_0x402F72F8_dual_vps_and_sps_vui_fps_override",
+    "hook13_0x40D212A4_pipeline_b_prores_proresraw_nraw_muxer_fps",
+    "hook14_0x40727C0C_pipeline_b_audio_auto_mute_lpcm_aac",
+    "hook15_0x40D201DC_pipeline_b_independent_isp_seen_b_decimation_lockstep",
+    "hook16_0x406D2900_nikon_nctg_tag_0x0016_playback_fps_override",
+    "sq_read_rec_state_checks_both_pipeA_0xA031B6038_and_pipeB_0xA031C1818"
+  ],
+  "hdf_styles": [
+    "standard",
+    "black_mist",
+    "white_mist"
+  ],
+  "dynamic_twisted_torus_grain": true,
+  "live_grain_sizes_unlocked": [
+    3,
+    5,
+    9
+  ],
+  "live_hevc_bitrate_kbps": 12000,
+  "release_checks_passed": true,
+  "physical_camera_verified": false,
+  "host_asan_ubsan": {
+    "total_suites_passed": 115,
+    "total_suites": 115,
+    "sq_r30_suites_passed": 6,
+    "ext_cfg_suites_passed": 5,
+    "layer0_suites_passed": 25,
+    "lut_core_groups_passed": 11,
+    "xm6_bridge_neon_and_scalar_passed": 36,
+    "model2a_fast_ready_suites_passed": 17,
+    "nf_ptp_cases_passed": 9,
+    "photo_menu_suites_passed": 6
+  },
+  "xm6_dsp_verification": {
+    "elf0_patched_sha256": "4bc77a3226f3167ff5f91c13a6515dd2a049f6f1216a3cb0ec991fad947e4f45",
+    "text_z8fx_bytes": 154624,
+    "rodata_z8fx_bytes": 1984,
+    "dcli_grain_passed": 25,
+    "dcli_hdf_passed": 44,
+    "dcli_total_passed": 69,
+    "rcheck_violations": 0
+  },
+  "static_audits": {
+    "fenestra_hooks_restored_stock_exact": 30,
+    "fenestra_hooks_wrapped_pb": 2,
+    "fenestra_hooks_wrapped_stage1": 2,
+    "fenestra_hooks_wrapped_nf_ptp_ro": 3,
+    "total_stage1_hooks": 80,
+    "sq_motion_hooks": 16,
+    "fenestra_signatures_found": 0,
+    "custom_bank_tlbi_at_found": 0,
+    "custom_bank_split_llsc_found": 0,
+    "stage1_q_spills": 0,
+    "stage1_fp_instructions": 0,
+    "stage1_non_kernel_simd": 0,
+    "stage0_pb_bytes": 32420,
+    "stage0_disp_bytes": 11856,
+    "stage1_shutter_bytes": 3872,
+    "stage1_shutter_free": 0,
+    "stage1_lut_core_bytes": 55180,
+    "stage1_lut_core_free": 14452,
+    "stage1_ext_menu_bytes": 141336,
+    "stage1_ext_menu_free": 63464,
+    "stage1_filmsim_bytes": 160256,
+    "stage1_filmsim_free": 3584,
+    "three_way_package_verify_passed": true
+  },
+  "arm64_unicorn_verification": {
+    "sq_r30_unicorn_passed": true,
+    "sq_r30_unicorn_cases": 8,
+    "nf_ptp_unicorn_passed": true,
+    "nf_ptp_unicorn_cases": 4,
+    "evf_full_unicorn_passed": true,
+    "evf_full_unicorn_cases": 27,
+    "r30_fixes_unicorn_passed": true,
+    "r30_fixes_unicorn_cases": 4,
+    "total_cases_passed": 43
+  },
+  "qemu_verification": {
+    "suite1_menu_persistence_bypass": {
+      "passed": true,
+      "checks_passed": 28,
+      "checks_total": 28,
+      "z8_unknown": 0,
+      "z9_unknown": 0,
+      "panics": 0,
+      "png_count": 10
+    },
+    "suite2a_live_shoot_menu_toggle": {
+      "passed": true,
+      "display_status": "0xc03",
+      "live_ready": true,
+      "exp_confirmed": 1,
+      "phantom_pruned": 0,
+      "mov": "DCIM/100LIVE_/DSC_0001.MOV",
+      "jpg_100live": "DCIM/100LIVE_/DSC_0001.JPG",
+      "man": "LIVEDATA/100NCZ_8/DSC_0001.MAN",
+      "apple_uuid": "B1CEB45F-2667-C4BC-75CD-D393293983D4",
+      "uuid_match": true,
+      "tx": 1,
+      "tx_err": 0,
+      "stream_encoded": 315,
+      "filmsim_photos_completed": 0,
+      "filmsim_live_applied": 0,
+      "z8_unknown": 0,
+      "z9_unknown": 0,
+      "panics": 0
+    },
+    "suite2b_live_shoot_filmsim_coldboot": {
+      "passed": true,
+      "display_status": "0xc03",
+      "live_ready": true,
+      "exp_confirmed": 1,
+      "phantom_pruned": 0,
+      "mov": "DCIM/100LIVE_/DSC_0001.MOV",
+      "jpg_100live": "DCIM/100LIVE_/DSC_0001.JPG",
+      "man": "LIVEDATA/100NCZ_8/DSC_0001.MAN",
+      "apple_uuid": "9BA79129-624C-4EF1-DF24-0BEF79CA1FF4",
+      "uuid_match": true,
+      "tx": 1,
+      "tx_err": 0,
+      "stream_encoded": 702,
+      "filmsim_photos_completed": 1,
+      "filmsim_live_applied": 438,
+      "z8_unknown": 0,
+      "z9_unknown": 0,
+      "panics": 0
+    },
+    "suite3_evf_native_exmcu": {
+      "passed": true,
+      "checks_passed": 9,
+      "checks_total": 9,
+      "z8_unknown": 0,
+      "z9_unknown": 0,
+      "panics": 0
+    },
+    "suite4_pair_powerloss_resume": {
+      "passed": true,
+      "checks_passed": 9,
+      "checks_total": 9,
+      "pair_q": {
+        "magic": "0x5152504c",
+        "seq_next": 0,
+        "copies": 1,
+        "errors": 0,
+        "timeouts": 0,
+        "pauses": 0,
+        "last_rc": 0,
+        "active": 0
+      },
+      "z8_unknown": 0,
+      "z9_unknown": 0,
+      "panics": 0
+    },
+    "local_lab_single_session_e2e": {
+      "schema": "v71r7r30.local-lab-single-session-e2e/v1",
+      "main_sha256": "e2ba197f50e1d58100bcc75fa7caa8dc769fc058b77936cb9d95964f3565cf20",
+      "build_id": "0x834b413a",
+      "passed": true,
+      "z8_unk": 0,
+      "z9_unk": 0,
+      "panics": 0,
+      "mov_bytes": 1153562,
+      "jpg_bytes": 1012061,
+      "apple_uuid": "51E43FCB-1373-B746-1A17-C647386F4A11",
+      "pair_journal_cleaned": true,
+      "live_photo": {
+        "requested": 1,
+        "standby_pause": 0,
+        "display_status": 4294967295,
+        "display_status_hex": "0xffffffff",
+        "badge_label": "未附着",
+        "live_ready": false,
+        "live_busy": false,
+        "icon_attached": 0,
+        "icon_presents": 53,
+        "icon_present_fail": 62,
+        "icon_error": 0,
+        "capture_phase": 0,
+        "progress": 0,
+        "audio_active": 1,
+        "audio_warm": 1,
+        "audio_error": 0,
+        "audio_tracks": 1,
+        "stream_encoded": 165,
+        "stream_job": 0,
+        "stream_error": 0,
+        "full_presses": 1,
+        "ignored_presses": 0,
+        "writer_returns": 1,
+        "tx_count": 1,
+        "tx_err": 0
+      },
+      "playback": {
+        "started": 1,
+        "error": 0,
+        "polls": 5610,
+        "key": 9,
+        "shutdown": 0,
+        "key_epoch": 32,
+        "gate": "0x29ac",
+        "current_id": "0x3200020",
+        "cache_valid": 1,
+        "blocked_key_epoch": 0,
+        "lookup_count": 1,
+        "lookup_error": 0,
+        "key_presses": 31,
+        "native_path": "A:\\DCIM\\100NCZ_8\\DSC_0001.JPG",
+        "badge_attached": 0,
+        "disp_callbacks": 3,
+        "disp_error": 0,
+        "render_request": 0,
+        "ui_leaving": 1,
+        "ui_polls": 51,
+        "ui_presented": 3,
+        "ui_detached": 1,
+        "ui_render_error": 0,
+        "consumed_rec": 1,
+        "after_leave_requests": 0,
+        "ui_state_calls": 1,
+        "ui_state_detached": 0,
+        "nb_stage": 2,
+        "nb_starts": 1,
+        "nb_returns": 0,
+        "nb_redirects": 1,
+        "nb_w": 1280,
+        "nb_h": 852,
+        "nb_fail": 0
+      }
+    },
+    "local_lab_hdf_3style_qemu": {
+      "schema": "v71r7r30.hdf-3style-qemu-e2e/v1",
+      "main_sha256": "e2ba197f50e1d58100bcc75fa7caa8dc769fc058b77936cb9d95964f3565cf20",
+      "build_id": "0x834b413a",
+      "identity": "04.15.p0",
+      "passed": true,
+      "z8_unk": 0,
+      "z9_unk": 0,
+      "panics": 0,
+      "cfg_saves_ok": 7,
+      "cfg_saves_err": 0,
+      "layer0_grades_std": 13,
+      "layer0_grades_bm": 18,
+      "layer0_grades_wm": 26,
+      "diff_off_vs_standard": {
+        "changed_frac": 1.0,
+        "rms_rgb": 31.11,
+        "max_diff": 145,
+        "mean_dy_b_minus_a": 10.929
+      },
+      "diff_off_vs_blackmist": {
+        "changed_frac": 1.0,
+        "rms_rgb": 26.726,
+        "max_diff": 145,
+        "mean_dy_b_minus_a": 10.078
+      },
+      "diff_off_vs_whitemist": {
+        "changed_frac": 1.0,
+        "rms_rgb": 39.302,
+        "max_diff": 174,
+        "mean_dy_b_minus_a": 17.281
+      },
+      "diff_standard_vs_blackmist": {
+        "changed_frac": 0.9992,
+        "rms_rgb": 25.294,
+        "max_diff": 141,
+        "mean_dy_b_minus_a": -0.851
+      },
+      "diff_standard_vs_whitemist": {
+        "changed_frac": 0.9991,
+        "rms_rgb": 25.793,
+        "max_diff": 132,
+        "mean_dy_b_minus_a": 6.352
+      },
+      "diff_blackmist_vs_whitemist": {
+        "changed_frac": 1.0,
+        "rms_rgb": 31.086,
+        "max_diff": 136,
+        "mean_dy_b_minus_a": 7.203
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "z8_nf_probe.py",
+      "path": "TOOLS/z8_nf_probe.py",
+      "sha256": "838269db3120c74a2482b760f5066192dbe5172caecd7573d47a56ba3929442a"
+    },
+    {
+      "name": "ptp_client.py",
+      "path": "TOOLS/ptp_client.py",
+      "sha256": "7076ec1492f68f55f01275758382cc639a4ff03f01ae80e16b91a1d3da6ffa03"
+    },
+    {
+      "name": "ptp_contract.py",
+      "path": "TOOLS/ptp_contract.py",
+      "sha256": "5ecf537601bce529f194b1f6994da0988134af44a87ba469d5e701dddb1ef7e7"
+    },
+    {
+      "name": "ptp_identity.py",
+      "path": "TOOLS/ptp_identity.py",
+      "sha256": "fd64d4864217aaa0cc15a4d81d3d22c842928f740a10ea1377468dfe40431d0c"
+    },
+    {
+      "name": "ptp_rtos.py",
+      "path": "TOOLS/ptp_rtos.py",
+      "sha256": "2f70e83abb15052973335e5c0979e047cf42c6033b68cd06023de3973c82334f"
+    },
+    {
+      "name": "ptp_transport.py",
+      "path": "TOOLS/ptp_transport.py",
+      "sha256": "5909bef662dab2895e8822fda18722fa684aef18349f5be01c50ab4748138a7f"
+    },
+    {
+      "name": "ptp_usb.py",
+      "path": "TOOLS/ptp_usb.py",
+      "sha256": "d120641f0c69e3c0113c2ef54b5574bb5716609dd66eeb664ab68c007b89cb91"
+    },
+    {
+      "name": "ptp_wpd.py",
+      "path": "TOOLS/ptp_wpd.py",
+      "sha256": "aacee4fa43480037e8224c785a88ea32098b43a9b04b7cce1657de91435980ce"
+    },
+    {
+      "name": "README-USB-PROBE.txt",
+      "path": "TOOLS/README-USB-PROBE.txt",
+      "sha256": "d04d2e2353db8ba6c7c91af3d839b9bf860bd2866be9c7bf3469d1c3d61431cc"
+    }
+  ],
+  "evidence": [
+    {
+      "name": "final-binary-audit.json",
+      "path": "EVIDENCE/final-binary-audit.json",
+      "sha256": "3a9dd30fb34574fbc2988d59b6902c2baf5593973b9360195167ea91ab124ee0"
+    },
+    {
+      "name": "stage0-base.json",
+      "path": "EVIDENCE/stage0-base.json",
+      "sha256": "c7dbdb481a1a8bdf680babda102867d13d14c4ae58d8b0054f29aff7cd491a77"
+    },
+    {
+      "name": "stage1-build.json",
+      "path": "EVIDENCE/stage1-build.json",
+      "sha256": "5ec418b10183978d767f128d5aa879121358eb6c23ca46cb180b94a785911500"
+    },
+    {
+      "name": "stage1-simd-audit.json",
+      "path": "EVIDENCE/stage1-simd-audit.json",
+      "sha256": "279e1f82462528214b182ebefd0514c5f45468c308ec712aa222f54128215b60"
+    },
+    {
+      "name": "stage2-portrait.json",
+      "path": "EVIDENCE/stage2-portrait.json",
+      "sha256": "e529f47084cef3e0e83c55a17741e36027d27c494caee951edae41cba500abe8"
+    },
+    {
+      "name": "stage3-main.json",
+      "path": "EVIDENCE/stage3-main.json",
+      "sha256": "bd08b6dfdeb5ec2f518442ddaa77dfeba24e4ccefec71967708efceff0baf000"
+    },
+    {
+      "name": "xm6-dcli-suite-report.json",
+      "path": "EVIDENCE/xm6-dcli-suite-report.json",
+      "sha256": "ed40577358b3e1da35913f4d6146b86016fdbafd3ede1c9857bf75d966700bb2"
+    },
+    {
+      "name": "sq-r30-arm64-unicorn.json",
+      "path": "EVIDENCE/sq-r30-arm64-unicorn.json",
+      "sha256": "c14fb80cea7cc5dee61b32386fd63cd96a0338da8e75a01dc67f522296e11025"
+    },
+    {
+      "name": "nf-ptp-arm64-unicorn.json",
+      "path": "EVIDENCE/nf-ptp-arm64-unicorn.json",
+      "sha256": "4781c58541778a5fb85e208158c40fde1eaa018d8aed0e46131e58e5790b36a1"
+    },
+    {
+      "name": "evf-full-arm64-unicorn.json",
+      "path": "EVIDENCE/evf-full-arm64-unicorn.json",
+      "sha256": "77bb1c5b096a6a9513105b953cbb4771c9c0aa3e4e04b0602defa68f5baaaa65"
+    },
+    {
+      "name": "r30-fixes-arm64-unicorn.json",
+      "path": "EVIDENCE/r30-fixes-arm64-unicorn.json",
+      "sha256": "8aac37f6bb223c7c2c85faa5d68a41a7ac8526879082801c2f28b47162066c87"
+    },
+    {
+      "name": "nofenestra_qemu_report.json",
+      "path": "EVIDENCE/nofenestra_qemu_report.json",
+      "sha256": "ea6c3d86973b35b89ec6887a9bfa95c71837b300d2d5075cd172d76ddb5f0eb2"
+    },
+    {
+      "name": "qemu_live_menu_toggle.json",
+      "path": "EVIDENCE/qemu_live_menu_toggle.json",
+      "sha256": "49f84ce3f6ef613df3c57cd884dc4db97742da732ed23b1f9e80f84779f7a64e"
+    },
+    {
+      "name": "qemu_live_filmsim_coldboot.json",
+      "path": "EVIDENCE/qemu_live_filmsim_coldboot.json",
+      "sha256": "23316de1615adfd0aeb4e3b49642e2fc10b7e3c1b223049659d919f48a347e14"
+    },
+    {
+      "name": "evf_qemu_report.json",
+      "path": "EVIDENCE/evf_qemu_report.json",
+      "sha256": "8e081bb726f24f47175929b3708a8cbdfa7c3fa58c4d7977ca074487efd87443"
+    },
+    {
+      "name": "qemu_pair_powerloss_resume.json",
+      "path": "EVIDENCE/qemu_pair_powerloss_resume.json",
+      "sha256": "bbbc8e926a70797207b1471fd0f8c28578fdebdc73a7c1cae76f8dc273652970"
+    },
+    {
+      "name": "lab_single_session_e2e.json",
+      "path": "EVIDENCE/lab_single_session_e2e.json",
+      "sha256": "cde9e0967e7c4a6b51819a31e774f2095983147edf42431a99f5390704d10411"
+    },
+    {
+      "name": "lab_hdf_3style_qemu_r30.json",
+      "path": "EVIDENCE/lab_hdf_3style_qemu_r30.json",
+      "sha256": "7dc6002a9f98965643e1f8ba64dac6de5da1786655c9a34c04d2d649a03cb24e"
+    },
+    {
+      "name": "nf_01_setup_menu_row0_zh.png",
+      "path": "EVIDENCE/nf_01_setup_menu_row0_zh.png",
+      "sha256": "253cf9e7db76250c6932dc4720b400aa462fb0b0b5cec62d82a2c8af3c251f01"
+    },
+    {
+      "name": "nf_02_ext_root_zh.png",
+      "path": "EVIDENCE/nf_02_ext_root_zh.png",
+      "sha256": "672b0a181f85d26bb187cecc1b5eaf3b92b569054f28ff012f34c3df65d2f7a2"
+    },
+    {
+      "name": "nf_03_ext_livephoto_zh.png",
+      "path": "EVIDENCE/nf_03_ext_livephoto_zh.png",
+      "sha256": "57e1bdf302dbd8d2e8508b9abd00eafe72d0a365a4af88c0df471798549ec662"
+    },
+    {
+      "name": "nf_04_ext_filmsim_zh.png",
+      "path": "EVIDENCE/nf_04_ext_filmsim_zh.png",
+      "sha256": "e5516b44e5db537d786c69c05f2120305b565ddcc6bb98657a630140d4cc42a5"
+    },
+    {
+      "name": "nf_05_ext_diag_zh.png",
+      "path": "EVIDENCE/nf_05_ext_diag_zh.png",
+      "sha256": "29a223e1285dcf0be7557658374bbb52a3a5bb7ccbdffbb42885271b3faa5bf8"
+    },
+    {
+      "name": "nf_06_firmware_version_c415.png",
+      "path": "EVIDENCE/nf_06_firmware_version_c415.png",
+      "sha256": "8671ac62b1544de391d000b23903a1f4ba06b8b90fcf931b7c4a69c2ca677b62"
+    },
+    {
+      "name": "nf_07_photo_lut_selected_zh.png",
+      "path": "EVIDENCE/nf_07_photo_lut_selected_zh.png",
+      "sha256": "72fe03f1c6e58930c625979eed8bcd5fd3542ac6fb9a7d9d36db5c727a76436c"
+    },
+    {
+      "name": "nf_08_liveview_lut_active.png",
+      "path": "EVIDENCE/nf_08_liveview_lut_active.png",
+      "sha256": "3251bd44a900f16d1a42946d252909f20f3db017ad6a6fa081459e9a227bfd98"
+    },
+    {
+      "name": "nf_09_safe_bypass_nocard_zh.png",
+      "path": "EVIDENCE/nf_09_safe_bypass_nocard_zh.png",
+      "sha256": "56cfde5b1a63fd4779da509cdf9ffbbd441ffafc2cce4a53ac52b3de8072d22e"
+    },
+    {
+      "name": "nf_10_safe_bypass_flag_zh.png",
+      "path": "EVIDENCE/nf_10_safe_bypass_flag_zh.png",
+      "sha256": "c4cca34176cd79309f689defde4b9c065129649585e2d57af78ea5878e0e70b9"
+    },
+    {
+      "name": "r30_00_boot_liveview.png",
+      "path": "EVIDENCE/r30_00_boot_liveview.png",
+      "sha256": "eb811ea6a7068947b97ec0483a92c9627781b2168e61ffb44a94937492f4da93"
+    },
+    {
+      "name": "r30_01_setup_row0.png",
+      "path": "EVIDENCE/r30_01_setup_row0.png",
+      "sha256": "ac461896da3ad03b70488456710e24bd392202726c65f9759936677d7e5e0d07"
+    },
+    {
+      "name": "r30_02_live_on_menu.png",
+      "path": "EVIDENCE/r30_02_live_on_menu.png",
+      "sha256": "44a7d6e5a8275144dc44ec6ec87dac13c6c5827638a242c1cee3e52004ba1f8f"
+    },
+    {
+      "name": "r30_03_liveview_ready_r30.png",
+      "path": "EVIDENCE/r30_03_liveview_ready_r30.png",
+      "sha256": "e7914d379aeea7609150f924a72d9af6c1e7d747823c2f180f01d8166ecd0335"
+    },
+    {
+      "name": "r30_04_playback_live_badge_r30.png",
+      "path": "EVIDENCE/r30_04_playback_live_badge_r30.png",
+      "sha256": "f08ba2cdbfb1d0e0ba7b39378f83bf981105418cc8ed838d84abccb10de9d3da"
+    },
+    {
+      "name": "r30_05_playback_rec_bridge_r30.png",
+      "path": "EVIDENCE/r30_05_playback_rec_bridge_r30.png",
+      "sha256": "8329f8fb93efa8a269ba10f3c40381e2f28e40140c7e3ef66698ef1b751c2e4f"
+    },
+    {
+      "name": "r30_06_liveview_hdf_off.png",
+      "path": "EVIDENCE/r30_06_liveview_hdf_off.png",
+      "sha256": "97b40df7a82c4bbefe31c5a08cf9cf6e1de6bca25ddfc6309d0eba37855c79d0"
+    },
+    {
+      "name": "r30_07_ext_diag_c415.png",
+      "path": "EVIDENCE/r30_07_ext_diag_c415.png",
+      "sha256": "895a8eced89b43a7f25ab8e756fec55b400551274beb800b911e7216b8603fe7"
+    },
+    {
+      "name": "r30_08_filmsim_menu_hdf_standard.png",
+      "path": "EVIDENCE/r30_08_filmsim_menu_hdf_standard.png",
+      "sha256": "21868e3d6e1bb94028f67911c76bf9e82af00bac4c9226180cf407153cb58675"
+    },
+    {
+      "name": "r30_09_liveview_hdf_standard.png",
+      "path": "EVIDENCE/r30_09_liveview_hdf_standard.png",
+      "sha256": "5776d7b2203edea87d6b1f5f4c6850b40f341a97ef01686ca7be2a6e09ee3173"
+    },
+    {
+      "name": "r30_10_filmsim_menu_hdf_blackmist.png",
+      "path": "EVIDENCE/r30_10_filmsim_menu_hdf_blackmist.png",
+      "sha256": "8a833780e4e275919a70a2315eff53b1627b06c0c0a7f61befa7de8878c6fa94"
+    },
+    {
+      "name": "r30_11_liveview_hdf_blackmist.png",
+      "path": "EVIDENCE/r30_11_liveview_hdf_blackmist.png",
+      "sha256": "9cbb7298950f7091a4c6101bf491b0576eafcec84186e0111baa58cc4e9cf71f"
+    },
+    {
+      "name": "r30_12_filmsim_menu_hdf_whitemist.png",
+      "path": "EVIDENCE/r30_12_filmsim_menu_hdf_whitemist.png",
+      "sha256": "68e7c147cde0fc3c50a8bcb8fc179952973ef20ed58a7fad5443ff5ea7a5f863"
+    },
+    {
+      "name": "r30_13_liveview_hdf_whitemist.png",
+      "path": "EVIDENCE/r30_13_liveview_hdf_whitemist.png",
+      "sha256": "aa38e92194b972c141a99fefb63118f196135d781cb71711ece03e28ad16215b"
+    },
+    {
+      "name": "evf_composite_evf_mid.png",
+      "path": "EVIDENCE/evf_composite_evf_mid.png",
+      "sha256": "b360369f1506feb2ff876af3a8d882e844478990d50fe61b9e658965c0850377"
+    }
+  ]
+}

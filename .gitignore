@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.o
+*.elf
+*.bin.tmp
+.venv/
+build/
+out/
+dist/
+.DS_Store
+._*
+*.main
+Z_8_*.bin
+Z_8_*.BIN
+ZF_GRAIN.BIN
+*.cube

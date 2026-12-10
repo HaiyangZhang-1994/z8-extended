@@ -1,0 +1,70 @@
+{
+  "schema": "z8-extended.compat.nfp/v1",
+  "adapter_id": "nfp",
+  "upstream": {
+    "name": "NikonFirmwarePatch",
+    "repository": "https://github.com/XinmiaoZhao/NikonFirmwarePatch",
+    "tag": "v0.5.1",
+    "commit": "25fefa1",
+    "license": "GPL-3.0-only",
+    "distribution_policy": "external-only (not forked or vendored in z8-extended)"
+  },
+  "relocations": [
+    {
+      "id": "region_a_heif_photo_shared",
+      "orig_range": ["0x40B70000", "0x40B72000"],
+      "new_range":  ["0x40AF8000", "0x40AFA000"],
+      "delta": "-0x78000",
+      "reason": "Vacate C64 moved bank (0x40B50000..0x40B8A000)"
+    },
+    {
+      "id": "region_b_photo_areas_part1",
+      "orig_range": ["0x40B7C000", "0x40B85000"],
+      "new_range":  ["0x40B12000", "0x40B1B000"],
+      "delta": "-0x6A000",
+      "reason": "Vacate C64 moved bank (0x40B50000..0x40B8A000)"
+    },
+    {
+      "id": "region_c_photo_areas_part2",
+      "orig_range": ["0x40B90000", "0x40B97000"],
+      "new_range":  ["0x40AF0000", "0x40AF7000"],
+      "delta": "-0xA0000",
+      "reason": "Vacate Stage 3 CJK font bank cjk_ext_2 (0x40B8A000..0x40C00000)"
+    },
+    {
+      "id": "region_d_q3_stash_ram",
+      "orig_va": "0x40950000",
+      "orig_rw_alias": "0xA0FF50000",
+      "new_va": "0x40952000",
+      "new_rw_alias": "0xA0FF52000",
+      "delta": "+0x2000",
+      "reason": "Avoid runtime write overlap onto Stage 3 cjk_ext_1 (0x408C6000..0x40951000)"
+    }
+  ],
+  "special_sites": [
+    {
+      "id": "playback_fit_0x407138d0",
+      "va": "0x407138D0",
+      "rule": "Preserve portrait-video aspect_fix (b 0x4019ffc0 -> 0x409708f0) when present; otherwise use NFP v0.5.1 evf_fit_hook (b 0x40968400)."
+    },
+    {
+      "id": "pool6_slot_0x40cf4620",
+      "va": "0x40CF4620",
+      "rule": "Superset monotonicity: preserve z8-extended Pool #6 slot 0x001C2000 (>= NFP v0.5.1 0x0018D800); never downgrade."
+    },
+    {
+      "id": "loader_copy_end_0x41184d8c",
+      "va": "0x41184D8C",
+      "rule": "Floor 0x40B50000; preserve higher z8-extended C64 (0x40B8A000) and CJK font (0x40C00000) boundaries."
+    }
+  ],
+  "forbidden_banks": [
+    { "name": "z8_low_caves",  "lo": "0x40196000", "hi": "0x40200000" },
+    { "name": "cjk_ext_1",     "lo": "0x408C6000", "hi": "0x40951000" },
+    { "name": "q3_stash_zero", "lo": "0x40952000", "hi": "0x40953000" },
+    { "name": "lut_menu",      "lo": "0x40981000", "hi": "0x40990000" },
+    { "name": "filmsim_rx",    "lo": "0x409B0000", "hi": "0x409D8000" },
+    { "name": "lut_core",      "lo": "0x409DB000", "hi": "0x409EC000" },
+    { "name": "c64_and_cjk2",  "lo": "0x40B50000", "hi": "0x40C00000" }
+  ]
+}

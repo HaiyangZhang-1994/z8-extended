@@ -1,0 +1,237 @@
+/* SPDX-License-Identifier: MIT
+ * Zero-overhead scalar stub for modules/lut-3d when built with --disable lut-3d
+ * (e.g. --profile core-no-lut).
+ *
+ * Preserves full core/layer0 WYSIWYG preview (3-Style Optical HDF + Dynamic Zf Grain)
+ * and Live Photo reverse sharing while freeing Bank 1 (.v71r7_lut_core) and
+ * Bank 2 (.v71r7_lut_menu) and leaving Photo Shooting Menu Row 47 unmodified.
+ *
+ * Strictly freestanding scalar C11 (-mgeneral-regs-only), zero .data/.bss.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "v71r7_lut_abi.h"
+#include "lut_runtime.h"
+#include "neon_sentinel.h"
+
+/* --- Shared copy & NEON sentinel helpers needed by core/layer0 --- */
+
+void v71r7_copy_plane_smp(uint8_t *dst, const uint8_t *src,
+                          uint32_t width, uint32_t rows,
+                          int do_dc_ivac, int use_smp)
+{
+    (void)do_dc_ivac;
+    (void)use_smp;
+    if (!dst || !src || width == 0u || rows == 0u) return;
+    memcpy(dst, src, (size_t)width * (size_t)rows);
+}
+
+unsigned v71r7_neon_sentinel_hw_probe(int32_t (*delay)(uint32_t))
+{
+    (void)delay;
+    /* Scalar-safe pass when cube_frame_neon.c is not linked. */
+    return 0u;
+}
+
+V71r7SmpPool *v71r7_lut_core_smp_pool(void)
+{
+    /* No LUT heap context allocated in no-LUT builds; smp.c executes inline. */
+    return NULL;
+}
+
+V71r7SmpPool *v71r7_lut_core_smp_pool_peek(void)
+{
+    return NULL;
+}
+
+/* --- Disabled 3D LUT runtime stubs --- */
+
+int v71r7_lut_prepare_from_buffer(const uint8_t *buf, uint32_t bytes, const char *path,
+                                  uint32_t generation, FxZ8LutProgress *prog_out)
+{
+    (void)buf; (void)bytes; (void)path; (void)generation;
+    if (prog_out) memset(prog_out, 0, sizeof(*prog_out));
+    return -1;
+}
+
+void *v71r7_lut_stream_begin(uint32_t generation, FxZ8LutProgress *prog_out)
+{
+    (void)generation;
+    if (prog_out) memset(prog_out, 0, sizeof(*prog_out));
+    return NULL;
+}
+
+int v71r7_lut_stream_feed(void *stream_handle, const uint8_t *chunk, uint32_t bytes,
+                          FxZ8LutProgress *prog_out)
+{
+    (void)stream_handle; (void)chunk; (void)bytes; (void)prog_out;
+    return -1;
+}
+
+int v71r7_lut_stream_commit(void *stream_handle, const char *path, uint32_t generation,
+                            FxZ8LutProgress *prog_out)
+{
+    (void)stream_handle; (void)path; (void)generation; (void)prog_out;
+    return -1;
+}
+
+void v71r7_lut_stream_abort(void *stream_handle)
+{
+    (void)stream_handle;
+}
+
+void v71r7_lut_clear_active(void)
+{
+}
+
+int v71r7_lut_is_active(uint32_t *gen_out, int *is_1d_separable_out)
+{
+    if (gen_out) *gen_out = 0u;
+    if (is_1d_separable_out) *is_1d_separable_out = 0;
+    return 0;
+}
+
+int v71r7_lut_is_active_for(uint32_t stage_bit, uint32_t *gen_out, int *is_1d_separable_out)
+{
+    (void)stage_bit;
+    if (gen_out) *gen_out = 0u;
+    if (is_1d_separable_out) *is_1d_separable_out = 0;
+    return 0;
+}
+
+int v71r7_lut_get_active_curves(uint16_t curves_out[3][256], uint8_t source_out[3],
+                                uint32_t *gen_out)
+{
+    (void)curves_out; (void)source_out;
+    if (gen_out) *gen_out = 0u;
+    return 0;
+}
+
+int v71r7_lut_get_active_path(char path_out[FX_Z8_LUT_PATH_BYTES])
+{
+    if (path_out) path_out[0] = '\0';
+    return 0;
+}
+
+void v71r7_lut_bind_xm6(struct z8_xm6_bridge *bridge, uint8_t xm6_mode)
+{
+    (void)bridge; (void)xm6_mode;
+}
+
+int v71r7_lut_apply_still_nv16(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
+                               uint32_t y_stride, uint32_t uv_stride,
+                               uint32_t *cache_words_4mib, uint32_t *cache_gen_inout)
+{
+    (void)y; (void)uv; (void)width; (void)height;
+    (void)y_stride; (void)uv_stride; (void)cache_words_4mib; (void)cache_gen_inout;
+    return 0;
+}
+
+int v71r7_lut_apply_still_nv16_oop(const uint8_t *src_y, const uint8_t *src_uv,
+                                   uint64_t src_y_dma, uint64_t src_uv_dma,
+                                   uint8_t *dst_y, uint8_t *dst_uv,
+                                   uint64_t dst_y_dma, uint64_t dst_uv_dma,
+                                   uint32_t width, uint32_t height,
+                                   uint32_t y_stride, uint32_t uv_stride,
+                                   uint32_t *cache_words_4mib, uint32_t *cache_gen_inout)
+{
+    (void)src_y; (void)src_uv; (void)src_y_dma; (void)src_uv_dma;
+    (void)dst_y; (void)dst_uv; (void)dst_y_dma; (void)dst_uv_dma;
+    (void)width; (void)height; (void)y_stride; (void)uv_stride;
+    (void)cache_words_4mib; (void)cache_gen_inout;
+    return 0;
+}
+
+int v71r7_lut_build_direct_4mib_rows(uint32_t *table_4mib, uint32_t expected_gen,
+                                     uint32_t first_cr, uint32_t end_cr, int use_smp)
+{
+    (void)table_4mib; (void)expected_gen; (void)first_cr; (void)end_cr; (void)use_smp;
+    return 0;
+}
+
+int v71r7_lut_apply_nv12(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
+                         uint32_t y_stride, uint32_t uv_stride,
+                         uint32_t *cache_words_4mib, uint32_t *cache_gen_inout,
+                         int use_smp)
+{
+    (void)y; (void)uv; (void)width; (void)height; (void)y_stride; (void)uv_stride;
+    (void)cache_words_4mib; (void)cache_gen_inout; (void)use_smp;
+    return 0;
+}
+
+int v71r7_lut_apply_nv12_rows(uint8_t *y, uint8_t *uv,
+                              uint32_t width, uint32_t height,
+                              uint32_t y_stride, uint32_t uv_stride,
+                              uint32_t *cache_4mib, uint32_t *cache_gen_inout,
+                              uint32_t first_row, uint32_t end_row,
+                              int use_smp)
+{
+    (void)y; (void)uv; (void)width; (void)height; (void)y_stride; (void)uv_stride;
+    (void)cache_4mib; (void)cache_gen_inout; (void)first_row; (void)end_row; (void)use_smp;
+    return 0;
+}
+
+int v71r7_lut_apply_nv12_baked(uint8_t *y, uint8_t *uv, uint32_t width, uint32_t height,
+                               uint32_t y_stride, uint32_t uv_stride,
+                               uint32_t *baked_table_528k, uint32_t *baked_gen_inout,
+                               int use_smp)
+{
+    (void)y; (void)uv; (void)width; (void)height; (void)y_stride; (void)uv_stride;
+    (void)baked_table_528k; (void)baked_gen_inout; (void)use_smp;
+    return 0;
+}
+
+void v71r7_lut_runtime_get_stats(V71r7LutRuntimeStats *out)
+{
+    if (out) memset(out, 0, sizeof(*out));
+}
+
+#ifdef V71R7_HOST_TEST
+void v71r7_lut_runtime_shutdown_for_test(void)
+{
+}
+#endif
+
+/* --- Disabled Photo Menu Row 47 & LUT IPC stubs --- */
+
+void v71r7_photo_menu_boot_once(void)
+{
+}
+
+int v71r7_photo_menu_resolve_text(uint32_t text_id, uint16_t *dst_utf16, uint32_t max_chars)
+{
+    (void)text_id; (void)dst_utf16; (void)max_chars;
+    return 0;
+}
+
+int v71r7_photo_menu_lookup_text(int32_t language, uint32_t text_id,
+                                 const uint16_t **text_out, uint32_t *bytes_out)
+{
+    (void)language; (void)text_id;
+    if (text_out) *text_out = NULL;
+    if (bytes_out) *bytes_out = 0u;
+    return 0;
+}
+
+void v71r7_photo_menu_on_card_change(void)
+{
+}
+
+void photo_worker_shutdown(void)
+{
+}
+
+int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,
+                               void *resp, uint32_t *resp_bytes)
+{
+    (void)op; (void)req; (void)req_bytes;
+    if (op == 1u /* GET_STATE */ && resp && resp_bytes && *resp_bytes >= sizeof(V71r7LutIpcState)) {
+        memset(resp, 0, sizeof(V71r7LutIpcState));
+        *resp_bytes = (uint32_t)sizeof(V71r7LutIpcState);
+        return 0;
+    }
+    if (resp_bytes) *resp_bytes = 0u;
+    return -1;
+}

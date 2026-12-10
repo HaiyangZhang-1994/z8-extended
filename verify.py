@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Independent repository boundary, ROM bank, and package verifier for z8-extended."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from core.package import PACKAGE_BYTES, STOCK_PACKAGE_SHA256, Z8Package, verify_stock_package
+from core.pipeline.builder import check_paths_for_plan
+from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_nfp_manifest, load_registry
+
+IGNORED_DIRS = {'.git', '__pycache__', '.venv', 'build', 'out', 'objects'}
+
+FORBIDDEN_FILENAMES = {
+    'ZF_GRAIN.BIN',
+    'Z_8_0311.bin',
+    'Z_8_0311.BIN',
+    'STARTUP-Z8.0',
+    'BOOT-Z8.FLAG',
+    'v050_bundle.bin',
+    'nofenestra_overlay.zlib',
+    'overlay.zlib',
+}
+
+FORBIDDEN_EXTENSIONS = {'.wlm', '.zip', '.dmg', '.main', '.nef', '.NEF', '.mov', '.MOV'}
+
+# Only tiny audited DSP coexist blobs (< 32 KiB) are permitted as .bin assets
+ALLOWED_SMALL_BINS = {
+    'modules/filmsim-hdf/xm6_coexist/text_z8fx_0x418c4580.bin',
+    'modules/filmsim-hdf/xm6_coexist/text_z8fx_0x418c4580_raw_le.bin',
+    'modules/filmsim-hdf/xm6_coexist/rodata_idm_0x0003bc40.bin',
+}
+
+SECRET_PATTERNS = (
+    re.compile(r'gh[opusr]_[A-Za-z0-9]{30,}'),
+    re.compile(r'github_pat_[A-Za-z0-9_]{30,}'),
+    re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
+)
+
+PERSONAL_PATH_RE = re.compile(r'(?:/Users/ycx|/home/ycx)')
+
+
+def audit_source_tree(root: Path = REPO_ROOT) -> dict:
+    """Audit repository for proprietary leaks, NFP fork residue, personal paths, and bank overlaps."""
+    violations: list[str] = []
+    file_count = 0
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+        for fname in sorted(filenames):
+            if fname == '.DS_Store' or fname.startswith('._'):
+                violations.append(f'macOS metadata file present: {Path(dirpath, fname).relative_to(root)}')
+                continue
+            p = Path(dirpath, fname)
+            rel = p.relative_to(root).as_posix()
+            file_count += 1
+
+            if p.is_symlink():
+                violations.append(f'Symlink forbidden in source tree: {rel}')
+                continue
+
+            if fname in FORBIDDEN_FILENAMES:
+                violations.append(f'Forbidden proprietary/vendored artifact: {rel}')
+                continue
+
+            if p.suffix in FORBIDDEN_EXTENSIONS:
+                violations.append(f'Forbidden binary/archive extension: {rel}')
+                continue
+
+            size = p.stat().st_size
+            if p.suffix == '.bin':
+                if rel not in ALLOWED_SMALL_BINS or size > 256 * 1024:
+                    violations.append(f'Unapproved or oversized .bin asset ({size} B): {rel}')
+                continue
+
+            if p.suffix == '.png':
+                if not rel.startswith('docs/images/') or size > 512 * 1024:
+                    violations.append(f'Unapproved or oversized PNG ({size} B): {rel}')
+                continue
+
+            # Text / source checks
+            data = p.read_bytes()
+            if b'\0' in data:
+                violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
+                continue
+            if size > 512 * 1024:
+                violations.append(f'Source file exceeds 512 KiB limit ({size} B): {rel}')
+            text = data.decode('utf-8', errors='replace')
+            for pat in SECRET_PATTERNS:
+                if pat.search(text):
+                    violations.append(f'Secret/token pattern detected in: {rel}')
+            if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
+                violations.append(f'Hardcoded personal path in: {rel}')
+
+    # Validate module registry, profiles, path existence, and ROM bank disjointness
+    reg = load_registry(root / 'modules/registry.json')
+    nfp_man = load_nfp_manifest(root / 'compat/nfp/manifest.json')
+    for profile in reg['profiles']:
+        for with_nfp in (False, True):
+            plan = build_plan(profile=profile, with_nfp=with_nfp)
+            missing = check_paths_for_plan(plan)
+            for m in missing:
+                violations.append(f'Missing path for profile={profile} nfp={with_nfp}: {m}')
+
+    # Double-check NFP relocated ranges never overlap declared forbidden banks
+    nfp_reloc_spans = []
+    for r in nfp_man['relocations']:
+        if 'new_range' in r:
+            nfp_reloc_spans.append((r['id'], int(r['new_range'][0], 16), int(r['new_range'][1], 16)))
+    for fb in nfp_man['forbidden_banks']:
+        flo, fhi = int(fb['lo'], 16), int(fb['hi'], 16)
+        for rid, rlo, rhi in nfp_reloc_spans:
+            if rlo < fhi and flo < rhi:
+                violations.append(f'NFP relocation {rid} ({rlo:#x}..{rhi:#x}) overlaps forbidden bank {fb["name"]}')
+
+    # Full-set bank check
+    all_spans = collect_banks(reg, list(reg['modules']), include_nfp=True)
+    for a, b in audit_bank_overlaps(all_spans):
+        violations.append(f'Bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+
+    return {
+        'passed': len(violations) == 0,
+        'files_audited': file_count,
+        'profiles_checked': sorted(reg['profiles']),
+        'violations': violations,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description='Verify z8-extended source cleanliness, bank layout, or built packages')
+    ap.add_argument('--audit-source', action='store_true', help='Run full source cleanliness, license-boundary, and bank audit')
+    ap.add_argument('--check-stock', type=Path, help='Validate official Nikon Z8 C3.11 Z_8_0311.bin')
+    ap.add_argument('--check-package', type=Path, help='Validate structure, CRC-16, and SHA-1 of a built Z_8_NNNN.bin')
+    args = ap.parse_args(argv)
+
+    if args.check_stock:
+        info = verify_stock_package(args.check_stock)
+        print(json.dumps({'passed': True, **info}, indent=2))
+        return 0
+
+    if args.check_package:
+        raw = args.check_package.read_bytes()
+        pkg = Z8Package(raw)
+        print(json.dumps({
+            'passed': True,
+            'bytes': len(raw),
+            'sha256': pkg.sha256,
+            'eg_module': pkg.modules[2].name,
+            'main_sha256': pkg.modules[2].sha256,
+        }, indent=2))
+        return 0
+
+    # Default action: source audit
+    res = audit_source_tree()
+    print(json.dumps(res, indent=2))
+    return 0 if res['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

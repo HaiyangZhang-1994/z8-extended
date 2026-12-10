@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+"""Unit tests for modular registry, profile planning, LUT toggle, and CLI."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from core.pipeline.builder import check_paths_for_plan
+from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_registry
+
+
+class ModuleRegistryTests(unittest.TestCase):
+    def test_profiles_valid_and_disjoint(self):
+        reg = load_registry()
+        self.assertIn('full', reg['profiles'])
+        self.assertIn('core-no-lut', reg['profiles'])
+
+        for prof in reg['profiles']:
+            for with_nfp in (False, True):
+                plan = build_plan(profile=prof, with_nfp=with_nfp)
+                missing = check_paths_for_plan(plan)
+                self.assertEqual(missing, [], f'Missing paths for {prof}/nfp={with_nfp}: {missing}')
+
+    def test_lut_toggle_frees_128k_rom(self):
+        p_full = build_plan(profile='full')
+        p_nolut = build_plan(profile='full', disable=['lut-3d'])
+        p_prof = build_plan(profile='core-no-lut')
+
+        self.assertTrue(p_full['lut_3d_enabled'])
+        self.assertFalse(p_nolut['lut_3d_enabled'])
+        self.assertEqual(p_nolut['enabled_modules'], p_prof['enabled_modules'])
+        self.assertEqual(p_full['total_bank_bytes'] - p_nolut['total_bank_bytes'], 0xF000 + 0x11000)
+
+    def test_required_module_cannot_be_disabled(self):
+        with self.assertRaises(ValueError):
+            build_plan(profile='full', disable=['live-photo'])
+
+    def test_all_banks_strictly_disjoint_with_nfp(self):
+        reg = load_registry()
+        spans = collect_banks(reg, list(reg['modules']), include_nfp=True)
+        self.assertEqual(audit_bank_overlaps(spans), [])
+
+    def test_cli_plan_and_check_paths(self):
+        for extra in (['--profile', 'full'], ['--profile', 'core-no-lut'], ['--profile', 'full', '--disable', 'lut-3d']):
+            res = subprocess.run(
+                [sys.executable, '-B', str(REPO_ROOT / 'build.py'), '--check-paths', *extra],
+                capture_output=True, text=True, check=True,
+            )
+            payload = json.loads(res.stdout)
+            self.assertTrue(payload['ok'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,128 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+/*************************************************************************************\
+*                                                                                     *
+* Copyright (C) CEVA(R) Inc. All rights reserved                                      *
+*                                                                                     *
+*                                                                                     *
+* This product or Software is made available exclusively to licensees that have       *
+* received express written authorization from CEVA to download or receive the product *
+* or Software and have agreed to the End User License Agreement (EULA).  If you have  *
+* not received such express authorization and agreed to the CEVA EULA, you may not    *
+* download, install or use this product or Software.                                  *
+*                                                                                     *
+* The information contained in this document is subject to change without notice and  *
+* does not represent a commitment on any part of CEVA(R), Inc. CEVA(R), Inc. and its  *
+* subsidiaries make no warranty of any kind with regard to this material, including,  *
+* but not limited to implied warranties of merchantability and fitness for a          *
+* particular purpose whether arising out of law, custom, conduct or otherwise.        *
+*                                                                                     *
+* While the information contained herein is assumed to be accurate, CEVA(R), Inc.     *
+* assumes no responsibility for any errors or omissions contained herein, and         *
+* assumes no liability for special, direct, indirect or consequential damage,         *
+* losses, costs, charges, claims, demands, fees or expenses, of any nature or kind,   *
+* which are incurred in connection with the furnishing, performance or use of this    *
+* material.                                                                           *
+*                                                                                     *
+* This document contains proprietary information, which is protected by U.S. and      *
+* international copyright laws. All rights reserved. No part of this document may be  *
+* reproduced, photocopied, or translated into another language without the prior      *
+* written consent of CEVA(R), Inc.                                                    *
+*                                                                                     *
+\*************************************************************************************/
+-->
+<Core Name="CEVA-XM6">
+  <Category Name="Memory">
+    <Attribute>
+      <Name>Internal Code Size</Name>
+      <Value>64KB</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Internal Data Size</Name>
+      <Value>256KB</Value>
+    </Attribute>
+  </Category>
+  <Category Name="DMSS">
+    <Attribute>
+      <Name>Data blocks number</Name>
+      <Value>4</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Timers</Name>
+      <Value>4</Value>
+    </Attribute>
+    <Attribute>
+      <Name>EDP width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>AXI master width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>EDAP width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>AXI slave 0 width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>AXI slave 1 width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>AXI slave 2 width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>DMAN queue count</Name>
+      <Value>8</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Number Of DPRAW</Name>
+      <Value>4</Value>
+    </Attribute>
+  </Category>
+  <Category Name="PMSS">
+    <Attribute>
+      <Name>EPP width</Name>
+      <Value>128 Bit</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Code Cache Size</Name>
+      <Value>128KB</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Fetch line width</Name>
+      <Value>256 Bit</Value>
+    </Attribute>
+  </Category>
+  <Category Name="HW Configuration">
+    <Attribute>
+      <Name>BTB ways count</Name>
+      <Value>4</Value>
+    </Attribute>
+    <Attribute>
+      <Name>BTB size</Name>
+      <Value>256</Value>
+    </Attribute>
+    <Attribute>
+      <Name>RTL Version</Name>
+      <Value>1.2.0</Value>
+    </Attribute>
+    <Attribute>
+      <Name>Use CEVA-Xtend</Name>
+      <Value>false</Value>
+    </Attribute>
+    <Attribute>
+      <Name>FP Units</Name>
+      <Value>1</Value>
+    </Attribute>
+    <Attribute>
+      <Name>VFP Units</Name>
+      <Value>0</Value>
+    </Attribute>
+  </Category>
+</Core>
+

@@ -1,0 +1,5 @@
+# Core CLI (--list-modules, --plan, --check-paths, --check-stock, verify.py) uses Python stdlib only.
+# Full from-source compilation (Stage 0-3 + optional compat/nfp relocation) requires:
+keystone-engine>=0.9.2
+capstone>=5.0.0
+Pillow>=10.0.0

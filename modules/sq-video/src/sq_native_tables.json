@@ -1,0 +1,23 @@
+{
+  "schema": "v71nf.sq_native_tables/v1",
+  "preimages": {
+    "video_0x0fe_desc_ptr": "0xa028fac50",
+    "video_0x551_state_zero": true,
+    "g2_0x1f6_vec_ptr": "0xa02900928",
+    "g2_0x235_vec_ptr": "0xa029020c8",
+    "g2_0x235_desc_ptr": "0xa029020f0",
+    "g1_0x1f4_vec_ptr": "0xa02900868",
+    "g1_0x1f5_vec_ptr": "0xa029008c8",
+    "g1_0x1f5_desc_ptr": "0xa029008f0"
+  },
+  "cjk_glyph_audit": {
+    "label4_entries": 32,
+    "zh_cn_used": 66,
+    "zh_cn_missing": 0,
+    "zh_tw_used": 63,
+    "zh_tw_missing": 0,
+    "ja_used": 72,
+    "ja_stock_missing": 0
+  },
+  "generated_c_sha256": "a0528f8cb10220fc466a19634e304e675a03a296cfeca88c023fc82bd7a685a0"
+}

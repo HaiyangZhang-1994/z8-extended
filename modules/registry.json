@@ -1,0 +1,145 @@
+{
+  "schema": "z8-extended.modules/v1",
+  "target": {
+    "camera": "Nikon Z8",
+    "base_firmware": "C 3.11",
+    "stock_package_name": "Z_8_0311.bin",
+    "stock_package_bytes": 99051117,
+    "stock_package_sha256": "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96",
+    "stock_main_bytes": 81807709,
+    "stock_main_sha256": "2b43a31c9de838f84b12416de4348a7004e65be07f853ec56ec2b10f3a8e3853",
+    "main_base_va": "0x40160000"
+  },
+  "core": {
+    "id": "core",
+    "description": "Zero-Fenestra Pure-EL1 runtime base: display binding, pb-fix37, dual-card router, Setup Menu Row 0 (Page 0x5D5), Layer 0 preview engine, CJK font overlay, and standalone .bin packager",
+    "required": true,
+    "banks": [
+      { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },
+      { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401B0000" },
+      { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E2000" },
+      { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
+      { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
+      { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x40951000" },
+      { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40C00000" }
+    ]
+  },
+  "modules": {
+    "live-photo": {
+      "name": "Live Photo (Model 2A + Apple 100LIVE_ + PAIRQ)",
+      "path": "modules/live-photo",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [
+        { "name": "live_shutter", "lo": "0x4019F020", "hi": "0x4019FF40" },
+        { "name": "live_primary", "lo": "0x401E2000", "hi": "0x401FCD00" },
+        { "name": "live_plan",    "lo": "0x401FD000", "hi": "0x401FD218" },
+        { "name": "live_extra",   "lo": "0x401FD218", "hi": "0x401FE000" }
+      ],
+      "summary": "Continuous 12 Mbps HEVC Live Photo capture, Apple iOS/macOS DCIM/100LIVE_ pairing, PAIRQ.BIN/.BAK crash-safe resume, AF-S EV_C0 real-exposure HUD gate, and REC-button playback bridge."
+    },
+    "filmsim-hdf": {
+      "name": "Film Simulation (Dynamic Zf Grain + 3-Style Optical HDF + CEVA-XM6 DSP)",
+      "path": "modules/filmsim-hdf",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core", "live-photo"],
+      "banks": [
+        { "name": "filmsim_rx", "lo": "0x409B0000", "hi": "0x409D8000" }
+      ],
+      "summary": "3-style Optical HDF (Standard / Black Mist / White Mist) and 18-level twisted-torus Nikon Zf Film Grain accelerated via CEVA-XM6 Core 0 Slot 41 hardware DSP and AArch64 NEON fallback."
+    },
+    "lut-3d": {
+      "name": "3D/1D .cube LUT Grading & Photo Menu Row 47 Browser",
+      "path": "modules/lut-3d",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": true,
+      "stub_source": "modules/lut-3d/stub/lut_stub.c",
+      "depends": ["core", "filmsim-hdf"],
+      "banks": [
+        { "name": "lut_menu", "lo": "0x40981000", "hi": "0x40990000" },
+        { "name": "lut_core", "lo": "0x409DB000", "hi": "0x409EC000" }
+      ],
+      "summary": "Optional streaming .cube LUT parser, 528 KiB L2-resident 3D LUT preview, still JPEG grading (0-diff .NEF), and Photo Shooting Menu Row 47 (Page 0x5D6). Can be cleanly disabled via --disable lut-3d (links zero-overhead scalar stub, frees 128 KiB ROM across Bank 1 & Bank 2, and preserves 60 fps HDF/grain preview)."
+    },
+    "c64-slots": {
+      "name": "C64 Dual-Card Custom Picture Control Slots (C-10..C-64)",
+      "path": "modules/c64-slots",
+      "license": "GPL-2.0-or-later",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [
+        { "name": "c64_moved", "lo": "0x40B50000", "hi": "0x40B66000" }
+      ],
+      "summary": "Self-contained 64-slot Custom Picture Control expansion (C-1..C-64) with dual-card persistence and Fn+dial cycling, relocated cleanly above NFP regions."
+    },
+    "portrait-video": {
+      "name": "Portrait Video Recording & Native Vertical OSD",
+      "path": "modules/portrait-video",
+      "license": "GPL-2.0-or-later",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [
+        { "name": "crop_aspect", "lo": "0x4019FF40", "hi": "0x401A0000" },
+        { "name": "portrait_pb", "lo": "0x401FCD00", "hi": "0x401FD000" },
+        { "name": "portrait_gate", "lo": "0x401FE264", "hi": "0x401FE2A8" }
+      ],
+      "summary": "Persistent 9:16 portrait video recording with vertical OSD/histogram alignment, MP4 tkhd rotation matrix, and aspect-ratio playback fix."
+    },
+    "sq-video": {
+      "name": "Native Dual-Pipeline Slow & Quick Motion (S&Q)",
+      "path": "modules/sq-video",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core", "c64-slots"],
+      "banks": [],
+      "summary": "Pipeline A (H.265/H.264/Proxy) & Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW) S&Q with dual VPS+SPS VUI & NCTG Tag 0x0016 rewrite, Video Menu Row 45 (Page 0x551), g2 Row 94, and g1 Video i-Menu Row 39 (linked inside core ext_menu bank)."
+    },
+    "usb-diag": {
+      "name": "Read-Only WinLab USB PTP Telemetry & Host Probe",
+      "path": "modules/usb-diag",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core"],
+      "banks": [],
+      "summary": "Read-only EL1 USB PTP diagnostic hooks (hard-rejects memory write/MMIO/shell) and cross-platform host probe z8_nf_probe.py (linked inside core ext_menu bank)."
+    }
+  },
+  "compat_adapters": {
+    "nfp": {
+      "name": "Upstream NikonFirmwarePatch (v0.5.1) Non-Fork Compatibility Layer",
+      "path": "compat/nfp",
+      "upstream_repo": "https://github.com/XinmiaoZhao/NikonFirmwarePatch",
+      "upstream_tag": "v0.5.1",
+      "upstream_license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "relocated_banks": [
+        { "name": "nfp_framing_fixes", "lo": "0x40968000", "hi": "0x4096F000" },
+        { "name": "nfp_q3_stash",      "lo": "0x40952000", "hi": "0x40953000" },
+        { "name": "nfp_area_part2",    "lo": "0x40AF0000", "hi": "0x40AF7000" },
+        { "name": "nfp_heif_shared",   "lo": "0x40AF8000", "hi": "0x40AFA000" },
+        { "name": "nfp_area_part1",    "lo": "0x40B12000", "hi": "0x40B1B000" }
+      ],
+      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of upstream XinmiaoZhao/NikonFirmwarePatch v0.5.1, relocates its 4 conflicting regions strictly below 0x40B50000, coordinates 3 superset hooks, and composes cleanly onto z8-extended."
+    }
+  },
+  "profiles": {
+    "full": {
+      "description": "All native z8-extended modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Read-Only USB Diag)",
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "usb-diag"]
+    },
+    "core-no-lut": {
+      "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + USB Diag; links zero-overhead LUT stub and frees 128 KiB ROM)",
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "usb-diag"]
+    }
+  }
+}

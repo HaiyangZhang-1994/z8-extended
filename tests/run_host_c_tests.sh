@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Compile and execute pure-C Host ASan+UBSan unit tests across core/ and modules/.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CC="${CC:-clang}"
+TMPDIR_TESTS="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR_TESTS"' EXIT
+
+ASAN_FLAGS=(
+  -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+  -Wall -Wextra -Wno-unused-function -Wno-unused-parameter
+)
+
+echo "[1/4] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/modules/lut-3d/lut_core" \
+  "$ROOT/tests/test_lut_stub_host.c" \
+  "$ROOT/modules/lut-3d/stub/lut_stub.c" \
+  "$ROOT/core/layer0/neon_sentinel.c" \
+  "$ROOT/core/layer0/photo_flight.c" \
+  "$ROOT/core/layer0/smp.c" \
+  -lpthread -lm -o "$TMPDIR_TESTS/test_lut_stub_host"
+"$TMPDIR_TESTS/test_lut_stub_host"
+
+# Also compile layer0_provider.c & lut_stub.c as objects and prove 0 unresolved LUT/copy symbols
+"$CC" -std=c11 -O2 -c -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" -I"$ROOT/core/layer0" -I"$ROOT/modules/lut-3d/lut_core" \
+  "$ROOT/core/layer0/layer0_provider.c" -o "$TMPDIR_TESTS/layer0_provider.o"
+"$CC" -std=c11 -O2 -c -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" -I"$ROOT/core/layer0" -I"$ROOT/modules/lut-3d/lut_core" \
+  "$ROOT/modules/lut-3d/stub/lut_stub.c" -o "$TMPDIR_TESTS/lut_stub.o"
+python3 - "$TMPDIR_TESTS/layer0_provider.o" "$TMPDIR_TESTS/lut_stub.o" <<'PY'
+import subprocess, sys
+l0_undef = {s.lstrip('_') for s in subprocess.check_output(['nm', '-u', sys.argv[1]], text=True).split()}
+stub_def = {line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '--defined-only', sys.argv[2]], text=True).splitlines() if line.strip()}
+lut_needed = {s for s in l0_undef if s.startswith(('v71r7_lut_', 'v71r7_copy_plane_', 'v71r7_photo_menu_'))}
+missing = sorted(lut_needed - stub_def)
+assert not missing, f'lut_stub.c missing symbols needed by layer0_provider.c: {missing}'
+print(f'PASS: lut_stub.o resolves all {len(lut_needed)} LUT/copy symbols required by layer0_provider.o ({sorted(lut_needed)})')
+PY
+
+echo "[2/4] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/usb-diag/el1" \
+  "$ROOT/modules/usb-diag/el1/test_nf_ptp_host.c" \
+  "$ROOT/modules/usb-diag/el1/z8_nf_ptp.c" \
+  -o "$TMPDIR_TESTS/test_nf_ptp_host"
+"$TMPDIR_TESTS/test_nf_ptp_host"
+
+echo "[3/4] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/modules/lut-3d/lut_core" \
+  -I"$ROOT/modules/lut-3d/lut_menu" \
+  "$ROOT/modules/lut-3d/lut_menu/photo_catalog.c" \
+  "$ROOT/modules/lut-3d/lut_menu/photo_journal.c" \
+  "$ROOT/modules/lut-3d/lut_menu/photo_ui.c" \
+  "$ROOT/modules/lut-3d/lut_menu/photo_worker.c" \
+  "$ROOT/modules/lut-3d/lut_menu/photo_menu_ro_tables.c" \
+  "$ROOT/modules/lut-3d/lut_menu/test_photo_menu_host.c" \
+  -o "$TMPDIR_TESTS/test_photo_menu_host"
+"$TMPDIR_TESTS/test_photo_menu_host"
+
+echo "[4/4] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain, NEON & Scalar)"
+bash "$ROOT/modules/filmsim-hdf/tests/run_xm6_bridge_test.sh"
+
+echo "ALL HOST C11 ASAN+UBSAN TESTS PASSED!"

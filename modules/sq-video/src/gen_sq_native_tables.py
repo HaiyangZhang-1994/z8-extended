@@ -10,7 +10,7 @@ Generates pure-const `.rodata` tables (`sq_native_ro_tables.c`) + JSON receipt
        - Leaves stock descriptor `0xA028C12B0` (NFP contract `0x4BCC2C0`) 100% untouched!
   2. Video S&Q Child Page (`Page 0x551` @ 0xA02914B20, 96 B all-zero in stock):
        - Sidebar-preserving chrome cloned from Video subpage `Page 0x14E` (`0x43C1DA00`).
-       - 14 rows (`0x3000..0x300D`), Style `0x00020002`, back -> `Page 0x0FE`.
+       - 13 rows (`0x3000..0x300C`), Style `0x00020002`, back -> `Page 0x0FE`.
   3. g2 Custom Controls Grid (`Page 0x1F6` @ 0xA02900900):
        - Patch `vec` ptr (`0xA02900928`, 8 B) -> `&v71nf_sq_g2_grid_vector`
          (wraps `vec[0]=sq_g2_entry`, `vec[4]=sq_g2_refresh`).
@@ -85,7 +85,7 @@ SQ_MENU_ICON_BMP = 0x810C
 
 SQ_CHILD_PAGE = 0x551
 SQ_CHILD_STATE = PAGE_ROOT + SQ_CHILD_PAGE * 96          # 0xA02914B20
-SQ_CHILD_COUNT = 14
+SQ_CHILD_COUNT = 13
 SQ_CHILD_ROW_BASE = 0x3000
 SQ_CHILD_VIEWPORT = (76, 58, 708, 480)
 CHILD_TEMPLATE = 0xA028F5800
@@ -567,7 +567,7 @@ def generate_c(main_bytes: bytes) -> str:
     L.append("};\n")
 
     L.append("/* ============================================================================")
-    L.append(" * 2. Video S&Q Child Page (Page 0x551: 14 rows 0x3000..0x300D)")
+    L.append(" * 2. Video S&Q Child Page (Page 0x551: 13 rows 0x3000..0x300C)")
     L.append(" * ============================================================================ */")
     L.append("static const uint32_t k_sq_video_child_layout[7][17] = {")
     for r in clayout:

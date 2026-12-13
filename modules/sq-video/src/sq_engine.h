@@ -63,8 +63,8 @@
 #define Z8_SQ_VIDEO_PARENT_ROWS    46u     /* 45 stock + Row 45 S&Q (0x2DE9) */
 #define Z8_SQ_VIDEO_PARENT_ITEM    0x2DE9u
 #define Z8_SQ_VIDEO_CHILD_PAGE     0x0551u
-#define Z8_SQ_VIDEO_CHILD_ROWS     14u     /* Off + 5 Slow + 6 Fast + Auto-Mute + Back */
-#define Z8_SQ_VIDEO_ROW_BASE_ITEM  0x3000u /* 0x3000..0x300D (globally unused <=0x4B98) */
+#define Z8_SQ_VIDEO_CHILD_ROWS     13u     /* Off + 5 Slow + 6 Fast + Back */
+#define Z8_SQ_VIDEO_ROW_BASE_ITEM  0x3000u /* 0x3000..0x300C (globally unused <=0x4B98) */
 
 #define Z8_SQ_G2_GRID_PAGE         0x01F6u
 #define Z8_SQ_G2_PICK_PAGE         0x0235u
@@ -85,6 +85,21 @@
 #define Z8_SQ_BANK_SETTING_ID      UINT32_C(0x06001700) /* Custom Settings Bank 0..3 (A..D) */
 #define Z8_SQ_F6_SETTING_ID        UINT32_C(0x02001775) /* f6 Release button to use dial (0/1) */
 #define Z8_SQ_F6_TIMEOUT_TICKS     100u                 /* ~5.0s @ 50ms per tick */
+
+/* Verified Z8 C3.11 Video File Type & per-codec Frame Rate setting IDs
+ * (ROM 0x40570198 + table 0x42B22170 + Page 0x10C table 0x42B1FAE0). */
+#define Z8_SQ_VIDEO_FILETYPE_ID    UINT32_C(0x06001206) /* 1=H264 8b, 2=H265 8b, 3=H265 10b, 4=PR422, 5=PRRAW, 6=N-RAW */
+#define Z8_SQ_VIDEO_FPS_H264_ID    UINT32_C(0x07001203) /* file_type 1: H.264 8-bit */
+#define Z8_SQ_VIDEO_SLOW_H264_ID   UINT32_C(0x07001204) /* file_type 1: 0=normal, 1=x4, 2=x5 stock slow-mo */
+#define Z8_SQ_VIDEO_FPS_H265_8_ID  UINT32_C(0x0700124C) /* file_type 2: H.265 8-bit */
+#define Z8_SQ_VIDEO_FPS_H265_10_ID UINT32_C(0x0700124E) /* file_type 3: H.265 10-bit */
+#define Z8_SQ_VIDEO_FPS_PR422_ID   UINT32_C(0x07001250) /* file_type 4: ProRes 422 HQ 10-bit */
+#define Z8_SQ_VIDEO_FPS_PRRAW_ID   UINT32_C(0x0500125D) /* file_type 5: ProRes RAW HQ 12-bit */
+#define Z8_SQ_VIDEO_FPS_NRAW_ID    UINT32_C(0x0500125C) /* file_type 6: N-RAW 12-bit */
+
+#define Z8_SQ_MASK_ALL             UINT32_C(0x0FFF)     /* All 12 Z8SqMode bits */
+#define Z8_SQ_MASK_BASE            UINT32_C(0x0FC1)     /* Off (bit 0) + Fast 2x..30x (bits 6..11) */
+#define Z8_SQ_MASK_SLOW_ALL        UINT32_C(0x003E)     /* Slow 24p..60p (bits 1..5) */
 
 enum Z8SqMode {
     Z8_SQ_MODE_OFF      = 0u,
@@ -182,10 +197,16 @@ typedef struct {
     uint32_t held_btn_mask;      /* +0xBC: bitmask of currently latched g2 buttons (bits 0..15) */
     uint64_t sq_video_ui_ctx;    /* +0xC0: heap SqVideoUiCtx* for native Video Shooting Menu Page 0x551 */
     uint64_t g_sync_last_us;     /* +0xC8: timestamp (us) of last periodic bank/f6/NVRAM sync */
+    /* --- r104 TV-standard & capture-FPS coupled S&Q restriction (+0xD0..+0xD7) --- */
+    uint32_t valid_mode_mask;    /* +0xD0: 12-bit mask of legal Z8SqMode bits (0 -> 0x0FFF fail-safe) */
+    uint32_t cached_cap_fps;     /* +0xD4: cached capture FPS {0, 24, 25, 30, 50, 60, 100, 120} */
 } Z8SqRuntimeState;
-_Static_assert(sizeof(Z8SqRuntimeState) == 208u, "Z8SqRuntimeState must be 208 B");
+_Static_assert(sizeof(Z8SqRuntimeState) == 216u, "Z8SqRuntimeState must be 216 B");
+_Static_assert(sizeof(Z8SqRuntimeState) <= 256u, "Z8SqRuntimeState must fit in 256 B slot");
 _Static_assert(offsetof(Z8SqRuntimeState, isp_seen_b) == 0x8Cu, "C4.15 ABI preserved");
 _Static_assert(offsetof(Z8SqRuntimeState, master_on) == 0x90u, "C4.16 extension offset");
+_Static_assert(offsetof(Z8SqRuntimeState, valid_mode_mask) == 0xD0u, "r104 extension offset");
+_Static_assert(offsetof(Z8SqRuntimeState, cached_cap_fps) == 0xD4u, "r104 extension offset");
 
 #ifdef V71R7_HOST_TEST
 extern Z8SqRuntimeState z8_sq_host_state;
@@ -207,6 +228,9 @@ int      z8_sq_mode_is_slow(uint32_t mode);
 int      z8_sq_mode_is_fast(uint32_t mode);
 uint32_t z8_sq_mode_stride(uint32_t mode);
 int      z8_sq_mode_target_fps(uint32_t mode, uint32_t *num_out, uint32_t *den_out);
+uint32_t z8_sq_fps_enum_to_cap_fps(uint32_t fps_enum);
+uint32_t z8_sq_valid_mask_for_cap_fps(uint32_t cap_fps);
+uint32_t z8_sq_clamp_mode(uint32_t mode, uint32_t valid_mask);
 
 /* Native g2/g1 button table & runtime state control */
 int                   z8_sq_is_enabled(void);
@@ -236,11 +260,12 @@ uint32_t sq_on_isp_frame(void);
 uint32_t sq_on_w5_tail_pad(void);
 void     sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words);
 
-/* Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW) & NCTG Tag 0x0016 handlers */
+/* Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW), NCTG 0x0016/0x0017 & Playback Fix */
 void     sq_on_muxer_open_b(uint8_t *mux_param_b, const uint8_t *mov_cfg_b);
 void     sq_on_audio_mute_ptr(uint32_t *fmt_ptr);
 uint32_t sq_on_isp_frame_b(void);
 void     sq_on_nctg_fps(uint8_t *nctg_fps_pair);
+void     sq_on_pb_cfg_fix(uint8_t *play_cfg);
 
 /* Video i-menu (Page 0x5D8) Hooks 7..11 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
 uint32_t       sq_imenu_override_disable(uint32_t orig_disable, uint32_t mode_id, uint32_t slot_idx);

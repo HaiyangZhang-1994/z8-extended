@@ -21,9 +21,11 @@
  *   13. 0x40D212A4 (a20640f9: ldr x2, [x21, #0x8])       -> sq_muxer_b_fps_entry    (Pipeline B ProRes/N-RAW)
  *   14. 0x40727C0C (083140b9: ldr w8, [x8, #0x30])       -> sq_audio_mute_b_entry   (Pipeline B audio mute)
  *   15. 0x40D201DC (bd080034: cbz w29, 0x40d202f0)       -> sq_isp_gate_b_entry     (Pipeline B ISP decimation)
- *   16. 0x406D2900 (28a41029: stp w8, w9, [x1, #0x84])   -> sq_nctg_fps_entry       (NCTG Tag 0x0016 FPS)
- *   17. 0x4053C728 (e103162a: mov w1, w22)               -> sq_g2_focus_text_entry  (g2 Page 0x1F6 focus label)
- *   18. 0x40523ED8 (61620091: add x1, x19, #24)          -> sq_g1_banner_text_entry (g1 Page 0x1F4 focus banner)
+ *   16.  0x406D2900 (28a41029: stp w8, w9, [x1, #0x84])   -> sq_nctg_fps_entry       (NCTG Tag 0x0016 FPS)
+ *   16b. 0x406D29D4 (28a41129: stp w8, w9, [x1, #0x8c])   -> sq_nctg_cap_fps_entry   (NCTG Tag 0x0017 FPS match)
+ *   17.  0x4053C728 (e103162a: mov w1, w22)               -> sq_g2_focus_text_entry  (g2 Page 0x1F6 focus label)
+ *   18.  0x40523ED8 (61620091: add x1, x19, #24)          -> sq_g1_banner_text_entry (g1 Page 0x1F4 focus banner)
+ *   19.  0x4071AFF0 (03641794: bl #0x40cf3ffc)            -> sq_pb_cfg_fix_entry     (MoviePlayCfg slow-mo sanitizer)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -375,3 +377,50 @@ sq_g1_banner_text_entry:
     SQ_RESTORE_CALLER
     add x1, x19, #24
     b   sq_g1_banner_text_resume
+
+/* ============================================================================
+ * Hook 16b: 0x406D29D4 (stp w8, w9, [x1, #0x8c]) — Nikon NCTG Tag 0x0017 Capture FPS
+ *   Keeps Tag 0x0017 == Tag 0x0016 (out_num/out_den) in S&Q Slow mode so Nikon's
+ *   NCTG scanner (0x406CECD8) does not tag 4K/8K/H.265/ProRes/N-RAW clips as
+ *   legacy 1080p-only slow-motion (also ensures playback on stock Z8/Z9 bodies).
+ * ============================================================================ */
+    .global sq_nctg_cap_fps_entry
+    .type sq_nctg_cap_fps_entry, %function
+sq_nctg_cap_fps_entry:
+    stp w8, w9, [x1, #0x8c]
+    SQ_SAVE_CALLER
+    add x0, x1, #0x8c
+    bl  sq_on_nctg_fps
+    SQ_RESTORE_CALLER
+    b   sq_nctg_cap_fps_resume
+
+/* ============================================================================
+ * Hook 19: 0x4071AFF0 (bl #0x40cf3ffc) — MoviePlayCfg Slow-Mo Playback Sanitizer
+ *   Standard AAPCS64 BL call: x0 = MoviePlayCfg* (0xA045FA4A0).
+ *   Fixes playback of already-recorded r103 S&Q clips & protects all codecs.
+ * ============================================================================ */
+    .global sq_pb_cfg_fix_entry
+    .type sq_pb_cfg_fix_entry, %function
+sq_pb_cfg_fix_entry:
+    stp x0, x30, [sp, #-16]!
+    bl  sq_on_pb_cfg_fix
+    ldp x0, x30, [sp], #16
+    b   sq_pb_set_cfg_stock
+
+/* ============================================================================
+ * Hook 20: 0x40D51974 (bl #0x40fb875c) — Full-Shutter (S2) Enrollment Capture
+ *   Standard AAPCS64 BL call: w0 = full_down (1=press, 0=release).
+ *   When face enrollment is active (or S2 was latched), triggers enrollment snap
+ *   and suppresses real photo release while keeping S1 half-press AF 100% stock!
+ * ============================================================================ */
+    .global z8_enroll_s2_hook_entry
+    .type   z8_enroll_s2_hook_entry, %function
+z8_enroll_s2_hook_entry:
+    stp x0, x30, [sp, #-16]!
+    bl  z8_enroll_s2_intercept_c
+    cbnz w0, .Ls2_swallowed
+    ldp x0, x30, [sp], #16
+    b   z8_enroll_s2_full_req_stock
+.Ls2_swallowed:
+    ldp x0, x30, [sp], #16
+    ret

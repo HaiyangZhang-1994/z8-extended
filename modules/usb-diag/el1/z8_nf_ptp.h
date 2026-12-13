@@ -50,14 +50,23 @@ enum {
     NF_PTP_OP_STATUS       = 1u,
     NF_PTP_OP_ECHO         = 2u,
     NF_PTP_OP_RTOS_MONITOR = 7u,
-    NF_PTP_OP_IDENTITY     = 9u
+    NF_PTP_OP_IDENTITY     = 9u,
+    NF_PTP_OP_HIL_CTRL     = 10u
 };
 
-/* Advertised capabilities: strictly STATUS | ECHO | RTOS_MONITOR(RO) | IDENTITY. */
+/* Advertised capabilities: STATUS | ECHO | RTOS_MONITOR(RO) | IDENTITY (+ HIL_CTRL on r112+). */
+#if !defined(V71R7_HOST_TEST) || defined(Z8_HIL_HOST_TEST)
+#define NF_PTP_CAPS ((1u << (NF_PTP_OP_STATUS - 1u)) |       \
+                     (1u << (NF_PTP_OP_ECHO - 1u)) |         \
+                     (1u << (NF_PTP_OP_RTOS_MONITOR - 1u)) | \
+                     (1u << (NF_PTP_OP_IDENTITY - 1u)) |     \
+                     (1u << (NF_PTP_OP_HIL_CTRL - 1u)))
+#else
 #define NF_PTP_CAPS ((1u << (NF_PTP_OP_STATUS - 1u)) |       \
                      (1u << (NF_PTP_OP_ECHO - 1u)) |         \
                      (1u << (NF_PTP_OP_RTOS_MONITOR - 1u)) | \
                      (1u << (NF_PTP_OP_IDENTITY - 1u)))
+#endif
 
 enum {
     NF_PTP_JOB_IDLE      = 0u,

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Nikon Z8 C 4.16 Zero-Fenestra Native S&Q UI Integration:
  *   1. Video Shooting Menu (Page 0x0FE Row 45 -> Child Page 0x551):
- *        Native S&Q mode picker (Off, 5 Slow, 6 Fast) + Auto-Mute toggle.
+ *        Native S&Q mode picker (Off, 5 Slow, 6 Fast, Back; audio always muted).
  *   2. g2 Custom Controls (Page 0x1F6 + Page 0x235 Row 94):
  *        Native Press+Command Dial assignment for all 16 dial-capable body
  *        buttons across Custom Settings Banks A/B/C/D, with [Btn+Dial] + S&Q
@@ -39,6 +39,7 @@
 #define ROM_TEXT_FONT         FN(0x4032e19c, uint32_t (*)(uint32_t, uint32_t))
 #define ROM_ROW_COUNT         FN(0x403afed4, uint32_t (*)(void *))
 #define ROM_ROW_DISABLE       FN(0x403b1ed0, void (*)(void *, uint32_t, uint32_t))
+#define ROM_ITEM_GRAY         FN(0x403b1a5c, void (*)(void *, uint32_t, uint32_t))
 #define ROM_ROW_FOCUS         FN(0x403aff78, void (*)(void *, uint32_t, uint32_t))
 #define ROM_ITEM_FOCUS        FN(0x403b0048, void (*)(void *, uint32_t))
 #define ROM_ITEM_MARK         FN(0x403b00b8, void (*)(void *, uint32_t, uint32_t))
@@ -103,9 +104,7 @@ static const SqLabel4 k_sq_help     = LABEL4("Hold assigned button and rotate co
                                              "割り当てたボタンを押しながらコマンドダイヤルで S&Q を切替えます。");
 #ifndef V71R7_HOST_TEST
 static const SqLabel4 k_sq_back     = LABEL4("Back", "返回", "返回", "戻る");
-static const SqLabel4 k_sq_on       = LABEL4("On", "开启", "開啟", "ON");
 static const SqLabel4 k_sq_off      = LABEL4("Off", "关闭", "關閉", "OFF");
-static const SqLabel4 k_sq_mute     = LABEL4("Auto-Mute Audio", "录影自动静音", "錄影自動靜音", "録画時ミュート");
 static const SqLabel4 k_sq_disabled = LABEL4("Disabled in Z8 Extensions", "已在 Z8 扩展设置中关闭", "已在 Z8 擴展設定中關閉", "Z8 拡張設定で OFF 中");
 static const SqLabel4 k_sq_active   = LABEL4(" [Active]", " [当前]", " [目前]", " [選択中]");
 
@@ -187,6 +186,7 @@ typedef struct {
     SqTextLease saved_text[Z8_SQ_VIDEO_CHILD_ROWS + 1u];
     uint8_t     saved_fonts[2][16];
     uint8_t     saved_disabled[Z8_SQ_VIDEO_CHILD_ROWS];
+    uint8_t     saved_gray[Z8_SQ_VIDEO_CHILD_ROWS];
 } SqVideoUiCtx;
 
 typedef struct {
@@ -252,6 +252,10 @@ static void *sq_dis_flags(void) {
     return (void *)(uintptr_t)(UINT64_C(0xa032aa850) + Z8_SQ_VIDEO_ROW_BASE_ITEM - 0x2921u);
 }
 
+static void *sq_gray_flags(void) {
+    return (void *)(uintptr_t)(UINT64_C(0xa032acac8) + Z8_SQ_VIDEO_ROW_BASE_ITEM - 0x2921u);
+}
+
 static int sq_timer_active(void (**cb_out)(void)) {
     int act = *(const volatile uint8_t *)(uintptr_t)UINT64_C(0xa032b4ba0) != 0u;
     if (cb_out) *cb_out = (void (*)(void))sq_ld_ptr((const uint8_t *)(uintptr_t)UINT64_C(0xa032b4bb0));
@@ -284,6 +288,11 @@ static void sq_widgets_lease(SqVideoUiCtx *u, int save) {
     if (fl) {
         if (save) memcpy(u->saved_disabled, fl, Z8_SQ_VIDEO_CHILD_ROWS);
         else memcpy(fl, u->saved_disabled, Z8_SQ_VIDEO_CHILD_ROWS);
+    }
+    void *gl = sq_gray_flags();
+    if (gl) {
+        if (save) memcpy(u->saved_gray, gl, Z8_SQ_VIDEO_CHILD_ROWS);
+        else memcpy(gl, u->saved_gray, Z8_SQ_VIDEO_CHILD_ROWS);
     }
 }
 
@@ -390,16 +399,19 @@ static void sq_vm_maybe_timer(SqVideoUiCtx *u) {
 }
 
 static void sq_vm_render(SqVideoUiCtx *u, uint8_t *page, int relayout, int initial_focus) {
+    z8_sq_sync_native_state();
     int enabled = z8_sq_is_enabled();
     const volatile Z8SqRuntimeState *st = z8_sq_state();
     uint32_t mode = enabled ? __atomic_load_n(&st->mode, __ATOMIC_ACQUIRE) : Z8_SQ_MODE_OFF;
     if (mode >= Z8_SQ_MODE_COUNT) mode = Z8_SQ_MODE_OFF;
-    uint32_t mute = (__atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) == EXT_SQ_CFG_MAGIC)
-                        ? __atomic_load_n(&st->mute_on, __ATOMIC_ACQUIRE) : 1u;
+    uint32_t valid_mask = (__atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) == EXT_SQ_CFG_MAGIC)
+                              ? (__atomic_load_n(&st->valid_mode_mask, __ATOMIC_ACQUIRE) & Z8_SQ_MASK_ALL)
+                              : Z8_SQ_MASK_ALL;
+    if ((valid_mask & 1u) == 0u) valid_mask = Z8_SQ_MASK_ALL;
     uint32_t lang = ROM_LANGUAGE();
     uint32_t cnt  = enabled ? Z8_SQ_VIDEO_CHILD_ROWS : 2u;
 
-    uint32_t h = ((uint32_t)(enabled ? 1u : 0u) << 24u) ^ (lang << 16u) ^ (mute << 8u) ^ mode;
+    uint32_t h = ((uint32_t)(enabled ? 1u : 0u) << 28u) ^ (lang << 20u) ^ (valid_mask << 8u) ^ mode;
     if (!u->bound || relayout || cnt != u->row_count || lang != u->language || h != u->last_hash) {
         if (lang != u->language && u->bound) {
             void *ff = sq_font_rec(SQ_FONT_FILE);
@@ -421,15 +433,14 @@ static void sq_vm_render(SqVideoUiCtx *u, uint8_t *page, int relayout, int initi
                 if (i == mode) sq_wb_cat_a(&wb, "* ");
                 sq_wb_cat_w(&wb, sq_pick4(&k_sq_vm_modes[i], lang));
                 if (i == mode) sq_wb_cat_w(&wb, sq_pick4(&k_sq_active, lang));
-            } else if (i == 12u) {
-                sq_wb_cat_w(&wb, sq_pick4(&k_sq_mute, lang));
-                sq_wb_cat_a(&wb, ": ");
-                sq_wb_cat_w(&wb, sq_pick4(mute ? &k_sq_on : &k_sq_off, lang));
             } else {
                 sq_wb_cat_w(&wb, sq_pick4(&k_sq_back, lang));
             }
-            void *node = ROM_FIND_WIDGET(Z8_SQ_VIDEO_ROW_BASE_ITEM + i, page + 0x18u);
+            uint32_t item = Z8_SQ_VIDEO_ROW_BASE_ITEM + i;
+            void *node = ROM_FIND_WIDGET(item, page + 0x18u);
             sq_bind_wide(node, i, lang, wb.buf);
+            uint32_t gray = (enabled && i < Z8_SQ_MODE_COUNT && (valid_mask & (1u << i)) == 0u) ? 1u : 0u;
+            ROM_ITEM_GRAY(page, item, gray);
         }
         void *st_w = ROM_FIND_WIDGET(SQ_TITLE_STAT, page + 0x18u);
         if (st_w) {
@@ -511,15 +522,15 @@ int sq_video_menu_activate(void *action_arg) {
         return 0;
     }
 
+    z8_sq_sync_native_state();
     const volatile Z8SqRuntimeState *st = z8_sq_state();
-    uint32_t cur_mode = __atomic_load_n(&st->mode, __ATOMIC_ACQUIRE);
-    uint32_t cur_mute = __atomic_load_n(&st->mute_on, __ATOMIC_ACQUIRE);
+    uint32_t valid_mask = __atomic_load_n(&st->valid_mode_mask, __ATOMIC_ACQUIRE) & Z8_SQ_MASK_ALL;
+    if ((valid_mask & 1u) == 0u) valid_mask = Z8_SQ_MASK_ALL;
 
     if (row < Z8_SQ_MODE_COUNT) {
-        ext_cfg_apply_sq_mode_mute(row, cur_mute);
+        if ((valid_mask & (1u << row)) == 0u) return 0; /* Block OK on greyed-out mode */
+        ext_cfg_apply_sq_mode_mute(row, 1u);
     } else if (row == 12u) {
-        ext_cfg_apply_sq_mode_mute(cur_mode, cur_mute ? 0u : 1u);
-    } else if (row == 13u) {
         a->target = Z8_SQ_VIDEO_PARENT_PAGE;
         return 0;
     }

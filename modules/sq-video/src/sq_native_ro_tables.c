@@ -173,7 +173,7 @@ const ExtMenuDescriptor v71nf_video_parent_desc = {
 };
 
 /* ============================================================================
- * 2. Video S&Q Child Page (Page 0x551: 14 rows 0x3000..0x300D)
+ * 2. Video S&Q Child Page (Page 0x551: 13 rows 0x3000..0x300C)
  * ============================================================================ */
 static const uint32_t k_sq_video_child_layout[7][17] = {
     { 0x00000000u, 0x00000006u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x0000004cu, 0x003802d0u, 0x0000004cu, 0x003802d0u, 0x00000027u, 0x00000027u, 0x00000027u, 0x00000027u, 0x00000003u, 0x00000000u, 0x00000000u },
@@ -199,7 +199,6 @@ static const ExtMenuRow k_sq_video_child_rows[Z8_SQ_VIDEO_CHILD_ROWS] = {
     { { 0x00001f52u, 0x0000ffffu, 0x0000ffffu, 0x00000000u, 0x00101e41u, 0x0000ffffu, 0x0000300au, 0x00020002u, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* 0x300a */
     { { 0x00001f52u, 0x0000ffffu, 0x0000ffffu, 0x00000000u, 0x00101e41u, 0x0000ffffu, 0x0000300bu, 0x00020002u, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* 0x300b */
     { { 0x00001f52u, 0x0000ffffu, 0x0000ffffu, 0x00000000u, 0x00101e41u, 0x0000ffffu, 0x0000300cu, 0x00020002u, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* 0x300c */
-    { { 0x00001f52u, 0x0000ffffu, 0x0000ffffu, 0x00000000u, 0x00101e41u, 0x0000ffffu, 0x0000300du, 0x00020002u, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* 0x300d */
 };
 
 static const ExtMenuEventEntry k_sq_video_child_event_table[15] = {
@@ -221,7 +220,6 @@ static const ExtMenuEventEntry k_sq_video_child_event_table[15] = {
 };
 
 static const void *const k_sq_video_child_events[Z8_SQ_VIDEO_CHILD_ROWS] = {
-    &k_sq_video_child_event_table[0],
     &k_sq_video_child_event_table[0],
     &k_sq_video_child_event_table[0],
     &k_sq_video_child_event_table[0],

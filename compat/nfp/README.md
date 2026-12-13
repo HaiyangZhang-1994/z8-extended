@@ -9,8 +9,9 @@ source files, prebuilt units, or toolkit ZIP archives. Instead, this adapter def
 1. **4 safe address relocations** (`manifest.json`) so upstream NFP `v0.5.1`
    (`video-recording`, `log-colour`, `still-photo-tools`, `raw-precapture`) sits
    strictly below `0x40B50000` with zero byte collisions against `z8-extended`
-   banks (`pb_fix37`, `ext_menu`, `live-photo`, `filmsim-hdf`, `lut-3d`,
-   `c64-slots`, `portrait-video`, `font-cjk`):
+   banks (`pb_fix37`, `ai_core`, `ext_menu`, `live-photo`, `ai_ext` strictly `< 0x4097F000`,
+   `filmsim-hdf`, `lut-3d`, `enroll_ux`, `face_vault`, `hil_ctrl`, `af_r113`,
+   `birdnp_v2`, `c64-slots`, `r463_ext`, `portrait-video`, `font-cjk`):
    - Region A (`sdr-heif` + `photo_shared`): `0x40B70000..0x40B72000` -> `0x40AF8000..0x40AFA000` (`-0x78000`)
    - Region B (`photo-areas` Part 1): `0x40B7C000..0x40B85000` -> `0x40B12000..0x40B1B000` (`-0x6A000`)
    - Region C (`photo-areas` Part 2): `0x40B90000..0x40B97000` -> `0x40AF0000..0x40AF7000` (`-0xA0000`)

@@ -14,14 +14,15 @@ It is cleanly decoupled from both the Fenestra `.wlm` plugin runtime and the har
 
 | Repository | Scope | License |
 | :--- | :--- | :--- |
-| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions + non-fork `compat/nfp/` | MIT + per-module SPDX ([NOTICE.md](NOTICE.md)) |
+| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.64`) + non-fork `compat/nfp/` | MIT + per-module SPDX ([NOTICE.md](NOTICE.md)) |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `BIRDNP_V2`, and `PCNNP*` / `QDATA*` profiles) | See repo `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/fenestra-z8`](https://github.com/YCX81/fenestra-z8)** | Fenestra Z8 Core runtime & `.wlm` plugin SDK (`V71.7-r17`) | CC BY-NC-SA 4.0 + `EXCEPTIONS.md` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | Unified QEMU 11.1.1 Nikon Z8 hardware emulator & interactive `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
 > **Compliance & Safety Notice**
-> - **No proprietary files included**: This repository contains zero Nikon firmware (`.bin` / `.main`), keys, `ZF_GRAIN.BIN`, or user `.cube` files. Supply your own official Nikon Z8 `C 3.11` `Z_8_0311.bin` (`99,051,117` bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`).
-> - **Hardware verification status**: The `V71.7-r31` (`C 4.16`) Native S&Q baseline is currently marked **`physical_camera_verified = false`** (built directly on top of the physically camera-verified `V71.7-r25` `C 4.10` and `V71.7-r29` `C 4.14` baselines). Always verify builds before flashing and never use experimental firmware for irreplaceable work.
+> - **No proprietary files included**: This repository contains zero Nikon firmware (`.bin` / `.main`), keys, `ZF_GRAIN.BIN`, NeuPro-S model binaries (hosted separately in `YCX81/expeed7-models`), or user `.cube` files. Supply your own official Nikon Z8 `C 3.11` `Z_8_0311.bin` (`99,051,117` bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`).
+> - **Safety gates & hardware status**: Every `C 4.64` (`04.64.p0`) build enforces 0-collision ROM bank placement across 24 disjoint regions, a mandatory ROM physical-alias collision gate (keeping `.ai_ext` strictly below `0x4097F000` to protect NFP `ap_state` `0x0A0FF7F000`), 5 Host C11 ASan+UBSan suites, and 4-phase pre-flash QEMU verification (no-card, active-card, cold-reboot persistence, `SAFE.FLAG`). Always verify builds before flashing and never use experimental firmware for irreplaceable work.
 
 ---
 
@@ -35,8 +36,10 @@ It is cleanly decoupled from both the Fenestra `.wlm` plugin runtime and the har
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, 528 KiB L2-resident 3D LUT preview, still JPEG grading (`0-diff` `.NEF`), Photo Shooting Menu Row 47 (`Page 0x5D6`). Disable via `--disable lut-3d` / `--profile core-no-lut` for 60 fps EVF stability and 128 KiB free ROM. |
 | **`modules/c64-slots`** | Required | Self-contained 64 Custom Picture Control slots (`[FC]C-10..C-64`) with dual-card persistence and `Fn`+dial cycling. |
 | **`modules/portrait-video`** | Required | Persistent 9:16 portrait video recording, native vertical OSD/histogram alignment, MP4 `tkhd` rotation, and NFP-aware playback aspect fix. |
-| **`modules/sq-video`** | Required | Dual-pipeline S&Q (Pipeline A: H.265/H.264/Proxy + Pipeline B: ProRes 422 HQ / ProRes RAW HQ / N-RAW), dual VPS+SPS VUI & `NCTG` Tag `0x0016` rewrite, Video Menu Row 45 (`Page 0x551`), `g2` Row 94, `g1` Video `i`-Menu Row 39. |
-| **`modules/usb-diag`** | Required | Read-only WinLab USB PTP diagnostics (`z8_nf_ptp.c` hard-rejects memory write/MMIO/shell) + cross-platform host probe [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py). |
+| **`modules/sq-video`** | Required | Dual-pipeline S&Q (Pipeline A: H.265/H.264/Proxy + Pipeline B: ProRes 422 HQ / ProRes RAW HQ / N-RAW), dual VPS+SPS VUI + `NCTG` Tag `0x0016`/`0x0017` rewrite, slow-motion playback sanitizer, Video Menu Row 45 (`Page 0x551`), `g2` Row 94, `g1` Video `i`-Menu Row 39. |
+| **`modules/usb-diag`** | Required | Read-only USB PTP diagnostics (`z8_nf_ptp.c` hard-rejects memory write/MMIO/shell) + opt-in HIL control responder + cross-platform host probe [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py). |
+| **`modules/ai-af`** | Required | **AI AF Optimization (`C 4.64`)**: SubjectPolicy v2 with streamlined 7+5 AF menu (`Strategy Switch` + 4 tracking styles with enrollment isolation), Hook B1 eye-lead + `37×25` PDAF depth shrink, CVT1 per-mode CV thresholds, Route B NeuPro-S hot-loader, BirdNP v2 & FaceNP v3 (`pcs <= 16`) runtimes, and M1_Unified_384 Mode B Core 2 harness. |
+| **`modules/face-priority`** | Required | **VIP Face Priority Re-ID (`C 4.64`)**: Dual-model `FACENP_V3_PCS16` + `A1A` cross-verified recognition, multi-person conflict rejection, unique Plane 3 sky-blue VIP focus box, 5-point LAND5 alignment, live multi-angle enrollment (stable AF-C cues + relaxed side-face occlusion check), direct-playback high-res auto-ROI album enrollment, voice/chime prompts, and `600×380` Sample Inspector Wall. |
 | **`compat/nfp`** | **Optional (External)** | Non-fork compatibility relocator for official [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch) `v0.5.1` (Open-Gate 8.3K/4.1K 3:2 N-RAW, S-Log3/Log3G10, SDR HEIF, 4:3/2.39:1/65:24 crops, Pixel Shift merge, C15/C30 RAW Pre-Capture). |
 
 ---
@@ -88,14 +91,14 @@ python3 build.py --check-stock /path/to/Z_8_0311.bin
 python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile full \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-full
 
-# B. High-framerate 60 fps build without 3D LUT (frees 128 KiB ROM, keeps 3-Style HDF + Zf Grain)
+# B. High-framerate 60 fps build without 3D LUT (frees 128 KiB ROM, keeps AI AF + Face Priority + 3-Style HDF + Zf Grain)
 python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile core-no-lut \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-nolut
 
 # C. Compose z8-extended + external upstream NikonFirmwarePatch v0.5.1 (non-fork!)
@@ -104,7 +107,7 @@ python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-plus-nfp
 ```
 
@@ -118,12 +121,14 @@ Create an empty `FENESTRA/` directory on the card root to activate Pure-EL1 exte
 
 ```text
 <Card Root>/
-├── Z_8_0416.bin             # Remove immediately after firmware update
+├── Z_8_0464.bin             # Remove immediately after firmware update
 ├── FENESTRA/                # Empty folder activates extensions (no .wlm files!)
+│   ├── FACENP_V3_PCS16.BIN  # [Optional] 96x96 128-D VIP Face Re-ID model (from expeed7-models)
+│   ├── BIRDNP.BIN           # [Optional] 96x96 BirdNP v2 refinement model (from expeed7-models)
 │   ├── ZF_GRAIN.BIN         # [Optional] User-supplied 27,588 B Zf grain map (only for Film Grain)
 │   ├── LUTS/<cat>/*.cube    # [Optional] 3D/1D .cube LUTs (if lut-3d module enabled)
 │   └── SAFE.FLAG            # [Optional] Place to enter 0-byte Safe Bypass
-├── DCIM/100LIVE_/           # Apple iOS/macOS direct Live Photo (.JPG + .MOV)
+├── DCIM/100LIVE_/           # Apple iOS/macOS direct Live Photo (.JPG/.HIF + .MOV)
 └── LIVEDATA/                # In-camera Live Photo pairing manifests & PAIRQ.BIN/.BAK
 ```
 

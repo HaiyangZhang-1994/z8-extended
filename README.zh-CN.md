@@ -10,18 +10,19 @@
 - **非 Fork 外部 NFP 兼容层（`compat/nfp/`）**：本仓库**不拷贝、不 fork** 上游 `XinmiaoZhao/NikonFirmwarePatch` 源码或 8 MB 工具包。需要叠加 NFP（Open-Gate 8.3K/4.1K 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF、4:3/2.39:1/65:24 裁切、像素位移合成、C15/C30 RAW 预拍）时，传入 `--with-nfp /path/to/NikonFirmwarePatch`，适配器会自动只读读取官方上游仓库、完成 4 个冲突地址段重定位与 3 处超集钩子协调并零冲突合成。
 - **零跨仓依赖**：内置纯 Python 标准库 `.bin` 封装/解包器（[`core/package/z8_package.py`](core/package/z8_package.py)）与自包含 C64/竖屏工具链，构建时无需克隆 `z8-qemu` 或 `fenestra-z8`。
 
-### 三仓解耦生态导航
+### 四仓解耦生态导航
 
 | 仓库 | 职责定位 | 许可证 |
 | :--- | :--- | :--- |
-| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓） | 纯净 EL1 模块化固件扩展主仓 + 非 fork `compat/nfp/` 兼容模块 | MIT + 分模块 SPDX（见 [NOTICE.md](NOTICE.md)） |
+| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓） | 纯净 EL1 模块化固件扩展主仓（`C 4.64`）+ 非 fork `compat/nfp/` 兼容模块 | MIT + 分模块 SPDX（见 [NOTICE.md](NOTICE.md)） |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT 权重与检测器配置仓（`FACENP_V3_PCS16`、`BIRDNP_V2`、`PCNNP*`/`QDATA*`） | 见该仓 `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/fenestra-z8`](https://github.com/YCX81/fenestra-z8)** | Fenestra Z8 移植、Core 运行时与 `.wlm` 插件生态（`V71.7-r17`） | CC BY-NC-SA 4.0 + `EXCEPTIONS.md` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | 统一版 QEMU 11.1.1 Nikon Z8 硬件模拟器与交互式 `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
 > **合规与安全说明**
-> - **不分发专有文件**：本仓库不含任何尼康固件（`.bin` / `.main`）、密钥、`ZF_GRAIN.BIN` 或 `.cube` 文件。请自行准备官方未修改的 Nikon Z8 `C 3.11` `Z_8_0311.bin`（`99,051,117` 字节，SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`）。
-> - **真机验证状态**：`V71.7-r31`（`C 4.16`）原生 S&Q 基线目前诚实标为 **`physical_camera_verified = false`**（直接构建于已通过实体 Nikon Z8 真机验证的 `V71.7-r25` `C 4.10` 与 `V71.7-r29` `C 4.14` 之上）。请勿用于不可替代的商业拍摄。
+> - **不分发专有文件**：本仓库不含任何尼康固件（`.bin` / `.main`）、密钥、`ZF_GRAIN.BIN`、NeuPro-S 权重二进制（独立托管于 `YCX81/expeed7-models`）或 `.cube` 文件。请自行准备官方未修改的 Nikon Z8 `C 3.11` `Z_8_0311.bin`（`99,051,117` 字节，SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`）。
+> - **防砖门禁与验证说明**：`C 4.64`（`04.64.p0`）构建链路内置 24 个零重叠 ROM Bank 校验、ROM 物理别名碰撞门禁（硬锁 `.ai_ext` 上限在 `0x4097F000` 之下以隔离 NFP `ap_state` `0x0A0FF7F000`）、5 组 Host C11 ASan+UBSan 测试以及四阶段 QEMU 仿真门禁（无卡/有卡/跨冷重启持久化/`SAFE.FLAG`）。请勿用于不可替代的商业拍摄。
 
 ---
 
@@ -35,8 +36,10 @@
 | **`modules/lut-3d`** | **可选开关** | 流式 `.cube` 解析、528 KiB 3D LUT 预览、JPEG 调色（`.NEF` 严格 0 改动）与照片拍摄菜单第 47 项（Page `0x5D6`）。使用 `--profile core-no-lut` 或 `--disable lut-3d` 即可关闭并释放 128 KiB ROM，保留 60 fps HDF/颗粒取景 |
 | **`modules/c64-slots`** | 必选 | 自包含 64 档自定义优化校准槽位（`[FC]C-10..C-64`），双卡持久化与 `Fn`+拨盘切换 |
 | **`modules/portrait-video`** | 必选 | 持久化 9:16 竖屏录像、原生竖屏 OSD/直方图重排、MP4 `tkhd` 旋转矩阵、NFP 感知回放比例修复 |
-| **`modules/sq-video`** | 必选 | 全编码双管线 S&Q（Pipeline A H.265/H.264/Proxy + Pipeline B ProRes 422 HQ/ProRes RAW HQ/N-RAW）、双 VPS+SPS VUI 与 `NCTG` Tag `0x0016` 帧率覆写、视频菜单第 45 项（Page `0x551`）/`g2` 第 94 项/`g1` 视频 `i` 菜单第 39 项 |
-| **`modules/usb-diag`** | 必选 | 只读 WinLab USB PTP 遥测（固件硬拒绝写内存/MMIO/Shell）与跨平台宿主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py) |
+| **`modules/sq-video`** | 必选 | 全编码双管线 S&Q（Pipeline A H.265/H.264/Proxy + Pipeline B ProRes 422 HQ/ProRes RAW HQ/N-RAW）、双 VPS+SPS VUI 与 `NCTG` Tag `0x0016`/`0x0017` 帧率覆写、慢动作回放配置净化、视频菜单第 45 项（Page `0x551`）/`g2` 第 94 项/`g1` 视频 `i` 菜单第 39 项 |
+| **`modules/usb-diag`** | 必选 | 只读 USB PTP 遥测（固件硬拒绝写内存/MMIO/Shell）、可选 HIL 控制应答与跨平台宿主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py) |
+| **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.64`）**：SubjectPolicy v2 与精简 7+5 AF 菜单（`策略开关` + 四种追焦风格且与人脸注册严格隔离）、Hook B1 眼部提前量 + `37×25` PDAF 深度收紧、CVT1 分模式 CV 阈值、Route B NeuPro-S 热加载、BirdNP v2 与 FaceNP v3（`pcs <= 16`）运行时、M1_Unified_384 Mode B Core 2 框架 |
+| **`modules/face-priority`** | 必选 | **VIP 人脸优先识别（`C 4.64`）**：`FACENP_V3_PCS16` + `A1A` 双模型交叉复核、多人冲突拒识、原生 Plane 3 天蓝色唯一 VIP 蓝框、5 点 LAND5 仿射对齐、实时多角度注册（AF-C 提示稳定化与侧脸防误报遮挡）、相册直入原图高分辨率自动裁图注册、语音/提示音引导及 `600×380` 样本检视墙 |
 | **`compat/nfp`** | **外部可选（非 Fork）** | 对接官方 [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch) `v0.5.1` 的重定位兼容模块（Open-Gate 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF、4:3/2.39:1/65:24 裁切、像素位移、RAW 预拍） |
 
 ---
@@ -88,14 +91,14 @@ python3 build.py --check-stock /path/to/Z_8_0311.bin
 python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile full \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-full
 
-# 方式 B：60 fps 高帧率精简版（关闭 3D LUT，释放 128 KiB ROM，完整保留 HDF + Zf 颗粒 + 实况 + S&Q）
+# 方式 B：60 fps 高帧率精简版（关闭 3D LUT，释放 128 KiB ROM，完整保留 AI AF + 人脸优先 + HDF + Zf 颗粒 + 实况 + S&Q）
 python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile core-no-lut \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-nolut
 
 # 方式 C：叠加外部官方上游 NikonFirmwarePatch v0.5.1（非 fork！）
@@ -104,7 +107,7 @@ python3 build.py \
   --stock /path/to/Z_8_0311.bin \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
-  --version 04.16 --tag p0 \
+  --version 04.64 --tag p0 \
   --output-dir build/z8-extended-plus-nfp
 ```
 

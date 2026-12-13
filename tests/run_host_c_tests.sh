@@ -13,7 +13,7 @@ ASAN_FLAGS=(
   -Wall -Wextra -Wno-unused-function -Wno-unused-parameter
 )
 
-echo "[1/4] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
+echo "[1/5] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/layer0" \
@@ -43,7 +43,7 @@ assert not missing, f'lut_stub.c missing symbols needed by layer0_provider.c: {m
 print(f'PASS: lut_stub.o resolves all {len(lut_needed)} LUT/copy symbols required by layer0_provider.o ({sorted(lut_needed)})')
 PY
 
-echo "[2/4] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
+echo "[2/5] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
@@ -54,7 +54,7 @@ echo "[2/4] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
   -o "$TMPDIR_TESTS/test_nf_ptp_host"
 "$TMPDIR_TESTS/test_nf_ptp_host"
 
-echo "[3/4] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
+echo "[3/5] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/layer0" \
@@ -69,7 +69,32 @@ echo "[3/4] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
   -o "$TMPDIR_TESTS/test_photo_menu_host"
 "$TMPDIR_TESTS/test_photo_menu_host"
 
-echo "[4/4] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain, NEON & Scalar)"
+echo "[4/5] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain, NEON & Scalar)"
 bash "$ROOT/modules/filmsim-hdf/tests/run_xm6_bridge_test.sh"
+
+echo "[5/5] Host ASan+UBSan: modules/ai-af + modules/face-priority + core/runtime/ext_menu (C 4.64)"
+"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/integration" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_ai_af_faceprio_host.c" \
+  "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
+  "$ROOT/modules/face-priority/ui/z8_ai_bluebox.c" \
+  "$ROOT/modules/face-priority/ui/z8_enroll_hud_card.c" \
+  "$ROOT/modules/face-priority/ui/z8_face_vault.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  -o "$TMPDIR_TESTS/test_ai_af_faceprio_host"
+"$TMPDIR_TESTS/test_ai_af_faceprio_host"
 
 echo "ALL HOST C11 ASAN+UBSAN TESTS PASSED!"

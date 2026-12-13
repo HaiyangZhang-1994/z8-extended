@@ -16,7 +16,7 @@
     "required": true,
     "banks": [
       { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },
-      { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401B0000" },
+      { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401A3000" },
       { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E2000" },
       { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
       { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
@@ -74,7 +74,8 @@
       "default_enabled": true,
       "depends": ["core"],
       "banks": [
-        { "name": "c64_moved", "lo": "0x40B50000", "hi": "0x40B66000" }
+        { "name": "c64_moved",    "lo": "0x40B50000", "hi": "0x40B5F000" },
+        { "name": "c64_moved_hi", "lo": "0x40B62000", "hi": "0x40B66000" }
       ],
       "summary": "Self-contained 64-slot Custom Picture Control expansion (C-1..C-64) with dual-card persistence and Fn+dial cycling, relocated cleanly above NFP regions."
     },
@@ -111,6 +112,36 @@
       "depends": ["core"],
       "banks": [],
       "summary": "Read-only EL1 USB PTP diagnostic hooks (hard-rejects memory write/MMIO/shell) and cross-platform host probe z8_nf_probe.py (linked inside core ext_menu bank)."
+    },
+    "ai-af": {
+      "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, BirdNP v2, FaceNP v3 & M1 U384",
+      "path": "modules/ai-af",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core", "usb-diag"],
+      "banks": [
+        { "name": "ai_ext",    "lo": "0x40976000", "hi": "0x4097F000" },
+        { "name": "hil_ctrl",  "lo": "0x40A24000", "hi": "0x40A30000" },
+        { "name": "af_r113",   "lo": "0x40A32000", "hi": "0x40A40000" },
+        { "name": "birdnp_v2", "lo": "0x40A42000", "hi": "0x40A50000" }
+      ],
+      "summary": "SubjectPolicy v2 four-style AF optimization, Hook B1 eye-lead + 37x25 depth shrink, CVT1 per-mode CV threshold tuning, Route B NeuPro-S hot-loader, BirdNP v2 & FaceNP v3 (pcs<=16) runtimes, M1_Unified_384 Mode B Core 2 harness, and USB HIL control."
+    },
+    "face-priority": {
+      "name": "VIP Face Priority Re-ID, Spatial Blue-Box, Live & Album Auto-ROI Enrollment",
+      "path": "modules/face-priority",
+      "license": "MIT",
+      "optional": false,
+      "default_enabled": true,
+      "depends": ["core", "ai-af", "live-photo", "sq-video"],
+      "banks": [
+        { "name": "ai_core",    "lo": "0x401A3000", "hi": "0x401B0000" },
+        { "name": "enroll_ux",  "lo": "0x40A06000", "hi": "0x40A10000" },
+        { "name": "face_vault", "lo": "0x40A14000", "hi": "0x40A20000" },
+        { "name": "r463_ext",   "lo": "0x40B5F000", "hi": "0x40B62000" }
+      ],
+      "summary": "Dual-model FACENP v3 + A1A cross-verified VIP Face Priority Re-ID, multi-person conflict rejection, unique Plane 3 sky-blue VIP focus box, 5-point LAND5 alignment, live & direct-playback high-res auto-ROI album enrollment, voice/chime cues, and 600x380 Sample Inspector Wall."
     }
   },
   "compat_adapters": {
@@ -134,12 +165,12 @@
   },
   "profiles": {
     "full": {
-      "description": "All native z8-extended modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Read-Only USB Diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "usb-diag"]
+      "description": "All native z8-extended modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + Read-Only USB Diag + AI AF Policy/B1/CVT1/BirdNP/FaceNP + VIP Face Priority Re-ID)",
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "usb-diag", "ai-af", "face-priority"]
     },
     "core-no-lut": {
-      "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + USB Diag; links zero-overhead LUT stub and frees 128 KiB ROM)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "usb-diag"]
+      "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + USB Diag + AI AF + VIP Face Priority; links zero-overhead LUT stub and frees 128 KiB ROM)",
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "usb-diag", "ai-af", "face-priority"]
     }
   }
 }

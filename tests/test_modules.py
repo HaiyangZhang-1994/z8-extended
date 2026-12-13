@@ -42,6 +42,19 @@ class ModuleRegistryTests(unittest.TestCase):
         reg = load_registry()
         spans = collect_banks(reg, list(reg['modules']), include_nfp=True)
         self.assertEqual(audit_bank_overlaps(spans), [])
+        # Guard hard physical-alias ceiling: .ai_ext must stay strictly <= 0x4097F000
+        # so it never collides with NFP v0.50+ writable ap_state page 0x0A0FF7F000.
+        ai_ext = [s for s in spans if s.owner == 'module:ai-af' and s.name == 'ai_ext']
+        self.assertEqual(len(ai_ext), 1)
+        self.assertLessEqual(ai_ext[0].hi, 0x4097F000)
+
+    def test_ai_af_and_face_priority_registered(self):
+        reg = load_registry()
+        self.assertIn('ai-af', reg['modules'])
+        self.assertIn('face-priority', reg['modules'])
+        p_full = build_plan(profile='full')
+        self.assertIn('ai-af', p_full['enabled_modules'])
+        self.assertIn('face-priority', p_full['enabled_modules'])
 
     def test_cli_plan_and_check_paths(self):
         for extra in (['--profile', 'full'], ['--profile', 'core-no-lut'], ['--profile', 'full', '--disable', 'lut-3d']):

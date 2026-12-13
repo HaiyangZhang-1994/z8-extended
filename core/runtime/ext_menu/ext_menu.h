@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "z8_nf_shared.h"
+#include "z8_ai_ui_abi.h"
 #include "z8_filmsim_abi.h"
 #include "v71r7_lut_abi.h"
 #include "live_ipc.h"
@@ -236,6 +237,39 @@ typedef struct {
     uint32_t sq_last_cap_den;
     uint32_t sq_last_out_num;
     uint32_t sq_last_out_den;
+
+    /* Face Priority, Native Sky-Blue Focus Box & On-Camera Face Registration */
+    uint32_t fp_mode;
+    uint32_t fp_blue_box_on;
+    uint32_t fp_sensitivity;
+    uint32_t fp_multi_vip_policy;
+    uint32_t fp_hotkey_btn;
+    uint32_t fp_active_vip_blue;
+    int32_t  fp_active_vip_person;
+    uint32_t fp_promotions;
+    uint32_t fp_blue_recolors;
+    uint32_t fp_models_mask;
+    uint32_t fp_person_count;
+    uint32_t fp_enroll_state;
+    uint32_t fp_enroll_err;
+    uint32_t fp_gal_save_status;
+    uint32_t fp_voice_mode;
+    uint32_t fp_auto_learn_on;
+    uint32_t fp_auto_learn_updates;
+    uint32_t fp_enroll_trigger_mode;
+    Z8AiPersonSummary fp_persons[Z8_ENROLL_MAX_UI_PERSONS];
+
+    /* AI AF Optimization (SubjectPolicy v2 + Hook B1 + Wave 2) */
+    uint32_t af_master_on;
+    uint32_t af_preset;
+    uint32_t af_pol_feat_mask;
+    uint32_t af_b1_feat_mask;
+    uint32_t af_wave2_on;
+    uint32_t af_b1_enabled;
+    uint32_t af_cfg_override;
+    uint32_t af_pol_hits;
+    uint32_t af_b1_hits;
+    uint32_t af_w2_hits;
 } ExtSnapshot;
 
 void ext_cfg_snapshot(ExtSnapshot *out);
@@ -250,6 +284,14 @@ void ext_cfg_apply_sq_master(uint32_t master_on);
 void ext_cfg_apply_sq_mode_mute(uint32_t mode, uint32_t mute_on);
 void ext_cfg_apply_sq_reset_mode(void);
 void ext_cfg_apply_sq_reset_all(void);
+void ext_cfg_apply_faceprio(uint32_t mode, uint32_t blue_box_on, uint32_t sensitivity,
+                            uint32_t multi_vip_policy, uint32_t hotkey_btn);
+void ext_cfg_apply_face_voice_mode(uint32_t voice_mode);
+void ext_cfg_apply_face_auto_learn(uint32_t auto_learn_on);
+void ext_cfg_apply_face_trigger_mode(uint32_t trigger_mode);
+void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
+void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
+                          uint32_t b1_feat_mask, uint32_t wave2_on);
 void ext_cfg_apply_c64_limit(uint32_t limit);
 void ext_cfg_apply_pref_drive(uint32_t pref_drive);
 void ext_cfg_request_action(uint32_t act_bit);

@@ -12,9 +12,25 @@
  *     marks a deferred save bit for CPU2 prio-30 worker ext_cfg.c.
  */
 #include "ext_menu.h"
+#include "z8_voice_prompt.h"
+#include "z8_face_vault.h"
+#include "z8_faceprio_abi.h"
+#include "z8_subject_policy_abi.h"
+#include "z8_subject_policy_v2_abi.h"
+#include "z8_af_b1_abi.h"
 #include <string.h>
 
+#if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
+#define ENROLL_WIRE_SECTION __attribute__((section(".enroll_ux.wire"), noinline))
+#else
+#define ENROLL_WIRE_SECTION
+#endif
+
 #define FN(address, type) ((type)(uintptr_t)UINT64_C(address))
+#define PHOTO_VIDEO_SW_VA         UINT64_C(0xA03BD062C)
+#define ROM_PLAY_ALLOWED          FN(0x403ac964, uint32_t (*)(void))
+#define ROM_EXIT_MENU_TO_PLAYBACK FN(0x403b1bb0, void (*)(void))
+#define ROM_EXIT_MENU_TO_LV       FN(0x403b1c1c, void (*)(void))
 #define ROM_CURRENT_PAGE      FN(0x403dbdb4, void *(*)(void))
 #define ROM_FIND_WIDGET       FN(0x4039e810, void *(*)(uint32_t, void *))
 #define ROM_FIND_CHILD        FN(0x4050a6f0, void *(*)(void *, uint32_t, uint32_t))
@@ -57,13 +73,18 @@ enum {
 };
 
 enum ExtViewId {
-    VIEW_ROOT    = 0u,
-    VIEW_LIVE    = 1u,
-    VIEW_FILMSIM = 2u,
-    VIEW_LUT     = 3u,
-    VIEW_C64     = 4u,
-    VIEW_DIAG    = 5u,
-    VIEW_SQ      = 6u
+    VIEW_ROOT        = 0u,
+    VIEW_LIVE        = 1u,
+    VIEW_FILMSIM     = 2u,
+    VIEW_LUT         = 3u,
+    VIEW_C64         = 4u,
+    VIEW_DIAG        = 5u,
+    VIEW_SQ          = 6u,
+    VIEW_FACEPRIO    = 7u,
+    VIEW_FACE_LIST   = 8u,
+    VIEW_FACE_DETAIL = 9u,
+    VIEW_AF_OPT      = 10u,
+    VIEW_AF_MORE     = 11u
 };
 
 /* ============================================================================
@@ -118,6 +139,8 @@ static const ExtLabel4 k_r_lut       = LABEL4("3D LUT Grading", "3D LUT 调色",
 static const ExtLabel4 k_r_c64       = LABEL4("C64 Slots", "C64 滤镜槽", "C64 濾鏡槽", "C64 枠");
 static const ExtLabel4 k_r_portrait  = LABEL4("Portrait Video", "竖屏录像", "直拍錄影", "縦動画モード");
 static const ExtLabel4 k_r_sq        = LABEL4("Slow & Quick (S&Q)", "慢与快动作 (S&Q)", "慢與快動作 (S&Q)", "スロー&クイック (S&Q)");
+static const ExtLabel4 k_r_face      = LABEL4("Face Priority & Reg", "人脸优先与注册", "人臉優先與註冊", "顔優先・登録");
+static const ExtLabel4 k_r_afopt     = LABEL4("AF Strategy", "对焦策略", "對焦策略", "AF 方式");
 static const ExtLabel4 k_r_diag      = LABEL4("Diagnostics & Reset", "诊断与恢复默认", "系統與恢復預設", "情報と初期化");
 
 /* Safe bypass rows */
@@ -185,6 +208,79 @@ static const ExtLabel4 k_sq_reset    = LABEL4("Reset Mode to Off", "重置当前
 static const ExtLabel4 k_sq_g2_bind  = LABEL4("Hotkey (g2)", "快捷键 (g2)", "快捷鍵 (g2)", "ボタン (g2)");
 static const ExtLabel4 k_sq_g1_bind  = LABEL4("i-Menu (g1)", "i 菜单 (g1)", "i 選單 (g1)", "i メニュー (g1)");
 static const ExtLabel4 k_sq_stat     = LABEL4("Stats", "统计", "統計", "回数");
+
+/* Face Priority, Native Blue Focus Box & On-Camera Registration sub-views */
+static const ExtLabel4 k_fp_mode     = LABEL4("Priority Mode", "优先模式", "優先模式", "優先モード");
+static const ExtLabel4 k_fp_m_reid   = LABEL4("Registered VIP", "已注册优先", "已註冊優先", "登録優先");
+static const ExtLabel4 k_fp_m_left   = LABEL4("Leftmost Face", "最左人脸", "最左人臉", "左優先");
+static const ExtLabel4 k_fp_m_right  = LABEL4("Rightmost Face", "最右人脸", "最右人臉", "右優先");
+extern void z8_fp_request_album(void);
+static const ExtLabel4 k_fp_album = LABEL4("Register from photo", "从照片注册", "從相片註冊", "画像から登録");
+static const ExtLabel4 k_fp_enroll   = LABEL4("New Registered Face", "注册人脸", "新增機身註冊人臉", "新規顔登録");
+static const ExtLabel4 k_fp_enr_go   = LABEL4("Start (LV)", "开始", "開始 (去取景)", "開始 (撮影画面)");
+static const ExtLabel4 k_fp_enr_arm  = LABEL4("Armed (Half-Press)", "半按快门开始", "半按去取景", "待機 (半押し)");
+static const ExtLabel4 k_fp_enr_err  = LABEL4("No Model on Card", "卡上缺少人脸模型", "卡上缺少人臉模型", "モデル未検出");
+static const ExtLabel4 k_fp_enr_vid  = LABEL4("Switch to Photo Mode", "请先切换至照片模式", "請先切換至照片模式", "静止画モードへ切替");
+static const ExtLabel4 k_fp_voice    = LABEL4("Enroll Voice Guide", "语音引导", "註冊語音引導", "登録音声ガイド");
+static const ExtLabel4 k_fp_v_voice  = LABEL4("Voice", "语音", "語音", "音声");
+static const ExtLabel4 k_fp_v_beep   = LABEL4("Tone Only", "仅提示音", "僅提示音", "電子音のみ");
+static const ExtLabel4 k_fp_learn    = LABEL4("Auto Learn", "自动学习", "自動補充記憶", "自動最適化");
+static const ExtLabel4 k_fp_trig     = LABEL4("Capture Mode", "拍摄方式", "註冊拍攝方式", "登録撮影方式");
+static const ExtLabel4 k_fp_t_auto   = LABEL4("Steady + OK", "稳定后按OK", "穩定後按OK", "安定後にOK");
+static const ExtLabel4 k_fp_t_manual = LABEL4("Manual OK/S2", "手动拍摄", "手動OK/快門", "手動OK/シャッター");
+static const ExtLabel4 k_fp_list     = LABEL4("Registered People", "已注册人脸", "已註冊人臉列表", "登録リスト");
+static const ExtLabel4 k_fp_bluebox  = LABEL4("VIP Blue Focus Box", "识别时显示蓝框", "識別成功藍色對焦框", "認識時ブルー枠");
+static const ExtLabel4 k_fp_sens     = LABEL4("Match Sensitivity", "识别灵敏度", "識別靈敏度", "認識感度");
+static const ExtLabel4 k_fp_s_loose  = LABEL4("Loose", "宽松", "寬容", "低");
+static const ExtLabel4 k_fp_s_std    = LABEL4("Standard", "标准", "標準", "標準");
+static const ExtLabel4 k_fp_s_strict = LABEL4("Strict", "严格", "精準", "高");
+static const ExtLabel4 k_fp_mvip     = LABEL4("Multi-VIP Priority", "多目标优先级", "多目標優先級", "複数時の優先");
+static const ExtLabel4 k_fp_mv_ord   = LABEL4("List Order (#1..#8)", "按列表顺序", "按列表順序", "リスト順");
+static const ExtLabel4 k_fp_mv_best  = LABEL4("Best Match", "最佳匹配", "最佳匹配", "一致度優先");
+static const ExtLabel4 k_fp_hotkey   = LABEL4("Photo LV Hotkey", "取景快捷键", "取景快捷鍵", "撮影時ボタン");
+static const ExtLabel4 k_fp_reload   = LABEL4("Reload Card Gallery", "重新载入人脸库", "重新載入人臉庫", "顔データ再読込");
+static const ExtLabel4 k_fp_status   = LABEL4("Status", "状态", "狀態", "状態");
+static const ExtLabel4 k_fp_empty    = LABEL4("(Empty - Tap OK to Reg)", "未注册人脸  按 OK 注册", "(無資料 - 按 OK 註冊)", "(未登録 - OK で登録)");
+
+static const ExtLabel4 k_fpd_up      = LABEL4("Move Priority Up", "上移", "優先上移一位", "優先度を上げる");
+static const ExtLabel4 k_fpd_down    = LABEL4("Move Priority Down", "下移", "優先下移一位", "優先度を下げる");
+static const ExtLabel4 k_fpd_pin     = LABEL4("Pin as #1 Priority", "移至首位", "設為第一優先", "最優先 (#1) に固定");
+static const ExtLabel4 k_fpd_inspect = LABEL4("View Sample Photos", "查看样本照片", "檢視樣本照片", "登録サンプル確認");
+static const ExtLabel4 k_fpd_angle   = LABEL4("Add Side / Angle (LV)", "补拍其他角度", "補充多角度 (取景)", "横顔・角度追加 (撮影)");
+static const ExtLabel4 k_fpd_rstlrn  = LABEL4("Reset Learned Data", "重置学习样本", "重設記憶樣本", "自動データ消去");
+static const ExtLabel4 k_fpd_del     = LABEL4("Delete Person", "删除此人", "刪除此人物", "削除");
+static const ExtLabel4 k_fpd_delcfm  = LABEL4("Tap OK again to Delete!", "再按 OK 确认删除", "再次按 OK 確認刪除!", "もう一度 OK で削除!");
+
+/* Keep the existing action IDs independent of display order.
+ * Both drawing and activation use this table. Zero is Back. */
+static const uint8_t af_main_rows[] = {0, 1, 2, 8, 4, 5, 10};
+static const uint8_t af_more_rows[] = {0, 3, 6, 7, 9};
+static uint32_t af_row(uint32_t view, uint32_t row) {
+    if (view == VIEW_AF_MORE)
+        return row < sizeof(af_more_rows) ? af_more_rows[row] : 0;
+    return row < sizeof(af_main_rows) ? af_main_rows[row] : 0;
+}
+static const ExtLabel4 k_af_more = LABEL4("Advanced AF >", "高级设置 >", "進階設定 >", "詳細設定 >");
+static const ExtLabel4 k_af_style = LABEL4("AF Style", "对焦风格", "對焦風格", "AF スタイル");
+/* Strategy and scene preset are orthogonal. */
+static const ExtLabel4 k_af_strategy[4] = {
+    LABEL4("Standard", "标准", "標準", "標準"),
+    LABEL4("Panasonic style", "松下风格", "松下風格", "パナソニック風"),
+    LABEL4("Sony style", "索尼风格", "索尼風格", "ソニー風"),
+    LABEL4("Hybrid", "融合", "融合", "MIX")
+};
+static const ExtLabel4 k_af_master   = LABEL4("AI AF Enhancement", "策略开关", "策略開關", "AI AF 強化");
+static const ExtLabel4 k_af_preset   = LABEL4("Scene Preset", "场景预设", "場景預設", "シーン設定");
+static const ExtLabel4 k_af_p_bird   = LABEL4("Bird & Wildlife", "飞鸟生态", "飛鳥生態", "鳥・動物");
+static const ExtLabel4 k_af_p_port   = LABEL4("Portrait & Event", "人像活动", "人像活動", "人物・イベント");
+static const ExtLabel4 k_af_p_sport  = LABEL4("Sports & Action", "运动抓拍", "運動抓拍", "スポーツ");
+static const ExtLabel4 k_af_p_veh    = LABEL4("Motorsport & Air", "交通赛车", "交通與飛機", "乗り物");
+static const ExtLabel4 k_af_p_cust   = LABEL4("Custom CFG", "自定义 CFG", "自訂 CFG", "カスタム CFG");
+static const ExtLabel4 k_af_sticky   = LABEL4("Anti-Decoy Lock", "防背景抢焦", "防背景誤焦", "背景抜け防止");
+static const ExtLabel4 k_af_coast    = LABEL4("Occlusion Coast", "遮挡续追", "遮擋續追", "一時見失い追尾");
+static const ExtLabel4 k_af_part     = LABEL4("Part Stability", "部位稳定", "部位穩定", "瞳・部位安定");
+static const ExtLabel4 k_af_depth    = LABEL4("AF Depth Shrink", "景深缩窗", "景深縮窗", "深度 ROI 最適化");
+static const ExtLabel4 k_af_wave2    = LABEL4("Wave 2 AI Eye/Twig", "Wave2 眼部/防树枝", "Wave2 眼部/防枝木", "Wave2 AI 補助");
 
 /* Video i-menu centered banner titles for Tile 10 (text IDs 0x1F60..0x1F6B) */
 static const ExtLabel4 k_sq_imenu_banner[Z8_SQ_MODE_COUNT] = {
@@ -288,6 +384,9 @@ typedef struct {
     int16_t  root_view[4];
     uint32_t reset_armed;
     uint32_t reset_done;
+    uint32_t face_sel_slot;
+    uint32_t face_del_armed;
+    uint32_t face_video_warn;
     uint32_t row_count;
     uint32_t last_hash;
     ExtTextLease saved_text[EXT_CHILD_ROWS + 1u];
@@ -459,14 +558,23 @@ static void bind_wide_slot(void *node, uint32_t slot_idx, uint32_t lang, const u
 static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     if (s->safe_bypass && view == VIEW_ROOT) return 4u;
     switch (view) {
-    case VIEW_ROOT:    return 8u;
-    case VIEW_LIVE:    return 7u;
-    case VIEW_FILMSIM: return 12u;
-    case VIEW_LUT:     return 8u;
-    case VIEW_C64:     return 6u;
-    case VIEW_SQ:      return 7u;
-    case VIEW_DIAG:    return 6u;
-    default:           return 1u;
+    case VIEW_ROOT:        return 10u;
+    case VIEW_LIVE:        return 7u;
+    case VIEW_FILMSIM:     return 12u;
+    case VIEW_LUT:         return 8u;
+    case VIEW_C64:         return 6u;
+    case VIEW_SQ:          return 7u;
+    case VIEW_FACEPRIO:    return 14u;
+    case VIEW_FACE_LIST: {
+        uint32_t n = s->fp_person_count;
+        if (n > Z8_ENROLL_MAX_UI_PERSONS) n = Z8_ENROLL_MAX_UI_PERSONS;
+        return (n == 0u) ? 2u : (1u + n);
+    }
+    case VIEW_FACE_DETAIL: return 9u;
+    case VIEW_AF_OPT:      return sizeof(af_main_rows);
+    case VIEW_AF_MORE:     return sizeof(af_more_rows);
+    case VIEW_DIAG:        return 6u;
+    default:               return 1u;
     }
 }
 
@@ -556,7 +664,20 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
                 uint32_t sqm = (s->sq_mode < Z8_SQ_MODE_COUNT) ? s->sq_mode : 0u;
                 wb_kv_lbl(b, &k_r_sq, (sqm == 0u) ? &k_on : &k_sq_short[sqm], lang);
             }
-        } else if (row == 6u) wb_cat_w(b, pick4(&k_r_diag, lang));
+        } else if (row == 6u) {
+            const ExtLabel4 *ml = (s->fp_mode == Z8_FP_MODE_REID)      ? &k_fp_m_reid :
+                                  (s->fp_mode == Z8_FP_MODE_LEFTMOST)  ? &k_fp_m_left :
+                                  (s->fp_mode == Z8_FP_MODE_RIGHTMOST) ? &k_fp_m_right : &k_off;
+            wb_kv_lbl(b, &k_r_face, ml, lang);
+            if (s->fp_person_count > 0u) {
+                wb_cat_a(b, " (");
+                wb_cat_u32(b, s->fp_person_count);
+                wb_cat_a(b, ")");
+            }
+        } else if (row == 7u) {
+            wb_kv_lbl(b, &k_r_afopt, s->af_master_on ?
+                      &k_af_strategy[s->af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT] : &k_off, lang);
+        } else if (row == 8u) wb_cat_w(b, pick4(&k_r_diag, lang));
         else wb_cat_w(b, pick4(&k_back, lang));
         break;
 
@@ -718,9 +839,170 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
         break;
 
+    case VIEW_FACEPRIO:
+        if (row == 3u) { wb_cat_w(b,pick4(u->face_video_warn==2u ? &k_fp_enr_vid : &k_fp_album,lang)); wb_cat_a(b," >"); break; }
+        if (row>3u) --row;
+        if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else if (row == 1u) {
+            const ExtLabel4 *ml = (s->fp_mode == Z8_FP_MODE_REID)      ? &k_fp_m_reid :
+                                  (s->fp_mode == Z8_FP_MODE_LEFTMOST)  ? &k_fp_m_left :
+                                  (s->fp_mode == Z8_FP_MODE_RIGHTMOST) ? &k_fp_m_right : &k_off;
+            wb_kv_lbl(b, &k_fp_mode, ml, lang);
+        } else if (row == 2u) {
+            const ExtLabel4 *el = u->face_video_warn==1u
+                                ? &k_fp_enr_vid
+                                : (s->fp_enroll_state == Z8_ENROLL_ERROR && s->fp_enroll_err == Z8_ENROLL_ERR_NO_MODEL)
+                                ? &k_fp_enr_err
+                                : (s->fp_enroll_state != Z8_ENROLL_IDLE)
+                                ? &k_fp_enr_arm
+                                : &k_fp_enr_go;
+            wb_kv_lbl(b, &k_fp_enroll, el, lang);
+        } else if (row == 3u) {
+            wb_cat_w(b, pick4(&k_fp_list, lang));
+            wb_cat_a(b, ": ");
+            wb_cat_u32(b, s->fp_person_count);
+            wb_cat_a(b, "/8 >");
+        } else if (row == 4u) {
+            wb_kv_lbl(b, &k_fp_bluebox, s->fp_blue_box_on ? &k_on : &k_off, lang);
+        } else if (row == 5u) {
+            const ExtLabel4 *sl = (s->fp_sensitivity == Z8_FP_SENS_LOOSE)  ? &k_fp_s_loose :
+                                  (s->fp_sensitivity == Z8_FP_SENS_STRICT) ? &k_fp_s_strict : &k_fp_s_std;
+            wb_kv_lbl(b, &k_fp_sens, sl, lang);
+        } else if (row == 6u) {
+            wb_kv_lbl(b, &k_fp_mvip, (s->fp_multi_vip_policy == Z8_FP_VIP_POLICY_BEST) ? &k_fp_mv_best : &k_fp_mv_ord, lang);
+        } else if (row == 7u) {
+            wb_cat_w(b, pick4(&k_fp_hotkey, lang));
+            wb_cat_a(b, ": ");
+            if (s->fp_hotkey_btn == Z8_FP_HOTKEY_FN2) wb_cat_a(b, "Fn2");
+            else if (s->fp_hotkey_btn == Z8_FP_HOTKEY_FN3) wb_cat_a(b, "Fn3");
+            else wb_cat_w(b, pick4(&k_off, lang));
+        } else if (row == 8u) {
+            const ExtLabel4 *vl = (s->fp_voice_mode == Z8_VOICE_MODE_OFF)       ? &k_off :
+                                  (s->fp_voice_mode == Z8_VOICE_MODE_BEEP_ONLY) ? &k_fp_v_beep : &k_fp_v_voice;
+            wb_kv_lbl(b, &k_fp_voice, vl, lang);
+        } else if (row == 9u) {
+            wb_kv_lbl(b, &k_fp_learn, s->fp_auto_learn_on ? &k_on : &k_off, lang);
+        } else if (row == 10u) {
+            wb_kv_lbl(b, &k_fp_trig,
+                      (s->fp_enroll_trigger_mode == Z8_ENROLL_TRIG_MANUAL) ? &k_fp_t_manual : &k_fp_t_auto,
+                      lang);
+        } else if (row == 11u) {
+            wb_cat_w(b, pick4(&k_fp_reload, lang));
+        } else {
+            wb_cat_w(b, pick4(&k_fp_status, lang));
+            wb_cat_a(b, ": ");
+            if (s->fp_models_mask & Z8_AI_MDL_FACENP_V2) wb_cat_a(b, "FN ");
+            if (s->fp_models_mask & Z8_AI_MDL_A1A)       wb_cat_a(b, "A1 ");
+            if (s->fp_models_mask & Z8_AI_MDL_LAND5)     wb_cat_a(b, "L5 ");
+            if (s->fp_models_mask == 0u)                 wb_cat_a(b, "IDLE ");
+            wb_cat_a(b, "P:"); wb_cat_u32(b, s->fp_promotions);
+            wb_cat_a(b, " B:"); wb_cat_u32(b, s->fp_blue_recolors);
+            if (s->fp_auto_learn_updates > 0u) {
+                wb_cat_a(b, " L:"); wb_cat_u32(b, s->fp_auto_learn_updates);
+            }
+            if (s->fp_active_vip_blue && s->fp_active_vip_person >= 0) {
+                wb_cat_a(b, " #");
+                wb_cat_u32(b, (uint32_t)(s->fp_active_vip_person + 1));
+            }
+        }
+        break;
+
+    case VIEW_FACE_LIST:
+        if (row == 0u) {
+            wb_cat_w(b, pick4(&k_back_up, lang));
+        } else if (s->fp_person_count == 0u) {
+            wb_cat_w(b, pick4(&k_fp_empty, lang));
+        } else {
+            uint32_t slot = row - 1u;
+            if (slot < Z8_ENROLL_MAX_UI_PERSONS && s->fp_persons[slot].valid) {
+                const Z8AiPersonSummary *ps = &s->fp_persons[slot];
+                uint32_t lcnt = ps->flags & 0xFFu;
+                wb_cat_a(b, "#"); wb_cat_u32(b, slot + 1u);
+                wb_cat_a(b, "  ");
+                wb_cat_w(b, pick4(ps->enabled ? &k_on : &k_off, lang));
+                wb_cat_a(b, "  ");
+                if (ps->label[0]) wb_cat_a(b, ps->label);
+                else { wb_cat_a(b, "VIP "); wb_cat_u32(b, slot + 1u); }
+                wb_cat_a(b, " ("); wb_cat_u32(b, ps->angle_count); wb_cat_a(b, "/4");
+                if (lcnt > 0u) { wb_cat_a(b, "+"); wb_cat_u32(b, lcnt); }
+                wb_cat_a(b, ")");
+                if (s->fp_active_vip_blue && s->fp_active_vip_person == (int32_t)slot) {
+                    wb_cat_a(b, " *");
+                }
+            }
+        }
+        break;
+
+    case VIEW_FACE_DETAIL: {
+        uint32_t slot = u->face_sel_slot;
+        if (slot >= Z8_ENROLL_MAX_UI_PERSONS) slot = 0u;
+        const Z8AiPersonSummary *ps = &s->fp_persons[slot];
+        uint32_t lcnt = ps->flags & 0xFFu;
+        if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else if (row == 1u) {
+            wb_cat_a(b, "#"); wb_cat_u32(b, slot + 1u); wb_cat_a(b, " ");
+            if (ps->valid && ps->label[0]) wb_cat_a(b, ps->label);
+            else { wb_cat_a(b, "VIP "); wb_cat_u32(b, slot + 1u); }
+            wb_cat_a(b, ": ");
+            wb_cat_w(b, pick4(ps->enabled ? &k_on : &k_off, lang));
+        } else if (row == 2u) wb_cat_w(b, pick4(&k_fpd_up, lang));
+        else if (row == 3u) wb_cat_w(b, pick4(&k_fpd_down, lang));
+        else if (row == 4u) wb_cat_w(b, pick4(&k_fpd_pin, lang));
+        else if (row == 5u) {
+            wb_cat_w(b, pick4(&k_fpd_inspect, lang));
+            wb_cat_a(b, " ("); wb_cat_u32(b, ps->angle_count); wb_cat_a(b, "/4");
+            if (lcnt > 0u) { wb_cat_a(b, "+"); wb_cat_u32(b, lcnt); }
+            wb_cat_a(b, ") >");
+        } else if (row == 6u) {
+            wb_cat_w(b, pick4(&k_fpd_angle, lang));
+            wb_cat_a(b, " ("); wb_cat_u32(b, ps->angle_count); wb_cat_a(b, "/4");
+            if (lcnt > 0u) { wb_cat_a(b, "+"); wb_cat_u32(b, lcnt); }
+            wb_cat_a(b, ")");
+        } else if (row == 7u) {
+            wb_cat_w(b, pick4(&k_fpd_rstlrn, lang));
+            wb_cat_a(b, " ("); wb_cat_u32(b, lcnt); wb_cat_a(b, "/4)");
+        } else {
+            wb_cat_w(b, pick4(u->face_del_armed ? &k_fpd_delcfm : &k_fpd_del, lang));
+        }
+        break;
+    }
+
+    case VIEW_AF_OPT:
+    case VIEW_AF_MORE:
+        row = af_row(u->view, row);
+        if (row == 10u) wb_cat_w(b, pick4(&k_af_more, lang));
+        else if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else if (row == 1u) wb_kv_lbl(b, &k_af_master, s->af_master_on ? &k_on : &k_off, lang);
+        else if (row == 2u) {
+            const ExtLabel4 *pl = (s->af_preset == Z8_AF_PRESET_PORTRAIT) ? &k_af_p_port :
+                                  (s->af_preset == Z8_AF_PRESET_SPORTS)   ? &k_af_p_sport :
+                                  (s->af_preset == Z8_AF_PRESET_VEHICLE)  ? &k_af_p_veh :
+                                  (s->af_preset == Z8_AF_PRESET_CUSTOM)   ? &k_af_p_cust : &k_af_p_bird;
+            wb_kv_lbl(b, &k_af_preset, pl, lang);
+        } else if (row == 3u) {
+            wb_kv_lbl(b, &k_af_sticky, (s->af_pol_feat_mask & Z8_POL_FEAT_STICKY) ? &k_on : &k_off, lang);
+        } else if (row == 4u) {
+            wb_kv_lbl(b, &k_af_coast, (s->af_pol_feat_mask & Z8_POL_FEAT_COAST_REACQ) ? &k_on : &k_off, lang);
+        } else if (row == 5u) {
+            wb_kv_lbl(b, &k_af_part, (s->af_pol_feat_mask & Z8_POL_FEAT_PART_STAB) ? &k_on : &k_off, lang);
+        } else if (row == 6u) {
+            wb_kv_lbl(b, &k_af_depth, (Z8_AF_EFFECTIVE_B1(s->af_preset, s->af_b1_feat_mask) & Z8_B1_FEAT_DEPTH_SHRINK) ? &k_on : &k_off, lang);
+        } else if (row == 7u) {
+            wb_kv_lbl(b, &k_af_wave2, s->af_wave2_on ? &k_on : &k_off, lang);
+        } else if (row == 8u) {
+            wb_kv_lbl(b, &k_af_style, &k_af_strategy[s->af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT], lang);
+        } else {
+            wb_cat_w(b, pick4(&k_fp_status, lang));
+            wb_cat_a(b, ": P "); wb_cat_u32(b, s->af_pol_hits);
+            wb_cat_a(b, " B1 "); wb_cat_u32(b, s->af_b1_hits);
+            wb_cat_a(b, " W2 "); wb_cat_u32(b, s->af_w2_hits);
+            if (s->af_cfg_override) wb_cat_a(b, " CFG");
+        }
+        break;
+
     case VIEW_DIAG:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
-        else if (row == 1u) wb_kv_a(b, &k_dg_fw, "C 4.16 Pure EL1 +USB", lang);
+        else if (row == 1u) wb_kv_a(b, &k_dg_fw, "C 4.64 AI+S&Q EL1", lang);
         else if (row == 2u) {
             wb_cat_w(b, pick4(&k_dg_saves, lang));
             wb_cat_a(b, ": OK "); wb_cat_u32(b, s->cfg_saves_ok);
@@ -774,7 +1056,8 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
 
     /* Hash snapshot + UI state so periodic timer only repaints on real changes */
     uint32_t h = ext_crc32_ieee((const uint8_t *)&snap, sizeof(snap));
-    h ^= (u->view << 24u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^ u->reset_done;
+    h ^= (u->view << 24u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^
+         (u->face_sel_slot << 4u) ^ (u->face_video_warn << 3u) ^ (u->face_del_armed << 2u) ^ u->reset_done;
 
     if (!u->bound || relayout || cnt != u->row_count || lang != u->language || h != u->last_hash) {
         if (lang != u->language && u->bound) {
@@ -862,9 +1145,26 @@ void ext_menu_timer(void) {
 }
 
 static void leave_subview(ExtUiCtx *u) {
-    u->view = VIEW_ROOT;
     u->reset_armed = 0u;
     u->reset_done = 0u;
+    u->face_del_armed = 0u;
+    u->face_video_warn = 0u;
+    if (u->view == VIEW_AF_MORE) {
+        u->view = VIEW_AF_OPT;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
+    if (u->view == VIEW_FACE_DETAIL) {
+        u->view = VIEW_FACE_LIST;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
+    if (u->view == VIEW_FACE_LIST) {
+        u->view = VIEW_FACEPRIO;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
+    u->view = VIEW_ROOT;
     render_view(u, u->page, 1, 1);
 }
 
@@ -879,6 +1179,18 @@ int ext_menu_back_action(void *action_arg) {
         ROM_STOCK_BACK_ACTION(a);
     }
     return 0;
+}
+
+ENROLL_WIRE_SECTION static int ext_try_start_face_enroll(ExtUiCtx *u, int32_t slot) {
+    if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA != 0u) {
+        u->face_video_warn = 1u;
+        return 0; /* Video mode: remain in menu displaying "Switch to Photo Mode" */
+    }
+    u->face_video_warn = 0u;
+    z8_face_enroll_start(slot);
+    release_ui(u);
+    ROM_EXIT_MENU_TO_LV();
+    return 1;
 }
 
 int ext_menu_activate(void *action_arg) {
@@ -913,7 +1225,7 @@ int ext_menu_activate(void *action_arg) {
     }
 
     if (u->view == VIEW_ROOT) {
-        if (row <= 3u || row == 5u || row == 6u) {
+        if (row <= 3u || row == 5u || row == 6u || row == 7u || row == 8u) {
             u->root_row = (uint16_t)ld_u16(u->page + 0x32u);
             u->root_scroll = (uint16_t)ld_u16(u->page + 0x58u);
             u->root_focus = row;
@@ -922,16 +1234,20 @@ int ext_menu_activate(void *action_arg) {
                       (row == 1u) ? VIEW_FILMSIM :
                       (row == 2u) ? VIEW_LUT :
                       (row == 3u) ? VIEW_C64 :
-                      (row == 5u) ? VIEW_SQ : VIEW_DIAG;
+                      (row == 5u) ? VIEW_SQ :
+                      (row == 6u) ? VIEW_FACEPRIO :
+                      (row == 7u) ? VIEW_AF_OPT : VIEW_DIAG;
             u->reset_armed = 0u;
             u->reset_done = 0u;
+            u->face_del_armed = 0u;
+            u->face_video_warn = 0u;
             render_view(u, u->page, 1, 0);
         } else if (row == 4u) {
             ext_cfg_apply_portrait(s.portrait_on ? 0u : 1u);
             int first_post_entry = (u->bound == 1u);
-    if (first_post_entry) u->bound = 2u;
-    render_view(u, u->page, first_post_entry, 0);
-        } else if (row == 7u) {
+            if (first_post_entry) u->bound = 2u;
+            render_view(u, u->page, first_post_entry, 0);
+        } else if (row == 9u) {
             a->target = EXT_PARENT_PAGE;
         }
         return 0;
@@ -1017,6 +1333,185 @@ int ext_menu_activate(void *action_arg) {
             ext_cfg_apply_sq_master(s.sq_master_on ? 0u : 1u);
         } else if (row == 3u) {
             ext_cfg_apply_sq_reset_mode();
+        }
+        break;
+
+    case VIEW_FACEPRIO:
+        if (row == 3u) {
+            if (s.fp_enroll_state!=Z8_ENROLL_IDLE || s.safe_bypass) return 0;
+            if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) {
+                u->face_video_warn=2u; break;
+            }
+            if (!ROM_PLAY_ALLOWED()) return 0;
+            z8_fp_request_album();
+            release_ui(u);
+            ROM_EXIT_MENU_TO_PLAYBACK();
+            return 0;
+        }
+        if (row>3u) --row;
+        if (row != 2u) u->face_video_warn = 0u;
+        if (row == 1u) {
+            /* Cycle: Off -> Registered VIP -> Leftmost -> Rightmost -> Off */
+            uint32_t nxt = (s.fp_mode == Z8_FP_MODE_OFF)      ? Z8_FP_MODE_REID :
+                           (s.fp_mode == Z8_FP_MODE_REID)     ? Z8_FP_MODE_LEFTMOST :
+                           (s.fp_mode == Z8_FP_MODE_LEFTMOST) ? Z8_FP_MODE_RIGHTMOST : Z8_FP_MODE_OFF;
+            ext_cfg_apply_faceprio(nxt, s.fp_blue_box_on, s.fp_sensitivity,
+                                   s.fp_multi_vip_policy, s.fp_hotkey_btn);
+        } else if (row == 2u) {
+            if (s.fp_enroll_state == Z8_ENROLL_IDLE || s.fp_enroll_state == Z8_ENROLL_ERROR) {
+                if (ext_try_start_face_enroll(u, -1)) return 0;
+            } else {
+                u->face_video_warn = 0u;
+                z8_face_enroll_cancel();
+            }
+        } else if (row == 3u) {
+            u->face_del_armed = 0u;
+            u->view = VIEW_FACE_LIST;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        } else if (row == 4u) {
+            ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on ? 0u : 1u, s.fp_sensitivity,
+                                   s.fp_multi_vip_policy, s.fp_hotkey_btn);
+        } else if (row == 5u) {
+            uint32_t ns = (s.fp_sensitivity + 1u) % Z8_FP_SENS_COUNT;
+            ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, ns,
+                                   s.fp_multi_vip_policy, s.fp_hotkey_btn);
+        } else if (row == 6u) {
+            uint32_t np = (s.fp_multi_vip_policy + 1u) % Z8_FP_VIP_POLICY_COUNT;
+            ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, s.fp_sensitivity,
+                                   np, s.fp_hotkey_btn);
+        } else if (row == 7u) {
+            uint32_t nh = (s.fp_hotkey_btn + 1u) % Z8_FP_HOTKEY_COUNT;
+            ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, s.fp_sensitivity,
+                                   s.fp_multi_vip_policy, nh);
+        } else if (row == 8u) {
+            uint32_t nv = (s.fp_voice_mode + 1u) % Z8_VOICE_MODE_COUNT;
+            ext_cfg_apply_face_voice_mode(nv);
+        } else if (row == 9u) {
+            ext_cfg_apply_face_auto_learn(s.fp_auto_learn_on ? 0u : 1u);
+        } else if (row == 10u) {
+            uint32_t nt = (s.fp_enroll_trigger_mode + 1u) % Z8_ENROLL_TRIG_COUNT;
+            ext_cfg_apply_face_trigger_mode(nt);
+        } else if (row == 11u) {
+            ext_cfg_request_action(Z8_NF_ACT_RELOAD_FACE);
+        }
+        break;
+
+    case VIEW_FACE_LIST:
+        if (s.fp_person_count == 0u) {
+            if (ext_try_start_face_enroll(u, -1)) return 0;
+            u->view = VIEW_FACEPRIO;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        if (row >= 1u && (row - 1u) < s.fp_person_count && (row - 1u) < Z8_ENROLL_MAX_UI_PERSONS) {
+            u->face_sel_slot  = row - 1u;
+            u->face_del_armed = 0u;
+            u->view = VIEW_FACE_DETAIL;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        break;
+
+    case VIEW_FACE_DETAIL: {
+        uint32_t slot = u->face_sel_slot;
+        if (slot >= Z8_ENROLL_MAX_UI_PERSONS) slot = 0u;
+        if (row != 8u) u->face_del_armed = 0u;
+        if (row == 1u) {
+            ext_cfg_apply_face_gal_op(Z8_GAL_OP_TOGGLE_ENABLE, slot);
+        } else if (row == 2u) {
+            if (slot > 0u) {
+                ext_cfg_apply_face_gal_op(Z8_GAL_OP_MOVE_UP, slot);
+                u->face_sel_slot = slot - 1u;
+            }
+        } else if (row == 3u) {
+            if (slot + 1u < s.fp_person_count && slot + 1u < Z8_ENROLL_MAX_UI_PERSONS) {
+                ext_cfg_apply_face_gal_op(Z8_GAL_OP_MOVE_DOWN, slot);
+                u->face_sel_slot = slot + 1u;
+            }
+        } else if (row == 4u) {
+            if (slot > 0u) {
+                ext_cfg_apply_face_gal_op(Z8_GAL_OP_PIN_TOP, slot);
+                u->face_sel_slot = 0u;
+            }
+        } else if (row == 5u) {
+            z8_face_insp_open(slot);
+            release_ui(u);
+            ROM_EXIT_MENU_TO_LV();
+            return 0;
+        } else if (row == 6u) {
+            if (ext_try_start_face_enroll(u, (int32_t)slot)) return 0;
+            u->view = VIEW_FACEPRIO;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        } else if (row == 7u) {
+            ext_cfg_apply_face_gal_op(Z8_GAL_OP_RESET_ADAPTIVE, slot);
+        } else if (row == 8u) {
+            if (!u->face_del_armed) {
+                u->face_del_armed = 1u;
+            } else {
+                u->face_del_armed = 0u;
+                ext_cfg_apply_face_gal_op(Z8_GAL_OP_DELETE, slot);
+                u->view = VIEW_FACE_LIST;
+                render_view(u, u->page, 1, 0);
+                return 0;
+            }
+        }
+        break;
+    }
+
+    case VIEW_AF_OPT:
+    case VIEW_AF_MORE:
+        row = af_row(u->view, row);
+        if (row == 10u) {
+            u->view = VIEW_AF_MORE;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        if (row == 1u) {
+            ext_cfg_apply_af_opt(s.af_master_on ? 0u : 1u, s.af_preset,
+                                 s.af_pol_feat_mask, s.af_b1_feat_mask, s.af_wave2_on);
+        } else if (row == 2u) {
+            uint32_t np = (s.af_preset + 1u) % Z8_AF_PRESET_COUNT;
+            uint32_t pfm = s.af_pol_feat_mask, bfm = s.af_b1_feat_mask;
+            uint8_t  w2  = (uint8_t)s.af_wave2_on;
+            if (np < Z8_AF_PRESET_CUSTOM) {
+                z8_af_preset_params(np, NULL, &pfm, &bfm, &w2);
+                bfm |= s.af_b1_feat_mask & Z8_AF_STRATEGY_MASK;
+            }
+            ext_cfg_apply_af_opt(s.af_master_on, np, pfm, bfm, w2);
+        } else if (row == 3u) {
+            uint32_t pfm = s.af_pol_feat_mask ^ Z8_POL_FEAT_STICKY;
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, pfm, s.af_b1_feat_mask, s.af_wave2_on);
+        } else if (row == 4u) {
+            uint32_t on = (s.af_pol_feat_mask & Z8_POL_FEAT_COAST_REACQ) ? 0u : 1u;
+            uint32_t pfm = on ? (s.af_pol_feat_mask | Z8_POL_FEAT_COAST_REACQ)
+                              : (s.af_pol_feat_mask & ~Z8_POL_FEAT_COAST_REACQ);
+            uint32_t bfm = on ? (s.af_b1_feat_mask | Z8_B1_FEAT_COAST_REFRESH)
+                              : (s.af_b1_feat_mask & ~Z8_B1_FEAT_COAST_REFRESH);
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, pfm, bfm, s.af_wave2_on);
+        } else if (row == 5u) {
+            uint32_t on = (s.af_pol_feat_mask & Z8_POL_FEAT_PART_STAB) ? 0u : 1u;
+            uint32_t pfm = on ? (s.af_pol_feat_mask | Z8_POL_FEAT_PART_STAB)
+                              : (s.af_pol_feat_mask & ~Z8_POL_FEAT_PART_STAB);
+            uint32_t bfm = on ? (s.af_b1_feat_mask | Z8_B1_FEAT_BIAS_CANCEL)
+                              : (s.af_b1_feat_mask & ~Z8_B1_FEAT_BIAS_CANCEL);
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, pfm, bfm, s.af_wave2_on);
+        } else if (row == 6u) {
+            uint32_t on = (Z8_AF_EFFECTIVE_B1(s.af_preset, s.af_b1_feat_mask) & Z8_B1_FEAT_DEPTH_SHRINK) ? 0u : 1u;
+            uint32_t mask = Z8_B1_FEAT_PART_TIGHTEN | Z8_B1_FEAT_DEPTH_SHRINK;
+            uint32_t bfm = on ? ((s.af_b1_feat_mask | mask) & ~Z8_AF_DEPTH_VETO)
+                              : ((s.af_b1_feat_mask & ~mask) | Z8_AF_DEPTH_VETO);
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, s.af_pol_feat_mask, bfm, s.af_wave2_on);
+        } else if (row == 7u) {
+            uint32_t nw2 = s.af_wave2_on ? 0u : 1u;
+            uint32_t bfm = nw2 ? (s.af_b1_feat_mask | Z8_B1_FEAT_WAVE2_MBOX)
+                               : (s.af_b1_feat_mask & ~Z8_B1_FEAT_WAVE2_MBOX);
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, s.af_pol_feat_mask, bfm, nw2);
+        } else if (row == 8u) {
+            uint32_t next = ((s.af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT) + 1u) & 3u;
+            uint32_t bfm = (s.af_b1_feat_mask & (Z8_B1_FEAT_ALL | Z8_AF_DEPTH_VETO)) | (next << Z8_AF_STRATEGY_SHIFT);
+            ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, s.af_pol_feat_mask, bfm, s.af_wave2_on);
         }
         break;
 

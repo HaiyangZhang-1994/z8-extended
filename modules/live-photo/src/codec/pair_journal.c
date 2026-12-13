@@ -43,16 +43,64 @@ static int pj_make_mov_from_jpg(char out[32], const char *dst_jpg) {
     return 0;
 }
 
-static int pj_build_src_from_stem(char out[32], char drive, const char *folder_stem) {
-    if (!folder_stem || !folder_stem[0]) return -1;
+static const char k_pj_exts[2][3] LIVE_HEIF_RODATA = {
+    { 'J', 'P', 'G' },
+    { 'H', 'I', 'F' }
+};
+
+static LIVE_HEIF_SEC void pj_sync_dst_ext(char dst[32], const char *src) {
+    if (!dst || !src) return;
+    size_t slen = 0u, dlen = 0u;
+    while (slen < 128u && src[slen]) slen++;
+    while (dlen < 32u && dst[dlen]) dlen++;
+    if (slen < 4u || src[slen - 4u] != '.' || dlen < 4u || dst[dlen - 4u] != '.') return;
+    uint8_t c0 = (uint8_t)src[slen - 3u] & ~0x20u;
+    uint8_t c1 = (uint8_t)src[slen - 2u] & ~0x20u;
+    uint8_t c2 = (uint8_t)src[slen - 1u] & ~0x20u;
+    if (c0 == 'H' && c1 == 'I' && c2 == 'F') {
+        dst[dlen - 3u] = 'H'; dst[dlen - 2u] = 'I'; dst[dlen - 1u] = 'F';
+    } else if (c0 == 'J' && c1 == 'P' && c2 == 'G') {
+        dst[dlen - 3u] = 'J'; dst[dlen - 2u] = 'P'; dst[dlen - 1u] = 'G';
+    }
+}
+
+static LIVE_HEIF_SEC int pj_build_src_from_stem(char out[32], char drive,
+                                                const char *folder_stem, const char ext3[3]) {
+    if (!folder_stem || !folder_stem[0] || !ext3) return -1;
     size_t n = 0u;
     out[n++] = (drive == 'B') ? 'B' : 'A';
     size_t k = 0u;
     while (folder_stem[k] && n < 27u) out[n++] = folder_stem[k++];
     if (folder_stem[k]) return -1;
-    out[n++] = '.'; out[n++] = 'J'; out[n++] = 'P'; out[n++] = 'G';
+    out[n++] = '.'; out[n++] = ext3[0]; out[n++] = ext3[1]; out[n++] = ext3[2];
     out[n] = '\0';
     return 0;
+}
+
+static LIVE_HEIF_SEC unsigned pj_collect_cands(const struct live_pair_journal_entry *best,
+                                               char drv, char cands[5][32]) {
+    unsigned nc = 0u;
+    if (best->src_jpg[0]) {
+        pj_str_copy(cands[nc++], best->src_jpg, 32u);
+    }
+    if (best->folder_stem[0]) {
+        char drives[2];
+        drives[0] = drv;
+        drives[1] = (drv == 'A') ? 'B' : 'A';
+        for (unsigned d = 0u; d < 2u; d++) {
+            for (unsigned x = 0u; x < 2u; x++) {
+                char p[32];
+                if (pj_build_src_from_stem(p, drives[d], best->folder_stem, k_pj_exts[x]))
+                    continue;
+                int dup = 0;
+                for (unsigned m = 0u; m < nc; m++) {
+                    if (pj_str_eq(p, cands[m])) { dup = 1; break; }
+                }
+                if (!dup && nc < 5u) pj_str_copy(cands[nc++], p, 32u);
+            }
+        }
+    }
+    return nc;
 }
 
 static uint32_t pj_crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
@@ -226,6 +274,7 @@ int live_pair_journal_add(struct live_pair_journal *j, const live_file_ops *ops,
     pj_str_copy(slot->folder_stem, folder_stem, sizeof(slot->folder_stem));
     pj_str_copy(slot->src_jpg, src_jpg, sizeof(slot->src_jpg));
     pj_str_copy(slot->dst_jpg, dst_jpg, sizeof(slot->dst_jpg));
+    if (src_jpg && src_jpg[0]) pj_sync_dst_ext(slot->dst_jpg, src_jpg);
     memcpy(slot->uuid, uuid, 36u);
     pj_recount(&j->disk);
     return ops ? live_pair_journal_save(j, ops, drv) : 0;
@@ -238,6 +287,7 @@ int live_pair_journal_set_src(struct live_pair_journal *j, const live_file_ops *
         struct live_pair_journal_entry *e = &j->disk.entries[i];
         if (e->state == 1u && pj_str_eq(e->dst_jpg, dst_jpg)) {
             pj_str_copy(e->src_jpg, src_jpg, sizeof(e->src_jpg));
+            pj_sync_dst_ext(e->dst_jpg, src_jpg);
             e->src_size = src_size;
             e->flags = src_size ? 1u : 0u;
             return ops ? live_pair_journal_save(j, ops, (char)e->drive_hint) : 0;
@@ -314,25 +364,9 @@ int live_pair_journal_process_one(struct live_pair_journal *j, const live_file_o
         return 1;
     }
 
-    /* Locate source native JPG (explicit src_jpg first, then drive_hint & other_drive by folder_stem). */
-    char cands[3][32];
-    unsigned nc = 0u;
-    if (best->src_jpg[0]) {
-        pj_str_copy(cands[nc++], best->src_jpg, 32u);
-    }
-    if (best->folder_stem[0]) {
-        char p1[32], p2[32];
-        if (!pj_build_src_from_stem(p1, drv, best->folder_stem) &&
-            (!nc || !pj_str_eq(p1, cands[0]))) {
-            pj_str_copy(cands[nc++], p1, 32u);
-        }
-        char other = (drv == 'A') ? 'B' : 'A';
-        if (!pj_build_src_from_stem(p2, other, best->folder_stem) &&
-            (!nc || !pj_str_eq(p2, cands[0])) &&
-            (nc < 2u || !pj_str_eq(p2, cands[1]))) {
-            pj_str_copy(cands[nc++], p2, 32u);
-        }
-    }
+    /* Locate source native JPG/HIF (explicit src_jpg first, then drv/other JPG & HIF by folder_stem). */
+    char cands[5][32];
+    unsigned nc = pj_collect_cands(best, drv, cands);
 
     const char *found_src = 0;
     uint64_t found_sz = 0u;
@@ -346,7 +380,7 @@ int live_pair_journal_process_one(struct live_pair_journal *j, const live_file_o
     }
 
     if (!found_src || (best->src_size != 0u && found_sz != best->src_size)) {
-        /* Original photo deleted, NEF-only without JPG, or filename wrapped to different size -> prune. */
+        /* Original photo deleted, NEF-only without JPG/HIF, or filename wrapped to different size -> prune. */
         memset(best, 0, sizeof(*best));
         pj_recount(&j->disk);
         (void)live_pair_journal_save(j, ops, drv);
@@ -356,11 +390,17 @@ int live_pair_journal_process_one(struct live_pair_journal *j, const live_file_o
 
     if (ops->cancelled && ops->cancelled(ops->opaque)) return -2;
 
+    char old_dst[32];
+    pj_str_copy(old_dst, best->dst_jpg, sizeof(old_dst));
+    pj_sync_dst_ext(best->dst_jpg, found_src);
+
     /* Power-loss residue protection: entry is STILL pending in journal, so any pre-existing
-     * dst_jpg on card is guaranteed to be an incomplete orphan from a prior sudden power cut. */
-    if (ops->remove_owned(ops->opaque, best->dst_jpg) == 0) {
-        if (out_cleaned) (*out_cleaned)++;
+     * dst_jpg (or pre-sync old_dst) on card is guaranteed to be an incomplete orphan. */
+    int cleaned_any = (ops->remove_owned(ops->opaque, best->dst_jpg) == 0);
+    if (!pj_str_eq(old_dst, best->dst_jpg)) {
+        if (ops->remove_owned(ops->opaque, old_dst) == 0) cleaned_any = 1;
     }
+    if (cleaned_any && out_cleaned) (*out_cleaned)++;
 
     int rc = live_pair_copy_jpg_buf(ops, found_src, found_sz, best->dst_jpg, best->uuid, io_buf, io_bytes);
     if (rc == 0) {

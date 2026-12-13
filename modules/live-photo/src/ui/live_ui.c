@@ -30,6 +30,16 @@ extern uint32_t z8_sq_osd_status(void);
 extern uint32_t z8_sq_effective_orient(void);
 extern uint32_t z8_sq_osd_pose_rot(uint32_t vw, uint32_t vh);
 extern void z8_sq_osd_compose_rotated_rgba(uint32_t sq_status, uint32_t rot_mode, uint8_t *rgba_out);
+extern uint32_t z8_ai_hud_status(void);
+extern void z8_ai_hud_compose_rgba(uint32_t hud_status, uint32_t rot_mode, uint8_t *rgba_out);
+extern int z8_enroll_hud_compose_scene_img(uint32_t status, uint32_t rot_mode,
+                                           uint8_t **out_scene_data, uint32_t *out_scene_cap,
+                                           uint32_t *out_scene_bytes);
+extern void z8_enroll_hud_release_heap_buf(void);
+extern int z8_face_insp_compose_scene_img(uint32_t status,
+                                          uint8_t **out_scene_data, uint32_t *out_scene_cap,
+                                          uint32_t *out_scene_bytes);
+extern void z8_face_insp_release_heap_buf(void);
 extern void z8_sq_imenu_poll_redraw(void);
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define UI_MAGIC 0x4c50554bu /* icon32 layout; cold boot required */
@@ -371,6 +381,11 @@ static void icon32_hide_display(UiState *,int);
 static __attribute__((noinline,minsize)) void hide(UiState *u) {
     atomic_store_explicit(&u->gate,(atomic_load(&u->gate)&~UINT64_C(1))+2u,memory_order_release);
     if(u->display.attached&&!atomic_load_explicit(&u->display.readers,memory_order_acquire))icon32_hide_display(u,0);
+    if(!atomic_load_explicit(&u->display.readers,memory_order_acquire)) {
+        u->scene.data=u->badge_data;u->scene.data_capacity=sizeof(u->badge_data);u->scene.data_bytes=0u;
+        z8_enroll_hud_release_heap_buf();
+        z8_face_insp_release_heap_buf();
+    }
     u->display_status=UINT32_MAX;u->icon_retry=0u;u->icon_fallback_until=0u;
 }
 #ifdef __clang__
@@ -432,6 +447,9 @@ static __attribute__((minsize)) void icon32_state_rgba(const Icon32Asset *a,uint
 static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t status,uint32_t phase) {
     const uint32_t *target=u->display.target;
     int is_sq=(status&UINT32_C(0x80000000))!=0u;
+    int is_ai=(status&UINT32_C(0x40000000))!=0u;
+    int is_enr=is_ai&&((status&UINT32_C(0x20000000))!=0u);
+    int is_insp=is_ai&&((status&UINT32_C(0x10000000))!=0u);
     Icon32Asset asset=icon32_shoot_select(target[0],target[1],target[2]);
     uint32_t vw=u->display.viewport[2]-u->display.viewport[0];
     uint32_t vh=u->display.viewport[3]-u->display.viewport[1];
@@ -449,6 +467,15 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         } else {
             b=icon32_shoot_rect(vw,vh,14u,asset.y,asset.dw,asset.dh,UINT32_MAX,0u,asset.w);
         }
+    } else if(is_insp) {
+        /* Centered 600x380 Flagship Nikon Visual Face Sample Inspector Wall */
+        b=icon32_rect(vw,vh,720u,480u,60u,50u,600u,380u);
+    } else if(is_enr) {
+        /* Top-center 384x96 authentic Nikon Z8 Chinese multi-angle enrollment card */
+        b=icon32_rect(vw,vh,720u,480u,168u,10u,384u,96u);
+    } else if(is_ai) {
+        /* Top-center non-intrusive enrollment / hotkey toast pill in Photo LiveView (exact 110x44!) */
+        b=icon32_rect(vw,vh,720u,480u,305u,10u,asset.dw,asset.dh);
     } else {
         b=icon32_shoot_rect(vw,vh,asset.x,asset.y,asset.dw,asset.dh,ICON32_SHOOT_CENTER_X,asset.ink_mid2,asset.w);
     }
@@ -460,7 +487,11 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     u->commands[n++]=(FxSceneCommand){FX_SCENE_RECT,x,y,b.w,b.h,0u};
     u->scene.data=u->badge_data;u->scene.data_capacity=sizeof(u->badge_data);
     u->scene.data_bytes=0u;
-    if(!is_sq&&((status&LIVE_ERROR)||atomic_load(&u->save_error)||u->icon_fallback_until)) {
+    if(is_insp&&z8_face_insp_compose_scene_img(status,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+        u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
+    } else if(is_enr&&z8_enroll_hud_compose_scene_img(status,0u,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+        u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
+    } else if(!is_sq&&!is_ai&&((status&LIVE_ERROR)||atomic_load(&u->save_error)||u->icon_fallback_until)) {
         const char *label=atomic_load(&u->save_error)?"LIVE CARD":status&LIVE_ERROR?"LIVE WAIT":"LIVE";
         for(uint32_t i=0;label[i]&&i<12u&&4u+i*6u+5u<=b.w&&b.h>=11u;i++)
             u->commands[n++]=(FxSceneCommand){FX_SCENE_GLYPH,(uint16_t)(x+4u+i*6u),(uint16_t)(y+4u),(uint16_t)label[i],1u,0xffffffu};
@@ -470,6 +501,8 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         uint8_t *p=u->badge_data+sizeof(im);
         if(is_sq) {
             z8_sq_osd_compose_rotated_rgba(status,sq_rot,p);
+        } else if(is_ai) {
+            z8_ai_hud_compose_rgba(status,0u,p);
         } else {
             uint32_t progress=status&(LIVE_READY|LIVE_WARM|LIVE_BUSY)?12u:(status>>LIVE_PROGRESS_SHIFT)&15u;
             for(uint32_t i=0u;i<w*h;i++) {
@@ -536,9 +569,17 @@ static __attribute__((noinline,minsize)) int overlay_target_off(const UiState *u
 static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t status) {
     uint32_t photo=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03bd062c)==0u;
     if(atomic_load(&u->shutdown)||atomic_load(&u->standby_pause)){hide(u);return;}
-    uint32_t is_sq=0u;
-    if(photo) {
-        if(!(status&LIVE_REQUESTED)){hide(u);return;}
+    uint32_t is_sq=0u, is_ai=0u;
+    uint32_t ai_st=z8_ai_hud_status();
+    if((ai_st&UINT32_C(0x10000000))!=0u) {
+        /* Sample Inspector Wall works seamlessly in BOTH Photo and Video LiveView! */
+        status=ai_st;
+        is_ai=1u;
+    } else if(photo) {
+        if(ai_st) {
+            status=ai_st;
+            is_ai=1u;
+        } else if(!(status&LIVE_REQUESTED)){hide(u);return;}
     } else {
         status=z8_sq_osd_status();
         if(!status){hide(u);return;}
@@ -546,8 +587,10 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     }
     struct live_runtime *rt=atomic_load_explicit(&u->engine,memory_order_acquire);
     uint64_t t=0,f=0;__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(t),"=r"(f));t=f?t/f*1000000u+(t%f)*1000000u/f:0;
-    uint32_t every=rt?rt->stream.tune.icon_refresh_ms:0u;
-    uint32_t busy=is_sq?0u:(status&LIVE_BUSY);
+    /* AI enrollment card & 600x380 Inspector Wall are strictly dirty-seq / event driven;
+     * skipping the 400ms Live-badge keepalive prevents unnecessary OpenVG uploads & GUI_LOCK contention! */
+    uint32_t every=is_ai?0u:(rt?rt->stream.tune.icon_refresh_ms:0u);
+    uint32_t busy=(is_sq||is_ai)?0u:(status&LIVE_BUSY);
     if(busy&&(u->display_status==UINT32_MAX||!(u->display_status&LIVE_BUSY)))
         u->icon_busy_start=t;
     uint32_t phase=busy?(uint32_t)(((t-u->icon_busy_start)/ICON32_FRAME_US)%ICON32_PHASES):0u;
@@ -556,8 +599,10 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         uint32_t no=z8_sq_effective_orient()&15u;
         uint32_t pg=*(const volatile uint32_t *)(uintptr_t)Z8_NF_PORTRAIT_GATE_VA?1u:0u;
         pose|=(no<<16)|(pg<<20);
+    } else if(is_ai) {
+        pose|=(1u<<22)|((status&UINT32_C(0x20000000))?(1u<<23):0u)|((status&UINT32_C(0x10000000))?(1u<<24):0u);
     }
-    uint32_t saved=is_sq?0u:atomic_load(&u->save_error);
+    uint32_t saved=(is_sq||is_ai)?0u:atomic_load(&u->save_error);
     int changed=status!=u->display_status||saved!=u->icon_save_error||pose!=u->icon_pose;
     int probe=u->icon_fallback_until&&t>=u->icon_fallback_until;
     int animate=busy&&!saved&&!(status&LIVE_ERROR)&&!u->icon_fallback_until&&phase!=u->icon_phase;
@@ -570,7 +615,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     if(u->display.attached&&!fx_native_display_is_current(&u->display)){u->not_current++;icon32_unlink_stale(u);return;}
     if(overlay_target_off(u)){u->target_lost++;icon32_unlink_stale(u);return;}
     if(u->display.attached&&!changed&&!animate&&!refresh&&!probe&&!u->icon_retry)return;
-    if(is_sq&&u->display.attached&&pose!=u->icon_pose){hide(u);if(u->display.attached)return;}
+    if(u->display.attached&&pose!=u->icon_pose&&(is_sq||is_ai||(u->icon_pose>>22u))){hide(u);if(u->display.attached)return;}
     if(u->icon_retry&&t-u->last_present_us<ICON32_FRAME_US)return;
     /* Advance epoch even when a previous update left the gate disabled. */
     uint64_t epoch=(atomic_load_explicit(&u->gate,memory_order_acquire)&~UINT64_C(1))+2u;

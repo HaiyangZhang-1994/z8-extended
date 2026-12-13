@@ -1,8 +1,14 @@
 #include "live_transaction.h"
 #include "au_ring.h"
 #include <string.h>
-#include "../capture/live_capture.h"
+#include "live_capture.h"
 #include "preview_writer.h"
+static const char k_top_live[4]    LIVE_HEIF_RODATA = { 'L', 'I', 'V', 'E' };
+static const char k_top_dcim[4]    LIVE_HEIF_RODATA = { 'D', 'C', 'I', 'M' };
+static const char k_sub_100live[8] LIVE_HEIF_RODATA = { '1', '0', '0', 'L', 'I', 'V', 'E', '_' };
+static const char k_ext_jpg[5]     LIVE_HEIF_RODATA = { '.', 'J', 'P', 'G', 0 };
+static const char k_ext_hif[5]     LIVE_HEIF_RODATA = { '.', 'H', 'I', 'F', 0 };
+static const char k_ext_mov[5]     LIVE_HEIF_RODATA = { '.', 'M', 'O', 'V', 0 };
 static int sep(char c){return c=='/' || c=='\\';}
 /* <drive><sep><top><sep><sub or DCF folder><sep><stem><ext>, keeping the source separator. */
 static __attribute__((noinline,minsize)) int layout(const char*source,const char*top,size_t topn,const char*sub,const char*ext,char out[128]){
@@ -19,13 +25,24 @@ static __attribute__((noinline,minsize)) int layout2(const char*source,const cha
  if(!o1||!o2)return -1;
  return layout(source,top,topn,sub,e1,o1)||layout(source,top,topn,sub,e2,o2)?-1:0;
 }
-__attribute__((minsize))
-int live_paths(const char*source,char jpg[128],char mov[128]){
- return layout2(source,"LIVE",4,0,".JPG",".MOV",jpg,mov);
+static LIVE_HEIF_SEC const char *still_ext(const char *s){
+ if(s){
+  size_t n=0u;while(s[n] && n<96u)n++;
+  if(n>=4u && s[n-4u]=='.' &&
+     ((uint8_t)s[n-3u]&~0x20u)=='H' &&
+     ((uint8_t)s[n-2u]&~0x20u)=='I' &&
+     ((uint8_t)s[n-1u]&~0x20u)=='F')
+   return k_ext_hif;
+ }
+ return k_ext_jpg;
 }
-__attribute__((minsize))
+LIVE_HEIF_SEC
+int live_paths(const char*source,char jpg[128],char mov[128]){
+ return layout2(source,k_top_live,4,0,still_ext(source),k_ext_mov,jpg,mov);
+}
+LIVE_HEIF_SEC
 int live_paths_100live(const char*source,char jpg[128],char mov[128]){
- return layout2(source,"DCIM",4,"100LIVE_",".JPG",".MOV",jpg,mov);
+ return layout2(source,k_top_dcim,4,k_sub_100live,still_ext(source),k_ext_mov,jpg,mov);
 }
 __attribute__((minsize))
 int live_data_paths(const char*source,char man[128],char lvp[128]){
@@ -146,14 +163,63 @@ static __attribute__((noinline,minsize)) uint8_t *select_io(live_transaction_wor
  *cap_out=ext?(io_bytes&~(size_t)65535u):LIVE_TX_ALIGN_IO;
  return ext?io_buf:w->io;
 }
-static __attribute__((noinline,minsize)) int copy_file_raw(
+static inline int is_heif_ftyp(const uint8_t *p,size_t n){
+ return n>=12u && p[4]=='f' && p[5]=='t' && p[6]=='y' && p[7]=='p';
+}
+static LIVE_HEIF_SEC int tx_heif_readat(void *ctx,uint64_t at,void *buf,size_t len){
+ return tx_readat((tx_fd *)ctx,at,buf,len);
+}
+/* Locate HEIF Exif TIFF: returns 1 if completely inside io[0..pn), 2 if outside prefix (via readat), -1 on error. */
+static LIVE_HEIF_SEC int tx_heif_find(tx_fd *tin,uint64_t src_size,uint8_t *io,size_t pn,size_t io_cap,
+ uint64_t *toff_out,size_t *tlen_out){
+ if(!live_heif_locate_tiff(io,pn,src_size,0,0,0,0,toff_out,tlen_out) &&
+    *toff_out<=pn && *tlen_out<=pn-(size_t)*toff_out)
+  return 1;
+ const uint8_t *pfx=(io_cap>=196608u && pn>=65536u)?io:0;
+ size_t pfx_n=pfx?65536u:0u;
+ uint8_t *scr=pfx?(io+65536u):io;
+ size_t scr_n=pfx?(io_cap-65536u):io_cap;
+ if(live_heif_locate_tiff(pfx,pfx_n,src_size,tx_heif_readat,tin,scr,scr_n,toff_out,tlen_out) ||
+    *tlen_out>io_cap)
+  return -1;
+ return 2;
+}
+static LIVE_HEIF_SEC int tx_probe_heif(tx_fd *tin,uint64_t src_size,
+ uint8_t *io,size_t pn,size_t io_cap,const char *uuid,unsigned *orient_out){
+ uint64_t toff=0u;size_t tlen=0u;
+ int loc=tx_heif_find(tin,src_size,io,pn,io_cap,&toff,&tlen);
+ if(loc<0)return -1;
+ uint8_t *tb=(loc==1)?(io+(size_t)toff):io;
+ if(loc==2 && tx_readat(tin,toff,io,tlen))return -1;
+ *orient_out=live_jpeg_orientation(tb,tlen);
+ return (uuid && live_tiff_pair_makernote(tb,tlen,uuid))?-1:0;
+}
+static LIVE_HEIF_SEC int copy_file_raw(
  const live_file_ops*f,const char*src,uint64_t src_size,
  const char*dst,const char *uuid,uint8_t*io,size_t io_cap,unsigned*rm_failed){
- int in=-1,out=-1,own=0,rc=-1;
+ int in=-1,out=-1,own=0,rc=-1,post_patch=0;
+ uint64_t patch_toff=0u;size_t patch_tlen=0u;
  if(f->open_read(f->opaque,src,&in))goto done;
  tx_fd tin={f,in,0,1};
  size_t n=src_size<io_cap?(size_t)src_size:io_cap;
- if(tx_readat(&tin,0,io,n)||(uuid&&live_jpeg_pair_prefix(io,n,uuid)))goto done;
+ if(tx_readat(&tin,0,io,n))goto done;
+ if(uuid){
+  if(is_heif_ftyp(io,n)){
+   int loc=tx_heif_find(&tin,src_size,io,n,io_cap,&patch_toff,&patch_tlen);
+   if(loc<0)goto done;
+   if(loc==1){
+    if(live_tiff_pair_makernote(io+(size_t)patch_toff,patch_tlen,uuid))goto done;
+   }else{
+    if(tx_readat(&tin,patch_toff,io,patch_tlen) ||
+       live_tiff_pair_makernote(io,patch_tlen,uuid))goto done;
+    if(stop(f)){rc=-2;goto done;}
+    if(tx_readat(&tin,0,io,n))goto done;
+    post_patch=1;
+   }
+  }else if(live_jpeg_pair_prefix(io,n,uuid)){
+   goto done;
+  }
+ }
  if(stop(f)){rc=-2;goto done;}
  if(f->create_exclusive(f->opaque,dst,&out))goto done;own=1;
  tx_fd tout={f,out,0,1};
@@ -163,6 +229,12 @@ static __attribute__((noinline,minsize)) int copy_file_raw(
   n=src_size-at<io_cap?(size_t)(src_size-at):io_cap;
   if(tx_readat(&tin,at,io,n)||tx_writeat(&tout,at,io,n))goto done;
   at+=n;yield(f);
+ }
+ if(post_patch){
+  if(stop(f)){rc=-2;goto done;}
+  if(tx_readat(&tin,patch_toff,io,patch_tlen) ||
+     live_tiff_pair_makernote(io,patch_tlen,uuid) ||
+     tx_writeat(&tout,patch_toff,io,patch_tlen))goto done;
  }
  int r=f->close(f->opaque,in);in=-1;if(r)goto done;
  r=f->close(f->opaque,out);out=-1;if(r)goto done;
@@ -217,8 +289,12 @@ static __attribute__((minsize)) int write_pair(live_transaction_workspace*w,cons
    size_t pn=t->native_size<pcap?(size_t)t->native_size:pcap;
    int rrc=tx_readat(&tin,0,io,pn);
    if(!rrc){
-    orient=live_jpeg_orientation(io,pn);
-    if(t->has_jpeg && live_jpeg_pair_prefix(io,pn,t->uuid))rrc=-1;
+    if(is_heif_ftyp(io,pn)){
+     if(tx_probe_heif(&tin,t->native_size,io,pn,io_cap,t->has_jpeg?t->uuid:0,&orient))rrc=-1;
+    }else{
+     orient=live_jpeg_orientation(io,pn);
+     if(t->has_jpeg && live_jpeg_pair_prefix(io,pn,t->uuid))rrc=-1;
+    }
    }
    int cr=f->close(f->opaque,in);in=-1;
    if(t->has_jpeg && (rrc||cr))goto done;

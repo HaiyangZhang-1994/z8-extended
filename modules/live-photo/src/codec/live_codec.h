@@ -104,9 +104,26 @@ int live_mov_finish_with(live_mov *,uint64_t press_us,uint32_t last_duration_us,
  * which appends the preserved Apple metadata tail as the last moov children. */
 int live_mov_finish_prefix(live_mov *,uint64_t press_us,uint32_t last_duration_us,
  const char uuid[36],live_mov_trak_fn,void *ctx);
-/* In-place APP1 prefix edit on a COPY only. Full file offsets/length remain identical.
-   Supply prefix through end of EXIF APP1 (normally <=65540). Rejects missing/short MakerNote. */
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
+#define LIVE_HEIF_SEC    __attribute__((section(".v71r7_lut_core.live_heif"), noinline, minsize))
+#define LIVE_HEIF_RODATA __attribute__((section(".v71r7_lut_core.rodata.live_heif")))
+#else
+#define LIVE_HEIF_SEC    __attribute__((noinline))
+#define LIVE_HEIF_RODATA
+#endif
+
+/* Random-access reader callback for ISO-BMFF HEIF (.HIF) box/item traversal. */
+typedef int (*live_read_at_fn)(void *ctx,uint64_t at,void *buf,size_t len);
+/* Locate the EXIF TIFF header ("II*\0" or "MM\0*") inside an ISO-BMFF HEIF (.HIF) 'Exif' item.
+   Reads from prefix[0..prefix_len) when covered, else via read_at into 64B-aligned scratch. */
+int live_heif_locate_tiff(const uint8_t *prefix,size_t prefix_len,uint64_t file_size,
+ live_read_at_fn read_at,void *read_ctx,uint8_t *scratch,size_t scratch_cap,
+ uint64_t *tiff_off_out,size_t *tiff_len_out);
+/* In-place 69-byte Apple Live Photo MakerNote UUID injection on a raw TIFF block (0 byte shift). */
+int live_tiff_pair_makernote(uint8_t *t,size_t tn,const char uuid[36]);
+/* In-place APP1 / HEIF Exif prefix edit on a COPY only. Full file offsets/length remain identical.
+   Supply prefix through end of EXIF APP1 / Exif item. Rejects missing/short MakerNote. */
 int live_jpeg_pair_prefix(uint8_t *prefix,size_t bytes,const char uuid[36]);
-/* v13: EXIF IFD0 Orientation (1..8) of a JPEG prefix, 1 when absent or malformed. */
+/* v13: EXIF IFD0 Orientation (1..8) of a JPEG/HEIF/TIFF prefix, 1 when absent or malformed. */
 unsigned live_jpeg_orientation(const uint8_t *prefix,size_t bytes);
 #endif

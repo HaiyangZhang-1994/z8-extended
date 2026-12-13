@@ -1265,6 +1265,14 @@ static __attribute__((noinline,minsize)) void extract_stem(char out[32],const ch
  unsigned k=0;while(k<30u && path[k+1u] && path[k+1u]!='.'){out[k]=path[k+1u];k++;}
  out[k]=0;
 }
+static LIVE_HEIF_SEC void rt_set_dst_ext(char *dst,int kind){
+ unsigned dlen=0u;
+ while(dlen<128u && dst[dlen])dlen++;
+ if(dlen>=4u && dst[dlen-4u]=='.'){
+  if(kind==2){dst[dlen-3u]='H';dst[dlen-2u]='I';dst[dlen-1u]='F';}
+  else if(kind==1){dst[dlen-3u]='J';dst[dlen-2u]='P';dst[dlen-1u]='G';}
+ }
+}
 static __attribute__((section(".live_extra"),noinline,minsize)) int stem_match(const char *path,const char *stem){
  if(!stem[0])return 0;
  unsigned k=0;while(k<30u && stem[k] && path[k+1u]==stem[k])k++;
@@ -1355,10 +1363,13 @@ static LIVE_EXT_SEC void live_pair_q_step(struct live_runtime *r){
     struct live_ticket *q=&tab[j];
     if(!q->open||q->generation<=s->floor||q->card_epoch!=s->epoch||(q->path[0]!='A'&&q->path[0]!='B'))continue;
     unsigned n=0;while(n<32 && q->path[n])n++;
-    if(ticket_ext_kind(q->path,n)!=1 || !stem_match(q->path,s->folder_stem) || !ticket_ready(q,tn,ref))continue;
+    int qk=ticket_ext_kind(q->path,n);
+    if((qk!=1 && qk!=2) || !stem_match(q->path,s->folder_stem) || !ticket_ready(q,tn,ref))continue;
+    char old_dst[32];rt_copy(old_dst,s->dst_jpg,32);old_dst[31]=0;
     rt_copy(s->src_jpg,q->path,32);s->src_size=q->size;q->open=0;
+    rt_set_dst_ext(s->dst_jpg,qk);
     struct live_pair_journal_rt *pj=live_pair_journal_rt_get(r,0);
-    if(pj)(void)live_pair_journal_set_src(&pj->j,0,s->dst_jpg,s->src_jpg,s->src_size);
+    if(pj)(void)live_pair_journal_set_src(&pj->j,0,old_dst,s->src_jpg,s->src_size);
     if(!best || s->seq<best->seq)best=s;
     break;
    }
@@ -1515,26 +1526,25 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
  if(!ticket_lock(r))return cs?1:0;
  int p100=live_storage_primary_100live();
  unsigned cap=0u;struct live_ticket *tab=ticket_table(r,&cap);
- struct live_ticket t={0},*first=0,*a_nef=0,*b_jpg=0,*hif_done=0;uint32_t epoch=LOAD(&r->card_epoch);
+ struct live_ticket t={0},*first=0,*a_nef=0,*b_jpg=0;uint32_t epoch=LOAD(&r->card_epoch);
  for(unsigned i=0;i<cap;i++) {struct live_ticket *q=&tab[i];
   if(!q->open || q->generation<=floor_at_pair || q->card_epoch!=epoch)continue;
   unsigned n=0;while(n<32 && q->path[n])n++;
   int kind=ticket_ext_kind(q->path,n);
-  if(kind==2){if(q->success && q->closed && q->size && (!hif_done||q->generation<hif_done->generation))hif_done=q;continue;}
   if(p100){
-   if(kind==1){
+   if(kind==1 || kind==2){
     if(pair_q_has_stem(q->path,epoch))continue;
     if(q->path[0]=='A'){if(!first || q->generation<first->generation)first=q;}
     else if(q->path[0]=='B'){if(!b_jpg || q->generation<b_jpg->generation)b_jpg=q;}
    } else if(kind==3 && q->path[0]=='A'){
     if(!a_nef || q->generation<a_nef->generation)a_nef=q;
    }
-  } else if(kind==1){
+  } else if(kind==1 || kind==2){
    if(!first || q->generation<first->generation)first=q;
   }
  }
  uint64_t tn=now_us();
- int abort_non_jpg=0,timed_out=0,t_is_nef=0;
+ int timed_out=0,t_is_nef=0,t_want_hif=0;
  if(p100 && a_nef && a_nef->closed && !a_nef->size){a_nef->open=0;a_nef=0;}
  struct live_ticket *cand=first ? first : (a_nef ? a_nef : b_jpg);
  int first_seen=(cand!=0);
@@ -1546,11 +1556,16 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
   if(a_nef){char stem[32];extract_stem(stem,t.path);if(stem_match(a_nef->path,stem))a_nef->open=0;}
  } else if(p100 && ticket_ready(a_nef,tn,ready_ref)){
   t=*a_nef;a_nef->open=0;t_is_nef=1;
+  char stem[32];extract_stem(stem,t.path);
+  for(unsigned i=0;i<cap;i++){
+   struct live_ticket *q=&tab[i];
+   if(!q->open || q->generation<=floor_at_pair || q->card_epoch!=epoch)continue;
+   unsigned n=0;while(n<32 && q->path[n])n++;
+   if(ticket_ext_kind(q->path,n)==2 && stem_match(q->path,stem)){t_want_hif=1;break;}
+  }
  } else if(p100 && !first && (!a_nef || nef_stalled) && ticket_ready(b_jpg,tn,ready_ref)){
   if(a_nef)a_nef->open=0;
   t=*b_jpg;b_jpg->open=0;
- } else if(!cand && hif_done){
-  hif_done->open=0;abort_non_jpg=1;
  } else {
   int first_closed_zero=(cand && cand->closed && !cand->size);
   int wait_grace=(cand && cand->closed && cand->size && cand->success_us &&
@@ -1569,21 +1584,21 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
  ticket_unlock(r);
  if(!t.open){
   if(cs) {
-   if(abort_non_jpg || timed_out) {
+   if(timed_out) {
     uint32_t exp=LIVE_JOB_READY_TO_MUX;
     if(__atomic_compare_exchange_n(&cj->state,&exp,LIVE_JOB_FREE,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)) {
      if(cs->ncdt_job_seq==cj->seq_id){cs->ncdt_job_seq=0;cs->ncdt_len=0;}
-     rt_log(&r->stream,tn,EV_MUX_ABORT,abort_non_jpg?0x484946u:0x544fu,cj->seq_id);
+     rt_log(&r->stream,tn,EV_MUX_ABORT,0x544fu,cj->seq_id);
     }
     return live_cont_ready_jobs(cs)>0u?1:0;
    }
-   /* While waiting for DSC_xxxx.JPG to close (e.g. deferred FilmSim photo0), pre-encode NCDT! */
+   /* While waiting for DSC_xxxx.JPG/.HIF to close (e.g. deferred FilmSim photo0), pre-encode NCDT! */
    live_cont_preencode_ncdt(r,cs,cj);
    return first_seen?1:0;
   }
-  if(abort_non_jpg || timed_out){
+  if(timed_out){
    if(live_stream_abort_pending_job(&r->stream))
-    rt_log(&r->stream,tn,EV_MUX_ABORT,abort_non_jpg?0x484946u:0x544fu,0);
+    rt_log(&r->stream,tn,EV_MUX_ABORT,0x544fu,0);
   }
   return 0;
  }
@@ -1668,6 +1683,7 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
  rt_copy(r->debug_ticket_path,t.path,32);
  char checkjpg[128],checkmov[128];
  r->debug_path_result=(uint32_t)(-(p100?live_paths_100live(t.path,checkjpg,checkmov):live_paths(t.path,checkjpg,checkmov)));
+ if(t_want_hif)rt_set_dst_ext(checkjpg,2);
  {
   const struct live_diag *D=&r->stream.diag;
   uint64_t avg_c=D->n_convert?D->sum_convert_us/D->n_convert:0;

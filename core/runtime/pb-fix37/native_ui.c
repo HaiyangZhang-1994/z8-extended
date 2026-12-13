@@ -95,14 +95,15 @@ static uint32_t draw_body(void *object,void *progress) {
     if(badge) {
         d->error=0;
         uint32_t result=icon32_paint(d,&pb_native_display_profile,0,&badge->badge_backing);
-        if(!result && d->error && d->scene->data) {
+        int face=d->scene->data_bytes==sizeof(FxSceneImage)+600u*380u*4u;
+        if(!face && !result && d->error && d->scene->data) {
             FxDemoScene text;
             FxSceneCommand commands[6];
             const FxSceneCommand *b=&d->scene->commands[1];
             pb_icon32_label(&text,commands,b->x,b->y,b->glyph,b->scale);
             result=icon32_paint_scene(d,&pb_native_display_profile,0,&badge->badge_backing,&text);
         }
-        atomic_store_explicit(&badge->badge_blocked,result==2u,memory_order_release);
+        atomic_store_explicit(&badge->badge_blocked,result==2u || (face && !result),memory_order_release);
         if(result==2u){d->callbacks++;return 1;}
         return result;
     }

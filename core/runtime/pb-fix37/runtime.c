@@ -1,5 +1,6 @@
 /* C3.11 emulation layer. No writable code/RX state; all state is Nikon heap.
  * Native GUI callbacks only see cached scenes. Card reads happen here on CPU2. */
+#include "z8_pbface.h"
 #include "runtime.h"
 #include "ui.h"
 #include "icon32_layout.h"
@@ -55,7 +56,7 @@ static uintptr_t *slot(void){return slot_create(0);}
 FxRegistry *pb_registry(void){
  return fx_registry((uintptr_t *)(uintptr_t)Z8_NF_REGISTRY_ROOT_VA,0);
 }
-PbRuntime *pb_runtime_get(void){uintptr_t *p=slot();if(!p)return 0;uintptr_t s=__atomic_load_n(p,__ATOMIC_ACQUIRE);if(!ram(s,sizeof(PbRuntime)))return 0;PbRuntime*r=(void*)s;return r->magic==PB_MAGIC&&r->bytes==sizeof(*r)?r:0;}
+PbRuntime *pb_runtime_get(void){uintptr_t *p=slot();if(!p)return 0;uintptr_t s=__atomic_load_n(p,__ATOMIC_ACQUIRE);if(!ram(s,sizeof(PbRuntime)+sizeof(Z8Pbf)))return 0;PbRuntime*r=(void*)s;return r->magic==PB_MAGIC&&r->bytes==sizeof(*r)&&((Z8Pbf *)(r+1))->media==(const volatile uint32_t *)&r->media_epoch?r:0;}
 uint32_t pb_get_key(void){PbRuntime*r=pb_runtime_get();return r?LOAD(&r->key):9;}
 /* Every cancellation changes the generation, even when the producer already
  * closed the gate. Only the holder of that generation can publish a scene. */
@@ -259,7 +260,7 @@ uint32_t pb_ui_poll_wrap(void *flags){
   if(!r->display.display.attached)result=pb_display_attach(&r->display,&r->scene,&r->gate);
   if(result==FX_OK)result=pb_display_present(&r->display,&r->scene);
   r->badge_present_us=now_us();
-  if(result==FX_OK){r->badge_pose=pose;r->ui_presented++;if(r->scene.data&&r->display.display.scene!=&r->badge_scene)r->rendered_frames++;}
+  if(result==FX_OK){r->badge_pose=pose;__atomic_add_fetch(&r->ui_presented,1,__ATOMIC_RELEASE);if(r->scene.data&&r->display.display.scene!=&r->badge_scene)r->rendered_frames++;}
   else {r->ui_render_error=(uint32_t)result;pb_close_gate(r,0);}
  }
  if(request==2||!(LOAD(&r->gate)&1)||LOAD(&r->ui_leaving)){
@@ -275,6 +276,7 @@ uint32_t pb_ui_wait_wrap(void){
 void pb_ui_leave(void){
  /* Called on the native owner BEFORE playback teardown/state transfer. */
  PbRuntime*r=pb_runtime_get();if(!r)return;
+ PBF_SET(((Z8Pbf *)(r+1))->cancel,1);
  STORE(&r->ui_leaving,1);pb_close_gate(r,0);
  if(playback_owner()&&r->display.display.attached){pb_display_detach(&r->display);r->ui_detached++;}
  pb_clear_pending(r);
@@ -339,18 +341,34 @@ static int other_card_mounted(uint32_t id){
 }
 static int live_pair_for(PbRuntime*r,uint32_t id){
  int is_jpg=!memcmp(r->native_path+25,".JPG",5);
- if(!is_jpg&&memcmp(r->native_path+25,".NEF",5))return 0;
- /* 1 & 2. Same card: single .MAN read covers both .JPG and .NEF manifests. */
+ int is_hif=!memcmp(r->native_path+25,".HIF",5);
+ int is_nef=!memcmp(r->native_path+25,".NEF",5);
+ if(!is_jpg&&!is_hif&&!is_nef)return 0;
+ /* 1 & 2. Same card: single .MAN read covers .JPG, .HIF, and .NEF manifests. */
  if(live_manifest_card(r,r->native_path))return 1;
- /* 3. Peer card (dual-card RAW(A)+JPG(B) or Backup): probe mounted peer volume
+ /* 3. Peer card (dual-card RAW(A)+JPG/HIF(B) or Backup): probe mounted peer volume
   * only when the same-card sibling extension does not exist (pure read-only). */
  if(other_card_mounted(id)){
   char sibling[64];uint64_t same_size=0;
   memcpy(sibling,r->native_path,30);
-  memcpy(sibling+25,is_jpg?".NEF":".JPG",5);
-  if(readfile(sibling,0,0,0,&same_size)!=0){
-   sibling[0]=(sibling[0]=='A')?'B':'A';
-   if(live_manifest_card(r,sibling))return 1;
+  if(is_jpg||is_hif){
+   memcpy(sibling+25,".NEF",5);
+   if(readfile(sibling,0,0,0,&same_size)!=0){
+    sibling[0]=(sibling[0]=='A')?'B':'A';
+    if(live_manifest_card(r,sibling))return 1;
+   }
+  }else{
+   memcpy(sibling+25,".JPG",5);
+   if(readfile(sibling,0,0,0,&same_size)!=0){
+    memcpy(sibling+25,".HIF",5);
+    if(readfile(sibling,0,0,0,&same_size)!=0){
+     sibling[0]=(sibling[0]=='A')?'B':'A';
+     memcpy(sibling+25,".JPG",5);
+     if(live_manifest_card(r,sibling))return 1;
+     memcpy(sibling+25,".HIF",5);
+     if(live_manifest_card(r,sibling))return 1;
+    }
+   }
   }
  }
  return 0;
@@ -415,10 +433,86 @@ static void pb_release_buffers(PbRuntime *r){
  void *p;
  if((p=r->pixels)!=0){r->pixels=0;FN(0x40d2c448,void(*)(void*))(p);}
 }
+/* After PbRuntime, same retained task lifetime. Not addressable by the GUI.
+ * Keep transient source pixels after the RGBA canvas, away from badge scratch. */
+_Static_assert(PB_SCENE_DATA_BYTES>=1572864+460800,"PB snapshot capacity");
+static int pbf_current(PbRuntime *r,uint32_t *id){
+    return !pb_standby_paused(r) && !LOAD(&r->ui_leaving) && !LOAD(&r->shutdown)
+        && !LOAD(&r->nb_stage) && !r->playing && !LOAD(&r->nb_request)
+        && current(id) && ((*id>>29)&3u)<2u;
+}
+static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
+    Z8Pbf *p=(Z8Pbf *)(r+1);
+    uint32_t id=0,ep=LOAD(&r->media_epoch),key=LOAD(&r->key_epoch);
+    if (!z8_pbf_bind(p) || !pbf_current(r,&id)) id=0;
+    if(!p->view.phase && !PBF_GET(p->event)) {PBF_SET(p->available,id);return 0;}
+    uint32_t phase=p->view.phase;
+    if (phase && !p->dirty) {
+        /* UI also takes this ticket to revalidate a retained viewport. */
+        uint32_t pending=LOAD(&r->render_request);
+        if (pending || LOAD(&r->badge_blocked)) {
+            /* Wait for GUI retry on uncover, without regenerating 912k. */
+            PBF_SET(p->armed,0);p->seen=phase;
+        } else if (p->seen==phase && PBF_GET(r->ui_presented)!=p->rendered) {
+            PBF_SET(p->armed,phase);p->seen=0;
+        }
+        if (!pending && (!LOAD(&r->display.display.attached) || LOAD(&r->gate)!=(r->compose_epoch|1u))) {
+            /* Failed upload or detached viewport. Never reuse an earlier OK. */
+            PBF_SET(p->armed,0);id=0;
+        }
+    }
+    int action=z8_pbf_advance(p,id,ep,key,now_us());
+    PBF_SET(p->available,id);
+    if(action<=0) {
+        if(action<0){hide(r);p->seen=0;r->current_id=0;STORE(&r->cache_valid,0);}
+        return action<0;
+    }
+    /* Clear the previous LIVE badge before moving to a larger rectangle. */
+    if (!phase && (LOAD(&r->display.display.attached) || LOAD(&r->render_request))) {
+        hide(r);return 1;
+    }
+    pb_ensure_buffers(r);
+    if(!r->pixels){PBF_SET(p->available,0);z8_pbf_advance(p,0,ep,key,now_us());hide(r);return 1;}
+    if(action>=2) {
+        PBF_SET(p->armed,0);
+        int ok=0,n=0;
+        uint32_t current_id=0;
+        if(pb_io_enter(r)) {
+            ok=action==3 ? z8_pbface_roi(id,r->pixels+1572864,460800,&p->view.image,
+                 p->view.rect,p->overview.image.w,p->overview.image.h) : z8_pbface_read(id,r->pixels+1048576,460800,&p->view.image);
+            pb_io_leave();
+        }
+        if(ok && !PBF_GET(p->cancel) && PBF_GET(p->event)!=PBK_BACK) n=action==3 ? z8_pbface_refine(&p->view.image,p->view.boxes,8) : z8_pbface_detect(&p->view.image,p->view.boxes,8);
+        if (!pbf_current(r,&current_id)||id!=current_id||LOAD(&r->media_epoch)!=ep||
+            LOAD(&r->key_epoch)!=key || PBF_GET(p->cancel) || (action==2 && PBF_GET(p->event)==PBK_BACK)){
+            z8_pbf_advance(p,0,ep,key,now_us());hide(r);return 1;
+        }
+        if(PBF_GET(p->event)==PBK_BACK){PBF_SET(p->event,0);ok=-1;}
+        z8_pbf_finish(p,ok,n);
+    }
+    if(p->dirty && ready_to_write(r,key)){
+        r->current_id=id;
+        uint8_t *dst=r->pixels;
+        FxSceneImage im={600,380,2400,FX_SCENE_RGBA8,sizeof(im),0};
+        memcpy(dst,&im,sizeof(im));
+        z8_pbface_draw(dst+sizeof(im),&p->view);
+        r->commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0,0,0,0};
+        r->commands[1]=(FxSceneCommand){FX_SCENE_RECT,0,0,1,1,0};
+        r->commands[2]=(FxSceneCommand){FX_SCENE_IMAGE,0,0,600,380,0};
+        r->scene.width=1280;r->scene.height=800;r->scene.count=3;
+        r->scene.capacity=8;r->scene.commands=r->commands;r->scene.data=dst;
+        r->scene.data_bytes=r->scene.data_capacity=sizeof(im)+600*380*4;
+        p->rendered=PBF_GET(r->ui_presented);
+        if(present(r,key)){p->dirty=0;p->seen=p->view.phase;}
+    }
+    return 1;
+}
+
 static void worker(void *arg){
  PbRuntime*r=arg;r->started=1;uint32_t lastkey=LOAD(&r->key_epoch),lastid=0,last_mux=__atomic_load_n(PB_MUX_SEQ,__ATOMIC_ACQUIRE);uint64_t nb2_idle=0;int buf_tried=0;
  for(;;){
   r->polls++;
+  if(pb_face_work(r)){lastid=0;lastkey=LOAD(&r->key_epoch);yield();continue;}
   if(!pb_livephoto_loaded()){
    hide(r);r->current_id=0;STORE(&r->cache_valid,0);STORE(&r->start_request,0);
    STORE(&r->ui_leaving,0);STORE(&r->neg_cached_epoch,0);lastid=0;
@@ -512,10 +606,10 @@ static void worker(void *arg){
  }
 }
 void pb_boot(void){
- if(!pb_livephoto_loaded())return;
+ if(!pb_livephoto_loaded()&&!z8_pbf_bind(0))return;
  uintptr_t*p=slot_create(1);if(!p||__atomic_load_n(p,__ATOMIC_ACQUIRE))return;
- PbRuntime*r=FN(0x40d2c408,void*(*)(uint32_t,uint32_t))(sizeof(*r),0);if(!r)return;
- memset(r,0,sizeof(*r));r->magic=PB_MAGIC;r->bytes=sizeof(*r);
+ PbRuntime*r=FN(0x40d2c408,void*(*)(uint32_t,uint32_t))(sizeof(*r)+sizeof(Z8Pbf),0);if(!r)return;
+ memset(r,0,sizeof(*r)+sizeof(Z8Pbf));((Z8Pbf *)(r+1))->media=(const volatile uint32_t *)&r->media_epoch;r->magic=PB_MAGIC;r->bytes=sizeof(*r);
  FxRegistry*g0=pb_registry();
  r->key=(g0&&__atomic_load_n(&g0->spare[1],__ATOMIC_ACQUIRE)==1u)?0u:9u;
  r->media_epoch=1;r->preview_fd=-1;
@@ -541,6 +635,7 @@ void pb_system_notify(const void *message){
   *          NOT a shutdown event! Never latch shutdown=1 on ev=16.
   *  - ev=22..31: native card lifecycle events (including format, slot at +40). */
  if(event==7u||(event>=22u&&event<=31u)){
+  PBF_SET(((Z8Pbf *)(r+1))->cancel,1);
   if(event==7u)STORE(&r->standby_pause,1u);
   pb_close_gate(r,0);
   atomic_fetch_add_explicit(&r->key_epoch,1,memory_order_acq_rel);
@@ -559,8 +654,9 @@ void pb_system_notify(const void *message){
  }
 }
 uint32_t pb_key_notify(const uint8_t *body){
- if(!pb_livephoto_loaded())return 0;
+ if(!pb_livephoto_loaded()&&!z8_pbf_bind(0))return 0;
  pb_boot();PbRuntime*r=pb_runtime_get();if(!r||!body)return 0;
+ if(PBF_GET(((Z8Pbf *)(r+1))->visible)||!pb_livephoto_loaded())return 0;
  static const uint8_t offsets[]={0x7,0x8,0x9,0xb,0xc,0xe,0xf,0x10,0x11,0x14,0x15,0x16,0x18,0x19,0x1b,0x1c,0x1e,0x1f,0x20,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x29,0x2a,0x2b,0x2c,0x2d,0x2e,0x2f,0x30,0x31,0x32,0x33,0x36,0x39,0x3b,0x3c,0x3d,0x3e,0x41,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4a,0x4b,0x4c,0x4d,0x4e,0x50,0x51,0x52,0x53,0x54,0x55,0x58,0x5c,0x5d,0x5e,0x5f,0x60,0x61,0x62,0x63,0x64,0x65,0x66,0x67,0x68,0x69,0x6a,0x6b,0x6c,0x6d,0x6e,0x6f,0x70,0x71,0x72,0x73,0x74,0x76,0x7a,0x7b};
  unsigned rising=0,rec=0,leaving=0;
  for(unsigned i=0;i<sizeof(offsets);i++){unsigned o=offsets[i];if(body[o]&&!r->previous_keys[o]){rising++;if(o==9)rec=1;if(o==7||o==0x43||o==0x44)leaving=1;}r->previous_keys[o]=body[o];}
@@ -588,7 +684,7 @@ static void enqueue(PbRuntime*r,unsigned op,uint32_t id,const LiveManifest *m){
 }
 uint32_t pb_delete_wrap(uint32_t id,uint32_t flags){
  PbRuntime*r=pb_runtime_get();LiveManifest m={0};int valid=r&&r->cache_valid&&r->cached_id==id&&
-  r->lookup_epoch==LOAD(&r->media_epoch)&&!memcmp(r->native_path,r->manifest.native_path,30);
+  r->lookup_epoch==LOAD(&r->media_epoch)&&!memcmp(r->native_path,r->manifest.native_path,26);
  if(valid)m=r->manifest;
  if(r&&LOAD(&r->nb_stage)==2u&&id==r->nb_movie){r->nb_refused++;return 0x0432008bu;}
  if(r)nb_end(r);
@@ -598,7 +694,7 @@ uint32_t pb_delete_wrap(uint32_t id,uint32_t flags){
 uint32_t pb_protect_wrap(void *object,uint32_t protect){
  PbRuntime*r=pb_runtime_get();uint32_t id=object?*(uint32_t*)((uint8_t*)object+0x28):0;
  LiveManifest m={0};int valid=r&&r->cache_valid&&r->cached_id==id&&
-  r->lookup_epoch==LOAD(&r->media_epoch)&&!memcmp(r->native_path,r->manifest.native_path,30);if(valid)m=r->manifest;
+  r->lookup_epoch==LOAD(&r->media_epoch)&&!memcmp(r->native_path,r->manifest.native_path,26);if(valid)m=r->manifest;
  uint32_t status=pb_protect_original(object,protect);
  if(status==0x04320080&&valid){r->protect_success++;enqueue(r,LIVE_SYNC_PROTECT,id,&m);}return status;
 }

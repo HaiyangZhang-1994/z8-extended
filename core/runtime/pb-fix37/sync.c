@@ -9,7 +9,7 @@ int live_sync_directory(char out[LIVE_SYNC_PATH],const char *p){
     /* A:\DCIM\100NCZ_8\DSC_0001.JPG (29 bytes). */
     if(!out||length(p,LIVE_SYNC_PATH)!=29||(p[0]!='A'&&p[0]!='B')||
        !equal(p+1,":\\DCIM\\",7)||p[16]!='\\'||p[25]!='.'||
-       (!equal(p+26,"JPG",3)&&!equal(p+26,"NEF",3)))return -1;
+       (!equal(p+26,"JPG",3)&&!equal(p+26,"NEF",3)&&!equal(p+26,"HIF",3)))return -1;
     for(unsigned i=8;i<16;i++)if(!namechar(p[i]))return -1;
     for(unsigned i=17;i<25;i++)if(!namechar(p[i]))return -1;
     unsigned folder=0,number=0;
@@ -24,7 +24,8 @@ int live_sync_file(char out[LIVE_SYNC_PATH],const char *p,unsigned kind){
     char stem[LIVE_SYNC_PATH];
     if(kind>=LIVE_FILE_COUNT||live_sync_directory(stem,p))return -1;
     if(kind<=LIVE_FILE_MOV){   /* A:\LIVE\folder\stem.ext */
-        out[0]=p[0];copy(out+1,":\\LIVE\\",7);copy(out+8,p+8,8);out[16]='\\';copy(out+17,p+17,8);copy(out+25,ext[kind],5);
+        const char *e=(kind==LIVE_FILE_JPG&&equal(p+26,"HIF",3))?".HIF":ext[kind];
+        out[0]=p[0];copy(out+1,":\\LIVE\\",7);copy(out+8,p+8,8);out[16]='\\';copy(out+17,p+17,8);copy(out+25,e,5);
     }else{copy(out,stem,29);copy(out+29,ext[kind],5);}
     return 0;
 }
@@ -36,7 +37,7 @@ int live_manifest_file(char out[LIVE_SYNC_PATH],const LiveManifest *m,unsigned k
         out[0]=m->native_path[0];
         copy(out+1,":\\DCIM\\100LIVE_\\",16);
         copy(out+17,m->native_path+17,8);
-        copy(out+25,kind==LIVE_FILE_JPG?".JPG":".MOV",5);
+        copy(out+25,kind==LIVE_FILE_JPG?(equal(m->native_path+26,"HIF",3)?".HIF":".JPG"):".MOV",5);
         return 0;
     }
     return live_sync_file(out,m->native_path,kind);
@@ -110,6 +111,12 @@ int live_sync_step(LiveSyncJournal *j,const LiveSyncOps *o){
         }else{
             if(o->set_readonly(o->ctx,path,0)||o->remove_file(o->ctx,path))return 2;
             if(i==3)e->phase=1;
+        }
+        if(i==LIVE_FILE_JPG&&equal(e->identity.native_path+26,"NEF",3)){
+            copy(path+25,".HIF",5);
+            if(o->volume_ready(o->ctx,e->identity.native_path[0],e->identity.volume_generation))return 2;
+            if(e->operation==LIVE_SYNC_PROTECT){if(o->set_readonly(o->ctx,path,protected_members!=0))return 2;
+            }else if(o->set_readonly(o->ctx,path,0)||o->remove_file(o->ctx,path))return 2;
         }
         if(o->yield)o->yield(o->ctx);
     }

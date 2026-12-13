@@ -55,14 +55,21 @@ static int stem_file(char out[LIVE_SYNC_PATH],const char *stem,unsigned kind){
 static int confined(LiveNativeSync*c,const char *path,int directory){
     if(directory)return -1;   /* flat layout: sync never removes directories */
     char allowed[LIVE_SYNC_PATH];
-    for(unsigned i=0;i<LIVE_FILE_COUNT;i++)if(!stem_file(allowed,c->directory,i)&&eq(path,allowed))return 0;
-    /* 100LIVE_ layout: X:\DCIM\100LIVE_\<stem>.(JPG|MOV), same drive & 8-char stem only. */
+    for(unsigned i=0;i<LIVE_FILE_COUNT;i++){
+        if(!stem_file(allowed,c->directory,i)){
+            if(eq(path,allowed))return 0;
+            if(i==LIVE_FILE_JPG){cp(allowed+25,".HIF",5);if(eq(path,allowed))return 0;}
+        }
+    }
+    /* 100LIVE_ layout: X:\DCIM\100LIVE_\<stem>.(JPG|HIF|HEIC|MOV), same drive & 8-char stem only. */
     if(len(c->directory,LIVE_SYNC_PATH)==29&&(c->directory[0]=='A'||c->directory[0]=='B')&&
        prefix(c->directory+1,":\\LIVEDATA\\",11)&&c->directory[20]=='\\'){
         allowed[0]=c->directory[0];
         cp(allowed+1,":\\DCIM\\100LIVE_\\",16);
         cp(allowed+17,c->directory+21,8);
         cp(allowed+25,".JPG",5);if(eq(path,allowed))return 0;
+        cp(allowed+25,".HIF",5);if(eq(path,allowed))return 0;
+        cp(allowed+25,".HEIC",6);if(eq(path,allowed))return 0;
         cp(allowed+25,".MOV",5);if(eq(path,allowed))return 0;
     }
     return -1;

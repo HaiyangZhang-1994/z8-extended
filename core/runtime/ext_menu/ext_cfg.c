@@ -1755,6 +1755,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         /* An unrelated reload must not mutate the gallery under CPU1. */
         if (!pbf || claimed || old==PBJ_IDLE || old==PBJ_REPLY) {
         pair_ok = pair_ok && pair_recover(drv);
+        if (pair_ok) z8_allinone_ensure_face_models_queued(drv);
         int ready = pair_ok && z8_faceprio_ensure_ready(drv, read_small_file);
         int vault_ok=pair_ok && ext_cfg_vault_load(drv);
         if(claimed) {

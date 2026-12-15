@@ -45,13 +45,27 @@ typedef struct z8_p0_dcf_cap_dcf {
     uint8_t  _pad[48];         /* +0x50..0x7F -> 128 B (Lines 1 & 2, single writer = DCF task!) */
 } Z8P0DcfCapDcf;
 
+#define Z8_P0_NPU_LATCH_VALID     (1u << 0)
+#define Z8_P0_NPU_LATCH_HAS_EYES  (1u << 1)
+#define Z8_P0_NPU_LATCH_MISS_SH   8u
+#define Z8_P0_NPU_LATCH_MISS_MASK 0xFFu
+#define Z8_P0_NPU_LATCH_GID_SH    16u
+
 typedef struct z8_p0_dcf_cap_c2 {
     uint32_t pb_kicked_seq;    /* +0x00: req_seq for which 0x403b1bb0 auto-PB was issued */
     uint32_t pb_boot_kicks;    /* +0x04: times z8_fp_album_tick ensured pb_boot() */
     uint32_t stem_match_cnt;   /* +0x08: new-photo stem matches confirmed before extract */
     uint32_t stem_wait_cnt;    /* +0x0C: stale-photo waits skipped while DCF index caught up */
     uint32_t auto_open_cnt;    /* +0x10: worker-driven PBK_OPEN auto-triggers */
-    uint32_t _res[11];         /* +0x14..0x3F -> 64 B (Line 3, single writer = CPU2) */
+    uint32_t npu_latch_seq;    /* +0x14: even/odd seqlock (writer = CPU2 guide_tick/album_tick) */
+    uint32_t npu_latch_req;    /* +0x18: pb_req_seq for which NPU face+eye latch is valid */
+    uint32_t npu_latch_meta;   /* +0x1C: bit0=valid, bit1=has_eyes, [15:8]=miss_cnt, [23:16]=gid */
+    uint32_t npu_face_xy;      /* +0x20: x | (y << 16) in 540x540 center-50% sensor space */
+    uint32_t npu_face_wh;      /* +0x24: w | (h << 16) in 540x540 center-50% sensor space */
+    uint32_t npu_leye_xy;      /* +0x28: eye0 x | (y << 16) in 540x540 sensor space */
+    uint32_t npu_reye_xy;      /* +0x2C: eye1 x | (y << 16) in 540x540 sensor space */
+    uint32_t dec_orient;       /* +0x30: EXIF orientation (1/3/6/8) from last center decode */
+    uint32_t _res[3];          /* +0x34..0x3F -> 64 B (Line 3, single writer = CPU2) */
 } Z8P0DcfCapC2;
 
 typedef struct z8_p0_dcf_cap_mbox {

@@ -252,6 +252,8 @@ typedef enum z8_ai_slot_id {
 #define Z8_B1_SWAP_META_HAS_BIRDNP       (1u << 17)
 #define Z8_B1_SWAP_META_LAST_FACENP      (1u << 18)
 #define Z8_B1_SWAP_META_LAST_BIRDNP      (1u << 19)
+#define Z8_B1_SWAP_META_HAS_FACE_A1A     (1u << 20)
+#define Z8_B1_SWAP_META_HAS_FACE_LAND5   (1u << 21)
 
 /* r139: Lock-free 64 B Layer0 <-> SubjectDb frame sync sidecar @ 0x0A1171E840..0x0A1171E87F */
 #define Z8_L0_TAP_SYNC_VA                0x0A1171E840ULL

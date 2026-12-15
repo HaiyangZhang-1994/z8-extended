@@ -29,6 +29,9 @@
 #ifndef Z8_AI_HUB_HOST_TEST
 #include "z8_xm6_c2_probe.h"
 #include "z8_faceprio_worker.h"
+#include "z8_nf_shared.h"
+#include "z8_enroll_hud_card.h"
+#include "z8_p0_ux_bridge.h"
 #endif
 
 /* ============================================================================
@@ -911,10 +914,17 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
 
     int has_facenp = aio_file_exists(drive_letter, "FACENP.BIN");
     int has_birdnp = aio_file_exists(drive_letter, "BIRDNP.BIN");
+    int has_a1a    = aio_file_exists(drive_letter, "FACEMDL_A1A.BIN") ||
+                     aio_file_exists(drive_letter, "FACEA1A.BIN");
+    int has_land5  = aio_file_exists(drive_letter, "LAND5MDL.BIN");
     if (afb1) {
-        uint32_t meta = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] & ~(Z8_B1_SWAP_META_HAS_FACENP | Z8_B1_SWAP_META_HAS_BIRDNP);
+        uint32_t meta = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] &
+                        ~(Z8_B1_SWAP_META_HAS_FACENP | Z8_B1_SWAP_META_HAS_BIRDNP |
+                          Z8_B1_SWAP_META_HAS_FACE_A1A | Z8_B1_SWAP_META_HAS_FACE_LAND5);
         if (has_facenp) meta |= Z8_B1_SWAP_META_HAS_FACENP;
         if (has_birdnp) meta |= Z8_B1_SWAP_META_HAS_BIRDNP;
+        if (has_a1a)    meta |= Z8_B1_SWAP_META_HAS_FACE_A1A;
+        if (has_land5)  meta |= Z8_B1_SWAP_META_HAS_FACE_LAND5;
         Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] = meta;
     }
 
@@ -995,9 +1005,8 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
         /* ONLY BIRDNP.BIN on card: load immediately at boot! */
         present_mask |= (1u << Z8_AI_SLOT_BIRDNP);
     }
-    if (aio_file_exists(drive_letter, "FACEMDL_A1A.BIN") ||
-        aio_file_exists(drive_letter, "FACEA1A.BIN"))  present_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
-    if (aio_file_exists(drive_letter, "LAND5MDL.BIN")) present_mask |= (1u << Z8_AI_SLOT_FACE_LAND5);
+    if (has_a1a)   present_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
+    if (has_land5) present_mask |= (1u << Z8_AI_SLOT_FACE_LAND5);
     if (allow_pcnnp && (hub->hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) == 0u) {
         if (aio_file_exists(drive_letter, "PCNNP754.BIN")) present_mask |= (1u << Z8_AI_SLOT_AIRPLANE754);
         if (aio_file_exists(drive_letter, "PCNNP700.BIN")) present_mask |= (1u << Z8_AI_SLOT_PEOPLE700);
@@ -1040,6 +1049,36 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
         hub->snap_reserved[AIO_SRES_DEFER_STATE] = 0u;
         hub->snap_reserved[AIO_SRES_REBOOT_CD]   = 0u;
         aio_arm_snap_slot13(hub, want_snap);
+    }
+}
+
+void z8_allinone_ensure_face_models_queued(char drive_letter) {
+    z8_allinone_ensure_init();
+    volatile Z8AiHubState *hub = aio_hub();
+    if (hub->magic != Z8_AI_HUB_MAGIC || hub->safe_rollback_latched != 0u) {
+        return;
+    }
+    const z8_ai_loader_ops_t *lops = aio_loader_ops();
+    uint32_t add_mask = 0u;
+    if (z8_ai_slot_get_state(hub, lops, Z8_AI_SLOT_FACE_A1A) != Z8_AI_SLOT_COMMITTED &&
+        (aio_file_exists(drive_letter, "FACEMDL_A1A.BIN") || aio_file_exists(drive_letter, "FACEA1A.BIN"))) {
+        add_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
+    }
+    if (z8_ai_slot_get_state(hub, lops, Z8_AI_SLOT_FACE_LAND5) != Z8_AI_SLOT_COMMITTED &&
+        aio_file_exists(drive_letter, "LAND5MDL.BIN")) {
+        add_mask |= (1u << Z8_AI_SLOT_FACE_LAND5);
+    }
+    if (z8_ai_slot3_active_magic(hub) != Z8_AI_MAGIC_FACENP &&
+        aio_file_exists(drive_letter, "FACENP.BIN")) {
+        add_mask |= (1u << Z8_AI_SLOT_FACENP);
+    }
+    if (add_mask != 0u) {
+        hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] = (uint32_t)(uint8_t)drive_letter;
+        uint32_t qm = hub->snap_reserved[AIO_SRES_QUEUE_MASK] | add_mask;
+        if (hub->loader_state == Z8_AI_LDR_IDLE) {
+            qm = aio_try_start_next_queued(hub, qm, drive_letter);
+        }
+        hub->snap_reserved[AIO_SRES_QUEUE_MASK] = qm;
     }
 }
 
@@ -1200,6 +1239,39 @@ void z8_allinone_worker_step(void) {
     z8_subject_detect_mode_t subj_mode =
         (bird_hold > 0u) ? Z8_SUBJ_MODE_BIRD :
         ((auto_hold > 0u) ? Z8_SUBJ_MODE_AUTO : Z8_SUBJ_MODE_PEOPLE);
+
+#ifndef Z8_AI_HUB_HOST_TEST
+    /* r7 P0-2 fix: While photo/album face enrollment is active (or FACE_A1A/LAND5 were
+     * rolled back after a prior card-change/rollback while card is now ACTIVE), automatically
+     * recover CPU face models and prioritize FACENP in Core 2 Slot 3 even in Birds mode! */
+    int enroll_wants_facenp = 0;
+    if (!z8_nf_is_safe_bypass()) {
+        const volatile Z8EnrollSharedBlock *esh = z8_enroll_shared_state();
+        if (__atomic_load_n(&esh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
+            esh->version == Z8_ENROLL_SHARED_VERSION) {
+            uint32_t ps = __atomic_load_n(&esh->pb_stage, __ATOMIC_ACQUIRE);
+            if (ps != 0u || z8_p0_direct_is_active()) {
+                enroll_wants_facenp = 1;
+            }
+        }
+        if (hub->loader_state == Z8_AI_LDR_IDLE && hub->safe_rollback_latched == 0u &&
+            afb1 && afb1->magic == Z8_AF_B1_MAGIC) {
+            uint32_t qm = hub->snap_reserved[AIO_SRES_QUEUE_MASK];
+            if ((meta & Z8_B1_SWAP_META_HAS_FACE_A1A) != 0u &&
+                hub->slots[Z8_AI_SLOT_FACE_A1A].state == Z8_AI_SLOT_ROLLED_BACK) {
+                qm |= (1u << Z8_AI_SLOT_FACE_A1A);
+            }
+            if ((meta & Z8_B1_SWAP_META_HAS_FACE_LAND5) != 0u &&
+                hub->slots[Z8_AI_SLOT_FACE_LAND5].state == Z8_AI_SLOT_ROLLED_BACK) {
+                qm |= (1u << Z8_AI_SLOT_FACE_LAND5);
+            }
+            hub->snap_reserved[AIO_SRES_QUEUE_MASK] = qm;
+        }
+    }
+    if (enroll_wants_facenp && is_video == 0) {
+        subj_mode = Z8_SUBJ_MODE_PEOPLE;
+    }
+#endif
 
     (void)z8_ai_select_face_backend(hub, aio_loader_ops(), subj_mode, is_video);
 

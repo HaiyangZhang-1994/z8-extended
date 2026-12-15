@@ -31,6 +31,10 @@ void z8_allinone_on_safe_or_eject(void);
  * early-return so SAFE.FLAG / card-eject True Quiesce ROM rollback always completes! */
 void z8_allinone_worker_step(void);
 
+/* Ensure rolled-back/missing FACE_A1A, FACE_LAND5, and FACENP are queued into AI Hub
+ * (called on Z8_NF_ACT_FACE_START / Z8_NF_ACT_RELOAD_FACE when card is ACTIVE). */
+void z8_allinone_ensure_face_models_queued(char drive_letter);
+
 /* Slow-path C handler invoked by z8_ipu_snap_trampoline (hooked at 0x40C997BC) ONLY
  * when hub->snap_armed != 0. Reads verified IpuReq* offsets and captures tear-free 'IPS1'. */
 void z8_ipu_oneshot_hook_c(const void *ipu_req_ptr);

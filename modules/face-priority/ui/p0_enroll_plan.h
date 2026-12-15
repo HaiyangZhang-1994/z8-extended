@@ -39,9 +39,12 @@ extern "C" {
 #define P0_PEND_MASK_A1A           (1u << 1)
 #define P0_PEND_MASK_BOTH          (P0_PEND_MASK_FACENP | P0_PEND_MASK_A1A)
 
-/* Exact thresholds from z8_faceprio_worker.c en_rank() / en_duplicate() */
-#define P0_DUP_THRESH_Q15          18022 /* 0.55 Q15 */
-#define P0_DUP_MARGIN_Q15          2621  /* 0.08 Q15 */
+/* Exact thresholds from z8_faceprio_worker.c en_rank() / en_duplicate_ex() (r7b) */
+#define P0_DUP_THRESH_Q15          18022 /* 0.550 Q15: FACENP V3 auto-dup */
+#define P0_DUP_A1A_THRESH_Q15      13762 /* 0.420 Q15: A1A auto-dup corroboration */
+#define P0_SUPP_FN_THRESH_Q15      15073 /* 0.460 Q15: FACENP V3 explicit-target supplement */
+#define P0_SUPP_A1A_THRESH_Q15     12452 /* 0.380 Q15: A1A explicit-target supplement */
+#define P0_DUP_MARGIN_Q15          2621  /* 0.080 Q15: runner-up exclusion margin */
 
 typedef struct p0_gal_person {
     uint8_t enabled;
@@ -169,6 +172,14 @@ P0_UX_P0_SEC int      p0_gallery_upsert_dual(P0GalleryLite *g,
 
 /* Pure-integer Q7->Q15 cosine similarity & dual-model (FACENP V3 + A1A) consensus match */
 P0_UX_P0_SEC int32_t  p0_cosine_q7_to_q15(const int8_t *a, const int8_t *b, uint32_t dim);
+P0_UX_P0_SEC int32_t  p0_dual_model_match_ex(const P0GalleryLite *gal,
+                                const int8_t        *fn_emb,
+                                uint32_t             fn_dim,
+                                const int8_t        *a1a_emb,
+                                uint32_t             pend_mask,
+                                int                  explicit_supp,
+                                int32_t             *out_sim_q15,
+                                P0MatchDetail       *out_detail);
 P0_UX_P0_SEC int32_t  p0_dual_model_match(const P0GalleryLite *gal,
                              const int8_t        *fn_emb,
                              uint32_t             fn_dim,

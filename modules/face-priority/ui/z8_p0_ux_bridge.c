@@ -370,6 +370,8 @@ static void ux_c2_publish(uint32_t pb_state, uint32_t face_cnt, uint32_t err,
     m->c2.pb_roi_h         = roi_h;
     m->c2.pb_override_used = ovr_used;
     m->c2.pb_sub_reason    = sub_reason;
+    m->c2.reserved[0]      = 0u;
+    m->c2.reserved[1]      = 0u;
     uint32_t nxt = m->c2.pb_ack_seq + 1u;
     if (!nxt) nxt = 1u;
     P0_DMB_ST();
@@ -984,7 +986,7 @@ P0_UX_P0_SEC int z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
 #pragma clang section text=".pbf462.p0dir" rodata=".face_ux_p0.rodata.p0dir"
 #endif
 
-static P0_UX_BIRD_SEC void dir_c2_set_phase(volatile Z8FaceP0GridState *gv, uint32_t phase, uint32_t err) {
+static P0_UX_P0_SEC void dir_c2_set_phase(volatile Z8FaceP0GridState *gv, uint32_t phase, uint32_t err) {
     gv->dir_c2.direct_err = err;
     uint32_t ds = gv->dir_c2.dirty_seq + 1u;
     if (!ds) ds = 1u;
@@ -993,7 +995,7 @@ static P0_UX_BIRD_SEC void dir_c2_set_phase(volatile Z8FaceP0GridState *gv, uint
     P0_STLR(gv->dir_c2.direct_phase, phase);
 }
 
-static P0_UX_BIRD_SEC void dir_c2_finish_idle(volatile Z8FaceP0GridState *gv,
+static P0_UX_P0_SEC void dir_c2_finish_idle(volatile Z8FaceP0GridState *gv,
                                volatile Z8EnrollSharedBlock *sh,
                                volatile Z8P0DcfCapMbox *dc,
                                Z8Pbf *p,
@@ -1021,7 +1023,7 @@ static P0_UX_BIRD_SEC void dir_c2_finish_idle(volatile Z8FaceP0GridState *gv,
     }
 }
 
-static P0_UX_BIRD_SEC int dir_c2_pop_btn(volatile Z8FaceP0GridState *gv, uint32_t *out_op) {
+static P0_UX_P0_SEC int dir_c2_pop_btn(volatile Z8FaceP0GridState *gv, uint32_t *out_op) {
     if (P0_LDAR(gv->dir_c0.magic) != Z8_P0_DIRECT_MAGIC) return 0;
     uint32_t bs = P0_LDAR(gv->dir_c0.btn_seq);
     if (bs == gv->dir_c2.reserved[0]) return 0;
@@ -1032,7 +1034,7 @@ static P0_UX_BIRD_SEC int dir_c2_pop_btn(volatile Z8FaceP0GridState *gv, uint32_
     return 1;
 }
 
-P0_UX_BIRD_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char out_path[32]) {
+P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char out_path[32]) {
     volatile Z8FaceP0GridState   *gv = z8_p0_grid_view();
     volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
     volatile Z8P0DcfCapMbox      *dc = z8_p0_dcf_cap_mbox();
@@ -1268,7 +1270,48 @@ P0_UX_BIRD_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char
     return 0;
 }
 
-P0_UX_FV_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
+/* Pure-integer native 540x540 HD sharpness (matches z8_face_crop_sharpness_y, zero external link) */
+static P0_UX_P0_SEC uint32_t dir_native_sharp_y(const Z8PbfImage *img, Z8PbfBox b) {
+    if (!img || !img->y || img->stride < 8u || b.w < 8 || b.h < 8) return 0u;
+    int32_t ix0 = b.x + (b.w / 5);
+    int32_t ix1 = b.x + b.w - (b.w / 5);
+    int32_t iy0 = b.y + (b.h / 5);
+    int32_t iy1 = b.y + b.h - (b.h / 5);
+    if (ix0 < 0) ix0 = 0;
+    if (iy0 < 0) iy0 = 0;
+    if (ix1 > (int32_t)img->w) ix1 = (int32_t)img->w;
+    if (iy1 > (int32_t)img->h) iy1 = (int32_t)img->h;
+    if (ix1 - ix0 < 4 || iy1 - iy0 < 4) return 0u;
+
+    uint32_t sum_y = 0u, sum_g = 0u, cnt = 0u;
+    for (int32_t y = iy0 + 1; y < iy1 - 1; y += 2) {
+        const uint8_t *rm = img->y + (uint32_t)(y - 1) * img->stride;
+        const uint8_t *rc = img->y + (uint32_t)y * img->stride;
+        const uint8_t *rp = img->y + (uint32_t)(y + 1) * img->stride;
+        for (int32_t x = ix0 + 1; x < ix1 - 1; x += 2) {
+            int32_t gx = (int32_t)rc[x + 1] - (int32_t)rc[x - 1];
+            int32_t gy = (int32_t)rp[x] - (int32_t)rm[x];
+            if (gx < 0) gx = -gx;
+            if (gy < 0) gy = -gy;
+            sum_y += (uint32_t)rc[x];
+            sum_g += (uint32_t)(gx + gy);
+            cnt++;
+        }
+    }
+    if (cnt == 0u) return 0u;
+    uint32_t mean_y = sum_y / cnt;
+    if (mean_y < 18u || mean_y > 242u) return 0u;
+    return (sum_g * 16u) / cnt;
+}
+
+static P0_UX_P0_SEC void dir_rot_pt_540(uint32_t orient, int32_t *px, int32_t *py) {
+    int32_t x = *px, y = *py;
+    if (orient == 3u)      { *px = 539 - x; *py = 539 - y; }
+    else if (orient == 6u) { *px = 539 - y; *py = x; }
+    else if (orient == 8u) { *px = y;       *py = 539 - x; }
+}
+
+P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
                                           int       ok,
                                           int       n,
                                           uint8_t   tier,
@@ -1289,6 +1332,103 @@ P0_UX_FV_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
         return;
     }
 
+    /* r7 Pillar 2: Read pre-shutter Nikon NPU face+eye latch (seqlock in P0DC.c2). */
+    int use_npu_latch = 0;
+    uint32_t has_eyes = 0u, nsh = 0u, orient = 1u;
+    int32_t elx = 0, ely = 0, erx = 0, ery = 0;
+    Z8PbfBox latched_box = { 0, 0, 0, 0 };
+    if (ok > 0 && p->view.image.w == 540u && p->view.image.h == 540u &&
+        P0_LDAR(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC) {
+        uint32_t l_req = 0u, l_meta = 0u, l_fxy = 0u, l_fwh = 0u, l_lxy = 0u, l_rxy = 0u;
+        int got_snap = 0;
+        for (uint32_t t = 0u; t < 2u; ++t) {
+            uint32_t s1 = P0_LDAR(dc->c2.npu_latch_seq);
+            if ((s1 & 1u) != 0u) continue;
+            P0_DMB_LD();
+            l_req  = dc->c2.npu_latch_req;
+            l_meta = dc->c2.npu_latch_meta;
+            l_fxy  = dc->c2.npu_face_xy;
+            l_fwh  = dc->c2.npu_face_wh;
+            l_lxy  = dc->c2.npu_leye_xy;
+            l_rxy  = dc->c2.npu_reye_xy;
+            orient = dc->c2.dec_orient;
+            P0_DMB_LD();
+            if (s1 == P0_LDAR(dc->c2.npu_latch_seq)) {
+                got_snap = 1;
+                break;
+            }
+        }
+        if (orient != 3u && orient != 6u && orient != 8u) orient = 1u;
+        if (got_snap && l_req == p->request_seq && (l_meta & Z8_P0_NPU_LATCH_VALID) != 0u) {
+            int32_t bx = (int32_t)(l_fxy & 0xFFFFu), by = (int32_t)(l_fxy >> 16u);
+            int32_t bw = (int32_t)(l_fwh & 0xFFFFu), bh = (int32_t)(l_fwh >> 16u);
+            if (orient == 3u) {
+                bx = 540 - (bx + bw); by = 540 - (by + bh);
+            } else if (orient == 6u) {
+                int32_t nx = 540 - (by + bh), ny = bx, nw = bh, nh = bw;
+                bx = nx; by = ny; bw = nw; bh = nh;
+            } else if (orient == 8u) {
+                int32_t nx = by, ny = 540 - (bx + bw), nw = bh, nh = bw;
+                bx = nx; by = ny; bw = nw; bh = nh;
+            }
+            if (bx < 0) { bw += bx; bx = 0; }
+            if (by < 0) { bh += by; by = 0; }
+            if (bx + bw > 540) bw = 540 - bx;
+            if (by + bh > 540) bh = 540 - by;
+            if (bw >= 72 && bh >= 72) {
+                latched_box = (Z8PbfBox){ bx, by, bw, bh };
+                has_eyes = (l_meta & Z8_P0_NPU_LATCH_HAS_EYES) ? 1u : 0u;
+                if (has_eyes) {
+                    elx = (int32_t)(l_lxy & 0xFFFFu); ely = (int32_t)(l_lxy >> 16u);
+                    erx = (int32_t)(l_rxy & 0xFFFFu); ery = (int32_t)(l_rxy >> 16u);
+                    dir_rot_pt_540(orient, &elx, &ely);
+                    dir_rot_pt_540(orient, &erx, &ery);
+                    /* Enforce image-left (elx) <= image-right (erx) to match LAND5 q_sym[0..3] */
+                    if (elx > erx) {
+                        int32_t tx = elx, ty = ely;
+                        elx = erx; ely = ery;
+                        erx = tx;  ery = ty;
+                    }
+                    if (elx < 0 || elx >= 540 || ely < 0 || ely >= 540 ||
+                        erx < 0 || erx >= 540 || ery < 0 || ery >= 540) {
+                        has_eyes = 0u;
+                    }
+                }
+                /* 1. Outer Multi-Face Intrusion Guard: reject any 2nd large face outside latched person */
+                int32_t pad_x = bw / 4, pad_y = bh / 4;
+                for (int k = 0; k < n && k < 8; ++k) {
+                    Z8PbfBox db = p->view.boxes[k];
+                    if (db.w < 108 || db.h < 108) continue;
+                    int32_t dcx = db.x + db.w / 2, dcy = db.y + db.h / 2;
+                    if (dcx >= bx - pad_x && dcx <= bx + bw + pad_x &&
+                        dcy >= by - pad_y && dcy <= by + bh + pad_y) continue;
+                    int32_t ix0 = (db.x > bx) ? db.x : bx;
+                    int32_t iy0 = (db.y > by) ? db.y : by;
+                    int32_t ix1 = (db.x + db.w < bx + bw) ? (db.x + db.w) : (bx + bw);
+                    int32_t iy1 = (db.y + db.h < by + bh) ? (db.y + db.h) : (by + bh);
+                    int32_t inter = (ix1 > ix0 && iy1 > iy0) ? ((ix1 - ix0) * (iy1 - iy0)) : 0;
+                    int32_t a1 = db.w * db.h, a2 = bw * bh;
+                    int32_t mina = (a1 < a2) ? a1 : a2;
+                    if (mina > 0 && inter * 10 < mina) {
+                        p->started = now_us;
+                        dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, PBF_MULTI_FACE);
+                        return;
+                    }
+                }
+                /* 2. Full-resolution 540x540 Native Sharpness Gate (catches heavy blur pre-downsample) */
+                nsh = dir_native_sharp_y(&p->view.image, latched_box);
+                if (nsh < 64u) {
+                    p->started = now_us;
+                    dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, PBF_Q_BLUR);
+                    return;
+                }
+                use_npu_latch = 1;
+                p->view.boxes[0] = latched_box;
+                n = 1;
+            }
+        }
+    }
+
     uint32_t next_phase = PBF_ERROR, err = PBF_SOURCE;
     Z8PbfBox rect = p->view.rect;
     int rc = z8_p0_pb_finish_strict(PBF_READING, p->view.image.w, p->view.image.h,
@@ -1297,6 +1437,18 @@ P0_UX_FV_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
         p->started = now_us;
         dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, err ? err : PBF_NOFACE);
         return;
+    }
+
+    if (use_npu_latch) {
+        volatile Z8FaceP0UxMbox *um = z8_p0_ux_mbox();
+        um->c2.reserved[0] = UINT32_C(0x80000000) |
+                             (has_eyes ? UINT32_C(0x40000000) : 0u) |
+                             ((uint32_t)(elx & 0x3FF) << 0u) |
+                             ((uint32_t)(ely & 0x3FF) << 10u) |
+                             ((uint32_t)(erx & 0x3FF) << 20u);
+        um->c2.reserved[1] = ((uint32_t)(ery & 0x3FF) << 0u) |
+                             ((orient & 0xFu) << 10u) |
+                             (((nsh > 0xFFFFu) ? 0xFFFFu : nsh) << 16u);
     }
 
     p->view.sel        = 0u;

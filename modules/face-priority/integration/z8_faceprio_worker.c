@@ -8758,9 +8758,18 @@ static FP_R131_FV_SEC int en_store_or_fuse(z8_fp_worker_ctx_t *ctx) {
 }
 
 /* Dual ranking only against manual templates. Never merge via learned data.
+ * r7b: separate A1A corroboration floor from FACENP V3 (128-D vs tiny 64-D),
+ * and relax slightly on explicit user-selected target-VIP supplement while
+ * preserving runner-up exclusion margin (0.08 Q15) and strict dual consensus.
  * -1 means new, -2 means ambiguous or unverifiable; >=0 requires explicit OK. */
+#define EN_DUP_FN_Q15    18022 /* 0.550 Q15: FACENP V3 auto-dup */
+#define EN_DUP_A1A_Q15   13762 /* 0.420 Q15: A1A auto-dup corroboration */
+#define EN_SUPP_FN_Q15   15073 /* 0.460 Q15: FACENP V3 explicit-target supplement */
+#define EN_SUPP_A1A_Q15  12452 /* 0.380 Q15: A1A explicit-target supplement */
+#define EN_DUP_MARGIN_Q15 2621 /* 0.080 Q15: runner-up exclusion margin */
+
 static FP_R131_FV_SEC int en_rank(const Z8FaceGalleryV2 *g,const int8_t *query,uint8_t tag,
-                                int32_t *top) {
+                                int32_t thresh,int32_t *top) {
     int best=-1, runner=-32768;
     *top=-32768;
     for (unsigned i=0; i<g->person_count && i<Z8_ENROLL_MAX_UI_PERSONS; ++i) {
@@ -8770,12 +8779,12 @@ static FP_R131_FV_SEC int en_rank(const Z8FaceGalleryV2 *g,const int8_t *query,u
         if (score>*top) {runner=*top; *top=score; best=(int)i;}
         else if (score>runner) runner=score;
     }
-    if (*top<18022) return -1;
-    if (*top-runner<2621) return -2;
+    if (*top<thresh) return -1;
+    if (*top-runner<EN_DUP_MARGIN_Q15) return -2;
     return best;
 }
 
-static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
+static FP_R131_FV_SEC int en_duplicate_ex(z8_fp_worker_ctx_t *ctx,int explicit_supp,int32_t *sim) {
     int8_t fn[128],a1[128],legacy[128];
     Z8FaceGalleryV2 *g=&ctx->gallery_v2;
     if (!ctx->gal_v2_loaded || g->magic!=Z8_FACE_GALLERY_V2_MAGIC ||
@@ -8785,18 +8794,24 @@ static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
     fp_pack128(legacy,ctx->enroll_pend_r3,0);
     int f=!!(ctx->enroll_pend_mask & 1u) && (ctx->enroll_pend_fn_dim==g->embed_dim);
     int a=!!(ctx->enroll_pend_mask & 2u);
+    int32_t tf=explicit_supp ? EN_SUPP_FN_Q15  : EN_DUP_FN_Q15;
+    int32_t ta=explicit_supp ? EN_SUPP_A1A_Q15 : EN_DUP_A1A_Q15;
     int32_t sf=-32768,sa=-32768;
-    int pf=f?en_rank(g,fn,Z8_FACE_TAG_BACKEND_FACENP,&sf):-1;
-    int pa=a?en_rank(g,a1,Z8_FACE_TAG_BACKEND_A1A,&sa):-1;
+    int pf=f?en_rank(g,fn,Z8_FACE_TAG_BACKEND_FACENP,tf,&sf):-1;
+    int pa=a?en_rank(g,a1,Z8_FACE_TAG_BACKEND_A1A,ta,&sa):-1;
     if (pf==-2 || pa==-2 || (pf>=0 && pa>=0 && pf!=pa)) return -2;
     if (pf<0 && pa<0) {
-        if ((ctx->enroll_pend_mask & 4u) && en_rank(g,legacy,0,sim)!=-1) return -2;
+        if ((ctx->enroll_pend_mask & 4u) && en_rank(g,legacy,0,EN_DUP_FN_Q15,sim)!=-1) return -2;
         return -1;
     }
     int p=pf>=0 ? pf : pa;
     if (pf<0 || pa<0) return -2;
     *sim=sf<sa ? sf : sa;
     return p;
+}
+
+static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
+    return en_duplicate_ex(ctx,0,sim);
 }
 
 /* Guard both direct replacement and a confirmed duplicate, at the write boundary.
@@ -8818,12 +8833,12 @@ static FP_R131_FV_SEC int en_allow_front(const Z8FaceGalleryV2 *g, unsigned p,
         int score=(int)fp_cosine_q7_to_q15_dim(
             v, person->templates[i], is_fn ? (uint32_t)g->embed_dim : (uint32_t)Z8_FACE_EMBED_DIM
         );
-        if (score<18022) return 0;
+        if (score<(is_fn ? EN_DUP_FN_Q15 : EN_DUP_A1A_Q15)) return 0;
         for (unsigned other=0;other<g->person_count && other<Z8_ENROLL_MAX_UI_PERSONS;other++) {
             if (other==p) continue;
             int legacy=0;
             int peer=z8_face_gallery_v2_score_anchor_only(g,other,v,(uint8_t)(tag & 0xc0u),0,&legacy);
-            if (!legacy && peer>score-2621) return 0;
+            if (!legacy && peer>score-EN_DUP_MARGIN_Q15) return 0;
         }
         ++verified;
     }
@@ -10162,14 +10177,20 @@ static PBF_462 int pbf_infer(Z8Pbf *p, z8_fp_worker_ctx_t *ctx) {
     p->preview_w = 0u;
     p->preview_h = 0u;
 
+    volatile Z8FaceP0UxMbox *ux_m = z8_p0_ux_mbox();
+    ux_m->c1.reserved[0] = 0u;
+    ux_m->c1.reserved[1] = 0u;
+
     volatile Z8AiHubState *hub = fp_ai_hub();
     if (!hub || !ctx) {
+        ux_m->c1.reserved[0] = 1u;
         p->diag.fail_code = (uint8_t)PBF_MODEL;
         p->diag.fail_stage = 8u;
         return PBF_MODEL;
     }
     volatile Z8AiResGuardState *rg = z8_ai_rg_state();
     if (!z8_ai_rg_ws_trylock(rg, Z8_AI_WS_PART_ALBUM)) {
+        ux_m->c1.reserved[0] = 2u;
         p->diag.fail_code = (uint8_t)PBF_MODEL;
         p->diag.fail_stage = 8u;
         return PBF_MODEL;
@@ -10180,6 +10201,7 @@ static PBF_462 int pbf_infer(Z8Pbf *p, z8_fp_worker_ctx_t *ctx) {
             Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CPU_MODELS | Z8_AI_RFLAG_CORE2_HW,
             &start_epoch)) {
         z8_ai_rg_ws_unlock(rg, Z8_AI_WS_PART_ALBUM);
+        ux_m->c1.reserved[0] = 3u;
         p->diag.fail_code = (uint8_t)PBF_MODEL;
         p->diag.fail_stage = 8u;
         return PBF_MODEL;
@@ -10196,9 +10218,13 @@ static PBF_462 int pbf_infer_body(
     Z8Pbf *p, z8_fp_worker_ctx_t *ctx, volatile Z8AiHubState *hub, uint32_t start_epoch
 ) {
 #define PBF_FAIL(code, stg) do { p->diag.fail_code = (uint8_t)(code); p->diag.fail_stage = (uint8_t)(stg); return (code); } while (0)
+#define PBF_MODEL_FAIL(sub) do { z8_p0_ux_mbox()->c1.reserved[0] = (uint32_t)(sub); PBF_FAIL(PBF_MODEL, 8); } while (0)
 
-    if (!ctx->gal_v2_loaded || __atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE ||
-        hub->snap_reserved[3]) PBF_FAIL(PBF_MODEL, 8);
+    if (!ctx->gal_v2_loaded) PBF_MODEL_FAIL(4u);
+    if (__atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE)
+        PBF_MODEL_FAIL(5u | ((hub->loader_state & 0xFFu) << 8u));
+    if (hub->snap_reserved[3])
+        PBF_MODEL_FAIL(6u | ((hub->snap_reserved[3] & 0xFFFFu) << 8u));
     /* Do NOT reject person_count==8 early: P0 auto-supplement allows matching an existing VIP! */
     const Z8FaceVault *vault = z8_face_vault_get(0);
     if (!vault || !z8_face_vault_ctrl()->vault_loaded ||
@@ -10218,12 +10244,21 @@ static PBF_462 int pbf_infer_body(
     int models_loading = (int)hm.models_loading;
 
     fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
-    if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u || !a1a_mdl || !land5_mdl || models_loading ||
-        z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
-        PBF_FAIL(PBF_MODEL, 8);
+    if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u)
+        PBF_MODEL_FAIL(7u | (((uint32_t)ctx->t463.facenp_pcs_bad & 0xFFu) << 8u) |
+                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
+    if (!a1a_mdl)
+        PBF_MODEL_FAIL(8u | ((hub->slots[Z8_AI_SLOT_FACE_A1A].state & 0xFFu) << 8u));
+    if (!land5_mdl)
+        PBF_MODEL_FAIL(9u | ((hub->slots[Z8_AI_SLOT_FACE_LAND5].state & 0xFFu) << 8u));
+    if (models_loading)
+        PBF_MODEL_FAIL(10u);
+    if (z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
+        PBF_MODEL_FAIL(11u | ((hub->router_last_reason & 0xFFu) << 8u) |
+                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
     void *arena = (void *)0;
     uint32_t dsp = 0u;
-    if (fp_get_slot3_arena(&arena, &dsp) || !arena) PBF_FAIL(PBF_MODEL, 8);
+    if (fp_get_slot3_arena(&arena, &dsp) || !arena) PBF_MODEL_FAIL(12u);
 
     z8_fp_roi_slot_t *s = &ctx->rois[5];
     fp_zero_bytes(s, sizeof(*s));
@@ -10347,6 +10382,54 @@ static PBF_462 int pbf_infer_body(
         if (s_rc != PBF_OK) {
             PBF_FAIL(s_rc, 7);
         }
+        /* r7 Pillar 2: Pre-vs-Post Eye-Position Consistency Gate when Shoot-Photo anchored via Nikon NPU latch */
+        volatile Z8FaceP0UxMbox *ux_e = z8_p0_ux_mbox();
+        uint32_t er0 = ux_e->c2.reserved[0];
+        uint32_t er1 = ux_e->c2.reserved[1];
+        if ((er0 & UINT32_C(0xC0000000)) == UINT32_C(0xC0000000)) {
+            int32_t det_x = ux_e->c2.pb_det_x;
+            int32_t det_y = ux_e->c2.pb_det_y;
+            int32_t det_w = ux_e->c2.pb_det_w;
+            int32_t det_h = ux_e->c2.pb_det_h;
+            if (det_w > 0 && det_h > 0) {
+                int32_t dmax = (det_w > det_h) ? det_w : det_h;
+                int32_t side = (dmax * 4) / 3;
+                int32_t x0   = det_x + (det_w - side) / 2;
+                int32_t y0   = det_y + (det_h - side) / 2;
+                int32_t lm_lx = x0 + (int32_t)(((int64_t)q_sym[0] * (int64_t)side + 12288LL) / 24576LL);
+                int32_t lm_ly = y0 + (int32_t)(((int64_t)q_sym[1] * (int64_t)side + 12288LL) / 24576LL);
+                int32_t lm_rx = x0 + (int32_t)(((int64_t)q_sym[2] * (int64_t)side + 12288LL) / 24576LL);
+                int32_t lm_ry = y0 + (int32_t)(((int64_t)q_sym[3] * (int64_t)side + 12288LL) / 24576LL);
+
+                int32_t np_lx = (int32_t)(er0 & 0x3FFu);
+                int32_t np_ly = (int32_t)((er0 >> 10u) & 0x3FFu);
+                int32_t np_rx = (int32_t)((er0 >> 20u) & 0x3FFu);
+                int32_t np_ry = (int32_t)(er1 & 0x3FFu);
+
+                int32_t dlx = lm_lx - np_lx, dly = lm_ly - np_ly;
+                int32_t drx = lm_rx - np_rx, dry = lm_ry - np_ry;
+                uint32_t dl = fp_isqrt_u32((uint32_t)(dlx * dlx + dly * dly));
+                uint32_t dr = fp_isqrt_u32((uint32_t)(drx * drx + dry * dry));
+                uint32_t dmax_e = (dl > dr) ? dl : dr;
+
+                int32_t nix = np_rx - np_lx, niy = np_ry - np_ly;
+                int32_t lix = lm_rx - lm_lx, liy = lm_ry - lm_ly;
+                uint32_t iod_np = fp_isqrt_u32((uint32_t)(nix * nix + niy * niy));
+                uint32_t iod_lm = fp_isqrt_u32((uint32_t)(lix * lix + liy * liy));
+
+                uint32_t disp_pct  = (dmax_e * 100u) / (uint32_t)det_w;
+                uint32_t ratio_pct = (iod_np > 0u) ? ((iod_lm * 100u) / iod_np) : 0u;
+                ux_e->c1.reserved[1] = (disp_pct & 0xFFu) |
+                                       ((ratio_pct & 0x3FFu) << 8u) |
+                                       ((dmax_e & 0x3FFu) << 18u);
+                if (iod_np >= 16u &&
+                    (dmax_e * 100u > (uint32_t)det_w * 24u ||
+                     iod_lm * 100u < iod_np * 66u ||
+                     iod_lm * 100u > iod_np * 145u)) {
+                    PBF_FAIL(PBF_Q_VERIFY, 7);
+                }
+            }
+        }
     }
 
     /* Stage 8: FaceNP Core 2 DSP Inference + Actual Aligned RGB565 Preview + A1a + Early Dup */
@@ -10363,11 +10446,11 @@ static PBF_462 int pbf_infer_body(
     ctx->align_index = 0u;
 #endif
     if (fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta))
-        PBF_FAIL(PBF_MODEL, 8);
+        PBF_MODEL_FAIL(13u);
     if (!(meta & 1u)) PBF_FAIL(PBF_Q_LM, 8);
     uint32_t dim = (meta & 2u) ? 128u : 64u;
     if (ctx->gallery_v2.person_count && ctx->gallery_v2.embed_dim != dim)
-        PBF_FAIL(PBF_MODEL, 8);
+        PBF_MODEL_FAIL(14u);
 
     /* Pack exact aligned HWC RGB int8 registration crop BEFORE A1a overwrites ctx->a1a_ws!
      * V3 (meta&2): 96x96x3 at ctx->a1a_ws; V2: 96x64x3 at ctx->a1a_ws + Z8_LAND5_INPUT_BYTES. */
@@ -10388,7 +10471,7 @@ static PBF_462 int pbf_infer_body(
     if (z8_a1a_align_and_infer_nv12(land5_mdl, a1a_mdl, &im, 12, 12, 84, 84, 1,
         ctx->a1a_ws, sizeof(ctx->a1a_ws), ctx->enroll_pend_a1a, 0)) {
         PBF_SET(p->preview_valid, 0u);
-        PBF_FAIL(PBF_MODEL, 8);
+        PBF_MODEL_FAIL(15u);
     }
     /* Stage 4: verify epoch freshness before publishing album enrollment features & preview */
     Z8_CONC_INJECT(Z8_CONC_PT_READER_BEFORE_PUBLISH, (uint32_t)Z8_AI_OWN_CPU2_ALBUM, start_epoch);
@@ -10398,7 +10481,7 @@ static PBF_462 int pbf_infer_body(
         __atomic_store_n(&rg_p->stale_result_dropped, sd + 1u, __ATOMIC_RELAXED);
         ctx->enroll_pend_mask = 0u;
         PBF_SET(p->preview_valid, 0u);
-        PBF_FAIL(PBF_MODEL, 8);
+        PBF_MODEL_FAIL(16u);
     }
     PBF_SET(p->preview_valid, 1u);
     for (unsigned k = 0u; k < 64u; k++) {
@@ -10421,7 +10504,7 @@ static PBF_462 int pbf_infer_body(
     /* P0 Unified Planner: New VIP vs Auto-Detect Existing Person -> Auto-Supplement vs Explicit Supplement */
     {
         int32_t dup_sim = 0;
-        int dup_slot = en_duplicate(ctx, &dup_sim);
+        int dup_slot = en_duplicate_ex(ctx, p->target != 0u, &dup_sim);
         P0EnrollPlan plan;
         uint32_t prc = pbf_eval_p0_plan(p, ctx, vault, dup_slot, dup_sim, p->target, &plan);
         if (prc != PBF_OK) {
@@ -10444,6 +10527,7 @@ static PBF_462 int pbf_infer_body(
     p->diag.fail_code  = 0u;
     p->diag.fail_stage = 0u;
     return 0;
+#undef PBF_MODEL_FAIL
 #undef PBF_FAIL
 }
 
@@ -10461,6 +10545,25 @@ static PBF_462 int pbf_worker(void) {
         if (!PBF_GET(p->cancel) && (now_w <= ref || (now_w - ref) < UINT64_C(15000000))) return 1;
     } else if (job != PBJ_QUEUE && job != PBJ_COMMIT && job != PBJ_ABORT) {
         return 1;
+    }
+    /* r7 P0-2 fix: Defer claiming PBJ_QUEUE up to 4.0 s while CPU2 hot-swaps Core 2 Slot 3
+     * ('Z8BN' -> 'Z8NP' in Birds mode) or recovers rolled-back A1A/LAND5 slots. */
+    if (job == PBJ_QUEUE && !PBF_GET(p->cancel)) {
+        volatile Z8AiHubState *hub_w = fp_ai_hub();
+        uint64_t now_w = w_now_us();
+        if (hub_w && (now_w <= p->started || (now_w - p->started) < UINT64_C(4000000))) {
+            uint32_t ldr_st   = __atomic_load_n(&hub_w->loader_state, __ATOMIC_ACQUIRE);
+            uint32_t req_mask = __atomic_load_n(&hub_w->snap_reserved[3], __ATOMIC_ACQUIRE);
+            uint32_t fn_st    = __atomic_load_n(&hub_w->slots[Z8_AI_SLOT_FACENP].state, __ATOMIC_ACQUIRE);
+            uint32_t a1_st    = __atomic_load_n(&hub_w->slots[Z8_AI_SLOT_FACE_A1A].state, __ATOMIC_ACQUIRE);
+            uint32_t l5_st    = __atomic_load_n(&hub_w->slots[Z8_AI_SLOT_FACE_LAND5].state, __ATOMIC_ACQUIRE);
+            int slot3_ok      = (z8_ai_select_face_backend(hub_w, 0, Z8_SUBJ_MODE_PEOPLE, 0) == Z8_FACE_BACKEND_NEUPRO_XL) ? 1 : 0;
+            if (ldr_st != Z8_AI_LDR_IDLE || (req_mask & 0xEu) != 0u || !slot3_ok ||
+                fn_st != Z8_AI_SLOT_COMMITTED || a1_st != Z8_AI_SLOT_COMMITTED ||
+                l5_st != Z8_AI_SLOT_COMMITTED) {
+                return 1;
+            }
+        }
     }
     uint32_t old = job;
     if (!__atomic_compare_exchange_n(&p->job, &old, PBJ_RUN, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 1;
@@ -10489,10 +10592,10 @@ static PBF_462 int pbf_worker(void) {
             }
         } else {
             int32_t sim = 0;
-            int dup = (ctx->enroll_pend_mask == 3u) ? en_duplicate(ctx, &sim) : -2;
+            uint32_t orig_tgt      = sh->photo_target;
+            int dup = (ctx->enroll_pend_mask == 3u) ? en_duplicate_ex(ctx, orig_tgt != 0u, &sim) : -2;
             uint32_t proposed_pose = p->pose;
             uint32_t proposed_tgt  = p->target;
-            uint32_t orig_tgt      = sh->photo_target;
             P0EnrollPlan plan;
             uint32_t prc = pbf_eval_p0_plan(p, ctx, z8_face_vault_get(0), dup, sim, orig_tgt, &plan);
             uint32_t eff_tgt = (plan.decision == (uint32_t)P0_PLAN_CONFIRM_NEW) ? 0u

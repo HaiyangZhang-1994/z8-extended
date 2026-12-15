@@ -2233,14 +2233,33 @@ P0_UX_AFR_SEC int z8_p0_guide_is_active(void) {
             PBF_GET(sh->photo_shot_seq) != req) ? 1 : 0;
 }
 
+static PBF_462 void p0_npu_latch_clear(volatile Z8P0DcfCapMbox *dc, uint32_t req) {
+    if (!dc) return;
+    uint32_t s = dc->c2.npu_latch_seq;
+    PBF_SET(dc->c2.npu_latch_seq, (s + 1u) | 1u);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    dc->c2.npu_latch_req  = req;
+    dc->c2.npu_latch_meta = 0u;
+    dc->c2.npu_face_xy    = 0u;
+    dc->c2.npu_face_wh    = 0u;
+    dc->c2.npu_leye_xy    = 0u;
+    dc->c2.npu_reye_xy    = 0u;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    PBF_SET(dc->c2.npu_latch_seq, (s + 2u) & ~1u);
+}
+
 /* Single-writer CPU2 50 Hz album-entry stage FSM (0 LL/SC on non-cacheable shared block).
  * Sole writer of pb_seen_ms, pb_stage, pb_since_ms, guide_frame, guide_track.
  * r5: Exact >=15% area-intersection check against [128,256)x[64,192) ignores dimmed-zone bystanders
- * and strictly blocks green lock on intruding/dual faces! */
-static P0_UX_AFR_SEC void guide_tick(volatile Z8EnrollSharedBlock *sh) {
+ * and strictly blocks green lock on intruding/dual faces!
+ * r7: Latches Nikon NPU face box + eyes on 3-frame green lock into P0DC.c2 (seqlock) so post-shutter
+ * Shoot-Photo HD verification stays anchored to Nikon's NPU even when CPU Haar misses large/profile faces. */
+static PBF_462 void guide_tick(volatile Z8EnrollSharedBlock *sh) {
     bb_proj_ctx_t pc = { .db = bb_read_subject_db(), .act_w = 384, .act_h = 256 };
     uint32_t old = PBF_GET(sh->guide_track), next = 0u;
     unsigned occupants = 0u;
+    const z8_subject_group_t *locked_g = (const z8_subject_group_t *)0;
+    bb_disp_rect_t locked_b = { 0 };
     bb_read_cv_dims(&pc.cv_w, &pc.cv_h);
     if (pc.db && pc.cv_w >= 64 && pc.cv_h >= 64 && pc.cv_w <= 4096 && pc.cv_h <= 4096) {
         uint32_t fid = PBF_GET(pc.db->frame_id);
@@ -2266,7 +2285,7 @@ static P0_UX_AFR_SEC void guide_tick(volatile Z8EnrollSharedBlock *sh) {
             /* 1. Strictly ignore bystanders outside dimmed scrim (<15% bbox overlap with center box) */
             if (area <= 0 || inter * 100 < area * 15) continue;
             /* 2. Any occupant >=15%: dual/intruding face or poor centering/size blocks green lock */
-            if (++occupants > 1u) { next = P0_MULTI; break; }
+            if (++occupants > 1u) { next = P0_MULTI; locked_g = (const z8_subject_group_t *)0; break; }
             /* Keep scanning even after a bad first face. A second face takes priority. */
             if (g->group_id < 0 || g->group_id > 255) continue;
             if (b.w > 124 || b.h > 124) { next = P0_LARGE; continue; }
@@ -2279,9 +2298,79 @@ static P0_UX_AFR_SEC void guide_tick(volatile Z8EnrollSharedBlock *sh) {
                 bb_i32_abs((int)(old & 127u) - (int)x) > 8 ||
                 bb_i32_abs((int)((old >> 7) & 127u) - (int)y) > 8 ||
                 bb_i32_abs((int)((old >> 14) & 63u) - (int)size) > 6) cnt = 0u;
-            next = x | (y << 7) | (size << 14) | ((unsigned)g->group_id << 20) | ((cnt < 3u ? cnt + 1u : 3u) << 30);
+            unsigned new_cnt = (cnt < 3u) ? (cnt + 1u) : 3u;
+            next = x | (y << 7) | (size << 14) | ((unsigned)g->group_id << 20) | (new_cnt << 30);
+            locked_g = g;
+            locked_b = b;
         }
-        if (fid != PBF_GET(pc.db->frame_id)) next = 0u;
+        if (fid != PBF_GET(pc.db->frame_id)) {
+            next = 0u;
+            locked_g = (const z8_subject_group_t *)0;
+        } else {
+            volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+            uint32_t req = PBF_GET(sh->pb_req_seq);
+            if (next == P0_MULTI) {
+                p0_npu_latch_clear(dc, req);
+            } else if (locked_g && (next >> 30) == 3u) {
+                int32_t fx = ((locked_b.x - 128) * 540 + 64) / 128;
+                int32_t fy = ((locked_b.y -  64) * 540 + 64) / 128;
+                int32_t fw = (locked_b.w * 540 + 64) / 128;
+                int32_t fh = (locked_b.h * 540 + 64) / 128;
+                if (fx < 0) { fw += fx; fx = 0; }
+                if (fy < 0) { fh += fy; fy = 0; }
+                if (fx + fw > 540) fw = 540 - fx;
+                if (fy + fh > 540) fh = 540 - fy;
+                if (fw >= 72 && fh >= 72) {
+                    bb_disp_rect_t le = { 0 }, re = { 0 };
+                    bb_project_part_to_disp(&pc, locked_g, Z8_CAT_LEYE_IND, &le);
+                    bb_project_part_to_disp(&pc, locked_g, Z8_CAT_REYE_IND, &re);
+                    uint32_t has_eyes = 0u;
+                    int32_t lx = 0, ly = 0, rx = 0, ry = 0;
+                    if (le.valid && re.valid && fid == PBF_GET(pc.db->frame_id)) {
+                        lx = ((le.cx - 128) * 540 + 64) / 128;
+                        ly = ((le.cy -  64) * 540 + 64) / 128;
+                        rx = ((re.cx - 128) * 540 + 64) / 128;
+                        ry = ((re.cy -  64) * 540 + 64) / 128;
+                        int32_t dx = rx - lx, dy = ry - ly;
+                        int32_t d2 = dx * dx + dy * dy;
+                        int32_t min_d = fw / 6;
+                        if (lx >= 0 && lx < 540 && ly >= 0 && ly < 540 &&
+                            rx >= 0 && rx < 540 && ry >= 0 && ry < 540 &&
+                            d2 >= min_d * min_d) {
+                            has_eyes = 1u;
+                        }
+                    }
+                    uint32_t s = dc->c2.npu_latch_seq;
+                    PBF_SET(dc->c2.npu_latch_seq, (s + 1u) | 1u);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    dc->c2.npu_latch_req  = req;
+                    dc->c2.npu_latch_meta = Z8_P0_NPU_LATCH_VALID |
+                                            (has_eyes ? Z8_P0_NPU_LATCH_HAS_EYES : 0u) |
+                                            (((uint32_t)locked_g->group_id & 0xFFu) << Z8_P0_NPU_LATCH_GID_SH);
+                    dc->c2.npu_face_xy    = ((uint32_t)fx & 0xFFFFu) | (((uint32_t)fy & 0xFFFFu) << 16u);
+                    dc->c2.npu_face_wh    = ((uint32_t)fw & 0xFFFFu) | (((uint32_t)fh & 0xFFFFu) << 16u);
+                    dc->c2.npu_leye_xy    = has_eyes ? (((uint32_t)lx & 0xFFFFu) | (((uint32_t)ly & 0xFFFFu) << 16u)) : 0u;
+                    dc->c2.npu_reye_xy    = has_eyes ? (((uint32_t)rx & 0xFFFFu) | (((uint32_t)ry & 0xFFFFu) << 16u)) : 0u;
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    PBF_SET(dc->c2.npu_latch_seq, (s + 2u) & ~1u);
+                }
+            } else if (dc->c2.npu_latch_req == req &&
+                       (dc->c2.npu_latch_meta & Z8_P0_NPU_LATCH_VALID) != 0u) {
+                uint32_t meta = dc->c2.npu_latch_meta;
+                uint32_t miss = ((meta >> Z8_P0_NPU_LATCH_MISS_SH) & Z8_P0_NPU_LATCH_MISS_MASK) + 1u;
+                if (miss >= 10u) {
+                    p0_npu_latch_clear(dc, req);
+                } else {
+                    uint32_t s = dc->c2.npu_latch_seq;
+                    PBF_SET(dc->c2.npu_latch_seq, (s + 1u) | 1u);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    dc->c2.npu_latch_meta = (meta & ~(Z8_P0_NPU_LATCH_MISS_MASK << Z8_P0_NPU_LATCH_MISS_SH)) |
+                                            ((miss & Z8_P0_NPU_LATCH_MISS_MASK) << Z8_P0_NPU_LATCH_MISS_SH);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    PBF_SET(dc->c2.npu_latch_seq, (s + 2u) & ~1u);
+                }
+            }
+        }
     }
     PBF_SET(sh->guide_track, next);
 }
@@ -2328,6 +2417,7 @@ PBF_462 void z8_fp_album_tick(void) {
     uint32_t now_ms = (uint32_t)(ai_now_us() / 1000u);
     uint32_t req = PBF_GET(sh->pb_req_seq);
     if (req != sh->pb_seen_ms) {
+        p0_npu_latch_clear(dc, req);
         sh->pb_since_ms = now_ms;
         sh->guide_frame = 0u;
         PBF_SET(sh->guide_track, 0u);
@@ -3364,8 +3454,10 @@ static int pfr_name_or_host(const char *s){
 #define pfr_name_or_host(s) pfr_name(s)
 #endif
 static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int try_sn,
-                                        uint8_t *dst,uint32_t cap,Z8PbfImage *view,uint8_t *out_tier){
+                                        uint8_t *dst,uint32_t cap,Z8PbfImage *view,
+                                        uint8_t *out_tier,uint8_t *out_orient){
     if(out_tier)*out_tier=0u;
+    if(out_orient)*out_orient=1u;
     uint32_t orientation=0u;
     if(try_sn){
         f->stream_mode=PFR_STREAM_SCREENNAIL;
@@ -3374,6 +3466,7 @@ static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int tr
         if(n>0&&(orientation==1u||orientation==3u||orientation==6u||orientation==8u)&&
            pfr_decode(j,f,(uint32_t)n,dst,cap,view,orientation)){
             if(out_tier)*out_tier=1u;
+            if(out_orient)*out_orient=(uint8_t)orientation;
             return 1;
         }
         if(pfr_stop(f))return 0;
@@ -3385,6 +3478,7 @@ static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int tr
     if(n>0&&(orientation==1u||orientation==3u||orientation==6u||orientation==8u)&&
        pfr_decode(j,f,(uint32_t)n,dst,cap,view,orientation)){
         if(out_tier)*out_tier=2u;
+        if(out_orient)*out_orient=(uint8_t)orientation;
         return 1;
     }
     return 0;
@@ -3406,19 +3500,23 @@ PBF_FV int z8_pbface_read_center_path(const char *path,uint8_t *dst,uint32_t cap
     f.buf=(uint8_t*)(j+1);
     f.fd=pfr_stop(&f)?-1:pfr_open(path,0,0x20);
     Z8PbfImage view={0};
-    uint8_t tier=0u;
+    uint8_t tier=0u,orient=1u;
     int ok=0;
     if(f.fd>=0 && (uint32_t)f.fd!=0x7fff0000u){
         uint64_t bytes=0;
         if(!pfr_stop(&f) && pfr_seek(f.fd,0,2,&bytes) && bytes>=4096 && bytes<=UINT32_C(268435456)){
             f.size=(uint32_t)bytes;
-            ok=pfr_decode_fd_twotier(j,&f,type,1,dst,cap,&view,&tier);
+            ok=pfr_decode_fd_twotier(j,&f,type,1,dst,cap,&view,&tier,&orient);
         }
         if(pfr_close(f.fd))ok=0;
     }
     int good=ok && !pfr_stop(&f);
     pfr_free(j);
-    if(good){*image=view;if(out_tier)*out_tier=tier;}
+    if(good){
+        *image=view;
+        if(out_tier)*out_tier=tier;
+        z8_p0_dcf_cap_mbox()->c2.dec_orient=(uint32_t)orient;
+    }
     return good;
 }
 /* The CPU2 caller checks current DCF id and media/key epochs on both sides
@@ -3448,7 +3546,7 @@ static PBF_FV int pfr_read_image(uint32_t id,uint8_t *dst,uint32_t cap,Z8PbfImag
         if(!pfr_stop(&f) && pfr_seek(f.fd,0,2,&bytes) && bytes>=4096 && bytes<=UINT32_C(268435456)){
             f.size=(uint32_t)bytes;
             if(vw){
-                n=pfr_decode_fd_twotier(j,&f,type,try_sn,dst,cap,&view,&tier);
+                n=pfr_decode_fd_twotier(j,&f,type,try_sn,dst,cap,&view,&tier,(uint8_t *)0);
             }else{
                 uint32_t orientation=0u;
                 f.stream_mode=PFR_STREAM_OVERVIEW;

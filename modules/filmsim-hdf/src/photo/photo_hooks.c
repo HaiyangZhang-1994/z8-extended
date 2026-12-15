@@ -163,7 +163,7 @@ static void z8_np_wait_nfsp(struct z8_native_filmsim_photo *s0,
         uint64_t elapsed = filmsim_runtime_time_us() - start_us;
         if (__atomic_load_n(&p->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_PENDING) {
             struct z8_native_filmsim_photo *other = (p == s0) ? s1 : s0;
-            int blocked = elapsed >= UINT64_C(100000) && other &&
+            int blocked = elapsed >= UINT64_C(1200000) && other &&
                 __atomic_load_n(&other->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_READY;
             uint32_t play = filmsim_play_sequence();
             if ((blocked || play) && z8_nfsp_yield_pending_hdf(p, g, play, blocked)) {
@@ -436,11 +436,41 @@ uint64_t z8_np_hook_engine(uint64_t engine, void *params, uint64_t outer)
     return z8_np_hook_engine_ex(engine, params, outer, Z8_NFSP_SLOT_DEFAULT);
 }
 
+Z8_NP_COLD_SECT
+static __attribute__((noinline))
+void z8_np_review_wait(struct z8_native_filmsim_photo *s0,
+                       struct z8_native_filmsim_photo *s1, uint64_t outer)
+{
+    if ((!s0 || !z8_nfsp_review_should_wait(s0, outer)) &&
+        (!s1 || !z8_nfsp_review_should_wait(s1, outer))) {
+        return;
+    }
+    uint64_t t0 = filmsim_runtime_time_us();
+    for (unsigned w = 0u; w < 800u; ++w) {
+        int w0 = s0 ? z8_nfsp_review_should_wait(s0, outer) : 0;
+        int w1 = s1 ? z8_nfsp_review_should_wait(s1, outer) : 0;
+        if (!w0 && !w1) {
+            break;
+        }
+        if (filmsim_play_sequence() != 0u) {
+            break;
+        }
+        uint64_t now = filmsim_runtime_time_us();
+        if (t0 && now >= t0 && (now - t0) >= UINT64_C(800000)) {
+            break;
+        }
+        Z8_NP_SLEEP_1MS(w0 ? s0 : s1);
+    }
+}
+
 uint64_t z8_np_hook_review_scaler(void *params, uint64_t outer)
 {
     struct z8_native_filmsim_photo *s0 = filmsim_runtime_photo_slot(0u);
     struct z8_native_filmsim_photo *s1 = filmsim_runtime_photo_slot(1u);
-    /* Strict 0 ms non-blocking READY-only policy: pin a ready NFSP shadow or display stock. */
+    /* Bounded deadlock-free wait (<= 800 ms) ONLY while CPU2 photo_worker owns this
+     * exact shot in PENDING/COPY/PROCESS (z8_nfsp_review_should_wait() returns 0 in
+     * CLAIM/COLLECT/PREPARE so a same-thread call before thumbnail hook cannot deadlock). */
+    z8_np_review_wait(s0, s1, outer);
     struct z8_native_filmsim_photo *owner = 0;
     _Alignas(16) uint8_t local[Z8_NFSP_REVIEW_PARAMS_BYTES];
     int swapped = z8_nfsp_review_begin(s0, outer, params, local);

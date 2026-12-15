@@ -839,6 +839,53 @@ static void test_grain_only_y_only_review_swap(void)
     printf("[PASS] Test 6: Grain-only Y-only mode swaps y_dma while preserving native uv_dma\n");
 }
 
+/* ============================================================================
+ * TEST 7: Auto Review sets p->committed = 1 so soft cancel never drops card HDF
+ * ============================================================================ */
+static void test_review_commits_against_soft_cancel(void)
+{
+    MockCam m;
+    mock_cam_init(&m);
+    struct z8_nfsp_ops ops;
+    make_ops(&m, &ops);
+
+    struct z8_native_filmsim_photo p;
+    z8_nfsp_init(&p, &ops);
+
+    Z8FilmSimConfig cfg;
+    make_hdf_cfg(&cfg);
+    drive_shot_to_ready(&p, &m, &cfg, 88u);
+    assert(p.committed == 0u);
+
+    /* Auto Image Review pins and displays the graded shadow -> MUST latch committed = 1 */
+    uint8_t orig[Z8_NFSP_REVIEW_PARAMS_BYTES];
+    uint8_t local[Z8_NFSP_REVIEW_PARAMS_BYTES];
+    build_review_params(orig, m.ram + 0x2030u, 1u);
+    assert(z8_nfsp_review_begin(&p, m.outer_va, orig, local) == 1);
+    assert(p.committed == 1u);
+    z8_nfsp_review_end(&p);
+
+    /* Subsequent soft cancel (cancel=1) MUST NOT block HW JPEG/HEVC card encode! */
+    z8_nfsp_cancel(&p);
+    uint8_t eng_orig[0x50], eng_local[0x50], eng_desc[Z8_PHOTO_DESCRIPTOR_BYTES];
+    memset(eng_orig, 0, sizeof(eng_orig));
+    uint64_t main_desc_va = m.res_main_va + 0x30u;
+    w64(eng_orig + 8u, main_desc_va);
+    assert(z8_nfsp_engine_begin_ex(&p, m.outer_va, eng_orig, eng_local, eng_desc,
+                                   Z8_NFSP_SLOT_DEFAULT) == 1);
+    z8_nfsp_engine_end(&p, 1u);
+
+    /* Hard pool cancel (cancel=2) reclaims 100% Class 0x24 immediately -> BYPASS, then retire -> IDLE */
+    z8_nfsp_cancel_pool(&p);
+    z8_nfsp_reclaim_cancelled(&p, 0);
+    assert(p.phase == Z8_NFSP_BYPASS && p.block_count == 0u && z8_nfsp_class24_busy(&p) == 0);
+    assert(m.release_count == m.alloc_count);
+    z8_nfsp_retire(&p, m.outer_va);
+    assert(p.phase == Z8_NFSP_IDLE);
+    mock_cam_destroy(&m);
+    printf("[PASS] Test 7: Auto Review latches committed=1 protecting subsequent HW encode from soft cancel\n");
+}
+
 int main(void)
 {
     test_review_swap_both_scalers();
@@ -847,6 +894,7 @@ int main(void)
     test_deterministic_cleanup_and_reclaim_pinning();
     test_multithreaded_race_stress();
     test_grain_only_y_only_review_swap();
-    printf("ALL 6 AUTO IMAGE REVIEW HOST TESTS PASSED!\n");
+    test_review_commits_against_soft_cancel();
+    printf("ALL 7 AUTO IMAGE REVIEW HOST TESTS PASSED!\n");
     return 0;
 }

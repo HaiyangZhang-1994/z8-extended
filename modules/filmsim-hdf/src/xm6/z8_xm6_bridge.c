@@ -1431,12 +1431,12 @@ static inline uint64_t xm6_strip_cpu_alias(uint64_t arm_va)
 static __attribute__((noinline))
 int xm6_still_acquire_step_core0(struct z8_xm6_bridge *b, uint8_t xm6_mode)
 {
-    if (!xm6_try_acquire_core0(b, 40U)) {
+    if (!xm6_try_acquire_core0(b, 250U)) {
         z8_xm6_record_fallback(b, Z8_XM6_ERR_BUSY);
         return 0;
     }
     if (!xm6_core0_hw_present_ready(b, xm6_mode) ||
-        !xm6_wait_mailbox_idle_bounded(b, 2000U)) {
+        !xm6_wait_mailbox_idle_bounded(b, 15000U)) {
         xm6_release_core0(b);
         z8_xm6_record_fallback(b, Z8_XM6_ERR_NOT_READY);
         return 0;
@@ -2003,6 +2003,11 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
     uint32_t saved_ext_base_dsp = 0U;
     uint32_t map0_dsp = 0U, map1_dsp = 0U;
     int any_dst_written = 0;
+    /* 10-bit HIF10 has no ARM NEON fallback: losing any single strip under prio-30
+     * SDR Layer 0 / LiveWorker preemption would force 100% HDF bypass. Hold Core 0
+     * continuously across strips for HIF10 while keeping 8-bit NV16 strip-interleaved. */
+    int hold_core0 = is_10bit;
+    int core0_held = 0;
 
     /* Phase 1: Stage 1 (+ Stage 2 on final chunk) */
     uint32_t gy0 = 0U;
@@ -2020,6 +2025,9 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                  is_nv12, grid_b, gh, gy0,
                                                  &sy_orig, &sy_dsp, &sc_dsp);
             if (!gcnt) {
+                if (core0_held) {
+                    xm6_release_core0(b);
+                }
                 __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
                 z8_xm6_record_fallback(b, Z8_XM6_ERR_IOMMU_OOB);
                 return Z8_XM6_STILL_FALLBACK_CLEAN;
@@ -2030,8 +2038,17 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                             ? (uint8_t)(Z8_XM6_HDF_STILL_STAGE_1 | Z8_XM6_HDF_STILL_STAGE_2)
                             : (uint8_t)Z8_XM6_HDF_STILL_STAGE_1;
 
-        if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+        if (!core0_held) {
+            if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+                __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+                return Z8_XM6_STILL_FALLBACK_CLEAN;
+            }
+            core0_held = 1;
+        } else if (!xm6_core0_hw_present_ready(b, xm6_mode) ||
+                   !xm6_wait_mailbox_idle_bounded(b, 15000U)) {
+            xm6_release_core0(b);
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+            z8_xm6_record_fallback(b, Z8_XM6_ERR_NOT_READY);
             return Z8_XM6_STILL_FALLBACK_CLEAN;
         }
         if (saved_ext_base_dsp == 0U) {
@@ -2078,7 +2095,10 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                      hdf_level, fmt_code, still_ext_ws_dsp,
                                                      &sub, Z8_XM6_TIMEOUT_STILL_MS,
                                                      &dsp_st, &step_us, &hung_dma);
-        xm6_release_core0(b);
+        if (!hold_core0 || err != Z8_XM6_ERR_OK) {
+            xm6_release_core0(b);
+            core0_held = 0;
+        }
         total_dt_us += step_us;
 
         if (err != Z8_XM6_ERR_OK) {
@@ -2097,7 +2117,9 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         }
 
         gy0 += gcnt;
-        xm6_still_yield_if_waiters(b);
+        if (!hold_core0) {
+            xm6_still_yield_if_waiters(b);
+        }
     }
 
     /* Phase 2: Stage 3 interleaved row-strip loop */
@@ -2112,13 +2134,25 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                r0, want,
                                                &sy_dsp, &sc_dsp, &dy_dsp, &dc_dsp);
         if (!rcnt) {
+            if (core0_held) {
+                xm6_release_core0(b);
+            }
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
             z8_xm6_record_fallback(b, Z8_XM6_ERR_IOMMU_OOB);
             return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
         }
 
-        if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+        if (!core0_held) {
+            if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+                __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+                return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
+            }
+            core0_held = 1;
+        } else if (!xm6_core0_hw_present_ready(b, xm6_mode) ||
+                   !xm6_wait_mailbox_idle_bounded(b, 15000U)) {
+            xm6_release_core0(b);
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+            z8_xm6_record_fallback(b, Z8_XM6_ERR_NOT_READY);
             return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
         }
         if (b->ext_ws_dsp_va != saved_ext_base_dsp) {
@@ -2152,7 +2186,10 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                      hdf_level, fmt_code, still_ext_ws_dsp,
                                                      &sub, Z8_XM6_TIMEOUT_STILL_MS,
                                                      &dsp_st, &step_us, &hung_dma);
-        xm6_release_core0(b);
+        if (!hold_core0 || err != Z8_XM6_ERR_OK) {
+            xm6_release_core0(b);
+            core0_held = 0;
+        }
         total_dt_us += step_us;
 
         if (err != Z8_XM6_ERR_OK) {
@@ -2165,11 +2202,14 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
 
         any_dst_written = 1;
         r0 += rcnt;
-        if (r0 < height) {
+        if (!hold_core0 && r0 < height) {
             xm6_still_yield_if_waiters(b);
         }
     }
 
+    if (core0_held) {
+        xm6_release_core0(b);
+    }
     __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
     if (elapsed_us_out) {
         *elapsed_us_out = (total_dt_us > UINT32_MAX) ? UINT32_MAX : (uint32_t)total_dt_us;
@@ -2307,6 +2347,8 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
     uint32_t saved_ext_base_dsp = 0U;
     uint32_t map0_dsp = 0U, map1_dsp = 0U;
     int any_dst_written = 0;
+    int hold_core0 = is_10bit;
+    int core0_held = 0;
 
     uint32_t r0 = 0U;
     uint32_t strip_idx = 0U;
@@ -2317,13 +2359,25 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                      row_bytes, height, y_stride, r_tot,
                                                      r0, want, &sy_dsp, &dy_dsp);
         if (!rcnt) {
+            if (core0_held) {
+                xm6_release_core0(b);
+            }
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
             z8_xm6_record_fallback(b, Z8_XM6_ERR_IOMMU_OOB);
             return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
         }
 
-        if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+        if (!core0_held) {
+            if (!xm6_still_acquire_step_core0(b, xm6_mode)) {
+                __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+                return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
+            }
+            core0_held = 1;
+        } else if (!xm6_core0_hw_present_ready(b, xm6_mode) ||
+                   !xm6_wait_mailbox_idle_bounded(b, 15000U)) {
+            xm6_release_core0(b);
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+            z8_xm6_record_fallback(b, Z8_XM6_ERR_NOT_READY);
             return any_dst_written ? Z8_XM6_STILL_FALLBACK_DIRTY : Z8_XM6_STILL_FALLBACK_CLEAN;
         }
         if (saved_ext_base_dsp == 0U) {
@@ -2365,7 +2419,10 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
                                                      sf, r0, rcnt, halo_lo, 0U,
                                                      Z8_XM6_TIMEOUT_STILL_MS,
                                                      &dsp_st, &step_us, &hung_dma);
-        xm6_release_core0(b);
+        if (!hold_core0 || err != Z8_XM6_ERR_OK) {
+            xm6_release_core0(b);
+            core0_held = 0;
+        }
         total_dt_us += step_us;
 
         if (err != Z8_XM6_ERR_OK) {
@@ -2379,11 +2436,14 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         any_dst_written = 1;
         r0 += rcnt;
         ++strip_idx;
-        if (r0 < height) {
+        if (!hold_core0 && r0 < height) {
             xm6_still_yield_if_waiters(b);
         }
     }
 
+    if (core0_held) {
+        xm6_release_core0(b);
+    }
     __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
     if (elapsed_us_out) {
         *elapsed_us_out = (total_dt_us > UINT32_MAX) ? UINT32_MAX : (uint32_t)total_dt_us;

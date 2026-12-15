@@ -1454,11 +1454,19 @@ static void filmsim_photo_worker_step(struct filmsim_runtime_context *ctx)
     int b0 = z8_nfsp_class24_busy(s0);
     int b1 = z8_nfsp_class24_busy(s1);
 
+    /* Allow pipelining a PENDING burst shot while the sibling slot is READY in HW
+     * HEVC/JPEG encode (CPU2 + XM6 are idle for READY). Only serialize against active
+     * COPY/PROCESS/RETIRING or hung-DMA quarantine (b == 2). */
+    int s0_working = (p0 == Z8_NFSP_COPY || p0 == Z8_NFSP_PROCESS ||
+                      p0 == Z8_NFSP_RETIRING || b0 == 2);
+    int s1_working = (p1 == Z8_NFSP_COPY || p1 == Z8_NFSP_PROCESS ||
+                      p1 == Z8_NFSP_RETIRING || b1 == 2);
+
     struct z8_native_filmsim_photo *pick = 0;
-    if (p0 == Z8_NFSP_PENDING && b1 != 1) {
+    if (p0 == Z8_NFSP_PENDING && !s1_working) {
         pick = s0;
     }
-    if (p1 == Z8_NFSP_PENDING && b0 != 1) {
+    if (p1 == Z8_NFSP_PENDING && !s0_working) {
         if (!pick || (int32_t)(s1->shot_seq - s0->shot_seq) < 0) {
             pick = s1;
         }
@@ -2444,7 +2452,10 @@ static int fs_hda_playback_view(void *opaque)
     if ((p & 7u) || p < UINT64_C(0xa00000000) || p > UINT64_C(0xa40000000) - 0x110u) {
         return 0;
     }
-    return *(volatile uint32_t *)(p + 0x54u) == 2u;
+    /* Distinguish real Photo Playback (PBPRCMXM subpools 0x5a..0x5f carved: 0xa03f31a6c != 0)
+     * from transient post-shutter Auto Image Review (view == 2, 0xa03f31a6c == 0). */
+    return *(volatile uint32_t *)(p + 0x54u) == 2u &&
+           *(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c) != 0u;
 #endif
 }
 
@@ -2930,15 +2941,39 @@ void filmsim_runtime_playback_enter(void)
     rt_layer0_mark_pool_suspended();
     struct filmsim_runtime_context *ctx = filmsim_ctx_get();
     if (ctx) {
-        atomic_store_explicit(&ctx->play_through_seq,
-            atomic_load_explicit(&ctx->next_shot_seq, memory_order_acquire),
-            memory_order_release);
         Z8HdfAsyncEngine *hda = filmsim_async_get(ctx);
         if (hda) {
             z8_hdf_async_set_playback_priority(hda, 1u);
         }
         atomic_store_explicit(&ctx->lv_cancel, 1u, memory_order_release);
         filmsim_lcd_shared_invalidate(ctx);
+        if (filmsim_still_slots_busy() ||
+            z8_nfsp_class24_busy(&ctx->photo) != 0 ||
+            z8_nfsp_class24_busy(&ctx->photo_slot1) != 0) {
+            /* Graceful bounded drain (<= 600 ms): allow any READY/in-flight NFSP shot
+             * (such as one just shown in Auto Image Review) to finish HW HEVC/JPEG
+             * encoding and retire cleanly with HDF intact before escalating to hard
+             * pool cancel for Playback's 647 MiB Class 0x24 subpool carve. */
+            uint64_t g0 = z8_fs_plat_time_us();
+            for (unsigned gt = 0u; gt < 300u; ++gt) {
+                int b0 = z8_nfsp_class24_busy(&ctx->photo);
+                int b1 = z8_nfsp_class24_busy(&ctx->photo_slot1);
+                if (!filmsim_still_slots_busy() && (b0 | b1) == 0) {
+                    break;
+                }
+                if ((b0 | b1) == 2) {
+                    break;
+                }
+                uint64_t gnow = z8_fs_plat_time_us();
+                if (g0 && gnow >= g0 && (gnow - g0) >= UINT64_C(600000)) {
+                    break;
+                }
+                FS_SLEEP_MS(2u);
+            }
+        }
+        atomic_store_explicit(&ctx->play_through_seq,
+            atomic_load_explicit(&ctx->next_shot_seq, memory_order_acquire),
+            memory_order_release);
         if (filmsim_still_slots_busy() ||
             z8_nfsp_class24_busy(&ctx->photo) != 0 ||
             z8_nfsp_class24_busy(&ctx->photo_slot1) != 0) {
@@ -2980,6 +3015,7 @@ void filmsim_runtime_playback_exit(void)
 {
     struct filmsim_runtime_context *ctx = filmsim_ctx_get();
     if (ctx) {
+        atomic_store_explicit(&ctx->play_through_seq, 0u, memory_order_release);
         Z8HdfAsyncEngine *hda = filmsim_async_get(ctx);
         if (hda) {
             z8_hdf_async_set_playback_priority(hda, 0u);

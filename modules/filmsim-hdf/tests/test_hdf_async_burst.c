@@ -88,6 +88,7 @@ typedef struct {
     _Atomic uint32_t xm6_in_flight;
     _Atomic uint32_t xm6_force_hung_once;
     _Atomic uint32_t rename_fail_once;
+    _Atomic uint32_t fail_preview_hw_jpeg;
     _Atomic uint32_t committed_order[64];
     _Atomic uint32_t committed_order_n;
 
@@ -598,6 +599,10 @@ static int host_hw_jpeg_encode(void *ctx, uint32_t engine_id,
     assert(y_ptr != NULL && "HW JPEG input DMA must map to an active owned pool slot!");
     /* Shot ID was encoded in cap->params[0x24..0x27]; pixel row 0..H-1 was graded by real HDF! */
     uint32_t shot_id = rd32_le(cap->params + 0x24u);
+    if ((shot_id & UINT32_C(0x10000000)) != 0u &&
+        atomic_load_explicit(&e->fail_preview_hw_jpeg, memory_order_acquire) != 0u) {
+        return 0;
+    }
     uint64_t sum = 0;
     size_t npix = (size_t)d.width * d.height;
     for (size_t i = 0; i < npix; ++i) sum += y_ptr[i];
@@ -1261,12 +1266,249 @@ static void test_isolation_quarantine_rollback_rawonly(void)
     cleanup_env(&e);
 }
 
+/* ---- Scenario 5: Real Z8 3-Entry MPF (MPF[0] Main + MPF[1] Small + MPF[2] Preview,
+ *      APP1-preserving, 512B aligned) + Secondary HW JPEG Failure Clean Fallback ---- */
+static size_t write_stock_z8_3mpf_jpg(const TestEnv *e, uint32_t shot_id, uint8_t orig_y_mean,
+                                      char jpg_z8[Z8_HDF_PATH_MAX], char nef_z8[Z8_HDF_PATH_MAX])
+{
+    snprintf(jpg_z8, Z8_HDF_PATH_MAX, "A:\\DCIM\\100NCZ_8\\DSC_%04u.JPG", shot_id);
+    snprintf(nef_z8, Z8_HDF_PATH_MAX, "A:\\DCIM\\100NCZ_8\\DSC_%04u.NEF", shot_id);
+
+    /* Pristine companion .NEF */
+    char nef_host[512];
+    map_card_path(e, nef_z8, nef_host);
+    uint8_t nef_buf[256];
+    memset(nef_buf, (int)(0xA0u + (shot_id & 0x3Fu)), sizeof(nef_buf));
+    memcpy(nef_buf, "MM\0*\0\0\0\x08NEF_RAW", 15);
+    wr32_le(nef_buf + 16, shot_id);
+    int nfd = open(nef_host, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(nfd >= 0);
+    assert(write(nfd, nef_buf, sizeof(nef_buf)) == (ssize_t)sizeof(nef_buf));
+    close(nfd);
+
+    /* APP1 EXIF with IFD0 -> IFD1 thumbnail */
+    uint8_t app1[256];
+    memset(app1, 0, sizeof(app1));
+    memcpy(app1, "Exif\0\0", 6);
+    uint8_t *t = app1 + 6;
+    t[0] = 'I'; t[1] = 'I'; wr16_le(t + 2, 42u); wr32_le(t + 4, 8u);
+    wr16_le(t + 8, 1u);
+    wr16_le(t + 10, 0x010Eu); wr16_le(t + 12, 4u); wr32_le(t + 14, 1u); wr32_le(t + 18, shot_id);
+    wr32_le(t + 22, 26u);
+    wr16_le(t + 26, 2u);
+    wr16_le(t + 28, 0x0201u); wr16_le(t + 30, 4u); wr32_le(t + 32, 1u); wr32_le(t + 36, 64u);
+    wr16_le(t + 40, 0x0202u); wr16_le(t + 42, 4u); wr32_le(t + 44, 1u); wr32_le(t + 48, 96u);
+    wr32_le(t + 52, 0u);
+    assert(build_mock_hw_jpeg(t + 64, 96u, shot_id, 0u, orig_y_mean, 68u) == 96u);
+    size_t app1_payload_len = 6u + 64u + 96u;
+
+    /* APP2 MPF with 3 real Nikon Z8 entries: 0xA0030000, 0x40010001 (Small), 0x40010002 (Preview) */
+    uint8_t app2[160];
+    memset(app2, 0, sizeof(app2));
+    memcpy(app2, "MPF\0", 4);
+    uint8_t *mt = app2 + 4;
+    mt[0] = 'I'; mt[1] = 'I'; wr16_le(mt + 2, 42u); wr32_le(mt + 4, 8u);
+    wr16_le(mt + 8, 2u);
+    wr16_le(mt + 10, 0xB001u); wr16_le(mt + 12, 4u); wr32_le(mt + 14, 1u); wr32_le(mt + 18, 3u);
+    wr16_le(mt + 22, 0xB002u); wr16_le(mt + 24, 7u); wr32_le(mt + 26, 48u); wr32_le(mt + 30, 40u);
+    wr32_le(mt + 34, 0u);
+    size_t app2_payload_len = 4u + 40u + 48u;
+
+    /* Stock main + stock MPF[1] (with 32B APP1!) + stock MPF[2] (with 48B APP1!) */
+    uint8_t stock_main[512], raw_small[256], raw_prev[256];
+    size_t stock_main_len = build_mock_hw_jpeg(stock_main, sizeof(stock_main), shot_id, 0u, orig_y_mean, 120u);
+    size_t raw_small_len  = build_mock_hw_jpeg(raw_small,  sizeof(raw_small),  shot_id | 0x20000000u, 0u, orig_y_mean, 44u);
+    size_t raw_prev_len   = build_mock_hw_jpeg(raw_prev,   sizeof(raw_prev),   shot_id | 0x10000000u, 0u, orig_y_mean, 60u);
+
+    uint8_t mpf1[512], mpf2[512];
+    size_t p1 = 0u;
+    mpf1[p1++] = 0xFF; mpf1[p1++] = 0xD8;
+    mpf1[p1++] = 0xFF; mpf1[p1++] = 0xE1; wr16_be(mpf1 + p1, 30u); p1 += 2;
+    memcpy(mpf1 + p1, "Exif\0\0SMALL_APP1_MARKER_OK!!", 28); p1 += 28;
+    memcpy(mpf1 + p1, raw_small + 2u, raw_small_len - 2u); p1 += (raw_small_len - 2u);
+
+    size_t p2 = 0u;
+    mpf2[p2++] = 0xFF; mpf2[p2++] = 0xD8;
+    mpf2[p2++] = 0xFF; mpf2[p2++] = 0xE1; wr16_be(mpf2 + p2, 46u); p2 += 2;
+    memcpy(mpf2 + p2, "Exif\0\0PREVIEW_1620x1080_APP1_HDR_PRESERVED!!", 44); p2 += 44;
+    memcpy(mpf2 + p2, raw_prev + 2u, raw_prev_len - 2u); p2 += (raw_prev_len - 2u);
+
+    size_t hdr_len = 2u + (4u + app1_payload_len) + (4u + app2_payload_len);
+    size_t mpf_tiff_off = 2u + (4u + app1_payload_len) + 8u;
+    size_t main_len = hdr_len + (stock_main_len - 2u);
+    size_t mpf1_off = (main_len + 511u) & ~(size_t)511u;
+    if (mpf1_off == main_len) mpf1_off += 512u;
+    size_t mpf2_off = (mpf1_off + p1 + 511u) & ~(size_t)511u;
+
+    wr32_le(mt + 40 +  0, 0xA0030000u); wr32_le(mt + 40 +  4, (uint32_t)main_len); wr32_le(mt + 40 +  8, 0u);
+    wr32_le(mt + 40 + 16, 0x40010001u); wr32_le(mt + 40 + 20, (uint32_t)p1);       wr32_le(mt + 40 + 24, (uint32_t)(mpf1_off - mpf_tiff_off));
+    wr32_le(mt + 40 + 32, 0x40010002u); wr32_le(mt + 40 + 36, (uint32_t)p2);       wr32_le(mt + 40 + 40, (uint32_t)(mpf2_off - mpf_tiff_off));
+
+    uint8_t full[4096];
+    memset(full, 0, sizeof(full));
+    size_t pos = 0;
+    full[pos++] = 0xFF; full[pos++] = 0xD8;
+    full[pos++] = 0xFF; full[pos++] = 0xE1; wr16_be(full + pos, (uint16_t)(app1_payload_len + 2u)); pos += 2;
+    memcpy(full + pos, app1, app1_payload_len); pos += app1_payload_len;
+    full[pos++] = 0xFF; full[pos++] = 0xE2; wr16_be(full + pos, (uint16_t)(app2_payload_len + 2u)); pos += 2;
+    memcpy(full + pos, app2, app2_payload_len); pos += app2_payload_len;
+    memcpy(full + pos, stock_main + 2u, stock_main_len - 2u);
+    memcpy(full + mpf1_off, mpf1, p1);
+    memcpy(full + mpf2_off, mpf2, p2);
+    size_t total_len = mpf2_off + p2;
+
+    char jpg_host[512];
+    map_card_path(e, jpg_z8, jpg_host);
+    int jfd = open(jpg_host, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(jfd >= 0);
+    assert(write(jfd, full, total_len) == (ssize_t)total_len);
+    close(jfd);
+    return total_len;
+}
+
+static void run_3mpf_shot_and_check(TestEnv *e, uint32_t shot_id, const Z8FilmSimConfig *cfg,
+                                    int expect_prev_graded)
+{
+    MockStockShot s;
+    init_mock_stock_shot(e, &s, shot_id);
+    /* Attach Z8_PHOTO_PREVIEW (outer+0x690 -> res_prev, 64x48) & Z8_PHOTO_SMALL (res_thumb+0x20, 48x32) */
+    uint8_t res_prev[0x100], blk_prev[0x20];
+    memset(res_prev, 0, sizeof(res_prev));
+    memset(blk_prev, 0, sizeof(blk_prev));
+    write_u64(blk_prev, 0, TEST_STOCK_DMA);
+    write_u32(blk_prev, 8, s.stock_buf_len);
+    write_u64(res_prev, 0x08, (uint64_t)(uintptr_t)blk_prev);
+    res_prev[0x28] = 1u;
+    uint8_t *d_prev = res_prev + 0x30u;
+    write_u32(d_prev, 0, 1u); write_u32(d_prev, 4, 0u);
+    write_u16(d_prev, 8, 64u); write_u16(d_prev, 10, 64u);
+    write_u16(d_prev, 12, 64u); write_u16(d_prev, 14, 48u);
+    write_u16(d_prev, 16, 64u); write_u16(d_prev, 18, 48u);
+    write_u64(d_prev, 24, TEST_STOCK_DMA + 0u);
+    write_u64(d_prev, 32, TEST_STOCK_DMA + 16384u);
+    write_u64(s.outer_mem, 0x690, (uint64_t)(uintptr_t)res_prev);
+
+    uint8_t *d_small = s.res_thumb + 0x20u;
+    s.res_thumb[0x18] = 1u;
+    write_u32(d_small, 0, 1u); write_u32(d_small, 4, 0u);
+    write_u16(d_small, 8, 48u); write_u16(d_small, 10, 48u);
+    write_u16(d_small, 12, 48u); write_u16(d_small, 14, 32u);
+    write_u16(d_small, 16, 48u); write_u16(d_small, 18, 32u);
+    write_u64(d_small, 24, TEST_STOCK_DMA + 0u);
+    write_u64(d_small, 32, TEST_STOCK_DMA + 16384u);
+
+    uint64_t ctx_va = (uint64_t)(uintptr_t)s.ctx_mem;
+    uint64_t outer_va = (uint64_t)(uintptr_t)s.outer_mem;
+    z8_hdf_async_on_resize(e->eng, ctx_va, cfg, shot_id, 0, 1, 0);
+    z8_hdf_async_on_wait(e->eng, outer_va, 0x80000u, 1u);
+    z8_hdf_async_on_wait(e->eng, outer_va, 0x40000u, 1u);
+    z8_hdf_async_on_wait(e->eng, outer_va, 0x200000u, 1u);
+    z8_hdf_async_on_wait(e->eng, outer_va, 0x40u, 1u);
+    z8_hdf_async_on_thumbnail_resize(e->eng, outer_va, 1u);
+    assert(z8_hdf_async_on_thumbnail(e->eng, ctx_va) == 1);
+
+    uint8_t p_main[0x50], p_prev[0x50], p_small[0x50], p_thumb[0x50];
+    memset(p_main, 0, sizeof(p_main)); memset(p_prev, 0, sizeof(p_prev));
+    memset(p_small, 0, sizeof(p_small)); memset(p_thumb, 0, sizeof(p_thumb));
+
+    write_u64(p_main, 0x08, (uint64_t)(uintptr_t)(s.res_main + 0x30u));
+    wr32_le(p_main + 0x24u, shot_id);
+    uint64_t out_desc[3] = {0u, TEST_STOCK_DMA + 49152u,
+        build_mock_hw_jpeg(s.stock_buf + 49152u, 512u, shot_id, 0u, s.orig_y_mean, 120u)};
+    write_u64(p_main, 0x10, (uint64_t)(uintptr_t)out_desc);
+    wr32_le(p_main + 0x18u, 512u);
+
+    write_u64(p_prev, 0x08, (uint64_t)(uintptr_t)d_prev);
+    wr32_le(p_prev + 0x24u, shot_id | 0x10000000u);
+    write_u64(p_small, 0x08, (uint64_t)(uintptr_t)d_small);
+    wr32_le(p_small + 0x24u, shot_id | 0x20000000u);
+    write_u64(p_thumb, 0x08, (uint64_t)(uintptr_t)(s.res_thumb + 0x70u));
+    wr32_le(p_thumb + 0x24u, shot_id);
+
+    z8_hdf_async_on_engine_capture(e->eng, outer_va, 0u, p_main,  Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_engine_capture(e->eng, outer_va, 0u, p_prev,  Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_engine_capture(e->eng, outer_va, 1u, p_small, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_engine_capture(e->eng, outer_va, 1u, p_thumb, Z8_NFSP_SLOT_DEFAULT);
+
+    z8_hdf_async_on_cleanup(e->eng, outer_va);
+    destroy_mock_stock_shot(e, &s);
+
+    char jpg_z8[Z8_HDF_PATH_MAX], nef_z8[Z8_HDF_PATH_MAX];
+    size_t fsz = write_stock_z8_3mpf_jpg(e, shot_id, s.orig_y_mean, jpg_z8, nef_z8);
+    uint32_t ep = atomic_load(&e->card_epoch);
+    uint32_t g_jpg = atomic_fetch_add(&e->ticket_gen, 1u) + 1u;
+    z8_hdf_async_notify_dcf_closed(e->eng, jpg_z8, (uint64_t)fsz, ep, g_jpg);
+
+    wait_until_idle(e, 3000u);
+
+    /* Parse & verify resulting 3-entry Z8 .JPG */
+    char jpg_host[512];
+    map_card_path(e, jpg_z8, jpg_host);
+    uint8_t buf[8192];
+    int fd = open(jpg_host, O_RDONLY);
+    assert(fd >= 0);
+    ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    assert(n > 512 && buf[0] == 0xFF && buf[1] == 0xD8);
+
+    Z8HdfMpfSplicePlan plan;
+    assert(z8_hdf_parse_mpf_plan(buf, (size_t)n, (size_t)n, &plan) == 1);
+    assert(plan.entry_count == 3u && plan.sub_count == 2u && plan.align512 == 1);
+    assert((plan.sub[0].orig_abs_off & 511u) == 0u);
+    assert((plan.sub[1].orig_abs_off & 511u) == 0u);
+    assert(plan.sub[1].orig_abs_off + plan.sub[1].orig_size == (uint64_t)n);
+
+    /* MPF[1] (Small 0x40010001): APP1 preserved verbatim + graded DQT/SOS! */
+    const uint8_t *m1 = buf + plan.sub[0].orig_abs_off;
+    assert(m1[0] == 0xFF && m1[1] == 0xD8 && m1[2] == 0xFF && m1[3] == 0xE1);
+    assert(memcmp(m1 + 6u, "Exif\0\0SMALL_APP1_MARKER_OK!!", 28) == 0);
+    assert(m1[34] == 0xFF && m1[35] == 0xDB && m1[39] == 1u); /* graded hdf_tag == 1! */
+    assert(m1[plan.sub[0].orig_size - 2u] == 0xFF && m1[plan.sub[0].orig_size - 1u] == 0xD9);
+
+    /* MPF[2] (Preview 0x40010002): APP1 preserved verbatim + graded (or fallback original)! */
+    const uint8_t *m2 = buf + plan.sub[1].orig_abs_off;
+    assert(m2[0] == 0xFF && m2[1] == 0xD8 && m2[2] == 0xFF && m2[3] == 0xE1);
+    assert(memcmp(m2 + 6u, "Exif\0\0PREVIEW_1620x1080_APP1_HDR_PRESERVED!!", 44) == 0);
+    assert(m2[50] == 0xFF && m2[51] == 0xDB);
+    assert(m2[55] == (uint8_t)(expect_prev_graded ? 1u : 0u));
+    assert(m2[plan.sub[1].orig_size - 2u] == 0xFF && m2[plan.sub[1].orig_size - 1u] == 0xD9);
+}
+
+static void test_z8_3mpf_preview_reencode_and_fallback(void)
+{
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    pthread_t th;
+    assert(pthread_create(&th, NULL, worker_thread_fn, &e) == 0);
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+
+    /* 5a. Normal Z8 3-entry MPF: MPF[0] Main + MPF[1] Small + MPF[2] Preview ALL graded! */
+    atomic_store(&e.fail_preview_hw_jpeg, 0u);
+    run_3mpf_shot_and_check(&e, 101u, &cfg, 1);
+
+    /* 5b. Fallback when secondary MPF[2] HW JPEG fails: Main + MPF[1] graded, MPF[2] preserved cleanly! */
+    atomic_store(&e.fail_preview_hw_jpeg, 1u);
+    run_3mpf_shot_and_check(&e, 102u, &cfg, 0);
+
+    atomic_store(&e.worker_stop, 1);
+    pthread_join(th, NULL);
+    Z8HdfAsyncTelem t;
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.committed_total == 2u && t.commit_errors == 0u);
+    assert(z8_hdf_async_hard_suspend(&eng, 1000u) == 0u);
+    assert(e.c24_used == 0u && e.c24_allocs == e.c24_frees);
+    printf("[PASS] Z8 3-Entry MPF (MPF[0]/MPF[1]/MPF[2] APP1+512B align) Re-Encode + Fallback\n");
+    cleanup_env(&e);
+}
+
 int main(void)
 {
     test_burst10_immediate_playback();
     test_burst20_playback_cycles_dualcard();
     test_burst50_backpressure_and_playback();
     test_isolation_quarantine_rollback_rawonly();
-    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION TESTS PASSED!\n");
+    test_z8_3mpf_preview_reencode_and_fallback();
+    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION + 3-MPF TESTS PASSED!\n");
     return 0;
 }

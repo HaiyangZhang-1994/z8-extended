@@ -258,6 +258,11 @@ static __attribute__((noinline,minsize)) int live_playback_view(void) {
  if((p&7u) || p<UINT64_C(0xa00000000) || p>UINT64_C(0xa40000000)-0x110u)return 0;
  return *(volatile uint32_t *)(p+0x54u)==2u;
 }
+/* Real Photo Playback carves PBPRCMXM subpools 0x5a..0x5f (0xa03f31a6c != 0);
+ * transient post-shutter Auto Image Review sets view==2 with 0xa03f31a6c==0. */
+static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) int live_real_playback_active(void) {
+ return live_playback_view() && *(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c)!=0u;
+}
 /* Optional FilmSim class-0x24 coordination (enabled when linked with FilmSim). */
 #ifndef LIVE_FILMSIM_POOL_HOOKS
 #define filmsim_runtime_pool_suspend()    (0u)
@@ -468,7 +473,8 @@ static __attribute__((minsize)) uint32_t live_stock_hold(struct live_runtime *r,
   STORE(&r->vpad,(uint32_t)(tn/1000u));
   if(__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
    hold=1u;crumb(r,tn,EV_MODE,5u,0);
-   filmsim_play_pressed();
+   if(live_real_playback_active())
+    filmsim_play_pressed();
   }else hold=expected;
  }
  if(hold==1u){
@@ -487,8 +493,10 @@ static __attribute__((minsize)) uint32_t live_stock_hold(struct live_runtime *r,
      if(!ready)STORE(&r->vpad,(uint32_t)(tn/1000u));
      else {
       uint64_t lvh=LOAD(&r->capture.irq_timestamp);uint32_t epoch=LOAD(&r->vpad);
-      if(lvh && (int32_t)((uint32_t)(lvh/1000u)-epoch)>0 &&
-         (uint32_t)(tn/1000u)-epoch>50u){
+      int lv_ok=(lvh && (int32_t)((uint32_t)(lvh/1000u)-epoch)>0) ||
+                (!livephoto_is_module_loaded() &&
+                 *(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03b71788)!=0u);
+      if(lv_ok && (uint32_t)(tn/1000u)-epoch>50u){
        uint32_t expected=1u;
        if(__atomic_compare_exchange_n(&r->crumb_pad,&expected,0u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         crumb(r,tn,EV_MODE,2u,0);

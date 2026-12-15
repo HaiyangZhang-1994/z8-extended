@@ -844,12 +844,16 @@ static int copy_rows(struct z8_native_filmsim_photo *p, uint8_t *dest,
 
 static inline int nfsp_can_fuse_hdf_grain(const Z8Xm6BridgeOps *xops,
                                           int want_hdf, int can_grain_xm6,
-                                          uint8_t zf_size, uint8_t reduced_res)
+                                          uint8_t zf_size, uint8_t reduced_res,
+                                          int is_hif10)
 {
     /* Matches z8_xm6_fill_grain_preset blur mapping:
      *   reduced_res != 0 -> blur 3 (fusable for all sizes 1..3)
-     *   reduced_res == 0 -> size 1 => blur 3 (fusable), size 2 => blur 5, size 3 => blur 9 */
-    return want_hdf && can_grain_xm6 && xops && xops->still_hdf_fused != 0 &&
+     *   reduced_res == 0 -> size 1 => blur 3 (fusable), size 2 => blur 5, size 3 => blur 9
+     * Disable fused Stage 3 on 10-bit HIF10: XM6 fused Stage 3 drops grain when
+     * (is_10bit && blur==3 && !is_s16); unfused Stage 1 HDF (HIF10_420) +
+     * Stage 2 Slot 39 Grain (Y10_3IN4) applies both HDF and Grain cleanly! */
+    return !is_hif10 && want_hdf && can_grain_xm6 && xops && xops->still_hdf_fused != 0 &&
            (reduced_res != 0u || zf_size <= 1u);
 }
 
@@ -1138,7 +1142,7 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                 p->job.shot_id ^ ((uint64_t)j * UINT64_C(0x9E3779B97F4A7C15)));
             int can_grain_xm6 = run_grain && (assets.xm6_zf_raw_buf != 0);
             int can_fuse = nfsp_can_fuse_hdf_grain(xops, want_hdf, can_grain_xm6,
-                                                   p->cfg.zf_size, reduced_res);
+                                                   p->cfg.zf_size, reduced_res, is_hif10);
             uint32_t dt_us = 0u;
 
             if (is_full_frame) {
@@ -1471,7 +1475,7 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         p->job.shot_id ^ ((uint64_t)j * UINT64_C(0x9E3779B97F4A7C15)));
                     int can_grain_xm6 = run_grain && (assets.xm6_zf_raw_buf != 0);
                     int can_fuse = nfsp_can_fuse_hdf_grain(xops, want_hdf, can_grain_xm6,
-                                                           p->cfg.zf_size, reduced_res);
+                                                           p->cfg.zf_size, reduced_res, 0);
                     int dirty_abort = 0;
 
                     if (want_hdf) {
@@ -1638,7 +1642,7 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         p->job.shot_id ^ ((uint64_t)j * UINT64_C(0x9E3779B97F4A7C15)));
                     int can_grain_xm6 = run_grain && (assets.xm6_zf_raw_buf != 0);
                     int can_fuse = nfsp_can_fuse_hdf_grain(xops, want_hdf, can_grain_xm6,
-                                                           p->cfg.zf_size, reduced_res);
+                                                           p->cfg.zf_size, reduced_res, 0);
                     uint32_t dt_us = 0u;
                     plane_cpu_dirty[j] = 0u;
 
@@ -2352,6 +2356,7 @@ int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
             unlock_shot(p);
             goto unchanged;
         }
+        p->committed = 1u;
         unlock_shot(p);
         return 1;
     }

@@ -32,29 +32,71 @@ extern uint32_t z8_mn_inject_film_grain_tag(void *emitter, const void *writer_ct
 extern uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
                                      void *writer_ctx, uint32_t active_cnt);
 
+/* ---- Controllable mocks for photo_hooks.c wait & Auto Review tests ---- */
+static uint64_t g_hook_clock_us = 1000000ULL;
+static uint32_t g_hook_play_seq = 0u;
+static struct z8_native_filmsim_photo *g_hook_slots[2] = { 0, 0 };
+static int      g_review_wait_ticks = 0;
+static int      g_review_wait_calls = 0;
+static int      g_review_begin_ret = 0;
+static int      g_review_begin_calls = 0;
+static int      g_review_end_calls = 0;
+static int      g_review_scaler_swapped = 0;
+static int      g_poll_ticks_until_ready = 0;
+static int      g_yield_calls = 0;
+static int      g_yield_last_blocked = -1;
+static uint64_t g_yield_at_elapsed_us = 0u;
+static uint64_t g_wait_start_clock_us = 0u;
+
+static void hook_mock_yield(void *ctx)
+{
+    (void)ctx;
+    g_hook_clock_us += 10000ULL; /* 10 ms per mock yield tick */
+    if (g_review_wait_ticks > 0) {
+        --g_review_wait_ticks;
+    }
+    if (g_poll_ticks_until_ready > 0) {
+        --g_poll_ticks_until_ready;
+    }
+}
+
+uint64_t filmsim_host_review_scaler(void *params)
+{
+    g_review_scaler_swapped = (params && ((const uint8_t *)params)[0] == 0xA5u) ? 1 : 0;
+    return 1u;
+}
+
 /* ---- Minimal link stubs for non-MakerNote photo_hooks.c symbols ---- */
 uint64_t z8_np_original_resize(uint64_t x) { return x; }
-uint64_t z8_np_original_thumbnail(uint64_t x) { return x; }
+uint64_t z8_np_original_thumbnail(uint64_t x) { (void)x; return 0u; }
 uint64_t z8_np_original_cleanup(uint64_t x) { return x; }
 void live_exposure_confirm_notify(void) {}
 uint64_t filmsim_host_jpeg_engine(uint64_t e, void *p) { (void)e; (void)p; return 1u; }
 int filmsim_runtime_photo_config(Z8FilmSimConfig *o, uint32_t *s) { (void)o; (void)s; return 0; }
-struct z8_native_filmsim_photo *filmsim_runtime_photo_slot(unsigned idx) { (void)idx; return 0; }
-uint64_t filmsim_runtime_time_us(void) { return 0u; }
-uint32_t filmsim_play_sequence(void) { return 0u; }
+struct z8_native_filmsim_photo *filmsim_runtime_photo_slot(unsigned idx)
+{ return idx < 2u ? g_hook_slots[idx] : 0; }
+uint64_t filmsim_runtime_time_us(void) { return g_hook_clock_us; }
+uint32_t filmsim_play_sequence(void) { return g_hook_play_seq; }
 int z8_filmsim_cfg_needs_hdf(const Z8FilmSimConfig *c) { (void)c; return 0; }
 int z8_filmsim_cfg_needs_grain(const Z8FilmSimConfig *c) { (void)c; return 0; }
 int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t ctx, const Z8FilmSimConfig *c, uint32_t s)
 { (void)p; (void)ctx; (void)c; (void)s; return 0; }
 void z8_nfsp_cancel(struct z8_native_filmsim_photo *p) { (void)p; }
-int z8_nfsp_poll_generation(struct z8_native_filmsim_photo *p, uint64_t g) { (void)p; (void)g; return 1; }
+int z8_nfsp_poll_generation(struct z8_native_filmsim_photo *p, uint64_t g)
+{ (void)p; (void)g; return g_poll_ticks_until_ready <= 0; }
 int z8_nfsp_yield_pending_hdf(struct z8_native_filmsim_photo *p, uint64_t g, uint32_t pl, int bl)
-{ (void)p; (void)g; (void)pl; (void)bl; return 0; }
+{
+    (void)p; (void)g; (void)pl;
+    ++g_yield_calls;
+    g_yield_last_blocked = bl;
+    g_yield_at_elapsed_us = g_hook_clock_us - g_wait_start_clock_us;
+    return 1;
+}
 void z8_nfsp_timeout_generation(struct z8_native_filmsim_photo *p, uint64_t g) { (void)p; (void)g; }
 uint64_t z8_nfsp_context_generation(struct z8_native_filmsim_photo *p, uint64_t ctx)
-{ (void)p; (void)ctx; return 0u; }
+{ (void)ctx; return (p && p->generation) ? p->generation : 0u; }
 int z8_nfsp_prepare_generation(struct z8_native_filmsim_photo *p, uint64_t ctx, uint64_t g, uint64_t s, uint64_t t)
-{ (void)p; (void)ctx; (void)g; (void)s; (void)t; return 0; }
+{ (void)p; (void)ctx; (void)g; (void)s; (void)t; g_wait_start_clock_us = s; return 1; }
 uint64_t z8_nfsp_cleanup_begin(struct z8_native_filmsim_photo *p, uint64_t o) { (void)p; (void)o; return 0u; }
 int z8_nfsp_cleanup_poll(struct z8_native_filmsim_photo *p, uint64_t g) { (void)p; (void)g; return 1; }
 void z8_nfsp_cleanup_end(struct z8_native_filmsim_photo *p, uint64_t g) { (void)p; (void)g; }
@@ -65,9 +107,23 @@ void z8_nfsp_thumbnail_return(struct z8_native_filmsim_photo *p, uint64_t o, uin
 int z8_nfsp_engine_begin_ex(struct z8_native_filmsim_photo *p, uint64_t o, const void *pa, void *lo, void *de, uint32_t sl)
 { (void)p; (void)o; (void)pa; (void)lo; (void)de; (void)sl; return 0; }
 void z8_nfsp_engine_end(struct z8_native_filmsim_photo *p, uint64_t r) { (void)p; (void)r; }
+int z8_nfsp_review_should_wait(struct z8_native_filmsim_photo *p, uint64_t o)
+{
+    (void)o;
+    ++g_review_wait_calls;
+    return (p && g_review_wait_ticks > 0) ? 1 : 0;
+}
 int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t o, const void *pa, void *lo)
-{ (void)p; (void)o; (void)pa; (void)lo; return 0; }
-void z8_nfsp_review_end(struct z8_native_filmsim_photo *p) { (void)p; }
+{
+    (void)p; (void)o; (void)pa;
+    ++g_review_begin_calls;
+    if (g_review_begin_ret && g_review_wait_ticks == 0) {
+        memset(lo, 0xA5, Z8_NFSP_REVIEW_PARAMS_BYTES);
+        return 1;
+    }
+    return 0;
+}
+void z8_nfsp_review_end(struct z8_native_filmsim_photo *p) { (void)p; ++g_review_end_calls; }
 const void *z8_nfsp_hevc_begin(struct z8_native_filmsim_photo *p, uint64_t o, const void *pa, int a)
 { (void)p; (void)o; (void)pa; (void)a; return 0; }
 int z8_nfsp_hevc_end(struct z8_native_filmsim_photo *p, uint64_t o, uint64_t ok)
@@ -413,11 +469,84 @@ static void test_boundary_positions_and_midflight_toggle(void)
     printf("PASS: test_boundary_positions_and_midflight_toggle\n");
 }
 
+extern uint64_t z8_np_hook_review_scaler(void *params, uint64_t outer);
+extern uint64_t z8_np_hook_thumbnail(uint64_t ctx);
+
+static void test_review_scaler_bounded_wait_and_burst_deadline(void)
+{
+    struct z8_native_filmsim_photo s0, s1;
+    memset(&s0, 0, sizeof(s0));
+    memset(&s1, 0, sizeof(s1));
+    s0.ops.yield = hook_mock_yield;
+    s1.ops.yield = hook_mock_yield;
+    g_hook_slots[0] = &s0;
+    g_hook_slots[1] = &s1;
+
+    uint8_t params[Z8_NFSP_REVIEW_PARAMS_BYTES];
+    memset(params, 0x11, sizeof(params));
+
+    /* 1. Auto Review waits for in-flight PROCESS -> READY (50 ms) and swaps graded shadow! */
+    g_hook_clock_us = 1000000ULL;
+    g_hook_play_seq = 0u;
+    g_review_wait_ticks = 5; /* 5 x 10 ms = 50 ms */
+    g_review_wait_calls = 0;
+    g_review_begin_ret = 1;
+    g_review_begin_calls = 0;
+    g_review_end_calls = 0;
+    g_review_scaler_swapped = 0;
+    assert(z8_np_hook_review_scaler(params, UINT64_C(0x1000)) == 1u);
+    assert(g_review_wait_ticks == 0 && g_review_wait_calls >= 6);
+    assert(g_review_scaler_swapped == 1 && g_review_end_calls == 1);
+
+    /* 2. Auto Review wait caps cleanly at 800 ms and passes through stock without deadlock */
+    g_hook_clock_us = 2000000ULL;
+    g_review_wait_ticks = 200; /* 2000 ms > 800 ms cap */
+    g_review_scaler_swapped = 0;
+    assert(z8_np_hook_review_scaler(params, UINT64_C(0x1000)) == 1u);
+    assert(g_hook_clock_us - 2000000ULL == 800000ULL);
+    assert(g_review_scaler_swapped == 0);
+
+    /* 3. Auto Review wait aborts immediately when physical PLAY is pressed */
+    g_hook_clock_us = 3000000ULL;
+    g_hook_play_seq = 42u;
+    g_review_wait_ticks = 50;
+    assert(z8_np_hook_review_scaler(params, UINT64_C(0x1000)) == 1u);
+    assert(g_hook_clock_us == 3000000ULL); /* 0 ms wait when PLAY pressed */
+    g_hook_play_seq = 0u;
+
+    /* 4. Burst z8_np_wait_nfsp: s0=READY, s1=PENDING finishing at 350 ms MUST NOT bypass at 100 ms! */
+    g_hook_clock_us = 4000000ULL;
+    s0.phase = Z8_NFSP_READY;
+    s0.generation = 0u;
+    s1.phase = Z8_NFSP_PENDING;
+    s1.generation = 77u;
+    g_poll_ticks_until_ready = 35; /* 350 ms > old 100 ms bug, < new 1200 ms guard */
+    g_yield_calls = 0;
+    g_yield_last_blocked = -1;
+    assert(z8_np_hook_thumbnail(UINT64_C(0x2000)) == 0u);
+    assert(g_yield_calls == 0 && g_poll_ticks_until_ready == 0);
+
+    /* 5. Safety-net blocked deadline still triggers cleanly at >= 1200 ms if genuinely stuck */
+    g_hook_clock_us = 5000000ULL;
+    g_poll_ticks_until_ready = 500; /* 5000 ms -> hits 1200 ms safety net */
+    g_yield_calls = 0;
+    g_yield_last_blocked = -1;
+    g_yield_at_elapsed_us = 0u;
+    assert(z8_np_hook_thumbnail(UINT64_C(0x2000)) == 0u);
+    assert(g_yield_calls == 1 && g_yield_last_blocked == 1);
+    assert(g_yield_at_elapsed_us >= UINT64_C(1200000));
+
+    g_hook_slots[0] = 0;
+    g_hook_slots[1] = 0;
+    printf("PASS: test_review_scaler_bounded_wait_and_burst_deadline\n");
+}
+
 int main(void)
 {
     test_all_18_grain_combos_and_tag_list_sizes();
     test_dormant_and_guards();
     test_boundary_positions_and_midflight_toggle();
-    printf("ALL MAKERNOTE 0x006B FILM GRAIN HOST TESTS PASSED!\n");
+    test_review_scaler_bounded_wait_and_burst_deadline();
+    printf("ALL MAKERNOTE 0x006B + PHOTO HOOKS HOST TESTS PASSED!\n");
     return 0;
 }

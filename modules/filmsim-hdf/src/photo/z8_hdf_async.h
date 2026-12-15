@@ -77,10 +77,16 @@
 #define Z8_HDF_WORK_IO_BYTES          UINT32_C(0x00040000) /* 256 KiB EXIF/file I/O staging */
 #define Z8_HDF_WORK_THUMB_OFF         UINT32_C(0x034C0000)
 #define Z8_HDF_WORK_THUMB_CAP         UINT32_C(0x00010000) /* 64 KiB thumbnail JPEG staging */
+#define Z8_HDF_WORK_PREVIEW_OFF       UINT32_C(0x034D0000)
+#define Z8_HDF_WORK_PREVIEW_CAP       UINT32_C(0x00180000) /* 1.50 MiB MPF[2] 1620x1080 preview JPEG staging */
+#define Z8_HDF_WORK_SMALL_OFF         UINT32_C(0x03650000)
+#define Z8_HDF_WORK_SMALL_CAP         UINT32_C(0x0004C000) /* 304 KiB MPF[1] 640x424 small preview JPEG staging */
 /* Guaranteed contiguous Class 0x24 headroom reserved strictly for Playback 0x5a..0x5f (646.80 MiB + 121 MiB margin) */
 #define Z8_HDF_PLAYBACK_RESERVE_BYTES UINT32_C(0x30000000) /* 768 MiB */
 
-_Static_assert(Z8_HDF_WORK_THUMB_OFF + Z8_HDF_WORK_THUMB_CAP <= Z8_HDF_WORK_SLAB_BYTES, "work slab layout");
+_Static_assert(Z8_HDF_WORK_THUMB_OFF + Z8_HDF_WORK_THUMB_CAP <= Z8_HDF_WORK_PREVIEW_OFF, "work slab thumb/preview layout");
+_Static_assert(Z8_HDF_WORK_PREVIEW_OFF + Z8_HDF_WORK_PREVIEW_CAP <= Z8_HDF_WORK_SMALL_OFF, "work slab preview/small layout");
+_Static_assert(Z8_HDF_WORK_SMALL_OFF + Z8_HDF_WORK_SMALL_CAP <= Z8_HDF_WORK_SLAB_BYTES, "work slab layout");
 
 /* Pool slot lifecycle states */
 enum z8_hda_slot_state {
@@ -253,10 +259,16 @@ typedef struct {
     Z8FilmSimConfig cfg;
     Z8HdfSlotPlane main_plane;
     Z8HdfSlotPlane thumb_plane;
+    Z8HdfSlotPlane preview_meta; /* MPF[2] 1620x1080 NV16 descriptor/ROI (downsampled from graded main) */
+    Z8HdfSlotPlane small_meta;   /* MPF[1] 640x424 NV16 descriptor/ROI (downsampled from graded main) */
     Z8HdfHwJpegCapture main_jpeg_cap;
     Z8HdfHwJpegCapture thumb_jpeg_cap;
+    Z8HdfHwJpegCapture preview_jpeg_cap;
+    Z8HdfHwJpegCapture small_jpeg_cap;
     uint32_t main_jpg_bytes;    /* encoded graded main JPEG length when encoded */
     uint32_t thumb_jpg_bytes;   /* encoded graded thumb JPEG length when encoded */
+    uint32_t preview_jpg_bytes; /* encoded graded MPF[2] 1620x1080 JPEG length when encoded */
+    uint32_t small_jpg_bytes;   /* encoded graded MPF[1] 640x424 JPEG length when encoded */
     uint32_t ticket_ceiling; /* next capture watermark, if available */
     uint32_t stock_bytes; /* original coding stream from first non-APP marker through EOI */
     uint64_t stock_digest;
@@ -277,6 +289,8 @@ typedef struct {
     uint64_t metadata;
     uint64_t main_desc_va;      /* exact Z8_PHOTO_MAIN descriptor VA for Job 1 matching */
     uint64_t thumb_desc_va;     /* exact Z8_PHOTO_THUMBNAIL descriptor VA for Job 5 matching */
+    uint64_t preview_desc_va;   /* exact Z8_PHOTO_PREVIEW (1620x1080) descriptor VA for MPF[2] */
+    uint64_t small_desc_va;     /* exact Z8_PHOTO_SMALL (640x424) descriptor VA for MPF[1] */
     uint32_t context_word;
     uint32_t outer_word;
     uint32_t card_epoch;
@@ -438,6 +452,31 @@ int  z8_hdf_async_worker_step(Z8HdfAsyncEngine *eng);
 /* Copy consistent telemetry snapshot (cached, thread-safe) */
 void z8_hdf_async_get_telem(Z8HdfAsyncEngine *eng, Z8HdfAsyncTelem *out);
 
+#define Z8_HDF_MPF_MAX_ENTRIES 4u
+
+typedef struct {
+    uint32_t attr;              /* MPF entry attribute (bits 0..23 = MP type code) */
+    uint32_t orig_size;         /* original MPF[k] byte length in stock .JPG */
+    uint64_t orig_abs_off;      /* original MPF[k] absolute file offset in stock .JPG */
+    uint32_t orig_prefix_len;   /* caller-probed SOI+APP* prefix bytes in orig MPF[k] */
+    uint32_t new_pad_bytes;     /* zero-pad bytes written immediately before MPF[k] */
+    uint32_t new_size;          /* final MPF[k] byte length written to staged .HTM */
+    uint32_t graded_skip;       /* leading SOI+APP* bytes skipped in graded_data */
+    uint32_t graded_len;        /* total byte length of graded_data (0 = copy original verbatim) */
+    const uint8_t *graded_data; /* graded secondary JPEG buffer or NULL */
+} Z8HdfMpfSubEntry;
+
+typedef struct {
+    uint32_t entry_count;       /* total MPF images (0 if no MPF, 1..Z8_HDF_MPF_MAX_ENTRIES) */
+    uint32_t sub_count;         /* trailing sub-entries parsed (entry_count - 1 when >= 2) */
+    uint32_t replaced_mask;     /* bit s set when sub[s] is replaced with graded_data */
+    int      align512;          /* 1 if original MPF[1] used 512-byte alignment after MPF[0] */
+    size_t   total_tail_bytes;  /* total bytes emitted after graded_main */
+    uint64_t trailing_orig_off; /* any trailing bytes after last MPF sub-entry */
+    size_t   trailing_len;
+    Z8HdfMpfSubEntry sub[Z8_HDF_MPF_MAX_ENTRIES]; /* sub[0] = MPF[1], sub[1] = MPF[2], ... */
+} Z8HdfMpfSplicePlan;
+
 /* Standalone EXIF/MPF/Thumbnail-preserving JPEG container splicer (also directly unit-testable):
  * Reads original JPEG header/APPn markers from orig_hdr[0..orig_hdr_len), updates IFD1
  * thumbnail in-place (if new_thumb fits <= orig_thumb_len), updates APP2 MPF entry 0 size
@@ -452,5 +491,21 @@ int  z8_hdf_prepare_spliced_jpeg_header(uint8_t *hdr_buf, size_t hdr_len,
                                         size_t *out_graded_main_skip,
                                         size_t *out_orig_mpf_tail_off,
                                         size_t *out_orig_mpf_tail_len);
+
+/* Extended APP2 MPF splicer supporting graded secondary MPF[1] (640x424) and MPF[2] (1620x1080)
+ * replacement while preserving each sub-image's original APP1 header and 512-byte alignment.
+ * When mpf_plan is NULL or has no graded_data populated, behaves identically to the base splicer. */
+int  z8_hdf_parse_mpf_plan(const uint8_t *hdr_buf, size_t hdr_len,
+                           size_t orig_total_size, Z8HdfMpfSplicePlan *plan);
+
+int  z8_hdf_prepare_spliced_jpeg_header_ex(uint8_t *hdr_buf, size_t hdr_len,
+                                           size_t orig_total_size,
+                                           const uint8_t *graded_main, size_t graded_main_len,
+                                           const uint8_t *graded_thumb, size_t graded_thumb_len,
+                                           Z8HdfMpfSplicePlan *mpf_plan,
+                                           size_t *out_hdr_prefix_len,
+                                           size_t *out_graded_main_skip,
+                                           size_t *out_orig_mpf_tail_off,
+                                           size_t *out_orig_mpf_tail_len);
 
 #endif /* Z8_HDF_ASYNC_H */

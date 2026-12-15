@@ -588,7 +588,7 @@ bad:
             pb_text(r,-1,207,label);
         }
     }
-    pb_text(r,16,12,title);
+    z8_face_text(r,600,380,16,8,544,title,28,255);
     p0_key_strip(r,600,380,353,foot);
 }
 
@@ -880,12 +880,11 @@ static void p0_ctext_center(uint8_t *rgba, uint32_t cw, uint32_t ch,
                             int32_t cx, int32_t y, int32_t max_w,
                             const char *s, uint8_t r, uint8_t g, uint8_t b) {
     if (!s || !*s) return;
-    int32_t tw = (int32_t)z8_font20_measure_utf8(s, 0);
-    int32_t track = (tw > max_w) ? -1 : 0;
-    if (track < 0) tw = (int32_t)z8_font20_measure_utf8(s, track);
-    int32_t x = cx - (tw / 2);
-    if (x < 6) x = 6;
-    z8_font20_draw_utf8_buf(rgba, cw, ch, x, y, (int32_t)cw - 6, s, track, r, g, b);
+    int size=26;
+    while(size>18 && z8_face_width(s,size)>max_w) size-=2;
+    int x=cx-z8_face_width(s,size)/2;
+    /* Keep the center on the original 20 px baseline grid. */
+    z8_face_text_rgb(rgba,cw,ch,x,y+(20-size)/2,cw-4,s,size,r,g,b);
 }
 
 static P0_UX_AIEXT_SEC void p0_cblit_rgb565(uint8_t *rgba, uint32_t cw, uint32_t ch,
@@ -971,49 +970,29 @@ static P0_UX_AIEXT_SEC void p0_dir_draw_btn(uint8_t *rgba, uint32_t cw, uint32_t
                             const char *label, int focused) {
     uint8_t ink = focused ? 0 : 236;
     p0_cfill(rgba,cw,ch,x,y,bw,bh,focused?251:38,focused?214:38,focused?36:38,255);
-    p0_ctext_center(rgba,cw,ch,x+bw/2,y+(bh-20)/2,bw-12,label,ink,ink,ink);
+    z8_face_corners(rgba,cw,ch,x,y,bw,bh,8,0,255);
+    z8_face_text(rgba,cw,ch,x+(bw-z8_face_width(label,28))/2,y+(bh-28)/2,x+bw,label,28,ink);
 }
 
-/* Canon-style Dimmed Outer Scrim + Bright Single Center Box */
+/* Photo registration guide */
 P0_UX_P0_SEC void z8_p0_guide_render_rgba(uint8_t *rgba, uint32_t cw, uint32_t ch,
                                            uint32_t cue, uint32_t target_1based) {
     if (!rgba || cw < 128u || ch < 128u) return;
 
-    /* 1. 58% dark outer matte veil RGBA(0, 0, 0, 148) across full viewport */
-    p0_cfill(rgba, cw, ch, 0, 0, (int32_t)cw, (int32_t)ch, 0u, 0u, 0u, 148u);
-
-    /* 2. 100% transparent center 50% short-edge square RGBA(0, 0, 0, 0) */
-    uint32_t side = ((cw < ch ? cw : ch) / 2u) & ~1u;
-    int32_t bx = (int32_t)((cw - side) / 2u);
-    int32_t by = (int32_t)((ch - side) / 2u);
-    int32_t iside = (int32_t)side;
-    p0_cfill(rgba, cw, ch, bx, by, iside, iside, 0u, 0u, 0u, 0u);
-
-    /* 3. Outer 1 px dark halo + 2 px crisp border + 4 px corner L-brackets (White -> Emerald Green) */
-    int ready = cue == P0_READY;
-    uint8_t fr = ready ? 40u  : 255u;
-    uint8_t fg = ready ? 236u : 255u;
-    uint8_t fb = ready ? 112u : 255u;
-    p0_cstroke(rgba, cw, ch, bx - 1, by - 1, iside + 2, iside + 2, 1, 0u, 0u, 0u, 220u);
-    p0_cstroke(rgba, cw, ch, bx, by, iside, iside, 2, fr, fg, fb, 255u);
-
-    int32_t arm = iside / 6;
-    if (arm < 16) arm = 16;
-    const int32_t bt = 4;
-    /* Top-left */
-    p0_cfill(rgba, cw, ch, bx, by, arm, bt, fr, fg, fb, 255u);
-    p0_cfill(rgba, cw, ch, bx, by, bt, arm, fr, fg, fb, 255u);
-    /* Top-right */
-    p0_cfill(rgba, cw, ch, bx + iside - arm, by, arm, bt, fr, fg, fb, 255u);
-    p0_cfill(rgba, cw, ch, bx + iside - bt, by, bt, arm, fr, fg, fb, 255u);
-    /* Bottom-left */
-    p0_cfill(rgba, cw, ch, bx, by + iside - bt, arm, bt, fr, fg, fb, 255u);
-    p0_cfill(rgba, cw, ch, bx, by + iside - arm, bt, arm, fr, fg, fb, 255u);
-    /* Bottom-right */
-    p0_cfill(rgba, cw, ch, bx + iside - arm, by + iside - bt, arm, bt, fr, fg, fb, 255u);
-    p0_cfill(rgba, cw, ch, bx + iside - bt, by + iside - arm, bt, arm, fr, fg, fb, 255u);
-
-    /* 4. Top compact header pill */
+    /* Keep the subject clear. The guide still covers half the short axis. */
+    p0_cfill(rgba,cw,ch,0,0,cw,ch,0,0,0,96);
+    int side=((cw<ch?cw:ch)/2u)&~1u;
+    int bx=(cw-side)/2, by=(ch-side)/2;
+    int ready=cue==P0_READY;
+    uint8_t fr=ready?40:255,fg=ready?236:255,fb=ready?112:255;
+    p0_cfill(rgba,cw,ch,bx,by,side,side,0,0,0,0);
+    int arm=side/4, radius=side/9;
+    for(int i=0;i<4;i++) {
+        int x=i&1?bx+side-arm:bx, y=i&2?by+side-arm:by;
+        p0_cfill(rgba,cw,ch,x,i&2?by+side-4:by,arm,4,fr,fg,fb,255);
+        p0_cfill(rgba,cw,ch,i&1?bx+side-4:bx,y,4,arm,fr,fg,fb,255);
+    }
+    z8_face_corners(rgba,cw,ch,bx,by,side,side,radius,4,ready?0x28ec7060u:0xffffff60u);
     char hdr[48];
     uint32_t hlen = 0u;
     hdr[0] = '\0';
@@ -1025,24 +1004,19 @@ P0_UX_P0_SEC void z8_p0_guide_render_rgba(uint8_t *rgba, uint32_t cw, uint32_t c
         p0_dir_str_cat(hdr, sizeof(hdr), &hlen, P0_F20_AIM_TITLE);
     }
     int32_t cx = (int32_t)(cw / 2u);
-    int32_t htw = (int32_t)z8_font20_measure_utf8(hdr, 0);
-    int32_t pill_w = htw + 28;
-    if (pill_w > (int32_t)cw - 24) pill_w = (int32_t)cw - 24;
-    int32_t pill_y = (by >= 52) ? ((by - 32) / 2) : 10;
-    p0_cfill(rgba, cw, ch, cx - pill_w / 2, pill_y, pill_w, 30, 14u, 14u, 16u, 204u);
-    p0_ctext_center(rgba, cw, ch, cx, pill_y + 5, pill_w - 10, hdr, 255u, 255u, 255u);
-
-    /* 5. Bottom primary hint + MENU cancel cue */
+    p0_cfill(rgba,cw,ch,0,0,cw,54,43,43,43,255);
+    z8_face_text(rgba,cw,ch,18,11,cw-12,hdr,32,255);
     const char *hint = ready ? P0_F20_GUIDE_HINT_READY :
         cue==P0_MULTI ? P0_F20_AIM_MULTI : cue==P0_SMALL ? P0_F20_AIM_SMALL :
         cue==P0_LARGE ? P0_F20_AIM_LARGE : cue==P0_STEADY ? P0_F20_AIM_HOLD : P0_F20_GUIDE_HINT_AIM;
-    int32_t hint_y = by + iside + 18;
-    if (hint_y > (int32_t)ch - 56) hint_y = (int32_t)ch - 56;
-    int32_t hw=(int32_t)z8_font20_measure_utf8(hint,0)/2+14;
-    p0_cfill(rgba,cw,ch,cx-hw,hint_y-5,2*hw,30,0,0,0,200);
-    if (cue==P0_MULTI) p0_cfill(rgba,cw,ch,cx-hw,hint_y-5,4,30,251,214,36,255);
-    p0_ctext_center(rgba,cw,ch,cx,hint_y,(int32_t)cw-20,hint,fr,fg,fb);
-    p0_key_strip(rgba,cw,ch,(int32_t)ch-27,P0_F20_GUIDE_FOOTER);
+    int size=z8_face_width(hint,28)+32>(int)cw?22:28;
+    int hw=z8_face_width(hint,size);
+    int hint_y=(by+side+(int)ch-48-size)/2;
+    p0_cfill(rgba,cw,ch,cx-hw/2-14,hint_y-7,hw+28,size+14,0,0,0,218);
+    z8_face_corners(rgba,cw,ch,cx-hw/2-14,hint_y-7,hw+28,size+14,10,0,96);
+    z8_face_text(rgba,cw,ch,cx-hw/2,hint_y,cw-4,hint,size,255);
+    p0_cfill(rgba,cw,ch,0,ch-46,cw,46,43,43,43,255);
+    p0_key_strip(rgba,cw,ch,(int)ch-33,P0_F20_GUIDE_FOOTER);
 }
 
 /* R6 full-screen confirmation (all 5 phases + From-Album unified) */
@@ -1061,19 +1035,19 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
     if (!rgba || cw < 128u || ch < 128u) return;
 
     p0_cfill(rgba,cw,ch,0,0,cw,ch,0,0,0,255);
-    p0_cfill(rgba,cw,ch,0,ch-42,cw,42,43,43,43,255);
+    p0_cfill(rgba,cw,ch,0,ch-46,cw,46,43,43,43,255);
     int supplement=(flags & Z8_P0_DIR_FLAG_AUTO_SUPP) || ((flags>>4u)&15u);
     if (phase==Z8_P0_DIR_CONFIRM || phase==Z8_P0_DIR_ERROR) {
-        p0_cfill(rgba,cw,ch,0,0,cw,44,43,43,43,255);
-        z8_font20_draw_utf8_buf(rgba,cw,ch,14,12,cw-8,
-            supplement ? P0_F20_ACT_ADD_SAMPLE : P0_F20_AIM_TITLE,0,255,255,255);
+        p0_cfill(rgba,cw,ch,0,0,cw,54,43,43,43,255);
+        z8_face_text(rgba,cw,ch,18,11,cw-8,
+            supplement ? P0_F20_ACT_ADD_SAMPLE : P0_F20_AIM_TITLE,32,255);
     }
     int32_t cx = (int32_t)(cw / 2u);
     int32_t top_pad = (ch > 420u) ? ((int32_t)(ch - 384u) / 2) : 0;
     int32_t foot_y = (int32_t)ch - 34;
-    int32_t btn_y = top_pad + 264;
+    int32_t btn_y = (int32_t)ch-120;
     if (btn_y + 52 > foot_y) btn_y = foot_y - 54;
-    const int32_t bw = cw>=410 ? 188 : 164, bh = 44, gap = 6;
+    const int32_t bw = cw>=410 ? 188 : 164, bh = 52, gap = 10;
     int32_t lbx = cx - (gap / 2) - bw;
     int32_t rbx = cx + (gap / 2);
 
@@ -1084,8 +1058,8 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
     if (phase == (uint32_t)Z8_P0_DIR_EXTRACTING) {
         int32_t card_w = ((int32_t)cw >= 360) ? 312 : ((int32_t)cw - 32);
         int32_t card_y = top_pad + 114;
-        p0_cfill(rgba, cw, ch, cx - card_w / 2, card_y, card_w, 132, 23u, 24u, 28u, 255u);
-        p0_cstroke(rgba, cw, ch, cx - card_w / 2, card_y, card_w, 132, 1, 64u, 68u, 78u, 255u);
+        p0_cfill(rgba, cw, ch, cx - card_w / 2, card_y, card_w, 132, 34, 34, 34, 255);
+        z8_face_corners(rgba,cw,ch,cx-card_w/2,card_y,card_w,132,12,0,255);
         p0_ctext_center(rgba, cw, ch, cx, card_y + 42, card_w - 20,
                         P0_F20_DIR_EXTRACTING, 255u, 255u, 255u);
         /* 3 subtle Nikon amber progress pips */
@@ -1103,22 +1077,22 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
 
         if (!is_supp) {
             /* New person registration confirm: clean centered 160x160 portrait */
-            p0_ctext_center(rgba,cw,ch,cx,top_pad+229,cw-24,P0_F20_CFM_NEW_SUB,255,255,255);
-            const int32_t ps = 160;
-            int32_t px = cx - ps / 2, py = top_pad + 56;
+            p0_ctext_center(rgba,cw,ch,cx,btn_y-42,cw-24,P0_F20_CFM_NEW_SUB,255,255,255);
+            const int32_t ps = ch>=460 ? 180 : 136;
+            int32_t px = cx - ps / 2, py = (btn_y-42+54-ps)/2;
             p0_cfill(rgba, cw, ch, px, py, ps, ps, 24u, 25u, 30u, 255u);
             if (has_port) {
                 p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
             }
-            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 88u, 93u, 104u, 255u);
+            z8_face_corners(rgba,cw,ch,px,py,ps,ps,16,0,255);
         } else {
             /* Auto-Supplement or Explicit Supplement: side-by-side 2x 128x128 portraits */
-            p0_ctext_center(rgba,cw,ch,cx,top_pad+229,cw-24,
+            p0_ctext_center(rgba,cw,ch,cx,btn_y-39,cw-24,
                             auto_supp ? P0_F20_CFM_AUTO_TITLE : P0_F20_CFM_AUTO_HINT,255,255,255);
-            const int32_t p2 = 128, pgap = 36;
+            const int32_t p2 = ch>=460 ? 144 : 104, pgap = 40;
             int32_t lx = cx - pgap / 2 - p2;
             int32_t rx = cx + pgap / 2;
-            int32_t py = top_pad + 56;
+            int32_t py = (btn_y-39-36+54-p2)/2;
 
             /* Left: existing Z8FaceVault Slot 0 anchor */
             p0_cfill(rgba, cw, ch, lx, py, p2, p2, 24u, 25u, 30u, 255u);
@@ -1134,7 +1108,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
                 p0_ctext_center(rgba, cw, ch, lx + p2 / 2, py + 54, p2 - 8,
                                 P0_F20_NO_PHOTO, 168u, 174u, 184u);
             }
-            p0_cstroke(rgba, cw, ch, lx - 2, py - 2, p2 + 4, p2 + 4, 2, 88u, 93u, 104u, 255u);
+            z8_face_corners(rgba,cw,ch,lx,py,p2,p2,12,0,255);
 
             char lcap[24];
             uint32_t ll = 0u;
@@ -1153,7 +1127,8 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             if (has_port) {
                 p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, rx, py, p2, p2);
             }
-            p0_cstroke(rgba, cw, ch, rx - 2, py - 2, p2 + 4, p2 + 4, 2, 247u, 215u, 35u, 255u);
+            p0_cstroke(rgba,cw,ch,rx-2,py-2,p2+4,p2+4,2,251,214,36,255);
+            z8_face_corners(rgba,cw,ch,rx-2,py-2,p2+4,p2+4,14,2,0xfbd624ffu);
             p0_ctext_center(rgba, cw, ch, rx + p2 / 2, py + p2 + 8, p2 + 24,
                             P0_F20_DIR_CAP_NEW, 247u, 215u, 35u);
         }
@@ -1174,7 +1149,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             const int32_t ps = 128;
             int32_t px = cx - ps / 2, py = top_pad + 76;
             p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
-            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 88u, 93u, 104u, 255u);
+            z8_face_corners(rgba,cw,ch,px,py,ps,ps,16,0,255);
             p0_ctext_center(rgba, cw, ch, cx, py + ps + 28, (int32_t)cw - 24,
                             P0_F20_DIR_SAVING, 255u, 255u, 255u);
         } else {
@@ -1191,7 +1166,8 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             const int32_t ps = 160;
             int32_t px = cx - ps / 2, py = top_pad + 72;
             p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
-            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 247u, 215u, 35u, 255u);
+            p0_cstroke(rgba,cw,ch,px-2,py-2,ps+4,ps+4,2,251,214,36,255);
+            z8_face_corners(rgba,cw,ch,px-2,py-2,ps+4,ps+4,14,2,0xfbd624ffu);
         }
         char sub[32];
         uint32_t sl = 0u;

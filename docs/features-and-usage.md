@@ -190,7 +190,7 @@ Open the 2×4 Avatar Grid either by **long-pressing your bound `f2` button (`>= 
 In `C 4.71`, legacy low-resolution live-stream registration is removed so every registered face meets uniform high-resolution quality. Both **new registration** and **adding supplemental samples** (up to 4 core samples + 4 optional auto-learn samples per person) offer two paths:
 
 1. **Path A — `Take a photo` (Shoot-to-Register + Fast 1620×1080 Zero-Playback Direct Confirm)**:
-   - Enters Photo Live View with a **58% dimmed outer scrim** and a centered square framing guide (**50% of the short edge**).
+   - Four rounded corner marks frame the center square in Photo Live View. Its side measures **50% of the short edge**. The outer area dims by about **38%** while the center stays clear.
    - **Dynamic White → Green Framing Guide**:
      - The white square provides live feedback for `Please aim inside box`, `Face too small — move closer`, `Face too large — step back`, `Multiple faces — shoot 1 person`, and `Hold steady`.
      - Any bystander face overlapping **`>= 15%`** of the center square blocks the green ready state.
@@ -198,7 +198,7 @@ In `C 4.71`, legacy low-resolution live-stream registration is removed so every 
      - *(The white box never locks the shutter; final acceptance is always determined by the post-capture HD strict quality gate.)*
    - **Fast 1620×1080 Zero-Playback Direct Confirm**:
      - As soon as the camera finishes writing the photo, `C 4.71` extracts the high-res face directly from the DCF file **without requiring Nikon Auto Image Review to be turned on**.
-     - **New Person**: Displays the cropped portrait on a dark screen with a **yellow/black `Confirm` button** (`◀▶` selects `Cancel` / `Confirm`, `OK` confirms, `MENU` cancels).
+     - **New Person**: Displays the cropped portrait on a dark screen with a **yellow/black `Register` button** (`◀▶` selects `Cancel` / `Register`, `OK` confirms, `MENU` cancels).
      - **Auto-Detect Existing Person / Explicit Supplement**: If the captured face matches an existing VIP (agreed by both `FACENP` and `A1A`), `C 4.71` switches cleanly to a **side-by-side Existing Sample vs. New Sample dual-avatar comparison** and adds the pose into core slots `1..3` while strictly **preserving Slot 0 as the frontal anchor**.
      - **Quality Rejection & Retake**: If the strict HD gate rejects the shot (no face, multiple faces, too small, off-center, blurry, extreme yaw/roll, obscured eyes, LAND5 mismatch, or dual-model disagreement), a clear warning page explains the exact cause and highlights **`Reshoot`** (`OK`) alongside **`Cancel`** (`MENU`).
 2. **Path B — `Choose from photos` (From-Album)**:

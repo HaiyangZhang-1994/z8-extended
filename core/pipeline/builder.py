@@ -325,6 +325,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/face-priority/ui/z8_ai_bluebox.c',
         r / 'modules/face-priority/ui/z8_ai_bluebox_trampoline.S',
         r / 'modules/face-priority/ui/z8_enroll_hud_card.c',
+        r / 'modules/face-priority/ui/face_outline.h',
+        r / 'core/font-cjk/face_outlines.py',
         r / 'modules/face-priority/ui/z8_voice_prompt.c',
         r / 'modules/face-priority/ui/z8_face_vault.c',
         r / 'modules/face-priority/ui/z8_face_inspector.c',
@@ -1069,8 +1071,25 @@ SECTIONS {
     r10m_objs = [obj / 'v71nf_r10m_z8_facenp_runtime.c.o']
     subprocess.run([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / 'z8_facenp_runtime.c'), '-o', str(r10m_objs[0])], check=True)
 
+    # Index the same immutable HIF records that the final image will contain.
+    face_index_args = []
+    if plan['font_cjk_enabled']:
+        fp = font_path.resolve() if font_path else find_default_font()
+        if not fp or not fp.is_file():
+            raise RuntimeError('No CJK font found; pass --font /path/to/font.ttc or --skip-fontzh')
+        s3 = out / 'stage3'
+        s3_fonts = s3 / 'fonts'
+        s3_fonts.mkdir(parents=True, exist_ok=True)
+        font_zh = REPO_ROOT / 'core/font-cjk'
+        subprocess.run([
+            sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'),
+            '--stock-main', str(stock_main_path), '--ttf', str(fp), '--out-dir', str(s3_fonts),
+        ], check=True)
+        face_index_args = ['--extra', str(s3_fonts)]
+    subprocess.run([sys.executable, '-B', str(REPO_ROOT / 'core/font-cjk/face_outlines.py'),
+                    str(stock_main_path), str(obj / 'face_hif.h'), *face_index_args], check=True)
     enrux_objs = [obj / 'v71nf_enrux_z8_enroll_hud_card.c.o']
-    subprocess.run([live_clang, *ext_flags, '-c', str(fp_ui / 'z8_enroll_hud_card.c'), '-o', str(enrux_objs[0])], check=True)
+    subprocess.run([live_clang, *ext_flags, '-DZ8_FACE_HIF', '-I', str(obj), '-c', str(fp_ui / 'z8_enroll_hud_card.c'), '-o', str(enrux_objs[0])], check=True)
     fv_objs: list[Path] = []
     for src_p in (fp_ui / 'z8_voice_prompt.c', fp_ui / 'z8_face_vault.c', aio_m1 / 'z8_m1_u384_arm64.c'):
         o = obj / f'v71nf_fv_{src_p.name}.o'
@@ -1350,6 +1369,7 @@ SECTIONS {{
   ASSERT(. <= 0x40b08000, "face_reid_p0 bank 0x40B01000..0x40B08000 exhausted")
 
   .face_ux_font 0x40b1b000 : {{
+    *(.face_ux_font.draw)
     *v71nf_enrux_*.o(.rodata*)
     *(.face_ux_font .face_ux_font.*)
   }}
@@ -1854,17 +1874,6 @@ SECTIONS {
         bid_f = stamp_identity(img_f, version, tag)
         final_main.write_bytes(img_f)
     else:
-        fp = font_path.resolve() if font_path else find_default_font()
-        if not fp or not fp.is_file():
-            raise RuntimeError('No CJK font found; pass --font /path/to/font.ttc or --skip-fontzh')
-        s3 = out / 'stage3'
-        s3_fonts = s3 / 'fonts'
-        s3_fonts.mkdir(parents=True, exist_ok=True)
-        font_zh = REPO_ROOT / 'core/font-cjk'
-        subprocess.run([
-            sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'),
-            '--stock-main', str(stock_main_path), '--ttf', str(fp), '--out-dir', str(s3_fonts),
-        ], check=True)
         subprocess.run([
             sys.executable, '-B', str(font_zh / 'patch_v68.py'),
             '--base-main', str(s2_main), '--expected-base-sha256', s2_sha,

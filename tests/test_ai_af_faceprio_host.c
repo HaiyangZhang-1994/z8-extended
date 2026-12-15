@@ -212,7 +212,12 @@ static void test_registration_panels(void) {
         memset(pixels+n,0xa5,16);
         z8_p0_guide_render_rgba(pixels,w,h,0,0);
         assert(pixels[4*(w*(h/2)+w/2)+3]==0);
-        assert(pixels[3]==148);
+        assert(pixels[3]==255 && pixels[4*w*60+3]==96);
+        unsigned side=((w<h?w:h)/2)&~1u;
+        unsigned x=(w-side)/2,y=(h-side)/2;
+        assert(pixels[4*(w*y+x)+3]==96);             /* outside the arc */
+        assert(pixels[4*(w*y+x+side/6)+3]==255);    /* white bracket */
+        assert(pixels[4*(w*y+x+side/2)+3]==0);      /* open edge */
         for(unsigned j=0;j<16;j++) assert(pixels[n+j]==0xa5);
         z8_p0_direct_confirm_render_rgba(pixels,w,h,Z8_P0_DIR_CONFIRM,0,1,
             i==4?Z8_P0_DIR_FLAG_FROM_ALBUM:0,1,NULL,0,0,NULL);

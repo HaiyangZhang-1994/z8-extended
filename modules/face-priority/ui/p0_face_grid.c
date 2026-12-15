@@ -535,43 +535,49 @@ void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labe
             ++labels;
         }
         words[n][len]=0;
-        widths[n]=(int)z8_font20_measure_utf8(words[n],0);
-        total+=widths[n++]+14;
+        ++n;
     }
+    int size=24;
+    do {
+        total=10;
+        for(int i=0;i<n;i++) {
+            widths[i]=z8_face_width(words[i],size);
+            total+=widths[i]+16;
+        }
+        if(total<=(int)w || size==18) break;
+        size-=2;
+    } while(1);
     int x=(int)w-total;
-    if (x<4) x=4;
-    for (int i=0; i<n; ++i) {
+    if(x<0) x=0;
+    for(int i=0;i<n;i++) {
         int badge=words[i][0]>='A' && words[i][0]<='Z';
-        if (badge) {
-            /* A rounded OK key and outlined rectangular MENU / DISP keys.
-             * Cover the background so guide text stays legible over a photo. */
-            int width=widths[i]+8;
-            int radius=words[i][0]=='O' ? 12 : 5;
-            for (int r=0;r<24;++r) {
-                int py=y-2+r;
-                if ((unsigned)py>=h) continue;
-                int dy=radius-(r<12?r:23-r);
-                if (dy<0) dy=0;
-                for (int c=0;c<width;++c) {
-                    if ((unsigned)(x+c)>=w) continue;
-                    int dx=radius-(c<width/2?c:width-1-c);
-                    if (dx<0) dx=0;
-                    int d=radius*radius-dx*dx-dy*dy;
-                    if (d<0) continue;
+        if(badge) {
+            int width=widths[i]+10;
+            int radius=words[i][0]=='O'?15:6;
+            for(int r=0;r<30;r++) {
+                int py=y-5+r;
+                if((unsigned)py>=h) continue;
+                int dy=2*radius-1-2*(r<15?r:29-r);
+                if(dy<0) dy=0;
+                for(int c=0;c<width;c++) {
+                    if((unsigned)(x+c)>=w) continue;
+                    int dx=2*radius-1-2*(c<width/2?c:width-1-c);
+                    if(dx<0) dx=0;
+                    int d=4*radius*radius-dx*dx-dy*dy;
+                    if(d< -4*radius) continue;
                     uint8_t *q=rgba+4*((unsigned)py*w+(unsigned)(x+c));
-                    /* Fade both edges over one pixel of radial distance. */
-                    int edge=d<4*radius-d ? d : 4*radius-d;
-                    int ink=edge*18;
-                    if (ink<0) ink=0;
-                    if (ink>216) ink=216;
-                    q[0]=q[1]=q[2]=(uint8_t)(26+ink);
+                    int edge=16*(radius-1)-d;
+                    if(d<edge) edge=d;
+                    int ink=128+edge*28/radius;
+                    if(ink<0) ink=0;
+                    if(ink>225) ink=225;
+                    q[0]=q[1]=q[2]=(uint8_t)(22+ink);
                     q[3]=255;
                 }
             }
         }
-        uint8_t v=245;
-        z8_font20_draw_utf8_buf(rgba,w,h,x+4,y,(int)w-2,words[i],0,v,v,v);
-        x+=widths[i]+14;
+        z8_face_text(rgba,w,h,x+5,y+(20-size)/2,w-2,words[i],size,248);
+        x+=widths[i]+16;
     }
 }
 
@@ -582,6 +588,7 @@ static void grid_render_tile(uint8_t *rgba, const Z8FaceVault *vault,
     grid_fill_rect(rgba,tx,ty,tw,th,16,16,16,255);
     if (is_sel) grid_stroke_rect(rgba,tx,ty,tw,th,3,y_r,y_g,y_b,255);
     else grid_stroke_rect(rgba,tx,ty,tw,th,2,83,83,83,255);
+    z8_face_corners(rgba,P0_GRID_W,P0_GRID_H,tx,ty,tw,th,10,is_sel?3:2,is_sel?0xfbd624ffu:0x535353ffu);
     if (ps->valid) {
         int enabled=ps->enabled;
         const uint16_t *thumb=ps->has_thumb ? grid_find_thumb(vault,slot) : NULL;
@@ -749,7 +756,7 @@ void p0_face_grid_render_rgba(const P0FaceGridState  *st,
     gstr_cat(&title, "  ");
     gstr_u32(&title, occ_cnt);
     gstr_cat(&title, "/8");
-    grid_draw_text(rgba_out, 18, 12, 340, title.buf, 0, 255u, 255u, 255u);
+    z8_face_text(rgba_out,W,H,16,8,340,title.buf,28,255);
 
     /* Header right: immediate visual toast OR priority indicator */
     int show_toast = (st->toast != (uint8_t)P0_GRID_TOAST_NONE &&

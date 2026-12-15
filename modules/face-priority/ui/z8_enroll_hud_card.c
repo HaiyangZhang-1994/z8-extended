@@ -1912,78 +1912,20 @@ static void font20_blend_buf_px(uint8_t *rgba, uint32_t w, uint32_t h,
     p[3] = (uint8_t)(out_a > 255u ? 255u : out_a);
 }
 
+#include "face_outline.h"
+
 void z8_font20_draw_utf8_buf(uint8_t *rgba, uint32_t w, uint32_t h,
                              int32_t x0, int32_t y0, int32_t max_x,
                              const char *utf8_str, int32_t tracking_delta,
                              uint8_t r, uint8_t g, uint8_t b) {
-    if (!rgba || !utf8_str) return;
-    static const uint8_t k_lvl_alpha[4] = { 0u, 96u, 185u, 255u };
-    int32_t cx = x0;
-    const char *p = utf8_str;
-    while (*p) {
-        uint32_t cp = utf8_next_cp(&p);
-        if (cp == 0u) break;
-        const Z8EnrollGlyph20 *gl = font20_find(cp);
-        if (!gl) { cx += 10; continue; }
-        int32_t adv = (int32_t)gl->advance + tracking_delta;
-        if (adv < 4) adv = 4;
-        if (cx + (int32_t)gl->xoff + (int32_t)gl->bw > max_x) break;
-        if (gl->bw > 0u && gl->bh > 0u) {
-            const uint8_t *bits = k_z8_enroll_font20_bits + gl->data_off;
-            uint32_t idx = 0u;
-            for (uint32_t row = 0u; row < (uint32_t)gl->bh; ++row) {
-                int32_t py = y0 + (int32_t)gl->yoff + (int32_t)row;
-                for (uint32_t col = 0u; col < (uint32_t)gl->bw; ++col, ++idx) {
-                    uint32_t lv = (uint32_t)(bits[idx >> 2u] >> ((idx & 3u) * 2u)) & 3u;
-                    if (lv == 0u) continue;
-                    int32_t px = cx + (int32_t)gl->xoff + (int32_t)col;
-                    uint8_t a = k_lvl_alpha[lv];
-                    font20_blend_buf_px(rgba, w, h, px, py, r, g, b, a);
-                }
-            }
-        }
-        cx += adv;
-    }
+    face_text(rgba,w,h,x0,y0,max_x,utf8_str,tracking_delta,r,g,b,20,-1);
 }
 
-/* Draw crisp 2-bit antialiased UTF-8 text from k_z8_enroll_font20_table */
 static void hud_draw_utf8(uint8_t *rgba, uint32_t rot_mode,
                           int32_t x0, int32_t y0, int32_t max_x,
                           const char *utf8_str, int32_t tracking_delta,
                           uint8_t r, uint8_t g, uint8_t b) {
-    if (!utf8_str) return;
-    static const uint8_t k_lvl_alpha[4] = { 0u, 96u, 185u, 255u };
-    int32_t cx = x0;
-    const char *p = utf8_str;
-
-    while (*p) {
-        uint32_t cp = utf8_next_cp(&p);
-        if (cp == 0u) break;
-        const Z8EnrollGlyph20 *gl = font20_find(cp);
-        if (!gl) {
-            cx += 10;
-            continue;
-        }
-        int32_t adv = (int32_t)gl->advance + tracking_delta;
-        if (adv < 4) adv = 4;
-        if (cx + (int32_t)gl->xoff + (int32_t)gl->bw > max_x) break;
-
-        if (gl->bw > 0u && gl->bh > 0u) {
-            const uint8_t *bits = k_z8_enroll_font20_bits + gl->data_off;
-            uint32_t idx = 0u;
-            for (uint32_t row = 0u; row < (uint32_t)gl->bh; ++row) {
-                int32_t py = y0 + (int32_t)gl->yoff + (int32_t)row;
-                for (uint32_t col = 0u; col < (uint32_t)gl->bw; ++col, ++idx) {
-                    uint32_t lv = (uint32_t)(bits[idx >> 2u] >> ((idx & 3u) * 2u)) & 3u;
-                    if (lv == 0u) continue;
-                    int32_t px = cx + (int32_t)gl->xoff + (int32_t)col;
-                    uint8_t a = k_lvl_alpha[lv];
-                    hud_blend_px(rgba, rot_mode, px, py, r, g, b, a);
-                }
-            }
-        }
-        cx += adv;
-    }
+    face_text(rgba,0,0,x0,y0,max_x,utf8_str,tracking_delta,r,g,b,20,(int)rot_mode);
 }
 
 void z8_enroll_hud_render_rgba(const Z8EnrollHudView *view, uint32_t rot_mode, uint8_t *rgba_out) {

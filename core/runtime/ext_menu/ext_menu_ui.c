@@ -147,7 +147,7 @@ static const ExtLabel4 k_r_diag      = LABEL4("Diagnostics & Reset", "诊断与�
 
 /* Safe bypass rows */
 static const ExtLabel4 k_bp_dormant  = LABEL4("Extensions dormant (0 B)", "扩展已休眠 (0 占用)", "擴展已休眠 (0 佔用)", "全拡張は停止中 (0 B)");
-static const ExtLabel4 k_bp_init_dir = LABEL4("Create FENESTRA/ on Card", "在存储卡创建 FENESTRA 目录", "在記憶卡建立 FENESTRA 目錄", "カードに FENESTRA 作成");
+static const ExtLabel4 k_bp_init_dir = LABEL4("Create FWEXT/ on Card", "在存储卡创建 FWEXT 目录", "在記憶卡建立 FWEXT 目錄", "カードに FWEXT 作成");
 static const ExtLabel4 k_bp_rm_flag  = LABEL4("Delete SAFE.FLAG & restart", "删除卡上 SAFE.FLAG 后重启", "刪除卡上 SAFE.FLAG 後重啟", "SAFE.FLAG 削除後に再起動");
 
 /* Live Photo sub-view */

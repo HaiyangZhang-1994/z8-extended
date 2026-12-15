@@ -4,7 +4,7 @@
 
 This manual is the complete user, menu-by-menu option, button-workflow, memory-card layout, and safety reference for **`z8-extended` `C 4.71` (`04.71.p1`)** on **Nikon Z8 (`C 3.11`)**.
 
-Every feature runs natively inside EL1 with **100% Zero Fenestra** (no Fenestra Core, no `.wlm` plugin files, no `STARTUP-Z8.0`, and no `BOOT-Z8.FLAG`) and **zero USB PTP ROM hooks by default**.
+Every feature compiles directly into native EL1 firmware with **no external runtime loader or plugin binaries**, and installs **zero USB PTP ROM hooks by default**.
 
 ---
 
@@ -36,7 +36,7 @@ Every feature runs natively inside EL1 with **100% Zero Fenestra** (no Fenestra 
 | :--- | :--- |
 | **Base Official Firmware** | Nikon Z8 **`C 3.11`** (`Z_8_0311.bin`, exact `99,051,117` bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`) |
 | **Default Release Version / Tag** | **`C 4.71`** (`--version 04.71 --tag p1` → `Z_8_0471.BIN`) |
-| **Fenestra / `.wlm` Footprint** | **100% Zero Fenestra**: zero Fenestra Core, zero `.wlm`, zero `STARTUP-Z8.0`, zero `BOOT-Z8.FLAG` |
+| **Runtime Architecture** | **Self-contained Pure-EL1**: native compiled firmware modules; activated by an empty `FWEXT/` card folder (0-byte Safe Bypass when absent or with `SAFE.FLAG`) |
 | **Default USB PTP Hygiene** | **Zero USB PTP ROM hooks by default** — all lab HIL, USB Bulk write (`0x95E4`/`0x95E5`), `AFY1` frame telemetry, Core 2 timing, and `usb_unblock` hooks are permanently stripped. Strictly read-only `0x95E0..0x95E3` diagnostics (`usb-diag`) are opt-in via `--enable usb-diag`. |
 | **Modular Profiles** | `--profile full` (all native modules) · `--profile core-no-lut` (disables `lut-3d`, links a zero-overhead scalar stub, frees `128 KiB` ROM, preserves 60 fps HDF + Grain) |
 | **External NFP Compatibility** | Non-fork dynamic relocator for official [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`) via `--with-nfp` |
@@ -58,14 +58,14 @@ Every feature runs natively inside EL1 with **100% Zero Fenestra** (no Fenestra 
 
 ## 2. Memory Card Layout, Dual-Slot Persistence & Safe Bypass
 
-Create an empty **`FENESTRA/`** folder on the root of either Card A (CFexpress Type B) or Card B (SD) to activate Pure-EL1 extensions. No `.wlm` files and no `STARTUP-Z8.0` are needed.
+Create an empty **`FWEXT/`** folder on the root of either Card A (CFexpress Type B) or Card B (SD) to activate Pure-EL1 extensions.
 
 All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread**, and are committed asynchronously by the CPU2 background worker (`ext_cfg.c`) using **dual-slot alternating files protected by IEEE 802.3 CRC32**:
 
 ```text
 <Card Root>/
 ├── Z_8_0471.BIN                  # Firmware update container — delete immediately after flashing
-├── FENESTRA/                     # Empty folder activates Pure-EL1 extensions (zero .wlm files!)
+├── FWEXT/                        # Empty folder activates all Pure-EL1 extensions
 │   ├── FACENP.BIN                # [Optional] Copy FACENP_V3_PCS16.BIN from expeed7-models as FACENP.BIN
 │   ├── FACEMDL_A1A.BIN           # [Optional] ARM64 INT8 cross-verifier & CPU Re-ID fallback (or FACEA1A.BIN)
 │   ├── LAND5MDL.BIN              # [Optional] 5-point facial landmark aligner (for VIP Face Re-ID)
@@ -95,13 +95,13 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 ```
 
 > [!TIP]
-> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`FACENP_V3_PCS16.BIN`, `BIRDNP_V2.BIN`, `LAND5MDL.BIN`, `FACEMDL_A1A.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FENESTRA/` (for example, `FACENP_V3_PCS16.BIN` → `FENESTRA/FACENP.BIN`, `BIRDNP_V2.BIN` → `FENESTRA/BIRDNP.BIN`, `PCNNP744_V4.BIN` → `FENESTRA/PCNNP744.BIN`, `QDATA_VEH_V2.BIN` → `FENESTRA/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FENESTRA/QDATA_ANI.BIN`).
+> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`FACENP_V3_PCS16.BIN`, `BIRDNP_V2.BIN`, `LAND5MDL.BIN`, `FACEMDL_A1A.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FWEXT/` (for example, `FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`, `BIRDNP_V2.BIN` → `FWEXT/BIRDNP.BIN`, `PCNNP744_V4.BIN` → `FWEXT/PCNNP744.BIN`, `QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`).
 
 ### 2.1 Safe Bypass Rules (`0 B` Dormant Stock Behavior)
 
 On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
-1. If **`SAFE.FLAG`** exists on either Card A or Card B (at card root OR inside `FENESTRA/`), all extensions unconditionally enter **0-byte Safe Bypass** (`Safe (SAFE.FLAG)`): zero extension pools are allocated, C64 returns to stock 9 slots, custom `f2`/`g2`/`g1` bindings stay clean (`None` in NVRAM), and all AI/AF/USB hooks pass straight through to stock code.
-2. If **no card** is inserted or **neither card** contains `FENESTRA/`, the camera boots into **`Safe (No Card)`**. You can activate extensions directly in-camera without a computer via `Setup Menu → Z8 Extensions → Create FENESTRA/ on Card`.
+1. If **`SAFE.FLAG`** exists on either Card A or Card B (at card root OR inside `FWEXT/`), all extensions unconditionally enter **0-byte Safe Bypass** (`Safe (SAFE.FLAG)`): zero extension pools are allocated, C64 returns to stock 9 slots, custom `f2`/`g2`/`g1` bindings stay clean (`None` in NVRAM), and all AI/AF/USB hooks pass straight through to stock code.
+2. If **no card** is inserted or **neither card** contains `FWEXT/`, the camera boots into **`Safe (No Card)`**. You can activate extensions directly in-camera without a computer via `Setup Menu → Z8 Extensions → Create FWEXT/ on Card`.
 
 ---
 
@@ -117,9 +117,9 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 
 - **Menu Row**: **`Z8 Extensions`** (EN) / `Z8 扩展设置` (zh-CN) / `Z8 擴展設定` (zh-TW) / `Z8 拡張設定` (JA), placed at Row 0 right above `Format memory card`.
 - **Title Bar Status Badges**:
-  - **`Pure EL1 (A:)`** — Active Pure-EL1 runtime backed by Card A (CFexpress Type B) `A:\FENESTRA\`.
-  - **`Pure EL1 (B:)`** — Active Pure-EL1 runtime backed by Card B (SD) `B:\FENESTRA\`.
-  - **`Safe (No Card)`** — No card with `FENESTRA/` detected (`0 B` dormant).
+  - **`Pure EL1 (A:)`** — Active Pure-EL1 runtime backed by Card A (CFexpress Type B) `A:\FWEXT\`.
+  - **`Pure EL1 (B:)`** — Active Pure-EL1 runtime backed by Card B (SD) `B:\FWEXT\`.
+  - **`Safe (No Card)`** — No card with `FWEXT/` detected (`0 B` dormant).
   - **`Safe (SAFE.FLAG)`** — Physical `SAFE.FLAG` bypass active (`0 B` dormant).
 
 ### 3.2 Complete `C 4.71` Root Menu (10 Rows Normal / 4 Rows Safe Bypass)
@@ -144,7 +144,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | Row | English Label | Behavior |
 | :-: | :--- | :--- |
 | 0 | `Extensions dormant (0 B)` | Read-only confirmation of zero pool allocation. |
-| 1 | `Create FENESTRA/ on Card` *(No Card)* **or** `Delete SAFE.FLAG & restart` *(SAFE.FLAG)* | Press `OK` in No-Card mode to create `FENESTRA/` directly in-camera and re-probe immediately. |
+| 1 | `Create FWEXT/ on Card` *(No Card)* **or** `Delete SAFE.FLAG & restart` *(SAFE.FLAG)* | Press `OK` in No-Card mode to create `FWEXT/` directly in-camera and re-probe immediately. |
 | 2 | `Diagnostics & Reset` | View-only diagnostics (Reset disabled in Safe Bypass). |
 | 3 | `Back` | Returns to Setup Menu. |
 
@@ -221,7 +221,7 @@ Under the hood (`p0_reid_fsm.h`), `C 4.71` stabilizes real-world multi-person tr
 
 ### 4.6 `Z8 Extensions → Face Priority & Reg` Complete Menu Table (12 Rows)
 
-Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
+Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 
 | Row | English | 简体中文 | Options / Format | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
@@ -232,7 +232,7 @@ Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | 4 | `VIP Blue Focus Box` | `识别时显示蓝框` | `On` / `Off` | **`On`** | Recolors the native Plane 3 tracking frame to sky-blue when your VIP is locked. |
 | 5 | `Match Sensitivity` | `识别灵敏度` | `Loose` / `Standard` / `Strict` | **`Standard`** | Tunes similarity threshold & margin (`Loose`: `0.40/0.06`; `Standard`: `0.46/0.08`; `Strict`: `0.54/0.10`). |
 | 6 | `Multi-VIP Priority` | `多目标优先级` | `List Order (#1..#8)` / `Best Match` | **`List Order (#1..#8)`** | Tie-break when `>= 2` registered VIPs appear in frame simultaneously. |
-| 7 | `Enroll Voice Guide` | `语音引导` | `Voice` / `Tone Only` / `Off` | **`Voice`** | Uses optional `FENESTRA/VOICE.BIN` (falls back seamlessly to native camera chime when absent). |
+| 7 | `Enroll Voice Guide` | `语音引导` | `Voice` / `Tone Only` / `Off` | **`Voice`** | Uses optional `FWEXT/VOICE.BIN` (falls back seamlessly to native camera chime when absent). |
 | 8 | `Auto Learn` | `自动学习` | `Off` / `On` | **`Off`** | Opt-in online anchor-verified adaptive learning (up to 4 shadow samples per person). |
 | 9 | `Live view trigger` | `实时取景触发方式` | `Manual OK/S2` / `Steady + OK` | **`Manual OK/S2`** | Controls trigger preference during Live View enrollment sessions. |
 | 10 | `Reload Card Gallery` | `重新载入人脸库` | Action | — | Re-reads `FACEGAL2.BIN` + `FACETHM.BIN` from the active card. |
@@ -248,7 +248,7 @@ Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 - **SubjectPolicy v2 + 4 Tracking Styles**: Orthogonal `AF Style` (`Standard`, `Panasonic style`, `Sony style`, `Hybrid`) paired with 5 `Scene Presets` (`Bird & Wildlife`, `Portrait & Event`, `Sports & Action`, `Motorsport & Air`, `Custom CFG`).
 - **Hook B1 Eye-Lead & `37×25` PDAF Depth Shrink**: Tightens AF-ROI around subject eyes/heads and shrinks the `37×25` PDAF depth window to resist foreground twigs and busy backgrounds.
 - **CVT1 Per-Mode CV Threshold Engine**: Hooks both Stage 1 candidate pre-filter and Stage 2 SubjectDb admission inside ARM CV consumer `0x40FEEDF4` (100% stock passthrough unless explicitly enabled).
-- **Route B NeuPro-S & IPU Hot-Loader**: When `AI AF Enhancement` is **`On`**, automatically hot-loads optional upgraded detectors placed in `FENESTRA/` from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models):
+- **Route B NeuPro-S & IPU Hot-Loader**: When `AI AF Enhancement` is **`On`**, automatically hot-loads optional upgraded detectors placed in `FWEXT/` from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models):
   - IPU detectors (`0.0 ms` latency overhead): `PCNNP744.BIN` (Birds — `V4` recommended default, `V3` ultra-low-FP, `V2` long-range), `PCNNP700.BIN` (People), `PCNNP740.BIN` (Animal), `PCNNP750.BIN` (Vehicle), `PCNNP754.BIN` (Airplane).
   - Route B Auto-mode NeuPro-S detectors: `QDATA_VEH.BIN` + `QDATA_ANI.BIN` (`V2` pair recommended for general + Auto-mode aircraft tracking).
   - Wave 2 high-resolution refiner: `BIRDNP.BIN` (`BIRDNP_V2.BIN`, `96×96` dual-scale, `pcs <= 16` eye refiner + twig filter).
@@ -298,7 +298,7 @@ Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | Row | English | 简体中文 | Options | Default | Detailed Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
-| 1 | `Film Grain` | `胶片颗粒` | `Off` / `Zf Grain` | **`Off`** | Master dynamic twisted-torus silver-halide grain switch (**works out of the box via built-in clean-room procedural maps**; optional `27,588 B` `FENESTRA/ZF_GRAIN.BIN` overrides automatically if present). Turning On sets strength to `3` if currently `0`. |
+| 1 | `Film Grain` | `胶片颗粒` | `Off` / `Zf Grain` | **`Off`** | Master dynamic twisted-torus silver-halide grain switch (**works out of the box via built-in clean-room procedural maps**; optional `27,588 B` `FWEXT/ZF_GRAIN.BIN` overrides automatically if present). Turning On sets strength to `3` if currently `0`. |
 | 2 | `Grain Strength` | `颗粒强度` | `0`, `1`, `2`, `3`, `4`, `5`, `6` | **`0`** | 6 intensities × 3 sizes = 18 levels (`1..6` enables `Zf Grain`; `0` turns it Off). |
 | 3 | `Grain Size` | `颗粒尺寸` | `Small` / `Medium` / `Large` | **`Medium`** | Physical clump size (`Small` ≈ ISO 100–200, `Medium` ≈ ISO 400, `Large` ≈ pushed ISO 1600–3200). |
 | 4 | `Grain Sharpness` | `颗粒锐度` | `Sharp` / `Zf Exact` | **`Sharp`** | **`Sharp` (default)**: softens only the signed grain delta, preserving 100% 45.4MP acutance. `Zf Exact`: bit-exact Zf `BlurLineRing`. |
@@ -336,8 +336,8 @@ Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 
 ### 7.2 Photo Shooting Menu Row 47: `Select LUT` (`Page 0x5D6`)
 
-- **23-Row Paginated Browser**: Row 0 = `Off` (at root) or `Back` (inside a category); Rows 1–20 = up to 20 folders or `.cube` files per page; Row 21 = `Prev`; Row 22 = `Next`. Flat `FENESTRA/*.cube` files appear under `Root LUTs`.
-- **File Rules**: ASCII filenames only, max `2 MiB` (`2,097,152 B`) per `.cube`, relative path `< 64 B`, 1-level subfolders under `FENESTRA/LUTS/<category>/*.cube`. Pre-bakes a `528 KiB` L2-resident `64×64×33` YCbCr LUT; automatically suspends to `0 B` in Movie mode.
+- **23-Row Paginated Browser**: Row 0 = `Off` (at root) or `Back` (inside a category); Rows 1–20 = up to 20 folders or `.cube` files per page; Row 21 = `Prev`; Row 22 = `Next`. Flat `FWEXT/*.cube` files appear under `Root LUTs`.
+- **File Rules**: ASCII filenames only, max `2 MiB` (`2,097,152 B`) per `.cube`, relative path `< 64 B`, 1-level subfolders under `FWEXT/LUTS/<category>/*.cube`. Pre-bakes a `528 KiB` L2-resident `64×64×33` YCbCr LUT; automatically suspends to `0 B` in Movie mode.
 - **10 Built-In Localized Category Names** (plus any custom ASCII folder name): `01-Fuji-Film`, `02-Kodak-Negative`, `03-Classic-Negative`, `04-Color-Slide`, `05-Black-and-White`, `06-Instant-Polaroid`, `07-Cinema-Print`, `08-Camera-Style`, `09-Portrait-Daily`, `10-Creative-Vintage`.
 
 ---
@@ -415,10 +415,10 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
 | 1 | `C64 Slot Limit` | `C64 槽位上限` | `64` / `32` / `9` | **`64`** | Cycles `64 → 32 → 9 (stock) → 64` immediately without reboot and syncs to card. |
-| 2 | `Preferred Card` | `首选存储卡` | `Auto` / `CFx (A)` / `SD (B)` | **`Auto`** | Selects preferred `FENESTRA/` card on next boot when both cards contain `FENESTRA/`. |
+| 2 | `Preferred Card` | `首选存储卡` | `Auto` / `CFx (A)` / `SD (B)` | **`Auto`** | Selects preferred `FWEXT/` card on next boot when both cards contain `FWEXT/`. |
 | 3 | `Sync C64 to Card` | `立即同步到存储卡` | Action | — | Immediately commits dirty `C10..C64` slots (otherwise auto-commits ~5 s after edits). |
 | 4 | `Slots` | `已载入` | `<used>  Gen <n>  Save <n>` | Read-only | Populated extended slots (`0..110`), active `SC*.REC` generation, and session commit count. |
-| 5 | `Active Card` | `活动存储卡` | `A: (CFx)` / `B: (SD)` | Read-only | Active card currently hosting `FENESTRA/`. |
+| 5 | `Active Card` | `活动存储卡` | `A: (CFx)` / `B: (SD)` | Read-only | Active card currently hosting `FWEXT/`. |
 
 ---
 
@@ -429,7 +429,7 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 | ![Portrait Video Standby](images/portrait-video-standby.png) | ![Portrait Video Recording](images/portrait-video-rec.png) |
 
 - **Location**: **`Z8 Extensions` Root Row 4 (`Portrait Video: Off / On`)**. Default: **`Off`**.
-- **Behavior**: Pressing `OK` toggles persistent 9:16 portrait video recording immediately (`tkhd` rotation matrix + `NCTG 0x0018` upright metadata, native 90° vertical OSD & histogram alignment, upright in-camera playback & thumbnails, NFP-aware playback aspect fix) and persists across reboots in `FENESTRA/PORTRAIT0.CFG` / `PORTRAIT1.CFG`.
+- **Behavior**: Pressing `OK` toggles persistent 9:16 portrait video recording immediately (`tkhd` rotation matrix + `NCTG 0x0018` upright metadata, native 90° vertical OSD & histogram alignment, upright in-camera playback & thumbnails, NFP-aware playback aspect fix) and persists across reboots in `FWEXT/PORTRAIT0.CFG` / `PORTRAIT1.CFG`.
 
 ---
 
@@ -477,9 +477,9 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 ## 15. Flashing, Safe Bypass & Stock Rollback Checklist
 
 1. **Verify before copying**: Confirm `verify.py --check-package <output>/Z_8_0471.BIN` (or `compat/nfp/packager.py --verify <output>/Z_8_0471.BIN`) passes with exact `99,051,117` bytes, valid CRC-16, and valid SHA-1.
-2. **Prepare card**: Copy `Z_8_0471.BIN` to the root of a CFexpress or SD card and create an empty `FENESTRA/` folder at the card root (plus any optional EXPEED 7 models from `YCX81/expeed7-models`, `.cube` LUTs, or an optional custom `ZF_GRAIN.BIN` override — Film Grain already works out of the box without one). Safely eject the card.
+2. **Prepare card**: Copy `Z_8_0471.BIN` to the root of a CFexpress or SD card and create an empty `FWEXT/` folder at the card root (plus any optional EXPEED 7 models from `YCX81/expeed7-models`, `.cube` LUTs, or an optional custom `ZF_GRAIN.BIN` override — Film Grain already works out of the box without one). Safely eject the card.
 3. **Update on camera**: Use a charged battery → insert card → `Setup Menu → Firmware version → Update` → wait until the camera prompts you to turn power off.
-4. **Clean up**: Power off, remove the card, and **delete `Z_8_0471.BIN` from the card root immediately** (keep `FENESTRA/`).
+4. **Clean up**: Power off, remove the card, and **delete `Z_8_0471.BIN` from the card root immediately** (keep `FWEXT/`).
 5. **Confirm active runtime**: Power on → verify `Setup Menu → Firmware version` shows `C 4.71` and `Setup Menu → Z8 Extensions` shows `Pure EL1 (A:)` or `Pure EL1 (B:)`.
-6. **Emergency Safe Bypass**: Boot with no card, rename/remove `FENESTRA/`, or place an empty `SAFE.FLAG` at card root or `FENESTRA/SAFE.FLAG` for instant `0 B` stock passthrough.
+6. **Emergency Safe Bypass**: Boot with no card, rename/remove `FWEXT/`, or place an empty `SAFE.FLAG` at card root or `FWEXT/SAFE.FLAG` for instant `0 B` stock passthrough.
 7. **Reverting to Stock**: If you used `--with-nfp` still crop ratios, switch `Choose image area` back to **`FX`** first, then flash official `Z_8_0311.bin` normally.

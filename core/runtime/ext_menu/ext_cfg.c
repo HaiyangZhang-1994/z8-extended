@@ -447,9 +447,8 @@ static ExtCfgCtx *cfg_ctx_get(int create) {
 static void make_fen_path(char out[64], char drv, const char *name) {
     out[0] = (drv == 'B') ? 'B' : 'A';
     out[1] = ':'; out[2] = '\\';
-    out[3] = 'F'; out[4] = 'E'; out[5] = 'N'; out[6] = 'E';
-    out[7] = 'S'; out[8] = 'T'; out[9] = 'R'; out[10] = 'A';
-    uint32_t at = 11u;
+    out[3] = 'F'; out[4] = 'W'; out[5] = 'E'; out[6] = 'X'; out[7] = 'T';
+    uint32_t at = 8u;
     if (name && name[0]) {
         out[at++] = '\\';
         while (*name && at < 63u) out[at++] = *name++;
@@ -1569,8 +1568,8 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         if (__atomic_load_n(&cs[0], __ATOMIC_ACQUIRE) == UINT32_C(0x314c5343)) {
             __atomic_store_n(&cs[1], 0u, __ATOMIC_RELEASE);
         }
-        uint32_t rc = ROM_CARD_MKDIR("A:\\FENESTRA");
-        if (rc != 0u) rc = ROM_CARD_MKDIR("B:\\FENESTRA");
+        uint32_t rc = ROM_CARD_MKDIR("A:\\FWEXT");
+        if (rc != 0u) rc = ROM_CARD_MKDIR("B:\\FWEXT");
         __atomic_store_n(&c->init_dir_err, rc, __ATOMIC_RELEASE);
         ctx->probed = 0u;
         ctx->probe_start_us = 0u;
@@ -1897,8 +1896,8 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
     ctx->last_probe_us = now;
 
     /* 1. Check SAFE.FLAG on BOTH cards first (unconditional physical override!) */
-    if (file_exists_raw("A:\\SAFE.FLAG") || file_exists_raw("A:\\FENESTRA\\SAFE.FLAG") ||
-        file_exists_raw("B:\\SAFE.FLAG") || file_exists_raw("B:\\FENESTRA\\SAFE.FLAG")) {
+    if (file_exists_raw("A:\\SAFE.FLAG") || file_exists_raw("A:\\FWEXT\\SAFE.FLAG") ||
+        file_exists_raw("B:\\SAFE.FLAG") || file_exists_raw("B:\\FWEXT\\SAFE.FLAG")) {
         hw_set_portrait(0u);
         hw_set_c64_limit(9u);
         z8_sq_runtime_reset_dormant();
@@ -1917,10 +1916,10 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         return;
     }
 
-    /* 2. Check card presence & FENESTRA/ directory on A: and B: */
-    int has_a = dir_exists_raw("A:\\FENESTRA");
-    int has_b = dir_exists_raw("B:\\FENESTRA");
-    /* Note: cardslot.c redirects "A:\\FENESTRA" to B if A lacks it & B has it.
+    /* 2. Check card presence & FWEXT/ directory on A: and B: */
+    int has_a = dir_exists_raw("A:\\FWEXT");
+    int has_b = dir_exists_raw("B:\\FWEXT");
+    /* Note: cardslot.c redirects "A:\\FWEXT" to B if A lacks it & B has it.
      * Inspect CSL1 state (0xA1171B000) to see exact per-card classification! */
     const volatile uint32_t *cs = (const volatile uint32_t *)(uintptr_t)Z8_NF_CARDSLOT_VA;
     uint32_t cs_magic = __atomic_load_n(&cs[0], __ATOMIC_ACQUIRE);

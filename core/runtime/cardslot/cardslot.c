@@ -120,13 +120,13 @@ __attribute__((noinline)) static uint32_t drive(void) {
     s->last = now; s->probes++;
     int timed = now - s->first >= 8u * f;
     s->reg_a = ra; s->reg_b = rb;
-    unsigned a = classify("A:\\FENESTRA", "A:\\", (ra >> 1) & 1u, &s->code_a, &s->root_a), b = 0;
+    unsigned a = classify("A:\\FWEXT", "A:\\", (ra >> 1) & 1u, &s->code_a, &s->root_a), b = 0;
     s->class_a = a;
     uint32_t pick = 0;
     if (a == HAS || a == UNCERTAIN) pick = 1;
     else if (a == PENDING && !timed) pick = 0;
     else {
-        b = classify("B:\\FENESTRA", "B:\\", !(rb & 1u), &s->code_b, &s->root_b);
+        b = classify("B:\\FWEXT", "B:\\", !(rb & 1u), &s->code_b, &s->root_b);
         s->class_b = b;
         if (b == HAS) pick = 2;
         else if (b == PENDING && !timed) pick = 0;
@@ -140,11 +140,11 @@ __attribute__((noinline)) static uint32_t drive(void) {
     return pick;
 }
 __attribute__((noinline)) static int fenestra(const char *p) {
-    static const char tag[] = "A:\\FENESTRA";
+    static const char tag[] = "A:\\FWEXT";
     if (!p) return 0;
-    for (unsigned i = 0; i < 11u; ++i)
+    for (unsigned i = 0; i < 8u; ++i)
         if (p[i] != tag[i]) return 0;
-    return p[11] == 0 || p[11] == '\\';
+    return p[8] == 0 || p[8] == '\\';
 }
 static char *native(char *p) {
     uintptr_t a = (uintptr_t)p;

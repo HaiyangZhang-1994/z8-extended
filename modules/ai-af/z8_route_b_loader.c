@@ -66,13 +66,13 @@ static void rb_copy_u64(void *dst, const void *src, uint32_t n) {
 }
 
 static void rb_make_path(char out[64], char drv, int in_fenestra, const char *name) {
-    static const char k_fen[10] = "FENESTRA\\";
+    static const char k_fen[7] = "FWEXT\\";
     uint32_t at = 0u;
     out[at++] = (drv == 'B' || drv == 'b') ? 'B' : 'A';
     out[at++] = ':';
     out[at++] = '\\';
     if (in_fenestra) {
-        for (uint32_t i = 0u; i < 9u; ++i) out[at++] = k_fen[i];
+        for (uint32_t i = 0u; i < 6u; ++i) out[at++] = k_fen[i];
     }
     while (name && *name && at < 63u) {
         out[at++] = *name++;

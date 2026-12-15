@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """z8-extended — Modular Pure-EL1 Firmware Extension Builder for Nikon Z8 (C 3.11).
 
-Zero Fenestra runtime, zero z8-qemu dependency, and zero NikonFirmwarePatch fork.
+Standalone Pure-EL1 runtime, zero cross-repo dependency, and zero NikonFirmwarePatch fork.
 Supports modular feature profiles (including toggling 3D LUT) and optional
 external composition with upstream XinmiaoZhao/NikonFirmwarePatch via compat/nfp/.
 """

@@ -641,8 +641,8 @@ static __attribute__((minsize)) size_t live_audio_ticket_trak(void *ctx,uint8_t 
  struct live_runtime *r=ctx;
  return live_audio_mov_trak(out,cap,&r->audio_info,3,1000000,at);
 }
-#define LIVE_FLAG_PATH "A:\\FENESTRA\\boot-z8.flag"
-/* Diagnostic log on the card the core selected for FENESTRA (card-slot word
+#define LIVE_FLAG_PATH "A:\\FWEXT\\boot-z8.flag"
+/* Diagnostic log on the card the core selected for FWEXT (card-slot word
  * 0xa1171b000: magic 'CSL1', drive 1 = A, 2 = B); A when the word is absent. */
 #define CARD_SLOT_MAGIC (*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa1171b000))
 #define CARD_SLOT_DRIVE (*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa1171b004))

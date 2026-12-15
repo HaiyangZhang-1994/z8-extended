@@ -331,10 +331,10 @@ static unsigned j_file_index(const JCard *card, const char *name) {
         "FXPHOTO0.CFG", "FXPHOTO1.CFG", "FXPHOTO.TMP",
         "look.cube", "other.CUBE", j_nested
     };
-    assert(!memcmp(name + 1, ":\\FENESTRA\\", 11));
+    assert(!memcmp(name + 1, ":\\FWEXT\\", 8));
     assert(name[0] == card->drive);
     for (unsigned i = 0; i < J_FILES; ++i) {
-        if (!strcmp(name + 12, names[i])) return i;
+        if (!strcmp(name + 9, names[i])) return i;
     }
     assert(0 && "unexpected filename");
     return J_FILES;
@@ -1178,19 +1178,19 @@ static void test_suite2_catalog_and_pagination(void) {
     assert(photo_dir_name(de, NULL, 0, out_name) == 0);
 
     /* Seed root LUTs + 4 categories, including one with 45 .cube files (> 2 pages) */
-    vfs_add_dir(&env, "A:\\FENESTRA");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\01-Fuji-Film");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\02-Kodak-Negative");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\07-Cinema-Print");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\Custom_Cat");
+    vfs_add_dir(&env, "A:\\FWEXT");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\01-Fuji-Film");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\02-Kodak-Negative");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\07-Cinema-Print");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\Custom_Cat");
 
     const uint8_t dummy_cube[] = "LUT_3D_SIZE 2\n0 0 0\n";
-    vfs_put_file(&env, "A:\\FENESTRA\\root_one.cube", dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
-    vfs_put_file(&env, "A:\\FENESTRA\\LUTS\\01-Fuji-Film\\classic.cube", dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
+    vfs_put_file(&env, "A:\\FWEXT\\root_one.cube", dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
+    vfs_put_file(&env, "A:\\FWEXT\\LUTS\\01-Fuji-Film\\classic.cube", dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
     for (int i = 0; i < 45; ++i) {
         char p[PHOTO_PATH_BYTES];
-        snprintf(p, sizeof(p), "A:\\FENESTRA\\LUTS\\02-Kodak-Negative\\film_%02d.cube", i);
+        snprintf(p, sizeof(p), "A:\\FWEXT\\LUTS\\02-Kodak-Negative\\film_%02d.cube", i);
         vfs_put_file(&env, p, dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
     }
 
@@ -1278,7 +1278,7 @@ static void test_suite2_catalog_and_pagination(void) {
     /* Test > 512 files cache overflow fallback (530 files in Custom_Cat) */
     for (int i = 0; i < 530; ++i) {
         char p[PHOTO_PATH_BYTES];
-        snprintf(p, sizeof(p), "A:\\FENESTRA\\LUTS\\Custom_Cat\\lot_%03d.cube", i);
+        snprintf(p, sizeof(p), "A:\\FWEXT\\LUTS\\Custom_Cat\\lot_%03d.cube", i);
         vfs_put_file(&env, p, dummy_cube, (uint32_t)sizeof(dummy_cube) - 1u);
     }
     set_page_row(&env, 4u, 0u); /* Row 4 = Custom_Cat */
@@ -1341,11 +1341,11 @@ static void test_suite3_multilingual_ui(void) {
     assert(photo_text_lookup(PHOTO_LANG_EN, 0x1F4B, &ptr, &bytes) == FX_ARGUMENT);
 
     /* Now init host context and test v71r7_photo_menu_resolve_text across all 11 IDs in EN/SC/TC/JA */
-    vfs_add_dir(&env, "A:\\FENESTRA");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\01-Fuji-Film");
+    vfs_add_dir(&env, "A:\\FWEXT");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\01-Fuji-Film");
     const uint8_t sample[] = "LUT_3D_SIZE 2\n0 0 0\n";
-    vfs_put_file(&env, "A:\\FENESTRA\\top.cube", sample, (uint32_t)sizeof(sample) - 1u);
+    vfs_put_file(&env, "A:\\FWEXT\\top.cube", sample, (uint32_t)sizeof(sample) - 1u);
     assert(v71r7_photo_menu_host_init(&plat));
     pump_slices(5);
 
@@ -1417,10 +1417,10 @@ static void test_suite4_worker_lifecycle(void) {
     for (uint32_t i = 0; i < cube_sz; ++i) cube_a[i] = (uint8_t)('A' + (i % 26u));
     uint32_t cube_a_crc = photo_crc32(cube_a, cube_sz);
 
-    vfs_add_dir(&env, "A:\\FENESTRA");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS");
-    vfs_add_dir(&env, "A:\\FENESTRA\\LUTS\\01-Fuji-Film");
-    vfs_put_file(&env, "A:\\FENESTRA\\LUTS\\01-Fuji-Film\\classic.cube", cube_a, cube_sz);
+    vfs_add_dir(&env, "A:\\FWEXT");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS");
+    vfs_add_dir(&env, "A:\\FWEXT\\LUTS\\01-Fuji-Film");
+    vfs_put_file(&env, "A:\\FWEXT\\LUTS\\01-Fuji-Film\\classic.cube", cube_a, cube_sz);
     vfs_put_journal(&env, 'A', 0u, 7u, "LUTS\\01-Fuji-Film\\classic.cube");
 
     /* Start with cardslot still pending (drive_ready == 0) */
@@ -1470,8 +1470,8 @@ static void test_suite4_worker_lifecycle(void) {
     assert(cube_2m != NULL);
     memset(cube_2m, 'Z', PHOTO_MAX_CUBE_BYTES + 1u);
     uint32_t cube_2m_crc = photo_crc32(cube_2m, PHOTO_MAX_CUBE_BYTES);
-    vfs_put_file(&env, "A:\\FENESTRA\\exact2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES);
-    vfs_put_file(&env, "A:\\FENESTRA\\over2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES + 1u);
+    vfs_put_file(&env, "A:\\FWEXT\\exact2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES);
+    vfs_put_file(&env, "A:\\FWEXT\\over2m.cube", cube_2m, PHOTO_MAX_CUBE_BYTES + 1u);
 
     env.max_read_chunk = 65536u;
     env.max_alloc_limit = 32768u;
@@ -1490,7 +1490,7 @@ static void test_suite4_worker_lifecycle(void) {
         NULL, NULL, NULL, NULL, NULL, NULL, NULL
     };
     (void)check_io;
-    int s1 = vfs_find(&env, "A:\\FENESTRA\\FXPHOTO1.CFG");
+    int s1 = vfs_find(&env, "A:\\FWEXT\\FXPHOTO1.CFG");
     assert(s1 >= 0 && env.nodes[s1].len == PHOTO_RECORD_BYTES);
     PhotoChoice saved;
     assert(photo_choice_read(env.nodes[s1].data, env.nodes[s1].len, &saved) == FX_OK);
@@ -1511,7 +1511,7 @@ static void test_suite4_worker_lifecycle(void) {
     pump_slices(10);
     assert(photo_lut_status().phase == PHOTO_NO_LUT);
     assert(g_b1.last_notify_active == 0 && g_b1.lut_active == 0);
-    int s0 = vfs_find(&env, "A:\\FENESTRA\\FXPHOTO0.CFG");
+    int s0 = vfs_find(&env, "A:\\FWEXT\\FXPHOTO0.CFG");
     assert(s0 >= 0 && photo_choice_read(env.nodes[s0].data, env.nodes[s0].len, &saved) == FX_OK);
     assert(saved.generation == 9u && saved.path[0] == '\0');
 
@@ -1547,8 +1547,8 @@ static void test_suite4_worker_lifecycle(void) {
 
     /* Card-change reload (Drive A -> Drive B with "cinema.cube" in B:\FENESTRA\FXPHOTO0.CFG) */
     const uint8_t cube_b[] = "LUT_3D_SIZE 2\n0.1 0.2 0.3\n";
-    vfs_add_dir(&env, "B:\\FENESTRA");
-    vfs_put_file(&env, "B:\\FENESTRA\\cinema.cube", cube_b, (uint32_t)sizeof(cube_b) - 1u);
+    vfs_add_dir(&env, "B:\\FWEXT");
+    vfs_put_file(&env, "B:\\FWEXT\\cinema.cube", cube_b, (uint32_t)sizeof(cube_b) - 1u);
     vfs_put_journal(&env, 'B', 0u, 42u, "cinema.cube");
 
     uint64_t epoch_before = photo_gui_epoch();
@@ -1721,9 +1721,9 @@ static void test_suite6_r4_ipc_dormant_flight_row47(void) {
 
     MockEnv env;
     vfs_reset(&env);
-    vfs_add_dir(&env, "A:\\FENESTRA");
+    vfs_add_dir(&env, "A:\\FWEXT");
     uint8_t cube_data[] = "LUT_3D_SIZE 2\n0 0 0\n";
-    vfs_put_file(&env, "A:\\FENESTRA\\LOOK.CUBE", cube_data, (uint32_t)sizeof(cube_data) - 1u);
+    vfs_put_file(&env, "A:\\FWEXT\\LOOK.CUBE", cube_data, (uint32_t)sizeof(cube_data) - 1u);
     /* Write FXPHOTO0.CFG pointing to LOOK.CUBE */
     vfs_put_journal(&env, 'A', 0u, 1u, "LOOK.CUBE");
 

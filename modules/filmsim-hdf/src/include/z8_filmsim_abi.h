@@ -23,13 +23,13 @@
 #define Z8_FILMSIM_BINDING_VER       1U
 #define Z8_FILMSIM_MODULE_ID         "filmsim"
 
-#define Z8_FILMSIM_CFG_PATH_0        "A:\\FENESTRA\\FLMSIM0.CFG"
-#define Z8_FILMSIM_CFG_PATH_1        "A:\\FENESTRA\\FLMSIM1.CFG"
-#define Z8_FILMSIM_RECIPE_PATH_0     "A:\\FENESTRA\\FLMREC0.CFG"
-#define Z8_FILMSIM_RECIPE_PATH_1     "A:\\FENESTRA\\FLMREC1.CFG"
-#define Z8_FILMSIM_ZF_GRAIN_PATH     "A:\\FENESTRA\\ZF_GRAIN.BIN"
-#define Z8_FILMSIM_XM6_DIAG_LOG_PATH "A:\\FENESTRA\\XM6_DIAG.LOG"
-#define Z8_FILMSIM_LUT_DIR           "A:\\FENESTRA\\LUTS"
+#define Z8_FILMSIM_CFG_PATH_0        "A:\\FWEXT\\FLMSIM0.CFG"
+#define Z8_FILMSIM_CFG_PATH_1        "A:\\FWEXT\\FLMSIM1.CFG"
+#define Z8_FILMSIM_RECIPE_PATH_0     "A:\\FWEXT\\FLMREC0.CFG"
+#define Z8_FILMSIM_RECIPE_PATH_1     "A:\\FWEXT\\FLMREC1.CFG"
+#define Z8_FILMSIM_ZF_GRAIN_PATH     "A:\\FWEXT\\ZF_GRAIN.BIN"
+#define Z8_FILMSIM_XM6_DIAG_LOG_PATH "A:\\FWEXT\\XM6_DIAG.LOG"
+#define Z8_FILMSIM_LUT_DIR           "A:\\FWEXT\\LUTS"
 
 /* Valid parameter ranges and canonical defaults */
 #define Z8_ZF_INTENSITY_MIN          0U
@@ -422,7 +422,7 @@ typedef struct {
 _Static_assert(sizeof(Z8Np3SlotEntry) == Z8_NP3_ENTRY_BYTES,
                "Z8Np3SlotEntry must be 8 bytes");
 
-/* 776-byte dual-slot persisted recipe table (A:\FENESTRA\FLMREC0.CFG / FLMREC1.CFG) */
+/* 776-byte dual-slot persisted recipe table (A:\FWEXT\FLMREC0.CFG / FLMREC1.CFG) */
 typedef struct {
     uint32_t       magic;                        /* 0:  Z8_NP3_TABLE_MAGIC ('ZFR1') */
     uint16_t       version;                      /* 4:  Z8_NP3_TABLE_VERSION (1) */

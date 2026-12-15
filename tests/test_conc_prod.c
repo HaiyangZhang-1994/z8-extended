@@ -96,7 +96,7 @@ static void test_t1_1_exhaustive_30_interleavings(void) {
                     total_schedules++;
 
                     conc_env_reset();
-                    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bird, bsz, 0u);
+                    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
                     /* Advance Loader to WAIT_QUIESCE_COMMIT (right after streaming completes) */
                     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
                     while (__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) != Z8_AI_LDR_WAIT_QUIESCE_COMMIT) {
@@ -237,9 +237,9 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
 
     for (int c = 0; c < 4; ++c) {
         conc_env_reset();
-        conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
-        conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-        conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+        conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
         conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
         conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
         conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -271,9 +271,9 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
 
     /* Part B: 5-thread concurrent production stress (Bird + Face + Owned + C2 Dispatch + Enroll) */
     conc_env_reset();
-    conc_vfs_put("A:\\FENESTRA\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -358,7 +358,7 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
     for (size_t i = 0; i < sizeof(s3_owners) / sizeof(s3_owners[0]); ++i) {
         conc_env_reset();
         memset(g_conc.slot3_arena + CONC_SLOT3_MODEL_OFF, 0xA5, 4096u);
-        conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bird, bsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
         uint32_t ep0 = 0u;
         uint32_t rfl = (s3_owners[i] == Z8_AI_OWN_C2_M1) ? Z8_AI_RFLAG_CORE2_HW : Z8_AI_RFLAG_SLOT3;
         assert(z8_ai_rg_acquire_reader(&g_conc.hub, s3_owners[i], rfl, &ep0) == 1);
@@ -389,8 +389,8 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
     z8_ai_slot_id_t cpu_slots[2] = { Z8_AI_SLOT_FACE_A1A, Z8_AI_SLOT_FACE_LAND5 };
     for (int si = 0; si < 2; ++si) {
         conc_env_reset();
-        conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1a, asz, 0u);
-        conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1a, asz, 0u);
+        conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
         uint32_t ep0 = 0u;
         assert(z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_CPU1_OWNED, Z8_AI_RFLAG_CPU_MODELS, &ep0) == 1);
         assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, cpu_slots[si], 'A', 0u, 0u) == 0);
@@ -435,7 +435,7 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
     for (int mode = 0; mode < 3; ++mode) {
         conc_env_reset();
         memset(g_conc.slot3_arena + CONC_SLOT3_MODEL_OFF, 0xCC, 4096u);
-        conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bird, bsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
         if (mode == 0) {
             g_conc.ldr_flip_c2_busy_on_probe = 1u;
         } else if (mode == 1) {
@@ -469,7 +469,7 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
     /* Case B: Exact r140 IPU busy-after-quiesce on commit (probe #2) AND on rollback (BEFORE_RB_SLOT_WRITE) */
     conc_env_reset();
     memset(g_conc.ipu_target, 0xDD, 65536u);
-    conc_vfs_put("A:\\FENESTRA\\PCNNP744.BIN", ipum, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", ipum, lsz, 0u);
     g_conc.ldr_flip_ipu_busy_on_probe = 2u; /* Flip IPU busy right AFTER quiesce probe #2! */
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
@@ -515,7 +515,7 @@ static void test_t2_3_l744_mid_chunk_busy(void) {
     const uint32_t l744_pay_sz = CONC_BIRDS_SLOT_CAP + 65536u; /* 1,638,400 B (> 1.5 MiB triggers L744!) */
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0x91u);
-    conc_vfs_put("A:\\FENESTRA\\PCNNP744.BIN", l744, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 0u);
     memset(g_conc.ipu_target, 0xEE, l744_pay_sz);
 
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
@@ -624,10 +624,10 @@ static void test_t2_4_multithread_loader_vs_readers_storm(void) {
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xA2u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xA3u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xA4u);
-    conc_vfs_put("A:\\FENESTRA\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -666,11 +666,11 @@ static void test_t3_1_slot35_timeout_quarantine_and_late_cb(void) {
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xB2u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xB3u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xB4u);
-    conc_vfs_put("A:\\FENESTRA\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\XM6PING.REQ", "1", 1u, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\XM6PING.REQ", "1", 1u, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -797,9 +797,9 @@ static void test_t3_3_m1_slot36_quarantine(void) {
     uint32_t bsz = 0u, msz = 0u;
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xC1u);
     uint8_t *m1b = conc_make_m1u384_bundle(&msz);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\M1DIAG.REQ", "stage=4 continuous=1\n", 21u, 0u);
-    conc_vfs_put("A:\\FENESTRA\\M1U384.BIN", m1b, msz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1DIAG.REQ", "stage=4 continuous=1\n", 21u, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1U384.BIN", m1b, msz, 0u);
 
     /* Simulate Slot 29 init complete */
     uint8_t s29_req[64];
@@ -897,7 +897,7 @@ static void test_t4_1_worker_stale_epoch_reject(void) {
 
     /* BirdNP stale epoch rejection */
     conc_env_reset();
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
     conc_setup_live_bird_scene();
     g_t4_bump_owner = 0x36394E42u; /* 'BN96' */
@@ -913,9 +913,9 @@ static void test_t4_1_worker_stale_epoch_reject(void) {
 
     /* Face Re-ID stale epoch rejection */
     conc_env_reset();
-    conc_vfs_put("A:\\FENESTRA\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -941,7 +941,7 @@ static void test_t4_2_hook_b1_wave2_epoch_check(void) {
     conc_env_reset();
     uint32_t bsz = 0u;
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xD5u);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
     conc_setup_live_bird_scene();
 
@@ -997,9 +997,9 @@ static void test_t4_3_enroll_and_album_stale_epoch_reject(void) {
 
     /* Part A: Live Enrollment (z8_faceprio_enroll_tick in Z8_ENROLL_EXTRACTING) */
     conc_env_reset();
-    conc_vfs_put("A:\\FENESTRA\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\FACEMDL_A1A.BIN", a1, asz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
@@ -1044,8 +1044,8 @@ static void test_t4_4_m1_stale_seq_and_epoch_reject(void) {
     conc_env_reset();
     uint32_t msz = 0u;
     uint8_t *m1b = conc_make_m1u384_bundle(&msz);
-    conc_vfs_put("A:\\FENESTRA\\M1DIAG.REQ", "stage=4 continuous=1\n", 21u, 0u);
-    conc_vfs_put("A:\\FENESTRA\\M1U384.BIN", m1b, msz, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1DIAG.REQ", "stage=4 continuous=1\n", 21u, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1U384.BIN", m1b, msz, 0u);
 
     uint8_t s29_req[64];
     memset(s29_req, 0, sizeof(s29_req));
@@ -1124,7 +1124,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0xF1u);
     /* Inject card read failure mid-stream (after 128 KiB staged) */
-    conc_vfs_put("A:\\FENESTRA\\PCNNP744.BIN", l744, lsz, 131072u);
+    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 131072u);
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
     z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
@@ -1141,7 +1141,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     /* Recover with clean file and then exercise explicit rollback */
     uint32_t nsz = 0u;
     uint8_t *norm = conc_make_z8m1_l744(&nsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0xF2u);
-    conc_vfs_put("A:\\FENESTRA\\PCNNP744.BIN", norm, nsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", norm, nsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
     uint32_t ep1 = z8_ai_rg_read_epoch(&g_conc.hub);
     assert(z8_ai_loader_request_rollback(&g_conc.hub, &g_conc.ldr_ops) >= 1);
@@ -1157,7 +1157,7 @@ static void test_t5_2_slot29_core2_reset_recovery(void) {
     conc_env_reset();
     uint32_t bsz = 0u;
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xF3u);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
 
     /* Enter BOTH Slot 35 quarantine (via real timeout) AND M1 Slot 36 quarantine */
     g_conc.c2_mock_mode = CONC_C2_TIMEOUT_UNCONFIRMED;
@@ -1206,9 +1206,9 @@ static void test_t5_3_safe_flag_bypass_recovery(void) {
     uint32_t bsz = 0u, msz = 0u;
     uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xF4u);
     uint8_t *m1b = conc_make_m1u384_bundle(&msz);
-    conc_vfs_put("A:\\FENESTRA\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_vfs_put("A:\\FENESTRA\\M1DIAG.REQ", "stage=4\n", 8u, 0u);
-    conc_vfs_put("A:\\FENESTRA\\M1U384.BIN", m1b, msz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1DIAG.REQ", "stage=4\n", 8u, 0u);
+    conc_vfs_put("A:\\FWEXT\\M1U384.BIN", m1b, msz, 0u);
     conc_vfs_put("A:\\SAFE.FLAG", "1", 1u, 0u);
 
     /* 1. SAFE.FLAG on card blocks M1 bootstrap with 0 QDATA clobber & 0 leaked leases */

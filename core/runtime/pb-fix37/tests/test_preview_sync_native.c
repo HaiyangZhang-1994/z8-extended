@@ -40,7 +40,7 @@ static uint32_t rmdir_(const char*p){(void)p;assert(0&&"flat layout never remove
 static uint32_t dir_open_(const char*p,int32_t*fd){
     check_lock_mode();
     unsigned kind=0;
-    if(strstr(p,"FENESTRA")||strstr(p,"fenestra")){s.fenestra_opens++;assert(0&&"must never open FENESTRA");}
+    if(strstr(p,"FWEXT")||strstr(p,"fwext")||strstr(p,"FENESTRA")||strstr(p,"fenestra")){s.fenestra_opens++;assert(0&&"must never open FWEXT");}
     if(p[0]!=s.vol){
         if(s.dual_other_no_ld){
             if(!strcmp(p+1,":\\"))kind=9;
@@ -68,7 +68,7 @@ static uint32_t dir_next_(int32_t fd,void*out){
     unsigned kind=s.dirs[fd].kind,index=s.dirs[fd].index++;
     if(kind==1||kind==9){
         if(kind==1&&s.root_error)return 0x80000020;
-        if(index==0)name="DCIM";else if(index==1)name="FENESTRA";else if(index==2)name="LIVE";
+        if(index==0)name="DCIM";else if(index==1)name="FWEXT";else if(index==2)name="LIVE";
         else if(index==3&&!(kind==9||s.no_livedata))name="LIVEDATA";
         attrs=0x10;
     }

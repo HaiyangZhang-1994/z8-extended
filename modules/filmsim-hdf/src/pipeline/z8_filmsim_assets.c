@@ -35,7 +35,7 @@ size_t z8_filmsim_zf_grain_bin_bytes(void)
 
 int z8_filmsim_format_zf_grain_path(char drive, char *out, size_t cap)
 {
-    if (!out || !valid_drive(drive) || cap < 25U) {
+    if (!out || !valid_drive(drive) || cap < 22U) {
         return Z8_FS_ASSET_E_ARG;
     }
     size_t n = copy_str(out, cap, Z8_FILMSIM_ZF_GRAIN_PATH);
@@ -195,7 +195,7 @@ int z8_filmsim_load_or_synth_zf_grain_bin(const z8_filmsim_file_ops *ops,
 
 int z8_filmsim_format_recipe_path(char drive, uint32_t slot01, char *out, size_t cap)
 {
-    if (!out || !valid_drive(drive) || slot01 > 1U || cap < 24U) {
+    if (!out || !valid_drive(drive) || slot01 > 1U || cap < 21U) {
         return Z8_FS_ASSET_E_ARG;
     }
     const char *tmpl = (slot01 == 0U) ? Z8_FILMSIM_RECIPE_PATH_0 : Z8_FILMSIM_RECIPE_PATH_1;

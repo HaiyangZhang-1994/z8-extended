@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md)
 
-`z8-extended` is a standalone, modular **100% Zero-Fenestra Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71` / `04.71.p1`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
+`z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71` / `04.71.p1`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
 
 ---
 
@@ -20,7 +20,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 
 ## Core Design Principles
 
-- **100% Zero Fenestra**: No Fenestra Core, no `.wlm` plugin binaries, no `STARTUP-Z8.0`, and no `BOOT-Z8.FLAG`. Creating an empty `FENESTRA/` directory on the memory card activates all Pure-EL1 extensions; omitting `FENESTRA/` or placing an empty `SAFE.FLAG` (card root or `FENESTRA/`) enters **0-byte Safe Bypass** (100% stock behavior).
+- **Self-Contained Pure-EL1 Runtime & 0-Byte Safe Bypass**: All extensions compile directly into native EL1 firmware with no external runtime loader or plugin binaries. Creating an empty **`FWEXT/`** directory on the memory card (or using the in-camera `Setup → Z8 Extensions → Create FWEXT/ on Card` button) activates all extensions; omitting `FWEXT/` or placing an empty `SAFE.FLAG` (card root or `FWEXT/`) enters **0-byte Safe Bypass** (100% stock behavior).
 - **Native Nikon Menu & Button Integration**:
   - **Setup Menu Row 0**: `Z8 Extended Settings` (`Page 0x5D5`, 10 unified rows)
   - **Photo `f2` Custom Controls**: `Registered Face Priority` (`Pages 0x1D1` / `0x221` Row 119, 16 buttons × Banks A–D — short-press toggles ON/OFF, long-press `600 ms` opens the full-screen 2×4 Avatar Grid)
@@ -28,7 +28,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
   - **Photo Shooting Menu Row 47** *(optional `lut-3d`)*: `Select LUT` (`Page 0x5D6`)
 - **Public Release Hygiene (Zero USB Hooks by Default)**: All lab HIL, USB Bulk write (`0x95E4` / `0x95E5`), `AFY1` telemetry, Core 2 timing, and `usb_unblock` hooks have been completely stripped. `modules/usb-diag` (strictly read-only `0x95E0..0x95E3`) is **optional and default OFF** (links a zero-overhead stub with **0 USB PTP ROM hooks**); opt in explicitly with `--enable usb-diag`.
 - **Non-Fork External `NikonFirmwarePatch v0.5.2` Compatibility (`compat/nfp/`)**: Zero upstream `NikonFirmwarePatch` files are vendored or forked here. Pass `--with-nfp /path/to/NikonFirmwarePatch` to dynamically relocate unmodified upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`) strictly below `0x40B50000` (keeping `.fp_f2_menu` at `0x40B6B000..0x40B70000` so NFP `precapture` + `FAIL_PAGE` remain untouched, cleanly omitting `About NFP` so Setup Menu Row 0 stays intact, and chaining all 6 shared hook sites cleanly).
-- **Zero Cross-Repo Build Dependencies**: Includes a pure Python-stdlib `.bin` container codec (`core/package/z8_package.py`), native macOS SwiftUI packager (`compat/nfp/macos/`), and self-contained C64/Portrait tooling — requires neither `z8-qemu` nor `fenestra-z8` to build.
+- **Zero Cross-Repo Build Dependencies**: Includes a pure Python-stdlib `.bin` container codec (`core/package/z8_package.py`), native macOS SwiftUI packager (`compat/nfp/macos/`), and self-contained C64/Portrait tooling — builds completely standalone from this repository.
 
 ### Companion Repositories
 
@@ -36,7 +36,6 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.71`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager | MIT + per-module SPDX ([NOTICE.md](NOTICE.md)) |
 | **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `FACEMDL_A1A`, `LAND5MDL`, `BIRDNP_V2`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
-| **[`YCX81/fenestra-z8`](https://github.com/YCX81/fenestra-z8)** | Legacy Fenestra Z8 Core runtime & `.wlm` plugin SDK | CC BY-NC-SA 4.0 + `EXCEPTIONS.md` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | Unified QEMU 11.1.1 Nikon Z8 hardware emulator & interactive `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
@@ -52,7 +51,7 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 
 | Module | Toggleable | Highlights |
 | :--- | :---: | :--- |
-| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), 0-byte Safe Bypass (`SAFE.FLAG` / no `FENESTRA/`), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
+| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), 0-byte Safe Bypass (`SAFE.FLAG` / no `FWEXT/`), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
 | **`modules/face-priority`** | Required | **VIP Face Priority Re-ID & Native UX (`C 4.71`)**: P0 Re-ID FSM (1–3 frame sliding similarity average, switching hysteresis, crossing conflict pause & shadow preservation, decoupled identity tracking, fast small-face cold-lock), dual-model `FACENP_V3_PCS16` + `A1A` verification, Plane 3 sky-blue VIP focus box, photo-only registration (**Take a photo** / **Choose from photos**), **full-screen 2×4 Avatar Grid** (yellow focus, `#1` star, single `+` tile, `OK` promotes, `DISP` manages), dimmed-scrim white→green guide with live cues, **fast 1620×1080 zero-playback direct confirm & dual-avatar append**, and **Native Photo `f2` Custom Controls** (`Pages 0x1D1`/`0x221` Row 119). |
 | **`modules/filmsim-hdf`** | Required | **FilmSim & Optical HDF (`C 4.71`)**: 3-Style Optical HDF (`Standard` / `Black Mist` / `White Mist`) + 18-level twisted-torus Film Grain (**built-in clean-room procedural generator works out of the box with zero external files**; optional custom `ZF_GRAIN.BIN` card override supported), **HDA1 async background grading** (burst-safe bounded pool, playback-deferred DCF commit), **HIF10 10-bit HEIF XM6 DSP** acceleration, **Auto Image Review** scaled preview, and **RAW (`.NEF`) preview** support. |
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, Photo Shooting Menu Row 47 (`Page 0x5D6`), 528 KiB L2-resident live preview, still JPEG grading (`0-diff` `.NEF`). Disable via `--disable lut-3d` / `--profile core-no-lut` to free 128 KiB ROM and guarantee 60 fps EVF/AF-C stability while keeping Optical HDF + Zf Grain. |
@@ -156,12 +155,12 @@ open "out/macos/Z8 Extended Packager.app"
 
 ## Memory Card Layout
 
-Create an empty `FENESTRA/` directory at the card root to activate Pure-EL1 extensions (**no `.wlm`, `STARTUP-Z8.0`, or `BOOT-Z8.FLAG` needed**). Place an empty `SAFE.FLAG` in the card root or `FENESTRA/` (or remove `FENESTRA/`) to enter 0-byte Safe Bypass:
+Create an empty `FWEXT/` directory at the card root to activate Pure-EL1 extensions. Place an empty `SAFE.FLAG` in the card root or `FWEXT/` (or remove `FWEXT/`) to enter 0-byte Safe Bypass:
 
 ```text
 <Card Root>/
 ├── Z_8_0471.bin             # Delete immediately after firmware update completes
-├── FENESTRA/                # Empty folder activates Pure-EL1 extensions (zero .wlm files!)
+├── FWEXT/                   # Empty folder activates all Pure-EL1 extensions
 │   ├── FACENP.BIN           # [Optional] VIP Face Priority 96x96 Re-ID (copy FACENP_V3_PCS16.BIN from expeed7-models)
 │   ├── FACEMDL_A1A.BIN      # [Optional] Dual-model Re-ID verification weight (from expeed7-models)
 │   ├── LAND5MDL.BIN         # [Optional] 5-point facial landmark alignment model (from expeed7-models)

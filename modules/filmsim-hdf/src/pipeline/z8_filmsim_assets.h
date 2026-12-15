@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Freestanding Card Asset Loader for Film Simulation Runtime.
  * Loads on demand (zero allocation while Dormant):
- *   - <drive>:\FENESTRA\ZF_GRAIN.BIN (27,588 B ZFG1 dual 83x83 maps, CRC32 checked)
+ *   - <drive>:\FWEXT\ZF_GRAIN.BIN (27,588 B ZFG1 dual 83x83 maps, CRC32 checked)
  * Zero malloc, zero writable .data/.bss, scalar-only (-mgeneral-regs-only).
  */
 #ifndef Z8_FILMSIM_ASSETS_H
@@ -34,7 +34,7 @@ typedef struct {
     int (*cancelled)(void *opaque);
 } z8_filmsim_file_ops;
 
-/* Format "<drive>:\FENESTRA\ZF_GRAIN.BIN" (drive 'A' or 'B'). */
+/* Format "<drive>:\FWEXT\ZF_GRAIN.BIN" (drive 'A' or 'B'). */
 int z8_filmsim_format_zf_grain_path(char drive, char *out, size_t cap);
 
 /* Read exact-sized binary file in bounded <= 64 KiB chunks; rejects short or
@@ -49,7 +49,7 @@ typedef struct {
     uint64_t storage[8];
 } z8_filmsim_zf_maps_box;
 
-/* Load and CRC32-validate <drive>:\FENESTRA\ZF_GRAIN.BIN into caller's aligned
+/* Load and CRC32-validate <drive>:\FWEXT\ZF_GRAIN.BIN into caller's aligned
  * buffer and bind *zf_maps_out (z8_zf_grain_maps* inside z8_filmsim_zf_maps_box). */
 int z8_filmsim_load_zf_grain_bin(const z8_filmsim_file_ops *ops,
                                  char drive,
@@ -61,7 +61,7 @@ int z8_filmsim_load_zf_grain_bin(const z8_filmsim_file_ops *ops,
 int z8_filmsim_synth_default_zf_grain(void *buf, size_t buf_bytes,
                                       z8_filmsim_zf_maps_box *zf_maps_out);
 
-/* Load optional card override <drive>:\FENESTRA\ZF_GRAIN.BIN if present & valid;
+/* Load optional card override <drive>:\FWEXT\ZF_GRAIN.BIN if present & valid;
  * otherwise seamlessly populate built-in clean-room default ZFG1 grain maps
  * (respecting Z8_FS_ASSET_E_CANCELLED). */
 int z8_filmsim_load_or_synth_zf_grain_bin(const z8_filmsim_file_ops *ops,
@@ -72,10 +72,10 @@ int z8_filmsim_load_or_synth_zf_grain_bin(const z8_filmsim_file_ops *ops,
 /* Return exact required buffer size in bytes for ZF_GRAIN.BIN. */
 size_t z8_filmsim_zf_grain_bin_bytes(void);
 
-/* Format "<drive>:\FENESTRA\FLMREC{0,1}.CFG" (drive 'A' or 'B', slot01 in {0,1}). */
+/* Format "<drive>:\FWEXT\FLMREC{0,1}.CFG" (drive 'A' or 'B', slot01 in {0,1}). */
 int z8_filmsim_format_recipe_path(char drive, uint32_t slot01, char *out, size_t cap);
 
-/* Load and CRC32-validate dual-slot <drive>:\FENESTRA\FLMREC0.CFG / FLMREC1.CFG,
+/* Load and CRC32-validate dual-slot <drive>:\FWEXT\FLMREC0.CFG / FLMREC1.CFG,
  * selecting the valid slot with highest monotonic seq. */
 int z8_filmsim_load_recipe_table(const z8_filmsim_file_ops *ops,
                                  char drive,

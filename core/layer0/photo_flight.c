@@ -540,7 +540,7 @@ static int io_card_exists(const char *path)
 
 static void build_crash_path(char drive, const char *ext, char out[32])
 {
-    static const char k_mid[] = ":\\FENESTRA\\FXCRASH.";
+    static const char k_mid[] = ":\\FWEXT\\FXCRASH.";
     unsigned n = 0u;
     out[n++] = (drive == 'B') ? 'B' : 'A';
     for (unsigned i = 0u; k_mid[i]; ++i) {

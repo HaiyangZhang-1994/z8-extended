@@ -641,7 +641,7 @@ typedef struct {
 
 static void map_card_path(const FlightMockCtx *m, const char *card_path, char *out, size_t cap)
 {
-    /* Map e.g. "A:\FENESTRA\FXCRASH.LOG" -> "<root_dir>/A_FENESTRA_FXCRASH.LOG" */
+    /* Map e.g. "A:\FWEXT\FXCRASH.LOG" -> "<root_dir>/A_FWEXT_FXCRASH.LOG" */
     size_t n = (size_t)snprintf(out, cap, "%s/", m->root_dir);
     for (size_t i = 0; card_path[i] && n < cap - 1u; ++i) {
         char c = card_path[i];
@@ -764,18 +764,18 @@ static void test_c_photo_flight_and_watchdog(void)
     assert(v71r7_watchdog_poll(fm.ticks) == 0u);
     assert(v71r7_flight_watchdog_ptr()->dumps_written == 0u);
 
-    /* 3. Cross 2.0s threshold -> triggers stall dump to A:\FENESTRA\FXCRASH.LOG */
+    /* 3. Cross 2.0s threshold -> triggers stall dump to A:\FWEXT\FXCRASH.LOG */
     fm.ticks += UINT64_C(50) * FX_Z8_TICKS_PER_MS;
     uint32_t stalled_mask = v71r7_watchdog_poll(fm.ticks);
     assert(stalled_mask == (1u << FX_Z8_HB_JPEG_LANE0));
     assert(v71r7_flight_watchdog_ptr()->dumps_written == 1u);
     assert(v71r7_flight_watchdog_ptr()->last_err == 0u);
-    assert(strcmp(fm.last_written_path, "A:\\FENESTRA\\FXCRASH.LOG") == 0);
+    assert(strcmp(fm.last_written_path, "A:\\FWEXT\\FXCRASH.LOG") == 0);
 
     /* Read written FXCRASH.LOG and verify content */
     char log_path[384], old_path[384];
-    map_card_path(&fm, "A:\\FENESTRA\\FXCRASH.LOG", log_path, sizeof(log_path));
-    map_card_path(&fm, "A:\\FENESTRA\\FXCRASH.OLD", old_path, sizeof(old_path));
+    map_card_path(&fm, "A:\\FWEXT\\FXCRASH.LOG", log_path, sizeof(log_path));
+    map_card_path(&fm, "A:\\FWEXT\\FXCRASH.OLD", old_path, sizeof(old_path));
     FILE *fp = fopen(log_path, "rb");
     assert(fp != NULL);
     char text[4096];
@@ -809,14 +809,14 @@ static void test_c_photo_flight_and_watchdog(void)
     v71r7_heartbeat_enter(FX_Z8_HB_WORKER, FX_Z8_STAGE_WORKER_CARD_IO, 88u, 1u);
     fm.ticks += UINT64_C(2100) * FX_Z8_TICKS_PER_MS;
     assert(v71r7_watchdog_poll(fm.ticks) == (1u << FX_Z8_HB_WORKER));
-    assert(strcmp(fm.last_written_path, "B:\\FENESTRA\\FXCRASH.LOG") == 0);
+    assert(strcmp(fm.last_written_path, "B:\\FWEXT\\FXCRASH.LOG") == 0);
     v71r7_heartbeat_idle(FX_Z8_HB_WORKER);
 
     /* Cleanup temp files */
     char b_log[384], a_tmp[384], b_tmp[384];
-    map_card_path(&fm, "B:\\FENESTRA\\FXCRASH.LOG", b_log, sizeof(b_log));
-    map_card_path(&fm, "A:\\FENESTRA\\FXCRASH.TMP", a_tmp, sizeof(a_tmp));
-    map_card_path(&fm, "B:\\FENESTRA\\FXCRASH.TMP", b_tmp, sizeof(b_tmp));
+    map_card_path(&fm, "B:\\FWEXT\\FXCRASH.LOG", b_log, sizeof(b_log));
+    map_card_path(&fm, "A:\\FWEXT\\FXCRASH.TMP", a_tmp, sizeof(a_tmp));
+    map_card_path(&fm, "B:\\FWEXT\\FXCRASH.TMP", b_tmp, sizeof(b_tmp));
     (void)unlink(log_path); (void)unlink(old_path); (void)unlink(b_log);
     (void)unlink(a_tmp);    (void)unlink(b_tmp);    (void)rmdir(fm.root_dir);
     v71r7_flight_set_host_ops(NULL);

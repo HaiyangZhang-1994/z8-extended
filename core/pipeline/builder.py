@@ -1875,11 +1875,12 @@ SECTIONS {
         bid_f = stamp_identity(img_f, version, tag)
         final_main.write_bytes(img_f)
 
-    # Zero-Fenestra signature check on 81.8 MB MAIN
+    # Legacy runtime & retired card-path signature guard on 81.8 MB MAIN
     main_bytes = final_main.read_bytes()
     for sig in (b'FXBOOT1', b'FXCONF1', b'WonderLantern', b'STARTUP-Z8.0', b'BOOT-Z8.FLAG',
-                b'LIVEPHOTO.WLM', b'FILMSIM.WLM', b'SLOTCARD.WLM', b'PORTRAIT.WLM', b'FXLUT.WLM'):
-        assert main_bytes.find(sig) == -1, f'Forbidden Fenestra signature found: {sig!r}'
+                b'LIVEPHOTO.WLM', b'FILMSIM.WLM', b'SLOTCARD.WLM', b'PORTRAIT.WLM', b'FXLUT.WLM',
+                b'\\FENESTRA'):
+        assert main_bytes.find(sig) == -1, f'Forbidden legacy signature found: {sig!r}'
 
     # ── Stage 4: Pack .bin via standalone core/package ──
     pkg_name = None

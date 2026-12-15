@@ -217,10 +217,10 @@ int photo_catalog_scan_directory(const char *category, int32_t direction, const 
     char dir_path[PHOTO_PATH_BYTES];
 
     if (!category || !category[0]) {
-        /* Root view: scan <drive>:\FENESTRA\LUTS for categories + check <drive>:\FENESTRA\*.cube */
+        /* Root view: scan <drive>:\FWEXT\LUTS for categories + check <drive>:\FWEXT\*.cube */
         photo_card_path(drive, "LUTS", dir_path);
         if (!scan_one_dir(dir_path, NULL, 1, 0, &cat)) return 0;
-        memcpy(dir_path, "A:\\FENESTRA", 12u);
+        memcpy(dir_path, "A:\\FWEXT", 9u);
         dir_path[0] = drive;
         if (!scan_one_dir(dir_path, PHOTO_FLAT_FOLDER, 0, 1, &cat)) return 0;
         photo_catalog_finish(&cat, out_page);
@@ -229,7 +229,7 @@ int photo_catalog_scan_directory(const char *category, int32_t direction, const 
     }
 
     if (category[0] == PHOTO_FLAT_FOLDER[0] && !category[1]) {
-        memcpy(dir_path, "A:\\FENESTRA", 12u);
+        memcpy(dir_path, "A:\\FWEXT", 9u);
         dir_path[0] = drive;
     } else if (fx_z8_lut_category(category)) {
         char rel[FX_Z8_LUT_PATH_BYTES];

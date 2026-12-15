@@ -646,7 +646,7 @@ static FxResult open_directory(PhotoMenuCtx *ctx) {
     PhotoWorkerState *w = &ctx->worker;
     if ((atomic_load(&w->retained) & DIRECTORY_RETAINED) || !io_admit(ctx, 0)) return FX_STALE;
     char path[PHOTO_PATH_BYTES];
-    memcpy(path, "A:\\FENESTRA", 12u);
+    memcpy(path, "A:\\FWEXT", 9u);
     if (w->scan == SCAN_ROOT_FOLDERS) {
         photo_card_path(w->drive, "LUTS", path);
     } else if (w->scan == SCAN_FOLDER_FILES && w->category[0] != PHOTO_FLAT_FOLDER[0]) {

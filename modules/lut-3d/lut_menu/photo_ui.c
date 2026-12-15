@@ -173,9 +173,9 @@ static const Labels4 k_title_mod_disabled =
            "選擇 LUT (未啟用)",
            "LUT 選択 (無効)");
 static const Labels4 k_help_mod_disabled =
-    LABEL4("Insert card with FENESTRA/ or check Setup > Z8 Extensions.",
-           "请插入含 FENESTRA 目录的卡，或在 设定 > Z8 扩展设置 中查看。",
-           "請插入含 FENESTRA 目錄的卡，或在 設定 > Z8 擴展設定 中查看。",
+    LABEL4("Insert card with FWEXT/ or check Setup > Z8 Extensions.",
+           "请插入含 FWEXT 目录的卡，或在 设定 > Z8 扩展设置 中查看。",
+           "請插入含 FWEXT 目錄的卡，或在 設定 > Z8 擴展設定 中查看。",
            "セットアップ > Z8 拡張設定を確認してください。");
 static const Labels4 k_title_master_off =
     LABEL4("Select LUT (Off)",

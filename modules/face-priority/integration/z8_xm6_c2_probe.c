@@ -171,10 +171,9 @@ static void c2p_make_fen_path(char out[64], char drv, const char *name) {
     out[0] = (drv == 'B' || drv == 'b') ? 'B' : 'A';
     out[1] = ':';
     out[2] = '\\';
-    out[3] = 'F'; out[4] = 'E'; out[5] = 'N'; out[6] = 'E';
-    out[7] = 'S'; out[8] = 'T'; out[9] = 'R'; out[10] = 'A';
-    out[11] = '\\';
-    uint32_t at = 12u;
+    out[3] = 'F'; out[4] = 'W'; out[5] = 'E'; out[6] = 'X'; out[7] = 'T';
+    out[8] = '\\';
+    uint32_t at = 9u;
     while (name && *name && at < 63u) {
         out[at++] = *name++;
     }

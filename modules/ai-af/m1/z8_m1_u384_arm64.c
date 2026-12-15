@@ -242,7 +242,7 @@ static int m1_parse_diag_req(Z8M1U384ArmState *st, uint32_t *out_stage, uint32_t
     *out_stage = Z8_M1_STAGE_OFF;
     *out_flags = 0u;
 
-    int32_t fd = m1_open_ab("A:\\FENESTRA\\M1DIAG.REQ");
+    int32_t fd = m1_open_ab("A:\\FWEXT\\M1DIAG.REQ");
     if (fd < 0) {
         st->load_err = Z8_M1_LERR_DIAG_OFF;
         st->last_err = Z8_M1_LERR_DIAG_OFF;
@@ -319,7 +319,7 @@ static uint32_t m1_stream_bundle(Z8M1U384ArmState *st, uint8_t *dst_copy,
         st->bytes_read = 0u;
     }
 
-    int32_t fd = m1_open_ab("A:\\FENESTRA\\M1U384.BIN");
+    int32_t fd = m1_open_ab("A:\\FWEXT\\M1U384.BIN");
     uint64_t t_after_open = m1_now_us();
     if (!dst_copy) st->t_open_us = m1_delta_u32(t_after_open, t_start);
     if (fd < 0) return Z8_M1_LERR_ABSENT;
@@ -443,7 +443,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
 
     /* 2. SAFE.FLAG always overrides even when M1DIAG.REQ is present */
     int32_t sfd = m1_open_ab("A:\\SAFE.FLAG");
-    if (sfd < 0) sfd = m1_open_ab("A:\\FENESTRA\\SAFE.FLAG");
+    if (sfd < 0) sfd = m1_open_ab("A:\\FWEXT\\SAFE.FLAG");
     if (sfd >= 0) {
         m1_close(sfd);
         st->req_parse_flags |= Z8_M1_RPARSE_SAFE_FLAG;

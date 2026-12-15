@@ -18,11 +18,11 @@ static const char k_journal_slots[3][13] = {
 };
 
 void photo_card_path(char drive, const char *relative, char *out) {
-    memcpy(out, "A:\\FENESTRA\\", 12u);
+    memcpy(out, "A:\\FWEXT\\", 9u);
     out[0] = drive;
     size_t i = 0;
     do {
-        out[12u + i] = relative[i];
+        out[9u + i] = relative[i];
     } while (relative[i++]);
 }
 

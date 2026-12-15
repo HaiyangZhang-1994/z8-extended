@@ -12,7 +12,7 @@
   },
   "core": {
     "id": "core",
-    "description": "Zero-Fenestra Pure-EL1 runtime base: display binding, pb-fix37, dual-card router, Setup Menu Row 0 (Page 0x5D5), Layer 0 preview engine, CJK font overlay, and standalone .bin packager",
+    "description": "Standalone Pure-EL1 runtime base: display binding, pb-fix37, dual-card router, Setup Menu Row 0 (Page 0x5D5), Layer 0 preview engine, CJK font overlay, and standalone .bin packager",
     "required": true,
     "banks": [
       { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },

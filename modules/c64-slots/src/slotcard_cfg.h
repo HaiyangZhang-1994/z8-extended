@@ -32,8 +32,8 @@
 
 enum {
     SC_DRIVE_AUTO = 0u, /* Follow Fenestra boot card via card.files */
-    SC_DRIVE_A    = 1u, /* Strict CFexpress (A:\FENESTRA\sc*.rec) */
-    SC_DRIVE_B    = 2u  /* Strict SD        (B:\FENESTRA\sc*.rec) */
+    SC_DRIVE_A    = 1u, /* Strict CFexpress (A:\FWEXT\sc*.rec) */
+    SC_DRIVE_B    = 2u  /* Strict SD        (B:\FWEXT\sc*.rec) */
 };
 
 enum {
@@ -137,8 +137,8 @@ static inline char sc_drive_letter(uint32_t drive_mode) {
 }
 
 static inline void sc_cfg_path(uint32_t slot, char out[64]) {
-    const char *src = slot == 0u ? "A:\\FENESTRA\\SLTCARD0.CFG"
-                                 : "A:\\FENESTRA\\SLTCARD1.CFG";
+    const char *src = slot == 0u ? "A:\\FWEXT\\SLTCARD0.CFG"
+                                 : "A:\\FWEXT\\SLTCARD1.CFG";
     uint32_t i = 0u;
     while (src[i] && i < 63u) {
         out[i] = src[i];
@@ -159,7 +159,7 @@ static inline void sc_root_dir_path(uint32_t drive_mode, char out[64]) {
 }
 
 static inline void sc_fenestra_dir_path(uint32_t drive_mode, char out[64]) {
-    const char *tail = ":\\FENESTRA";
+    const char *tail = ":\\FWEXT";
     for (uint32_t i = 0u; i < 64u; ++i) {
         out[i] = 0;
     }
@@ -170,7 +170,7 @@ static inline void sc_fenestra_dir_path(uint32_t drive_mode, char out[64]) {
 }
 
 static inline void sc_gen_path(uint32_t drive_mode, uint32_t gen, char out[64]) {
-    const char *tail = ":\\FENESTRA\\";
+    const char *tail = ":\\FWEXT\\";
     char name[16];
     sc_name(gen, name);
     for (uint32_t i = 0u; i < 64u; ++i) {
@@ -302,8 +302,8 @@ static inline void sc_sel_select_dual(const SlotCardSelCfg *s0, int v0,
 }
 
 static inline void sc_sel_path(uint32_t drive_mode, uint32_t slot, char out[64]) {
-    const char *tail = slot == 0u ? ":\\FENESTRA\\SCSEL0.CFG"
-                                  : ":\\FENESTRA\\SCSEL1.CFG";
+    const char *tail = slot == 0u ? ":\\FWEXT\\SCSEL0.CFG"
+                                  : ":\\FWEXT\\SCSEL1.CFG";
     for (uint32_t i = 0u; i < 64u; ++i) {
         out[i] = 0;
     }

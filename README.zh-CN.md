@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文** · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md)
 
-`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **100% 零 Fenestra 纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p1`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
+`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p1`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
 
 ---
 
@@ -20,7 +20,7 @@
 
 ## 核心设计特点
 
-- **100% 零 Fenestra**：无需 Fenestra Core，无需任何 `.wlm` 插件，无需 `STARTUP-Z8.0` 或 `BOOT-Z8.FLAG`。在存储卡根目录新建一个**空文件夹 `FENESTRA/`** 即可启用全部纯 EL1 扩展；移除 `FENESTRA/` 或在卡根 / `FENESTRA/` 放入空文件 `SAFE.FLAG` 即进入 **0 字节安全旁路**（100% 原厂行为）。
+- **独立内置纯 EL1 运行时与 0 字节安全旁路**：全部扩展原生编译进固件，无需任何外部加载器或插件文件。在存储卡根目录新建空文件夹 **`FWEXT/`**（或在机内 `设定 → Z8 扩展设置` 一键创建）即可启用全部扩展；移除 `FWEXT/` 或在卡根 / `FWEXT/` 放入空文件 `SAFE.FLAG` 即进入 **0 字节安全旁路**（100% 原厂行为）。
 - **深度原生菜单与按键融合**：
   - **设定菜单第 0 行**：`Z8 扩展设置`（`Page 0x5D5`，10 行统一总控菜单）
   - **照片 `f2` 自定义控制**：`注册人脸优先`（`Page 0x1D1` / `0x221` 第 119 行，支持 A–D 拍摄库 × 16 颗按键 — 短按一键开/关，长按 `600 ms` 直达全屏 2×4 头像网格）
@@ -28,7 +28,7 @@
   - **照片拍摄菜单第 47 行** *（可选 `lut-3d`）*：`选择 LUT`（`Page 0x5D6`）
 - **公开版零 USB Hook 规范**：全部实验室 HIL、USB Bulk 写接口（`0x95E4` / `0x95E5`）、`AFY1` 帧遥测、Core 2 计时与 `usb_unblock` 钩子已彻底清除。`modules/usb-diag`（严格只读 `0x95E0..0x95E3`）**默认关闭**（链接零开销空桩，安装 **0 个 USB PTP ROM Hook**）；仅在显式指定 `--enable usb-diag` 时启用。
 - **非 Fork 外部 `NikonFirmwarePatch v0.5.2` 兼容（`compat/nfp/`）**：本仓库不 Fork、不内置任何上游 `NikonFirmwarePatch` 源码或成品。传入 `--with-nfp /path/to/NikonFirmwarePatch` 即可动态重定位外部未修改原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）至 `0x40B50000` 以下（原生 `.fp_f2_menu` 位于 `0x40B6B000..0x40B70000` 完整避让 NFP `precapture` + `FAIL_PAGE`；自动剔除 `About NFP` 保留设定菜单第 0 行；6 处共享 Hook 全部协调串联）。
-- **零跨仓编译依赖**：内置纯 Python 标准库 `.bin` 封包编解码器（`core/package/z8_package.py`）、原生 macOS SwiftUI 打包器（`compat/nfp/macos/`）及独立 C64/竖屏工具链，编译无需 `z8-qemu` 或 `fenestra-z8`。
+- **零跨仓编译依赖**：内置纯 Python 标准库 `.bin` 封包编解码器（`core/package/z8_package.py`）、原生 macOS SwiftUI 打包器（`compat/nfp/macos/`）及独立 C64/竖屏工具链，单仓即可独立完成构建。
 
 ### 关联仓库
 
@@ -36,7 +36,6 @@
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓库） | 模块化纯 EL1 固件扩展（`C 4.71`）+ 非 Fork `compat/nfp/`（`v0.5.2`）与 macOS 图形打包器 | MIT + 分模块 SPDX（[NOTICE.md](NOTICE.md)） |
 | **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`FACENP_V3_PCS16`、`FACEMDL_A1A`、`LAND5MDL`、`BIRDNP_V2`、`PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
-| **[`YCX81/fenestra-z8`](https://github.com/YCX81/fenestra-z8)** | 传统 Fenestra Z8 Core 运行时与 `.wlm` 插件 SDK | CC BY-NC-SA 4.0 + `EXCEPTIONS.md` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | 统一 QEMU 11.1.1 Nikon Z8 硬件模拟器与交互式 `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
@@ -52,7 +51,7 @@
 
 | 模块 | 可选开关 | 核心亮点 |
 | :--- | :---: | :--- |
-| **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、0 字节安全旁路（`SAFE.FLAG` / 无 `FENESTRA/`）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
+| **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、0 字节安全旁路（`SAFE.FLAG` / 无 `FWEXT/`）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
 | **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）、`FACENP_V3_PCS16` + `A1A` 双模型复核、Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理人物/样本）；暗化遮罩 + 白转绿引导框（动态提示多人/过小/过大/稳住）；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行）。 |
 | **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档扭曲环面胶片颗粒（**固件内置洁净室算法合成，免外置文件开箱即用**；亦支持卡上自定义 `ZF_GRAIN.BIN` 自动优先覆盖）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
 | **`modules/lut-3d`** | **可选** | 流式 `.cube` 解析器、照片拍摄菜单第 47 行（`Page 0x5D6`）、528 KiB L2 常驻实时预览、静态 JPEG 调色（`.NEF` 零差异）。使用 `--disable lut-3d` / `--profile core-no-lut` 关闭可释放 128 KiB ROM 并保证 EVF/AF-C 稳帧 60 fps（同时完整保留光学 HDF + Zf 颗粒）。 |
@@ -158,12 +157,12 @@ open "out/macos/Z8 Extended Packager.app"
 
 ## 存储卡目录结构
 
-在卡根目录新建一个空的 `FENESTRA/` 文件夹即可激活全部纯 EL1 扩展（**无需 `.wlm`、`STARTUP-Z8.0` 或 `BOOT-Z8.FLAG`**）；在卡根或 `FENESTRA/` 放入空文件 `SAFE.FLAG`（或移除 `FENESTRA/`）即可进入 0 字节安全旁路：
+在卡根目录新建一个空的 `FWEXT/` 文件夹即可激活全部纯 EL1 扩展；在卡根或 `FWEXT/` 放入空文件 `SAFE.FLAG`（或移除 `FWEXT/`）即可进入 0 字节安全旁路：
 
 ```text
 <存储卡根目录>/
 ├── Z_8_0471.bin             # 固件升级完成后请立即删除
-├── FENESTRA/                # 空文件夹即激活纯 EL1 扩展（无需任何 .wlm！）
+├── FWEXT/                   # 空文件夹即激活全部纯 EL1 扩展
 │   ├── FACENP.BIN           # [可选] VIP 人脸优先 96x96 模型（将 expeed7-models 中的 FACENP_V3_PCS16.BIN 复制重命名）
 │   ├── FACEMDL_A1A.BIN      # [可选] 双模型交叉复核权重（来自 expeed7-models）
 │   ├── LAND5MDL.BIN         # [可选] 5 点人脸关键点对齐模型（来自 expeed7-models）

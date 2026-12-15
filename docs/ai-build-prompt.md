@@ -8,7 +8,7 @@ You do not need to memorize `clang` flags, LLVM tool paths, or NFP relocation op
 
 ## 1. Copy-Paste One-Sentence Prompt
 
-### Option A: Pure `z8-extended` `C 4.71` (Full Native Modules, Zero Fenestra, Zero USB Hooks)
+### Option A: Pure `z8-extended` `C 4.71` (Full Native Modules, Zero USB Hooks)
 
 ```text
 Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a pure z8-extended C 4.71 (04.71.p1, --profile full) Z_8_0471.bin for my Nikon Z8, then tell me the exact output path, SHA-256, and memory-card copy steps.
@@ -210,13 +210,13 @@ When reporting the completed build back to the user, include:
 2. Summary of enabled profile (`full` vs `core-no-lut`), NFP composition status (`pure` vs `+NFP v0.5.2`), and `usb-diag` status (`OFF` / `ON`).
 3. Memory card steps:
    - Copy `Z_8_0471.bin` to the **root** of a camera-formatted CFexpress Type B or SD card, update via **Setup Menu -> Firmware version** (battery >= 70%), then **delete `Z_8_0471.bin`** from the card after reboot.
-   - Create an **empty `FENESTRA/` folder** at the card root to activate Pure-EL1 extensions (**no `.wlm`, no `STARTUP-Z8.0`, no `BOOT-Z8.FLAG`**).
-   - *(Optional — VIP Face Priority & AI AF models)* Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the required runtime filenames into `FENESTRA/`:
-     - `FACENP_V3_PCS16.BIN` -> **`FENESTRA/FACENP.BIN`** (required for VIP Face Priority Re-ID)
-     - `FACEMDL_A1A.BIN` -> **`FENESTRA/FACEMDL_A1A.BIN`** (optional dual-model verification)
-     - `LAND5MDL.BIN` -> **`FENESTRA/LAND5MDL.BIN`** (optional 5-point landmark alignment)
-     - `BIRDNP_V2.BIN` -> **`FENESTRA/BIRDNP.BIN`** (optional BirdNP v2 refinement)
-     - `PCNNP744_V4.BIN` -> **`FENESTRA/PCNNP744.BIN`** (optional Bird detector override; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full model table)
-   - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FENESTRA/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FENESTRA/ZF_GRAIN.BIN`.
-   - **Safe Bypass**: Booting without `FENESTRA/` or placing an empty `SAFE.FLAG` in the card root or `FENESTRA/` enters 0-byte Safe Bypass (stock behavior).
+   - Create an **empty `FWEXT/` folder** at the card root to activate Pure-EL1 extensions.
+   - *(Optional — VIP Face Priority & AI AF models)* Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the required runtime filenames into `FWEXT/`:
+     - `FACENP_V3_PCS16.BIN` -> **`FWEXT/FACENP.BIN`** (required for VIP Face Priority Re-ID)
+     - `FACEMDL_A1A.BIN` -> **`FWEXT/FACEMDL_A1A.BIN`** (optional dual-model verification)
+     - `LAND5MDL.BIN` -> **`FWEXT/LAND5MDL.BIN`** (optional 5-point landmark alignment)
+     - `BIRDNP_V2.BIN` -> **`FWEXT/BIRDNP.BIN`** (optional BirdNP v2 refinement)
+     - `PCNNP744_V4.BIN` -> **`FWEXT/PCNNP744.BIN`** (optional Bird detector override; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full model table)
+   - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FWEXT/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FWEXT/ZF_GRAIN.BIN`.
+   - **Safe Bypass**: Booting without `FWEXT/` or placing an empty `SAFE.FLAG` in the card root or `FWEXT/` enters 0-byte Safe Bypass (stock behavior).
    - **Mandatory Rollback Reminder (if built with `--with-nfp`)**: Before ever flashing stock `Z_8_0311.bin` again, set **Photo Shooting Menu -> Choose image area** back to **`FX`**.

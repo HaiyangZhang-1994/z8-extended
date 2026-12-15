@@ -8,7 +8,7 @@
 
 ## 1. 直接复制：一句话打包 Prompt
 
-### 方案 A：纯净版 `z8-extended` `C 4.71`（全套原生扩展，零 Fenestra、零 USB Hook）
+### 方案 A：纯净版 `z8-extended` `C 4.71`（全套原生扩展，零 USB Hook）
 
 ```text
 请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，为我的 Nikon Z8 编译并通过全套安全校验，生成纯净版 z8-extended C 4.71（04.71.p1，--profile full）的 Z_8_0471.bin，完成后把成品路径、SHA-256 和存储卡拷卡步骤告诉我。
@@ -207,13 +207,13 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 2. 本次配置摘要（`full` / `core-no-lut`、纯净版 / `+NFP v0.5.2`、`usb-diag` 开/关状态）。
 3. 实机刷机与存卡 checklist：
    - 将 `Z_8_0471.bin` 拷到机内格式化过的 CFexpress Type B 或 SD 卡**根目录**，电量 ≥ 70% 时进入 **设定菜单 → 固件版本** 完成更新，重启后**立即删除卡根 `Z_8_0471.bin`**。
-   - 在卡根目录新建一个**空文件夹 `FENESTRA/`** 即可激活全部 Pure-EL1 扩展（**无需任何 `.wlm`、`STARTUP-Z8.0` 或 `BOOT-Z8.FLAG`**）。
-   - *（可选 — VIP 人脸优先与 AI 对焦模型）* 从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FENESTRA/`：
-     - `FACENP_V3_PCS16.BIN` → 重命名为 **`FENESTRA/FACENP.BIN`**（VIP 人脸优先重识别必需）
-     - `FACEMDL_A1A.BIN` → **`FENESTRA/FACEMDL_A1A.BIN`**（可选，双模型交叉复核）
-     - `LAND5MDL.BIN` → **`FENESTRA/LAND5MDL.BIN`**（可选，5 点关键点对齐）
-     - `BIRDNP_V2.BIN` → **`FENESTRA/BIRDNP.BIN`**（可选，飞鸟 96×96 二次复核）
-     - `PCNNP744_V4.BIN` → **`FENESTRA/PCNNP744.BIN`**（可选，飞鸟检测器覆写；完整模型表见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
-   - *（可选 — 3D LUT / 自定义颗粒覆盖）* 胶片颗粒已由固件内置洁净室算法直接提供、免外置文件开箱即用；按需可将 `.cube` LUT 放入 `FENESTRA/LUTS/<分类名>/`，或放入自定义 `27,588` 字节 `ZFG1` 文件 `FENESTRA/ZF_GRAIN.BIN` 覆盖默认颗粒。
-   - **安全旁路**：无 `FENESTRA/` 目录或在卡根 / `FENESTRA/` 内放入空文件 `SAFE.FLAG`，开机即进入 0 字节安全旁路（等同原厂）。
+   - 在卡根目录新建一个**空文件夹 `FWEXT/`** 即可激活全部 Pure-EL1 扩展。
+   - *（可选 — VIP 人脸优先与 AI 对焦模型）* 从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FWEXT/`：
+     - `FACENP_V3_PCS16.BIN` → 重命名为 **`FWEXT/FACENP.BIN`**（VIP 人脸优先重识别必需）
+     - `FACEMDL_A1A.BIN` → **`FWEXT/FACEMDL_A1A.BIN`**（可选，双模型交叉复核）
+     - `LAND5MDL.BIN` → **`FWEXT/LAND5MDL.BIN`**（可选，5 点关键点对齐）
+     - `BIRDNP_V2.BIN` → **`FWEXT/BIRDNP.BIN`**（可选，飞鸟 96×96 二次复核）
+     - `PCNNP744_V4.BIN` → **`FWEXT/PCNNP744.BIN`**（可选，飞鸟检测器覆写；完整模型表见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
+   - *（可选 — 3D LUT / 自定义颗粒覆盖）* 胶片颗粒已由固件内置洁净室算法直接提供、免外置文件开箱即用；按需可将 `.cube` LUT 放入 `FWEXT/LUTS/<分类名>/`，或放入自定义 `27,588` 字节 `ZFG1` 文件 `FWEXT/ZF_GRAIN.BIN` 覆盖默认颗粒。
+   - **安全旁路**：无 `FWEXT/` 目录或在卡根 / `FWEXT/` 内放入空文件 `SAFE.FLAG`，开机即进入 0 字节安全旁路（等同原厂）。
    - **合体版回退原厂必读**：若打包了 `--with-nfp` 并使用过 `4:3 / 2.39:1 / 65:24` 裁切画幅，日后如需刷回官方 `Z_8_0311.bin`，务必先在 **照片拍摄菜单 → 选择影像区域** 切回 **`FX`**！

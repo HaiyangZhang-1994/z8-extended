@@ -29,6 +29,7 @@
  *   20.  0x40D51974 (7a9b0994: bl #0x40fb875c)            -> z8_enroll_s2_hook_entry (Full-shutter S2 enroll capture)
  *   21.  0x405352FC (e103162a: mov w1, w22)               -> fp_f2_focus_text_entry  (Photo f2 Page 0x1D1 focus label)
  *   22.  0x40CF9A04 (88020039: strb w8, [x20])            -> sq_pb_group_fix_entry   (Playback reorder group fix)
+ *   23.  0x4048B2BC (ffc300d1: sub sp, sp, #0x30)         -> sq_imenu_activate_entry (Video i-menu touch/OK S&Q switch)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -480,3 +481,28 @@ sq_pb_group_fix_entry:
     strb w8, [x20]
     b   sq_pb_group_fix_resume
     .size sq_pb_group_fix_entry, . - sq_pb_group_fix_entry
+
+/* ============================================================================
+ * Hook 23: 0x4048B2BC (sub sp, sp, #0x30) — Video i-Menu Touch / OK Activate
+ *   Invoked via 0x4048BE0C(state=0, ev=0x1c) from rear touchscreen tap-release
+ *   (0x4048BAA4 -> 0x4048BDAC) and GUI/virtual OK on Video i-Menu (Pages 0x5D8
+ *   landscape & 0x61F portrait). Standard AAPCS64 int fn(void) entry.
+ *   When the focused Video i-Menu slot is bound to S&Q via g1, sq_imenu_on_activate()
+ *   cycles S&Q mode (+1), clears touch press highlight (0x404CC284), repaints
+ *   tile+banner synchronously, and returns 1 so we return w0=0 directly (preventing
+ *   stock 0x4048A6C8(0xE0) from wiping i-menu state and freezing the camera).
+ * ============================================================================ */
+    .global sq_imenu_activate_entry
+    .type   sq_imenu_activate_entry, %function
+sq_imenu_activate_entry:
+    stp x29, x30, [sp, #-16]!
+    bl  sq_imenu_on_activate
+    cbnz w0, .Lsq_imenu_act_handled
+    ldp x29, x30, [sp], #16
+    sub sp, sp, #0x30
+    b   sq_imenu_activate_resume
+.Lsq_imenu_act_handled:
+    ldp x29, x30, [sp], #16
+    mov w0, #0
+    ret
+    .size sq_imenu_activate_entry, . - sq_imenu_activate_entry

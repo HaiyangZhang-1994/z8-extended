@@ -54,6 +54,8 @@
 
 /* Native Video Shooting Menu, g2 Custom Controls, g1 Custom i-Menu, & Video i-Menu IDs */
 #define Z8_SQ_IMENU_MODE_VIDEO     165u    /* 0xA5: Video i-menu mode_id at 0xA032F82A4 */
+#define Z8_SQ_IMENU_PAGE_LAND      0x05D8u /* Landscape Video/Photo i-menu top page */
+#define Z8_SQ_IMENU_PAGE_PORT      0x061Fu /* Portrait Video/Photo i-menu top page */
 #define Z8_SQ_IMENU_TEXT_BASE      0x1F60u /* 0x1F60..0x1F6B (12 multilingual i-menu banners) */
 #define Z8_SQ_IMENU_TEXT_LAST      0x1F6Bu
 #define Z8_SQ_TITLE_TEXT_ID        0x1F6Cu /* "Slow & Quick (S&Q)" / "慢与快动作 (S&Q)" */
@@ -289,10 +291,12 @@ uint32_t sq_pb_group_resolve(uint32_t stock_group, uint32_t safe_bypass,
                              uint32_t mp4_ctts_state);
 uint32_t sq_on_pb_group_fix(uint32_t stock_group);
 
-/* Video i-menu (Page 0x5D8) Hooks 7..11 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
+/* Video i-menu (Page 0x5D8 / 0x61F) Hooks 7..11, 23 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
+int            z8_sq_is_imenu_page_id(uint32_t page_id);
 uint32_t       sq_imenu_override_disable(uint32_t orig_disable, uint32_t mode_id, uint32_t slot_idx);
 uint32_t       sq_imenu_override_tile_bmp(uint32_t slot_idx);
 uint32_t       sq_imenu_override_banner_text(uint32_t orig_text_id, void *banner_widget);
+uint32_t       sq_imenu_on_activate(void);
 const uint8_t *sq_bmp_lookup(uint32_t bmp_id, uint32_t *size_out);
 uint32_t       sq_on_ui_pose_update_block(void);
 uint32_t       sq_g2_override_focus_text(uint32_t orig_text_id, uint32_t btn_row_idx);

@@ -383,7 +383,7 @@ Hardware-level **Dual-Pipeline Overcrank (Slow Motion) & Undercrank (Fast Motion
 
 1. **Video Shooting Menu Row 45 (`Slow & Quick (S&Q)` → `Page 0x551`, 13 rows)**: Pick `Off`, 5 Slow presets (`Slow -> 24p/25p/30p/50p/60p`), or 6 Fast presets (`Fast 2x/4x/8x/12x/24x/30x`) plus `Back`. Unavailable Slow speeds for your current capture frame rate are dynamically greyed out; audio is automatically muted while S&Q is active.
 2. **`g2` Custom Controls (`Page 0x1F6` + `Page 0x235` Row 94)**: Bind S&Q to any of **16 dial-capable buttons** (`Fn1`, `Fn2`, `V-Fn`, `Fn3`, `AF-ON`, `Sub-C`, `DISP`, `Play`, `V-MS`, `V-AF`, `REC`, `+/-`, `ISO`, `WB`, `BKT`, `Rel`) per Custom Bank **A / B / C / D**. Hold the button + rotate Main/Sub Command Dial (or enable Nikon `f6` latch) in Video LiveView standby to cycle speeds with a yellow `[S&Q]` pill.
-3. **`g1` Custom `i`-Menu (`Page 0x1F4` + `Page 0x1F5` Row 39)**: Place the native `0x810C` S&Q filmstrip tile on any of the 12 Video `i`-Menu slots (isolated from Photo `f1`). Press `OK` to open `Page 0x551` or spin a Command Dial directly on the tile.
+3. **`g1` Custom `i`-Menu (`Page 0x1F4` + `Page 0x1F5` Row 39)**: Place the native `0x810C` S&Q filmstrip tile on any of the 12 Video `i`-Menu slots (isolated from Photo `f1`). Tap the tile on the rear touchscreen, press `OK`, or spin a Command Dial directly on the tile to cycle S&Q speeds live (in both landscape `Page 0x5D8` and portrait `Page 0x61F` layouts).
 
 ### 9.2 `Z8 Extensions → Slow & Quick (S&Q)` Control & Diagnostics (7 Rows, `SQ0/1.CFG`)
 

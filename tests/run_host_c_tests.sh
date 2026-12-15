@@ -40,6 +40,24 @@ echo "Host ASan+UBSan: S&Q playback reorder group fix (Hook 22 + Hook 19)"
   -o "$TMPDIR_TESTS/test_sq_pb_group_host"
 "$TMPDIR_TESTS/test_sq_pb_group_host"
 
+echo "Host ASan+UBSan: Video i-Menu rear touchscreen S&Q switch (Hook 23: 0x4048B2BC)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_sq_imenu_touch_host.c" \
+  "$ROOT/modules/sq-video/src/sq_engine.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  -o "$TMPDIR_TESTS/test_sq_imenu_touch_host"
+"$TMPDIR_TESTS/test_sq_imenu_touch_host"
+
 echo "Host ASan+UBSan: Nikon MakerNote Tag 0x006B Film Grain metadata (photo_hooks.c)"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DFILMSIM_HOST_TEST=1 \
   -I"$ROOT/core/include" \

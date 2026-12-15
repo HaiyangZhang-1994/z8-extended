@@ -1052,10 +1052,11 @@ void sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     if (!z8_sq_is_enabled()) return;
     volatile Z8SqRuntimeState *st = z8_sq_state();
 
-    /* --- Path A: Video Mode i-Menu (Page 0x5D8) Multi-Slot OK / Main+Sub Dial Control --- */
+    /* --- Path A: Video Mode i-Menu (Pages 0x5D8/0x61F) Multi-Slot OK / Main+Sub Dial Control --- */
     uint32_t cur_slot = sq_read_imenu_slot();
     int on_imenu_sq = (sq_is_movie_mode() &&
                        sq_is_imenu_page_top() &&
+                       sq_read_rec_state() == 0u &&
                        sq_read_imenu_mode_id() == Z8_SQ_IMENU_MODE_VIDEO &&
                        sq_g1_slot_bound(cur_slot));
     /* Accept BOTH Multi-Selector Center (0x2A -> w0 & 0x8000) AND physical OK/J (0x4A -> w1 & 0x0001) */
@@ -1220,9 +1221,10 @@ void sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
  * 6. Native Video i-Menu (Page 0x5D8) & BMP & g2/g1 Text Hooks (Hooks 7..11, 17..18)
  * ============================================================================ */
 
-/* Hook 7 (0x404D8CD4): Never grey out any Video i-menu slot bound to S&Q via g1 */
+/* Hook 7 (0x404D8CD4): Never grey out any Video i-menu slot bound to S&Q via g1 while idle */
 uint32_t sq_imenu_override_disable(uint32_t orig_disable, uint32_t mode_id, uint32_t slot_idx) {
-    if (mode_id == Z8_SQ_IMENU_MODE_VIDEO && sq_is_movie_mode() && sq_g1_slot_bound(slot_idx))
+    if (mode_id == Z8_SQ_IMENU_MODE_VIDEO && sq_is_movie_mode() &&
+        sq_read_rec_state() == 0u && sq_g1_slot_bound(slot_idx))
         return 0u;
     return orig_disable;
 }
@@ -1253,11 +1255,26 @@ uint32_t sq_imenu_override_banner_text(uint32_t orig_text_id, void *banner_widge
 }
 
 #ifndef V71R7_HOST_TEST
-/* Synchronously repaint all g1-bound S&Q tiles (landscape 0xA034126D8 + portrait
- * 0xA034132D8) and the centered banner widget on Page 0x5D8 / 0x61F. */
+/* Lock-free reset of rear touchscreen pressed highlight left by 0x404CC1F8.
+ * Disassembly of 0x404CC284 -> 0x403F62B4/0x403F62A8 confirms it only writes
+ * [x0+0x98], [0xA032F8168]=0, [pw+0xA8]=0, [pw+0x3C]=1 with zero mutexes. */
+static inline void sq_clear_touch_highlight(void) {
+    uintptr_t pw = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032F4EE0);
+    if (!sq_valid_ram_ptr(pw, 0xB0u)) {
+        pw = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032F8168);
+    }
+    if (sq_valid_ram_ptr(pw, 0xB0u)) {
+        ((void (*)(void *))(uintptr_t)UINT64_C(0x404CC284))((void *)pw);
+    }
+}
+
+/* Repaint all g1-bound S&Q tiles (landscape 0xA034126D8 + portrait 0xA034132D8)
+ * and the centered banner widget on Page 0x5D8 / 0x61F.
+ * Called ONLY asynchronously from z8_sq_imenu_poll_redraw() on the live_ui_poll()
+ * thread — never synchronously from GUI event callbacks. */
 static void sq_imenu_repaint_now(volatile Z8SqRuntimeState *st) {
-    if (!z8_sq_is_enabled() || !sq_is_movie_mode() || !sq_is_imenu_page_top() ||
-        sq_read_imenu_mode_id() != Z8_SQ_IMENU_MODE_VIDEO)
+    if (!z8_sq_is_enabled() || !sq_is_movie_mode() || sq_read_rec_state() != 0u ||
+        !sq_is_imenu_page_top() || sq_read_imenu_mode_id() != Z8_SQ_IMENU_MODE_VIDEO)
         return;
 
     uint32_t g1_mask = __atomic_load_n(&st->g1_slot_mask, __ATOMIC_ACQUIRE) & 0x0FFFu;
@@ -1320,14 +1337,26 @@ static void sq_imenu_repaint_now(volatile Z8SqRuntimeState *st) {
 /* Hook 23 (0x4048B2BC): Video i-Menu State 0 OK / Rear Touchscreen Tap Activate.
  * Runs on the GUI thread when the user taps an S&Q tile on the rear touchscreen
  * (0x4048BAA4 -> 0x4048BDAC -> 0x4048BE0C(0, 0x1c)) or triggers virtual OK.
- * Returns 1 if handled in-place (skipping stock 0x4048A6C8(0xE0) freeze), 0 for stock. */
+ * Returns 1 if handled/swallowed (skipping stock 0x4048A6C8(0xE0) freeze), 0 for stock. */
 uint32_t sq_imenu_on_activate(void) {
     if (!z8_sq_is_enabled() || !sq_is_movie_mode()) return 0u;
+    if (!sq_is_imenu_page_top()) return 0u;
     if (sq_read_imenu_mode_id() != Z8_SQ_IMENU_MODE_VIDEO) return 0u;
     uint32_t cur_slot = sq_read_imenu_slot();
     if (!sq_g1_slot_bound(cur_slot)) return 0u;
 
-    /* Safe on GUI thread: refresh valid_mode_mask for current capture FPS & self-heal g1 mask. */
+    /* Recording guard: never mutate mode/active_stride or invoke
+     * z8_sq_sync_native_state() during active recording. Return 1u (fail-closed
+     * no-op swallow) on a bound S&Q tile so stock 0x4048B2BC cannot fall through
+     * into 0x4048A6C8(0xE0) even if cached disable bit 8 was still 0. */
+    if (sq_read_rec_state() != 0u) {
+#ifndef V71R7_HOST_TEST
+        sq_clear_touch_highlight();
+#endif
+        return 1u;
+    }
+
+    /* Safe on GUI thread while idle: refresh valid_mode_mask & self-heal g1 mask. */
     z8_sq_sync_native_state();
     if (!z8_sq_is_enabled() || !sq_g1_slot_bound(cur_slot)) return 0u;
 
@@ -1335,21 +1364,12 @@ uint32_t sq_imenu_on_activate(void) {
     sq_step_mode_delta(st, 1);
     __atomic_fetch_add(&st->imenu_hits, 1u, __ATOMIC_RELAXED);
 
-#ifdef V71R7_HOST_TEST
-    __atomic_store_n(&st->imenu_redraw_req, 1u, __ATOMIC_RELEASE);
-#else
-    /* Clear rear touchscreen pressed highlight left by 0x404CC1F8 on touch-down
-     * before repainting the updated S&Q tile icon & banner synchronously. */
-    uintptr_t pw = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032F4EE0);
-    if (!sq_valid_ram_ptr(pw, 0xB0u)) {
-        pw = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032F8168);
-    }
-    if (sq_valid_ram_ptr(pw, 0xB0u)) {
-        ((void (*)(void *))(uintptr_t)UINT64_C(0x404CC284))((void *)pw);
-    }
-    __atomic_store_n(&st->imenu_redraw_req, 0u, __ATOMIC_RELEASE);
-    sq_imenu_repaint_now(st);
+#ifndef V71R7_HOST_TEST
+    /* Clear pressed highlight lock-free; defer GUI mutex + tile/banner repaint
+     * to z8_sq_imenu_poll_redraw() to avoid GUI-thread mutex re-entrancy. */
+    sq_clear_touch_highlight();
 #endif
+    __atomic_store_n(&st->imenu_redraw_req, 1u, __ATOMIC_RELEASE);
     return 1u;
 }
 

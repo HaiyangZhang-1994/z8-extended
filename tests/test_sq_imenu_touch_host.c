@@ -160,7 +160,60 @@ static void test_touch_activate_guards_and_passthrough(void) {
     assert(sq_imenu_on_activate() == 0u);
     assert(z8_sq_host_state.mode == Z8_SQ_MODE_OFF);
 
-    /* 6. Self-heal: if NVRAM was reassigned from 38 (Disable) to a stock function,
+    /* 6. Closed i-Menu (top page is neither 0x5D8 nor 0x61F) with stale mode_id/slot ->
+     *    must return 0 (passthrough) and NEVER step mode or request redraw! */
+    reset_video_imenu((uint16_t)(1u << 10u), 0u);
+    z8_sq_host_imenu_slot = 10u;
+    z8_sq_host_imenu_open = 0u;
+    z8_sq_host_state.imenu_redraw_req = 0u;
+    z8_nf_host_ctrl.save_dirty_mask = 0u;
+    assert(sq_imenu_on_activate() == 0u);
+    assert(z8_sq_host_state.mode == Z8_SQ_MODE_OFF);
+    assert(z8_sq_host_state.imenu_hits == 0u);
+    assert(z8_sq_host_state.imenu_redraw_req == 0u);
+    assert(z8_nf_host_ctrl.save_dirty_mask == 0u);
+
+    /* 7. Active recording guard (rec_state != 0):
+     *    - Hook 23 swallows (returns 1u fail-closed so stock 0x4048A6C8(0xE0) is never
+     *      entered if cached disable bit 8 was stale) while keeping mode, active_mode,
+     *      active_stride, imenu_hits, imenu_redraw_req, and save_dirty_mask untouched.
+     *    - Hook 7 keeps S&Q tile disabled during recording, re-enables when idle.
+     *    - Hook 6 Path A ignores OK and Command Dial while recording. */
+    reset_video_imenu((uint16_t)(1u << 10u), 0u);
+    z8_sq_host_imenu_slot = 10u;
+    z8_sq_host_state.mode = Z8_SQ_MODE_FAST_30X; /* next step would wrap to OFF & clobber stride! */
+    z8_sq_host_state.active_mode = Z8_SQ_MODE_FAST_30X;
+    z8_sq_host_state.active_stride = 30u;
+    z8_sq_host_rec_state = 1u;
+    z8_sq_host_state.imenu_redraw_req = 0u;
+    z8_nf_host_ctrl.save_dirty_mask = 0u;
+    assert(sq_imenu_override_disable(1u, Z8_SQ_IMENU_MODE_VIDEO, 10u) == 1u);
+    assert(sq_imenu_on_activate() == 1u);
+    assert(z8_sq_host_state.mode == Z8_SQ_MODE_FAST_30X);
+    assert(z8_sq_host_state.active_mode == Z8_SQ_MODE_FAST_30X);
+    assert(z8_sq_host_state.active_stride == 30u);
+    assert(z8_sq_host_state.imenu_hits == 0u);
+    assert(z8_sq_host_state.imenu_redraw_req == 0u);
+    assert(z8_nf_host_ctrl.save_dirty_mask == 0u);
+
+    uint8_t raw_rec[0x80];
+    uint32_t dec_rec[8];
+    memset(raw_rec, 0, sizeof(raw_rec));
+    memset(dec_rec, 0, sizeof(dec_rec));
+    raw_rec[0x4Au] = 1u;
+    dec_rec[1] = 1u;
+    dec_rec[4] = 1u;
+    sq_on_key_decode(raw_rec, dec_rec);
+    assert(z8_sq_host_state.mode == Z8_SQ_MODE_FAST_30X);
+    assert(z8_sq_host_state.active_stride == 30u);
+    assert(z8_sq_host_state.imenu_hits == 0u);
+    assert(z8_sq_host_state.imenu_redraw_req == 0u);
+
+    /* Recording stopped -> Hook 7 un-greys tile again */
+    z8_sq_host_rec_state = 0u;
+    assert(sq_imenu_override_disable(1u, Z8_SQ_IMENU_MODE_VIDEO, 10u) == 0u);
+
+    /* 8. Self-heal: if NVRAM was reassigned from 38 (Disable) to a stock function,
      *    sq_imenu_on_activate() must clear the stale g1 bit and pass through! */
     reset_video_imenu((uint16_t)(1u << 10u), 0u);
     z8_sq_host_imenu_slot = 10u;
@@ -192,6 +245,11 @@ static void test_multislot_and_physical_ok_no_double_step(void) {
     assert((decoded[1] & 1u) == 0u); /* swallowed -> Hook 23 not invoked -> no double-step */
     assert(z8_sq_host_state.mode == Z8_SQ_MODE_FAST_2X); /* 60p skips Slow 50/60p */
     assert(z8_sq_host_state.imenu_hits == 3u);
+
+    /* Verify async redraw request is consumed by z8_sq_imenu_poll_redraw() */
+    assert(z8_sq_host_state.imenu_redraw_req == 1u);
+    z8_sq_imenu_poll_redraw();
+    assert(z8_sq_host_state.imenu_redraw_req == 0u);
 }
 
 int main(void) {

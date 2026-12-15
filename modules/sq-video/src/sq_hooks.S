@@ -487,10 +487,12 @@ sq_pb_group_fix_entry:
  *   Invoked via 0x4048BE0C(state=0, ev=0x1c) from rear touchscreen tap-release
  *   (0x4048BAA4 -> 0x4048BDAC) and GUI/virtual OK on Video i-Menu (Pages 0x5D8
  *   landscape & 0x61F portrait). Standard AAPCS64 int fn(void) entry.
- *   When the focused Video i-Menu slot is bound to S&Q via g1, sq_imenu_on_activate()
- *   cycles S&Q mode (+1), clears touch press highlight (0x404CC284), repaints
- *   tile+banner synchronously, and returns 1 so we return w0=0 directly (preventing
- *   stock 0x4048A6C8(0xE0) from wiping i-menu state and freezing the camera).
+ *   When the focused Video i-Menu slot is bound to S&Q via g1 (and Page 0x5D8/
+ *   0x61F is on top), sq_imenu_on_activate() cycles S&Q mode (+1) when idle
+ *   (or swallows as a safe no-op during active recording), clears touch press
+ *   highlight lock-free (0x404CC284), schedules async repaint via imenu_redraw_req,
+ *   and returns 1 so we return w0=0 directly (preventing stock 0x4048A6C8(0xE0)
+ *   from wiping i-menu state and freezing the camera).
  * ============================================================================ */
     .global sq_imenu_activate_entry
     .type   sq_imenu_activate_entry, %function

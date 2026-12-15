@@ -48,6 +48,16 @@ static inline Icon32Rect icon32_rect(uint32_t vw,uint32_t vh,uint32_t sw,uint32_
     return (Icon32Rect){(uint16_t)x,(uint16_t)y,(uint16_t)w,(uint16_t)h};
 }
 
+/* Landscape video, 720 x 480 reference. Leave the native left column
+ * through x=68 and the clock starting at x=180 clear. Keep the 5:2
+ * badge centred on row 120 and avoid upscaling the 110 x 44 source. */
+static inline Icon32Rect icon32_sq_landscape(uint32_t vw,uint32_t vh) {
+    uint32_t units=vw*19u/720u;
+    if(units>22u)units=22u;
+    if(!units)units=1u;
+    return icon32_rect(vw,vh,720u,480u,76u,101u,5u*units,2u*units);
+}
+
 /* With the default SVG viewBox the visible badge (circle AND wordmark)
  * is centred at x=49 in the 112-unit artwork. The native reference's A and
  * VIEW+camera rows have ink-box centres 44 and 54 on a 1024-wide viewport.

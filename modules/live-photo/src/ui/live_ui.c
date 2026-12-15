@@ -474,7 +474,7 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
             /* Transposed portrait surface (480x720 LCD / 960x1280 EVF): upright 110x44 at safe Row 6 */
             b=icon32_rect(vw,vh,480u,720u,12u,232u,asset.dw,asset.dh);
         } else {
-            b=icon32_shoot_rect(vw,vh,14u,asset.y,asset.dw,asset.dh,UINT32_MAX,0u,asset.w);
+            b=icon32_sq_landscape(vw,vh);
         }
     } else if(guide||is_dir||(is_insp&&(status&0x80u))) {
         /* r5: Full-viewport aspect-matched Canon Dimmed Guide & Direct Confirm Dialog */

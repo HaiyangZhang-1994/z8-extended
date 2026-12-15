@@ -1461,7 +1461,7 @@ SECTIONS {{
         'z8_hook_ipu_is_ready', 'z8_fp_plane3_clut_hook', 'z8_fp_plane3_box_entry',
         'z8_enroll_s2_hook_entry', 'z8_cv_thresh_s1_trampoline', 'z8_cv_thresh_s2_trampoline',
         # RAM-init Menu tables (Setup Ext + Native S&Q + Native Photo f2 + optional Photo LUT)
-        'v71nf_setup_parent_desc', 'v71nf_ext_child_vector', 'v71nf_ext_child_desc',
+        'ext_menu_page_lookup', 'v71nf_setup_parent_desc', 'v71nf_ext_child_vector', 'v71nf_ext_child_desc',
         'v71nf_video_parent_desc', 'v71nf_sq_video_child_vector', 'v71nf_sq_video_child_desc',
         'v71nf_sq_g2_grid_vector', 'v71nf_sq_g2_pick_vector', 'v71nf_sq_g2_pick_desc',
         'v71nf_sq_g1_grid_vector', 'v71nf_sq_g1_pick_vector', 'v71nf_sq_g1_pick_desc',
@@ -1711,6 +1711,7 @@ SECTIONS {
 
     # Install hooks (zero lab HIL / zero AFY1 / zero C2 timing / zero usb_unblock; usb-diag optional default OFF)
     for at, exp_hex, sname, is_call in [
+        (0x403DB694, '1f180071', 'ext_menu_page_lookup',    False),
         (0x4032E130, '098995d2', 'live_ui_menu_text',       False),
         (0x40D60EC8, 'f963bca9', 'live_ui_system_dispatch', False),
         (0x40FDC9C8, 'bf95e817', 'live_press_entry',        False),

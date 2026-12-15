@@ -12,6 +12,10 @@
  *     marks a deferred save bit for CPU2 prio-30 worker ext_cfg.c.
  */
 #include "ext_menu.h"
+#ifndef V71R7_HOST_TEST
+#include "fenestra_native_menu.h"
+_Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
+#endif
 #include "z8_voice_prompt.h"
 #include "z8_face_vault.h"
 #include "z8_p0_ux_bridge.h"
@@ -64,6 +68,8 @@
 #define ROM_HEAP_ALLOC        FN(0x40d2c408, void *(*)(uint32_t, uint32_t))
 
 enum {
+    FACE_NOTICE_PAGE = 0x6f01u,
+    FACE_NOTICE_TEXT = 0x1f5du,
     TIMER_SLOT     = 0x1au,
     TITLE_STATUS   = 0x1405u,
     END_BAR_ITEM   = 0x4ba3u,
@@ -232,6 +238,11 @@ static const ExtLabel4 album_add   = LABEL4("Choose sample photo","从相册补�
 static const ExtLabel4 k_fp_enroll = LABEL4("Register person", "人像注册", "人像註冊", "人物登録");
 static const ExtLabel4 k_fp_cancel = LABEL4("Cancel registration", "取消注册", "取消註冊", "登録を中止");
 static const ExtLabel4 k_fp_busy = LABEL4("Try again later","请稍后重试","請稍後重試","しばらくお待ちください");
+static const ExtLabel4 notice_text[] = {
+    LABEL4("Switch to photo mode", "请切换至照片模式", "請切換至相片模式", "静止画モードに切り替えて"),
+    LABEL4("to register a face in live view.", "进行实时取景人脸注册", "進行即時取景人臉註冊", "ライブビューで顔を登録してください"),
+    LABEL4("OK", "确定", "確定", "決定")
+};
 static const ExtLabel4 k_fp_enr_vid  = LABEL4("Switch to Photo Mode", "请先切换至照片模式", "請先切換至照片模式", "静止画モードへ切替");
 static const ExtLabel4 k_fp_learn    = LABEL4("Auto Learn", "自动学习", "自動補充記憶", "自動最適化");
 static const ExtLabel4 k_fp_list     = LABEL4("Registered People", "已注册人脸", "已註冊人臉列表", "登録リスト");
@@ -349,6 +360,8 @@ int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
     const ExtLabel4 *lbl = NULL;
     if (text_id == EXT_TITLE_TEXT_ID) lbl = &k_title;
     else if (text_id == EXT_HELP_TEXT_ID) lbl = &k_help;
+    else if (text_id >= FACE_NOTICE_TEXT && text_id <= FACE_NOTICE_TEXT + 2u)
+        lbl = &notice_text[text_id - FACE_NOTICE_TEXT];
     else if (text_id >= EXT_EMPTY_TEXT_ID && text_id <= EXT_LAST_TEXT_ID) lbl = &k_empty;
     else if (text_id >= Z8_SQ_IMENU_TEXT_BASE && text_id <= Z8_SQ_IMENU_TEXT_LAST)
         lbl = &k_sq_imenu_banner[text_id - Z8_SQ_IMENU_TEXT_BASE];
@@ -397,6 +410,13 @@ typedef struct {
     ExtTextLease saved_text[EXT_CHILD_ROWS + 1u];
     uint8_t  saved_fonts[2][16];
     uint8_t  saved_disabled[EXT_CHILD_ROWS];
+    uint32_t resume_source;
+    FxNativePage notice;
+    ExtMenuDescriptor desc;
+    uint32_t layout[6][17];
+    ExtMenuRow button;
+    ExtMenuEventEntry handlers[15];
+    const ExtMenuEventEntry *events;
 } ExtUiCtx;
 
 /* Exact Nikon Z8 C3.11 action request ABI (0x403DB910 -> 0x40508DA0 -> 0x40508E04). */
@@ -430,6 +450,69 @@ static ExtUiCtx *ui_ctx_get(int create) {
     __atomic_store_n(&u->magic, EXT_UI_CTX_MAGIC, __ATOMIC_RELEASE);
     __atomic_store_n(&c->ext_ui_ctx, (uintptr_t)u, __ATOMIC_RELEASE);
     return u;
+}
+
+/* C3.11 group 2 has no free static page after LUT, Extensions and S&Q.
+ * Only this private ID needs heap backing. Keep the stock 16-bit lookup
+ * and group bounds for every other page (0x403db694..0x403db6c4). */
+void *ext_menu_page_lookup(uint32_t group, uint32_t id) {
+    id &= 0xffffu;
+    if (group == 2u && id == FACE_NOTICE_PAGE) {
+        ExtUiCtx *u = ui_ctx_get(0);
+        return u && u->notice.identity ? &u->notice : NULL;
+    }
+    if (group > 6u) return NULL;
+    const volatile uintptr_t *tables = (const volatile uintptr_t *)UINT64_C(0xa032b50c8);
+    return (void *)(tables[group] + id * sizeof(FxNativePage));
+}
+
+static int notice_dismiss(void *arg) {
+    ExtMenuAction *a = arg;
+    ExtUiCtx *u = ui_ctx_get(0);
+    if (a && u && a->page == (uint8_t *)&u->notice) {
+        u->resume_source = 1u;
+        a->target = EXT_CHILD_PAGE;
+    }
+    return 0;
+}
+
+static void show_photo_notice(ExtUiCtx *u, ExtMenuAction *a) {
+    /* Stock page 8 supplies the panel, warning glyph, alignment, palette
+     * and native button. Never inherit its destructive action handlers. */
+    static const ExtMenuCallback callbacks[5] = {
+        (ExtMenuCallback)(uintptr_t)UINT64_C(0x40613664), NULL,
+        (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b2210), NULL, NULL
+    };
+    memcpy(u->layout, (const void *)UINT64_C(0x43a871c8), 4u * sizeof(u->layout[0]));
+    memset(u->layout[5], 0, sizeof(u->layout[5]));
+    memcpy(u->layout[4], u->layout[1], sizeof(u->layout[1]));
+    u->layout[4][1] = 0x22u;
+    u->layout[4][14] = 0x19u;
+    for (uint32_t i = 0; i < 2u; ++i) {
+        uint32_t *line = u->layout[i ? 4 : 1];
+        uint32_t y = 180u + 42u * i;
+        line[0] = FACE_NOTICE_TEXT + i;
+        line[6] = line[8] = (y << 16) | 96u;
+        line[7] = line[9] = ((y + 40u) << 16) | 624u;
+    }
+    memcpy(&u->button, (const void *)UINT64_C(0x43a8731c), sizeof(u->button));
+    u->button.words[0] = FACE_NOTICE_TEXT + 2u;
+    u->button.words[8] = u->button.words[9] = (278u << 16) | 86u;
+    memcpy(u->handlers, v71nf_ext_child_event_table, sizeof(u->handlers));
+    for (unsigned i = 0; i < 15u; ++i) {
+        ExtMenuEventEntry *e = &u->handlers[i];
+        if (e->callback == ext_menu_activate || e->callback == ext_menu_back_action)
+            e->callback = notice_dismiss;
+    }
+    u->events = u->handlers;
+    u->desc = (ExtMenuDescriptor){ .flags = 0x80001108u, .layout = u->layout,
+        .rows = &u->button, .events = &u->events, .count = 1u };
+    u->notice = (FxNativePage){ .identity = (FACE_NOTICE_PAGE << 16) | 2u,
+        .previous = (uintptr_t)u->page, .callbacks = (uintptr_t)callbacks,
+        .descriptor = (uintptr_t)&u->desc };
+    u->face_video_warn = 0u;
+    u->resume_source = 0u;
+    a->target = FACE_NOTICE_PAGE;
 }
 
 static uintptr_t ld_ptr(const uint8_t *m) {
@@ -922,7 +1005,8 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             (row == 1u) ? &shot_label : &album_label;
         if (u->face_sel_slot < 8u && row == 1u) label = &shot_add;
         if (u->face_sel_slot < 8u && row == 2u) label = &album_add;
-        if (row && u->face_video_warn == 1u) label = &k_fp_enr_vid;
+        if (row && u->face_video_warn == 1u && (row == 2u || u->face_sel_slot < 8u))
+            label = &k_fp_enr_vid;
         if (row && u->face_video_warn == 4u + row) label = &k_fp_busy;
         wb_cat_w(b, pick4(label, lang));
         if (row && u->face_sel_slot < 8u) { wb_cat_a(b, "  VIP "); wb_cat_u32(b, u->face_sel_slot + 1u); }
@@ -1153,6 +1237,10 @@ int ext_menu_entry(void *page) {
         u->language = UINT32_MAX;
         widgets_lease(u, 1);
     }
+    if (u->resume_source) {
+        u->resume_source = 0u;
+        u->view = VIEW_PHOTO_SOURCE;
+    }
     render_view(u, (uint8_t *)page, 1, 0);
     return 0;
 }
@@ -1166,6 +1254,7 @@ int ext_menu_exit(void *page) {
 int ext_menu_refresh(void *page) {
     ExtUiCtx *u = ui_ctx_get(0);
     if (!u || !u->active || u->page != page || !same_ext_page(page)) return 0;
+    u->resume_source = 0u; /* Parent stayed on the navigation stack. */
     /* Do NOT consume u->bound==1 here: Nikon may still run ROM_LIST_LAYOUT right after
      * refresh during page open. Re-apply layout now AND let the first 200ms timer confirm it. */
     render_view(u, (uint8_t *)page, (u->bound == 1u) ? 1 : 0, 0);
@@ -1448,7 +1537,14 @@ int ext_menu_activate(void *action_arg) {
         if (s.safe_bypass || s.fp_enroll_state != Z8_ENROLL_IDLE ||
             (target && (target > s.fp_person_count || !s.fp_persons[target - 1u].valid))) return 0;
         if (row != 1u && row != 2u) return 0;
-        if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) { u->face_video_warn = 1u; break; }
+        if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) {
+            if (!target && row == 1u) {
+                show_photo_notice(u, a);
+                return 0;
+            }
+            u->face_video_warn = 1u;
+            break;
+        }
         /* r4: Shoot-Photo (row==1) works independently of Picture Review (0x02000408) via P0DC DCF
          * write-complete observer; Album (row==2) requires playback allowed. */
         if (row == 2u && !ROM_PLAY_ALLOWED()) { u->face_video_warn = 4u + row; break; }

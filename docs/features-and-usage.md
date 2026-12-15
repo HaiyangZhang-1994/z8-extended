@@ -109,7 +109,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 
 | Setup Menu Row 0 (`Z8 Extensions`) | `Z8 Extensions` Root *(Pure EL1 baseline UI)* | Safe Bypass (`No Card`) | Safe Bypass (`SAFE.FLAG`) |
 | :---: | :---: | :---: | :---: |
-| ![Setup Menu Row 0](images/v717r25-setup-menu-en.png) | ![Z8 Extensions Root](images/v717r25-ext-root-en.png) | ![Safe Bypass No Card](images/v717r25-safe-bypass-nocard-en.png) | ![Safe Bypass SAFE.FLAG](images/v717r25-safe-bypass-flag-en.png) |
+| ![Setup Menu Row 0](images/v717r25-setup-menu-en.png) | ![Z8 Extensions Root](images/v717r25-ext-root-en.png) | ![Safe Bypass No Card](images/c471-safe-bypass-nocard-en.png) | ![Safe Bypass SAFE.FLAG](images/v717r25-safe-bypass-flag-en.png) |
 
 *(Note: `C 4.71` expands the `Z8 Extensions` root menu from the baseline 8 rows shown above to **10 rows**, adding Row 6 `Face Priority & Reg` and Row 7 `AF Strategy` right above `Diagnostics & Reset`.)*
 

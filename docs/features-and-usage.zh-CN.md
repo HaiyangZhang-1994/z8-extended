@@ -109,7 +109,7 @@
 
 | 设定菜单第 0 项：`Z8 扩展设置` | `C 4.71` `Z8 扩展设置` 10 行根目录 | 安全旁路（无卡） | 安全旁路（`SAFE.FLAG`） |
 | :---: | :---: | :---: | :---: |
-| ![设定菜单第 0 项](images/v717r25-setup-menu-zh.png) | ![C 4.71 Z8 扩展设置根目录](images/c471-ext-root-zh.png) | ![安全旁路无卡](images/v717r25-safe-bypass-nocard-zh.png) | ![安全旁路 SAFE.FLAG](images/v717r25-safe-bypass-flag-zh.png) |
+| ![设定菜单第 0 项](images/v717r25-setup-menu-zh.png) | ![C 4.71 Z8 扩展设置根目录](images/c471-ext-root-zh.png) | ![安全旁路无卡](images/c471-safe-bypass-nocard-zh.png) | ![安全旁路 SAFE.FLAG](images/v717r25-safe-bypass-flag-zh.png) |
 
 ### 3.1 入口与标题栏 4 种状态徽标
 

@@ -476,18 +476,18 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         } else {
             b=icon32_sq_landscape(vw,vh);
         }
-    } else if(guide||is_dir||(is_insp&&(status&0x80u))) {
+    } else if(guide||is_dir) {
         /* r5: Full-viewport aspect-matched Canon Dimmed Guide & Direct Confirm Dialog */
         b=(Icon32Rect){0u,0u,(uint16_t)vw,(uint16_t)vh};
     } else if(is_insp) {
-        /* Centered 600x380 Flagship Nikon Visual Face Sample Inspector Wall */
-        b=icon32_rect(vw,vh,720u,480u,60u,50u,600u,380u);
+        /* Preserve the grid and inspector aspect ratio, including portrait. */
+        b=icon32_face_panel(vw,vh);
     } else if(is_enr) {
         /* Top-center 384x96 authentic Nikon Z8 Chinese multi-angle enrollment card */
         b=icon32_rect(vw,vh,720u,480u,168u,10u,384u,96u);
     } else if(is_ai) {
-        /* Top-center non-intrusive enrollment / hotkey toast pill in Photo LiveView (exact 110x44!) */
-        b=icon32_rect(vw,vh,720u,480u,305u,10u,asset.dw,asset.dh);
+        /* Brief feedback inside the image, clear of the top and bottom rails. */
+        b=icon32_face_toast(vw,vh,asset.dw,asset.dh);
     } else {
         b=icon32_shoot_rect(vw,vh,asset.x,asset.y,asset.dw,asset.dh,ICON32_SHOOT_CENTER_X,asset.ink_mid2,asset.w);
     }

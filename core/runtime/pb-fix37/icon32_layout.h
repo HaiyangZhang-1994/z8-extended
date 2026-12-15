@@ -50,4 +50,10 @@ static inline Icon32Rect icon32_shoot_rect(uint32_t vw,uint32_t vh,
     }
     return rect;
 }
+/* Fit the 600 x 380 registration panel without stretching portraits. */
+static inline Icon32Rect icon32_face_panel(uint32_t vw,uint32_t vh) {
+    uint32_t unit=vw/36u;
+    if(unit>vh/24u)unit=vh/24u;
+    return (Icon32Rect){(vw-30u*unit)/2u,(vh-19u*unit)/2u,30u*unit,19u*unit};
+}
 #endif

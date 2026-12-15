@@ -5,7 +5,7 @@
  * Strictly freestanding scalar C11 (-Oz -mgeneral-regs-only -mstrict-align -mno-outline-atomics):
  *   - 0 writable .data/.bss globals in bare-metal ROM.
  *   - 0 FP, 0 SIMD, 0 Q-spills, 0 LL/SC (pure ldar/stlr + dmb ishst/ishld).
- *   - 0 B extra canvas heap (reuses ZFV1.insp_heap_buf_va 912,024 B & PB_SCENE_DATA_BYTES).
+ *   - shared canvas (reuses ZFV1.insp_heap_buf_va 1,382,424 B & PB_SCENE_DATA_BYTES).
  *   - 0 B extra thumbnail heap (reads directly from Z8FaceVault 528,448 B).
  */
 #include "z8_p0_ux_bridge.h"
@@ -104,7 +104,7 @@ void z8_p0_ux_publish_session_start(int32_t  target_person,
 
 void z8_p0_grid_open(uint8_t initial_cursor) {
     z8_p0_grid_view_ensure_init();
-    /* Ensure Sample Inspector Wall is mutually exclusive on shared 912,024 B canvas */
+    /* Ensure Sample Inspector Wall is mutually exclusive on shared 1,382,424 B canvas */
     volatile Z8FaceVaultCtrl *vc = z8_face_vault_ctrl();
     if (P0_LDAR(vc->magic) == Z8_FACE_VAULT_CTRL_MAGIC &&
         P0_LDAR(vc->insp_active) != 0u) {

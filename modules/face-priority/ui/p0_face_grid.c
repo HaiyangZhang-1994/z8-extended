@@ -541,16 +541,35 @@ void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labe
     int x=(int)w-total;
     if (x<4) x=4;
     for (int i=0; i<n; ++i) {
-        int badge=!(i&1) && words[i][0]>='A' && words[i][0]<='Z';
+        int badge=words[i][0]>='A' && words[i][0]<='Z';
         if (badge) {
-            for (int r=y-1;r<y+21;++r)
-                for (int c=x;c<x+widths[i]+8;++c)
-                    if ((unsigned)r<h && (unsigned)c<w) {
-                        uint8_t *q=rgba+4*((unsigned)r*w+(unsigned)c);
-                        q[0]=q[1]=q[2]=215; q[3]=255;
-                    }
+            /* A rounded OK key and outlined rectangular MENU / DISP keys.
+             * Cover the background so guide text stays legible over a photo. */
+            int width=widths[i]+8;
+            int radius=words[i][0]=='O' ? 12 : 5;
+            for (int r=0;r<24;++r) {
+                int py=y-2+r;
+                if ((unsigned)py>=h) continue;
+                int dy=radius-(r<12?r:23-r);
+                if (dy<0) dy=0;
+                for (int c=0;c<width;++c) {
+                    if ((unsigned)(x+c)>=w) continue;
+                    int dx=radius-(c<width/2?c:width-1-c);
+                    if (dx<0) dx=0;
+                    int d=radius*radius-dx*dx-dy*dy;
+                    if (d<0) continue;
+                    uint8_t *q=rgba+4*((unsigned)py*w+(unsigned)(x+c));
+                    /* Fade both edges over one pixel of radial distance. */
+                    int edge=d<4*radius-d ? d : 4*radius-d;
+                    int ink=edge*18;
+                    if (ink<0) ink=0;
+                    if (ink>216) ink=216;
+                    q[0]=q[1]=q[2]=(uint8_t)(26+ink);
+                    q[3]=255;
+                }
+            }
         }
-        uint8_t v=badge ? 26 : 228;
+        uint8_t v=245;
         z8_font20_draw_utf8_buf(rgba,w,h,x+4,y,(int)w-2,words[i],0,v,v,v);
         x+=widths[i]+14;
     }

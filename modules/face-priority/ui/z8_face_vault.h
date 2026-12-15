@@ -129,7 +129,7 @@ typedef struct z8_face_vault_ctrl {
     uint32_t version;             /* +0x04: 1                                     */
     uint64_t vault_raw_va;        /* +0x08: raw heap alloc pointer (for free)     */
     uint64_t vault_ptr_va;        /* +0x10: 64B-aligned Z8FaceVault *             */
-    uint64_t insp_heap_buf_va;    /* +0x18: on-demand 912,024 B RGBA8 canvas      */
+    uint64_t insp_heap_buf_va;    /* +0x18: on-demand 1,382,424 B RGBA8 canvas      */
     uint32_t vault_loaded;        /* +0x20: 1 once heap vault ready               */
     uint32_t vault_dirty_gen;     /* +0x24: bumped on vault mutation              */
     uint32_t vault_saved_gen;     /* +0x28: synced by CPU2 after card save        */

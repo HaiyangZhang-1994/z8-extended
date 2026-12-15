@@ -9,7 +9,7 @@
  *       P0_UX_MBOX   @ 0x0A1171F600 (256 B, 'P0UX')
  *       P0_GRID_VIEW @ 0x0A1171F900 (256 B, 'P0GD')
  *     NEVER appends fields to ZEU1 (already at exact 448 B ceiling!).
- *   - Pool 0 Heap: 0 B extra canvas heap (2x4 grid reuses ZFV1.insp_heap_buf_va 912,024 B;
+ *   - Pool 0 Heap: shared canvas (2x4 grid reuses ZFV1.insp_heap_buf_va 1,382,424 B;
  *     thumbnails read directly from Z8FaceVault 528,448 B; PB confirm reuses PB_SCENE_DATA_BYTES).
  *   - Bare-metal EL1 invariants: pure C11 scalar, 0 FP, 0 SIMD, 0 LL/SC, 0 writable globals.
  */
@@ -314,7 +314,7 @@ typedef struct z8_p0_grid_dispatch {
 P0_UX_GRID_SEC void     z8_p0_ux_mbox_ensure_init(void);
 P0_UX_GRID_SEC void     z8_p0_grid_view_ensure_init(void);
 
-/* 2x4 Avatar Grid lifecycle & HUD status (reuses ZFV1.insp_heap_buf_va 912,024 B!) */
+/* 2x4 Avatar Grid lifecycle & HUD status (reuses ZFV1.insp_heap_buf_va 1,382,424 B!) */
 P0_UX_GRID_SEC void     z8_p0_grid_open(uint8_t initial_cursor);
 P0_UX_GRID_SEC void     z8_p0_grid_open_source_pick(uint8_t target_slot);
 P0_UX_GRID_SEC void     z8_p0_grid_close(void);

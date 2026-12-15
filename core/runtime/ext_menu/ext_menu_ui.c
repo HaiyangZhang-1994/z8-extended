@@ -233,13 +233,7 @@ static const ExtLabel4 k_fp_enroll = LABEL4("Register person", "人像注册", "
 static const ExtLabel4 k_fp_cancel = LABEL4("Cancel registration", "取消注册", "取消註冊", "登録を中止");
 static const ExtLabel4 k_fp_busy = LABEL4("Try again later","请稍后重试","請稍後重試","しばらくお待ちください");
 static const ExtLabel4 k_fp_enr_vid  = LABEL4("Switch to Photo Mode", "请先切换至照片模式", "請先切換至照片模式", "静止画モードへ切替");
-static const ExtLabel4 k_fp_voice    = LABEL4("Enroll Voice Guide", "语音引导", "註冊語音引導", "登録音声ガイド");
-static const ExtLabel4 k_fp_v_voice  = LABEL4("Voice", "语音", "語音", "音声");
-static const ExtLabel4 k_fp_v_beep   = LABEL4("Tone Only", "仅提示音", "僅提示音", "電子音のみ");
 static const ExtLabel4 k_fp_learn    = LABEL4("Auto Learn", "自动学习", "自動補充記憶", "自動最適化");
-static const ExtLabel4 k_fp_trig     = LABEL4("Live view trigger", "实时取景触发方式", "實時取景觸發方式", "ライブビュー操作");
-static const ExtLabel4 k_fp_t_auto   = LABEL4("Steady + OK", "稳定后按OK", "穩定後按OK", "安定後にOK");
-static const ExtLabel4 k_fp_t_manual = LABEL4("Manual OK/S2", "手动拍摄", "手動OK/快門", "手動OK/シャッター");
 static const ExtLabel4 k_fp_list     = LABEL4("Registered People", "已注册人脸", "已註冊人臉列表", "登録リスト");
 static const ExtLabel4 k_fp_bluebox  = LABEL4("VIP Blue Focus Box", "识别时显示蓝框", "識別成功藍色對焦框", "認識時ブルー枠");
 static const ExtLabel4 k_fp_sens     = LABEL4("Match Sensitivity", "识别灵敏度", "識別靈敏度", "認識感度");
@@ -575,7 +569,7 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_LUT:         return 8u;
     case VIEW_C64:         return 6u;
     case VIEW_SQ:          return 7u;
-    case VIEW_FACEPRIO:    return 12u;
+    case VIEW_FACEPRIO:    return 10u;
     case VIEW_FACE_LIST: {
         uint32_t n = s->fp_person_count;
         if (n > Z8_ENROLL_MAX_UI_PERSONS) n = Z8_ENROLL_MAX_UI_PERSONS;
@@ -901,16 +895,8 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         } else if (row == 6u) {
             wb_kv_lbl(b, &k_fp_mvip, (s->fp_multi_vip_policy == Z8_FP_VIP_POLICY_BEST) ? &k_fp_mv_best : &k_fp_mv_ord, lang);
         } else if (row == 7u) {
-            const ExtLabel4 *vl = (s->fp_voice_mode == Z8_VOICE_MODE_OFF)       ? &k_off :
-                                  (s->fp_voice_mode == Z8_VOICE_MODE_BEEP_ONLY) ? &k_fp_v_beep : &k_fp_v_voice;
-            wb_kv_lbl(b, &k_fp_voice, vl, lang);
-        } else if (row == 8u) {
             wb_kv_lbl(b, &k_fp_learn, s->fp_auto_learn_on ? &k_on : &k_off, lang);
-        } else if (row == 9u) {
-            wb_kv_lbl(b, &k_fp_trig,
-                      (s->fp_enroll_trigger_mode == Z8_ENROLL_TRIG_MANUAL) ? &k_fp_t_manual : &k_fp_t_auto,
-                      lang);
-        } else if (row == 10u) {
+        } else if (row == 8u) {
             wb_cat_w(b, pick4(&k_fp_reload, lang));
         } else {
             wb_cat_w(b, pick4(&k_fp_status, lang));
@@ -1451,14 +1437,8 @@ int ext_menu_activate(void *action_arg) {
             ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, s.fp_sensitivity,
                                    np, s.fp_hotkey_btn);
         } else if (row == 7u) {
-            uint32_t nv = (s.fp_voice_mode + 1u) % Z8_VOICE_MODE_COUNT;
-            ext_cfg_apply_face_voice_mode(nv);
-        } else if (row == 8u) {
             ext_cfg_apply_face_auto_learn(s.fp_auto_learn_on ? 0u : 1u);
-        } else if (row == 9u) {
-            uint32_t nt = (s.fp_enroll_trigger_mode + 1u) % Z8_ENROLL_TRIG_COUNT;
-            ext_cfg_apply_face_trigger_mode(nt);
-        } else if (row == 10u) {
+        } else if (row == 8u) {
             ext_cfg_request_action(Z8_NF_ACT_RELOAD_FACE);
         }
         break;

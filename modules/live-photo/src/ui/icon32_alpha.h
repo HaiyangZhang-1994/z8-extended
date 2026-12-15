@@ -121,7 +121,10 @@ static uint32_t icon32_paint_scene(FxNativeDisplay *d,const FxNativeDisplayProfi
         if(!im.width || !im.height || im.width>4096u || im.height>4096u ||
            im.format!=FX_SCENE_RGBA8 || im.stride<im.width*4u || im.stride>INT32_MAX ||
            im.pixels>scene->data_bytes || (uint64_t)(im.height-1u)*im.stride+im.width*4u>scene->data_bytes-im.pixels){error=0x1001;goto restore;}
-        uint32_t handle=ICON32_VG(p,vgCreateImage,uint32_t (*)(uint32_t,int32_t,int32_t,uint32_t))(193,im.width,im.height,1);
+        /* Filter scaled face panels only. The shared restore path resets VG_IMAGE_QUALITY. */
+        int filter=im.width>=380u && im.height>=380u && (im.width!=b->glyph || im.height!=b->scale);
+        if(filter) ICON32_VG(p,vgSeti,void (*)(uint32_t,int32_t))(0x1102u,4);
+        uint32_t handle=ICON32_VG(p,vgCreateImage,uint32_t (*)(uint32_t,int32_t,int32_t,uint32_t))(193,im.width,im.height,filter?5:1);
         if(handle) {
             ICON32_VG(p,vgImageSubData,void (*)(uint32_t,const void *,int32_t,uint32_t,int32_t,int32_t,int32_t,int32_t))
                 (handle,scene->data+im.pixels+(im.height-1u)*im.stride,-(int32_t)im.stride,193,0,0,im.width,im.height);

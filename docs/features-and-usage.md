@@ -152,7 +152,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 
 ## 4. VIP Face Priority Re-ID, 2×4 Avatar Grid, Photo Enrollment & Native `f2` Controls
 
-`C 4.71` introduces an end-to-end **Registered VIP Face Priority** system combining a fixed-point **P0 Re-ID state machine**, dual-model **`FACENP_V3_PCS16` + `A1A`** cross-verification, **5-point `LAND5` alignment**, **native Plane 3 sky-blue VIP focus box**, **photo-only high-resolution registration**, a **full-screen 2×4 Avatar Grid**, and **native Photo `f2` Custom Controls** integration.
+`C 4.71` introduces an end-to-end **Registered VIP Face Priority** system combining a fixed-point **P0 Re-ID state machine**, dual-model **`FACENP_V3_PCS16` + `A1A`** cross-verification, **5-point `LAND5` alignment**, **native Plane 3 sky-blue VIP focus box**, **photo-only high-resolution registration**, a **centered 2×4 Avatar Grid**, and **native Photo `f2` Custom Controls** integration.
 
 ### 4.1 Native Photo `f2` Custom Controls & Live View HUD Badges
 
@@ -166,10 +166,10 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
    - Scroll to the bottom of the function picker (Page `0x221` **Row 119**) and select **`Registered face priority`** (Nikon-style monochrome viewfinder + portrait + star icon `0x810D`).
    - Bindings are independent across Custom Settings Banks **A / B / C / D**, persisted in `FACECFG0/1.CFG`, and write stock `None` (`0`) into Nikon NVRAM so `SAFE.FLAG` or stock firmware boots never encounter an unknown enum.
 2. **One-Button Live View Operations (Photo Mode)**:
-   - **Short press**: Immediately toggles Registered Face Priority **ON / OFF** (yellow portrait+star HUD badge = ON; gray slashed portrait badge = OFF).
-   - **Long press (`>= 600 ms`)**: Immediately opens the **full-screen 2×4 Avatar Grid** directly over Live View so you can promote your `#1` VIP, enroll someone new, or manage samples without entering the Setup Menu.
+   - **Short press**: Immediately toggles Registered Face Priority **ON / OFF** (1.8-second notification below center, yellow portrait+star HUD badge = ON; gray slashed portrait badge = OFF).
+   - **Long press (`>= 600 ms`)**: Immediately opens the **centered 2×4 Avatar Grid** directly over Live View so you can promote your `#1` VIP, enroll someone new, or manage samples without entering the Setup Menu.
 
-### 4.2 Full-Screen 2×4 Avatar Grid (`Registered People`, up to 8 VIPs)
+### 4.2 Centered 2×4 Avatar Grid (`Registered People`, up to 8 VIPs)
 
 Open the 2×4 Avatar Grid either by **long-pressing your bound `f2` button (`>= 600 ms`)** in Photo Live View or via **`Z8 Extensions → Face Priority & Reg → Registered People: <n>/8 >`**.
 
@@ -219,7 +219,7 @@ Under the hood (`p0_reid_fsm.h`), `C 4.71` stabilizes real-world multi-person tr
 - **Dual-Model Consensus**: `FACENP_V3_PCS16` (`96×96`, `128-D`, `pcs <= 16` zero-wrap silicon compliance) + `FACEMDL_A1A` (`64×64` ARM64 INT8 cross-verifier, fail-closed on disagreement) + `LAND5MDL` 5-point alignment.
 - **Native Plane 3 Sky-Blue VIP Focus Box**: When the locked VIP is active (and `VIP Blue Focus Box = On`), the native Nikon yellow tracking box recolors cleanly to electric sky-blue (`#00B4FF`), leaving AF-S green in-focus lock untouched.
 
-### 4.6 `Z8 Extensions → Face Priority & Reg` Complete Menu Table (12 Rows)
+### 4.6 `Z8 Extensions → Face Priority & Reg` Complete Menu Table (10 Rows)
 
 Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 
@@ -228,15 +228,13 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
 | 1 | `Priority Mode` | `优先模式` | `Off` / `Registered VIP` / `Leftmost Face` / `Rightmost Face` | **`Off`** | Master Face Priority mode (`Registered VIP` activates P0 Re-ID). |
 | 2 | `Register person >` | `人像注册 >` | Action *(shows `Cancel registration` if active)* | — | Opens 2-source Photo Registration picker (`Take a photo` / `Choose from photos`). |
-| 3 | `Registered People: <n>/8 >` | `已注册人脸: <n>/8 >` | Action | — | Launches the **full-screen 2×4 Avatar Grid** directly in Live View. |
+| 3 | `Registered People: <n>/8 >` | `已注册人脸: <n>/8 >` | Action | — | Launches the **centered 2×4 Avatar Grid** directly in Live View. |
 | 4 | `VIP Blue Focus Box` | `识别时显示蓝框` | `On` / `Off` | **`On`** | Recolors the native Plane 3 tracking frame to sky-blue when your VIP is locked. |
 | 5 | `Match Sensitivity` | `识别灵敏度` | `Loose` / `Standard` / `Strict` | **`Standard`** | Tunes similarity threshold & margin (`Loose`: `0.40/0.06`; `Standard`: `0.46/0.08`; `Strict`: `0.54/0.10`). |
 | 6 | `Multi-VIP Priority` | `多目标优先级` | `List Order (#1..#8)` / `Best Match` | **`List Order (#1..#8)`** | Tie-break when `>= 2` registered VIPs appear in frame simultaneously. |
-| 7 | `Enroll Voice Guide` | `语音引导` | `Voice` / `Tone Only` / `Off` | **`Voice`** | Uses optional `FWEXT/VOICE.BIN` (falls back seamlessly to native camera chime when absent). |
-| 8 | `Auto Learn` | `自动学习` | `Off` / `On` | **`Off`** | Opt-in online anchor-verified adaptive learning (up to 4 shadow samples per person). |
-| 9 | `Live view trigger` | `实时取景触发方式` | `Manual OK/S2` / `Steady + OK` | **`Manual OK/S2`** | Controls trigger preference during Live View enrollment sessions. |
-| 10 | `Reload Card Gallery` | `重新载入人脸库` | Action | — | Re-reads `FACEGAL2.BIN` + `FACETHM.BIN` from the active card. |
-| 11 | `Status` | `状态` | `[FN ] [A1 ] [L5 ] [IDLE ] P:<n> B:<n> [L:<n>] [#<vip>]` | Read-only | Shows loaded models (`FN`/`A1`/`L5`), VIP promotions (`P`), sky-blue frames (`B`), auto-learn updates (`L`), and active `#VIP`. |
+| 7 | `Auto Learn` | `自动学习` | `Off` / `On` | **`Off`** | Opt-in online anchor-verified adaptive learning (up to 4 shadow samples per person). |
+| 8 | `Reload Card Gallery` | `重新载入人脸库` | Action | — | Re-reads `FACEGAL2.BIN` + `FACETHM.BIN` from the active card. |
+| 9 | `Status` | `状态` | `[FN ] [A1 ] [L5 ] [IDLE ] P:<n> B:<n> [L:<n>] [#<vip>]` | Read-only | Shows loaded models (`FN`/`A1`/`L5`), VIP promotions (`P`), sky-blue frames (`B`), auto-learn updates (`L`), and active `#VIP`. |
 
 ---
 

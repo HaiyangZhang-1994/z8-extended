@@ -60,7 +60,7 @@ const FxDemoScene *pb_icon32_scene(FxNativeDisplay *display,const FxDemoScene *s
     Icon32Asset asset=icon32_pb_select(target[0],target[1],target[2]);
     Icon32Rect b=icon32_rect(vw,vh,1280u,800u,asset.x,asset.y,asset.dw,asset.dh);
     int portrait_face=!text && source->data_bytes==sizeof(FxSceneImage)+600*380*4;
-    if(portrait_face){b=icon32_rect(vw,vh,720u,480u,0,0,600u,380u);b.x=(vw-b.w)/2;b.y=(vh-b.h)/2;}
+    if(portrait_face)b=icon32_face_panel(vw,vh);
     r->badge_scene=*source;
 #if ICON32_PB_HAS_TARGETS
     /* The worker owns the allocation (>2 MiB for LVP). While request==3

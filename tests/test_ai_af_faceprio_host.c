@@ -15,6 +15,7 @@
 #include "z8_face_geom_v2.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_face_vault.h"
+#include "z8_p0_ux_bridge.h"
 #include "fp_f2_ui.h"
 #include "ext_menu.h"
 
@@ -203,7 +204,25 @@ static void test_gallery_v2_dual_backend_and_conflict(void) {
     assert(z8_enroll_hud_count_missing_glyphs(z8_enroll_hud_title_utf8(&hv)) == 0u);
 }
 
+static void test_registration_panels(void) {
+    static uint8_t pixels[720*480*4+16];
+    const unsigned sizes[][2]={{720,480},{480,720},{672,504},{504,672},{600,380}};
+    for (unsigned i=0;i<sizeof sizes/sizeof sizes[0];++i) {
+        unsigned w=sizes[i][0],h=sizes[i][1],n=w*h*4;
+        memset(pixels+n,0xa5,16);
+        z8_p0_guide_render_rgba(pixels,w,h,0,0);
+        assert(pixels[4*(w*(h/2)+w/2)+3]==0);
+        assert(pixels[3]==148);
+        for(unsigned j=0;j<16;j++) assert(pixels[n+j]==0xa5);
+        z8_p0_direct_confirm_render_rgba(pixels,w,h,Z8_P0_DIR_CONFIRM,0,1,
+            i==4?Z8_P0_DIR_FLAG_FROM_ALBUM:0,1,NULL,0,0,NULL);
+        assert(pixels[3]==255);
+        for(unsigned j=0;j<16;j++) assert(pixels[n+j]==0xa5);
+    }
+}
+
 int main(void) {
+    test_registration_panels();
     memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
     memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
     test_cfg_codecs_and_af_styles();

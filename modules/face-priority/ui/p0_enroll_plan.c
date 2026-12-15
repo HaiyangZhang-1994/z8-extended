@@ -162,7 +162,6 @@ static int32_t ep_rank_backend(const P0GalleryLite *g,
                                const int8_t        *emb,
                                uint32_t             dim,
                                uint8_t              backend_tag,
-                               int32_t              thresh_q15,
                                int32_t             *out_top) {
     int32_t top = -32768;
     int32_t runner = -32768;
@@ -192,19 +191,18 @@ static int32_t ep_rank_backend(const P0GalleryLite *g,
     }
 
     if (out_top) *out_top = top;
-    if (best < 0 || top < thresh_q15) return -1;
+    if (best < 0 || top < P0_DUP_THRESH_Q15) return -1;
     if (runner > -32768 && (top - runner) < P0_DUP_MARGIN_Q15) return -2;
     return best;
 }
 
-int32_t p0_dual_model_match_ex(const P0GalleryLite *gal,
-                               const int8_t        *fn_emb,
-                               uint32_t             fn_dim,
-                               const int8_t        *a1a_emb,
-                               uint32_t             pend_mask,
-                               int                  explicit_supp,
-                               int32_t             *out_sim_q15,
-                               P0MatchDetail       *out_detail) {
+int32_t p0_dual_model_match(const P0GalleryLite *gal,
+                            const int8_t        *fn_emb,
+                            uint32_t             fn_dim,
+                            const int8_t        *a1a_emb,
+                            uint32_t             pend_mask,
+                            int32_t             *out_sim_q15,
+                            P0MatchDetail       *out_detail) {
     P0MatchDetail d;
     memset(&d, 0, sizeof(d));
     d.fn_person = -2;
@@ -234,11 +232,9 @@ int32_t p0_dual_model_match_ex(const P0GalleryLite *gal,
         return -1;
     }
 
-    int32_t tf = explicit_supp ? P0_SUPP_FN_THRESH_Q15  : P0_DUP_THRESH_Q15;
-    int32_t ta = explicit_supp ? P0_SUPP_A1A_THRESH_Q15 : P0_DUP_A1A_THRESH_Q15;
     int32_t sf = -32768, sa = -32768;
-    int32_t pf = ep_rank_backend(gal, fn_emb, fn_dim, P0_TAG_BACKEND_FACENP, tf, &sf);
-    int32_t pa = ep_rank_backend(gal, a1a_emb, P0_GAL_EMBED_DIM, P0_TAG_BACKEND_A1A, ta, &sa);
+    int32_t pf = ep_rank_backend(gal, fn_emb, fn_dim, P0_TAG_BACKEND_FACENP, &sf);
+    int32_t pa = ep_rank_backend(gal, a1a_emb, P0_GAL_EMBED_DIM, P0_TAG_BACKEND_A1A, &sa);
     d.fn_person   = pf;
     d.a1a_person  = pa;
     d.fn_sim_q15  = sf;
@@ -263,17 +259,6 @@ int32_t p0_dual_model_match_ex(const P0GalleryLite *gal,
     if (out_sim_q15) *out_sim_q15 = sim;
     if (out_detail) *out_detail = d;
     return pf;
-}
-
-int32_t p0_dual_model_match(const P0GalleryLite *gal,
-                            const int8_t        *fn_emb,
-                            uint32_t             fn_dim,
-                            const int8_t        *a1a_emb,
-                            uint32_t             pend_mask,
-                            int32_t             *out_sim_q15,
-                            P0MatchDetail       *out_detail) {
-    return p0_dual_model_match_ex(gal, fn_emb, fn_dim, a1a_emb, pend_mask, 0,
-                                  out_sim_q15, out_detail);
 }
 
 /* ============================================================================
@@ -486,9 +471,8 @@ uint32_t p0_enroll_session_on_extracted(P0EnrollSession     *sess,
     }
 
     int32_t dup_sim = 0;
-    int32_t dup_slot = p0_dual_model_match_ex(gal, fn_emb, fn_dim, a1a_emb, pend_mask,
-                                              sess->target_slot >= 0,
-                                              &dup_sim, &sess->match);
+    int32_t dup_slot = p0_dual_model_match(gal, fn_emb, fn_dim, a1a_emb, pend_mask,
+                                           &dup_sim, &sess->match);
 
     P0EnrollPlanInput pi;
     memset(&pi, 0, sizeof(pi));
@@ -572,9 +556,8 @@ uint32_t p0_enroll_session_confirm(P0EnrollSession *sess,
 
     /* Re-verify dual-model consensus & plan right at commit boundary! */
     int32_t sim = 0;
-    int32_t dup = p0_dual_model_match_ex(gal, sess->pend_fn, sess->pend_fn_dim,
-                                         sess->pend_a1a, sess->pend_mask,
-                                         sess->target_slot >= 0, &sim, (P0MatchDetail *)0);
+    int32_t dup = p0_dual_model_match(gal, sess->pend_fn, sess->pend_fn_dim,
+                                      sess->pend_a1a, sess->pend_mask, &sim, (P0MatchDetail *)0);
     P0EnrollPlanInput pi;
     memset(&pi, 0, sizeof(pi));
     pi.source           = sess->source;

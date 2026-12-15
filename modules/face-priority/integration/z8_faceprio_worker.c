@@ -8758,18 +8758,9 @@ static FP_R131_FV_SEC int en_store_or_fuse(z8_fp_worker_ctx_t *ctx) {
 }
 
 /* Dual ranking only against manual templates. Never merge via learned data.
- * r7b: separate A1A corroboration floor from FACENP V3 (128-D vs tiny 64-D),
- * and relax slightly on explicit user-selected target-VIP supplement while
- * preserving runner-up exclusion margin (0.08 Q15) and strict dual consensus.
  * -1 means new, -2 means ambiguous or unverifiable; >=0 requires explicit OK. */
-#define EN_DUP_FN_Q15    18022 /* 0.550 Q15: FACENP V3 auto-dup */
-#define EN_DUP_A1A_Q15   13762 /* 0.420 Q15: A1A auto-dup corroboration */
-#define EN_SUPP_FN_Q15   15073 /* 0.460 Q15: FACENP V3 explicit-target supplement */
-#define EN_SUPP_A1A_Q15  12452 /* 0.380 Q15: A1A explicit-target supplement */
-#define EN_DUP_MARGIN_Q15 2621 /* 0.080 Q15: runner-up exclusion margin */
-
 static FP_R131_FV_SEC int en_rank(const Z8FaceGalleryV2 *g,const int8_t *query,uint8_t tag,
-                                int32_t thresh,int32_t *top) {
+                                int32_t *top) {
     int best=-1, runner=-32768;
     *top=-32768;
     for (unsigned i=0; i<g->person_count && i<Z8_ENROLL_MAX_UI_PERSONS; ++i) {
@@ -8779,12 +8770,12 @@ static FP_R131_FV_SEC int en_rank(const Z8FaceGalleryV2 *g,const int8_t *query,u
         if (score>*top) {runner=*top; *top=score; best=(int)i;}
         else if (score>runner) runner=score;
     }
-    if (*top<thresh) return -1;
-    if (*top-runner<EN_DUP_MARGIN_Q15) return -2;
+    if (*top<18022) return -1;
+    if (*top-runner<2621) return -2;
     return best;
 }
 
-static FP_R131_FV_SEC int en_duplicate_ex(z8_fp_worker_ctx_t *ctx,int explicit_supp,int32_t *sim) {
+static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
     int8_t fn[128],a1[128],legacy[128];
     Z8FaceGalleryV2 *g=&ctx->gallery_v2;
     if (!ctx->gal_v2_loaded || g->magic!=Z8_FACE_GALLERY_V2_MAGIC ||
@@ -8794,24 +8785,18 @@ static FP_R131_FV_SEC int en_duplicate_ex(z8_fp_worker_ctx_t *ctx,int explicit_s
     fp_pack128(legacy,ctx->enroll_pend_r3,0);
     int f=!!(ctx->enroll_pend_mask & 1u) && (ctx->enroll_pend_fn_dim==g->embed_dim);
     int a=!!(ctx->enroll_pend_mask & 2u);
-    int32_t tf=explicit_supp ? EN_SUPP_FN_Q15  : EN_DUP_FN_Q15;
-    int32_t ta=explicit_supp ? EN_SUPP_A1A_Q15 : EN_DUP_A1A_Q15;
     int32_t sf=-32768,sa=-32768;
-    int pf=f?en_rank(g,fn,Z8_FACE_TAG_BACKEND_FACENP,tf,&sf):-1;
-    int pa=a?en_rank(g,a1,Z8_FACE_TAG_BACKEND_A1A,ta,&sa):-1;
+    int pf=f?en_rank(g,fn,Z8_FACE_TAG_BACKEND_FACENP,&sf):-1;
+    int pa=a?en_rank(g,a1,Z8_FACE_TAG_BACKEND_A1A,&sa):-1;
     if (pf==-2 || pa==-2 || (pf>=0 && pa>=0 && pf!=pa)) return -2;
     if (pf<0 && pa<0) {
-        if ((ctx->enroll_pend_mask & 4u) && en_rank(g,legacy,0,EN_DUP_FN_Q15,sim)!=-1) return -2;
+        if ((ctx->enroll_pend_mask & 4u) && en_rank(g,legacy,0,sim)!=-1) return -2;
         return -1;
     }
     int p=pf>=0 ? pf : pa;
     if (pf<0 || pa<0) return -2;
     *sim=sf<sa ? sf : sa;
     return p;
-}
-
-static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
-    return en_duplicate_ex(ctx,0,sim);
 }
 
 /* Guard both direct replacement and a confirmed duplicate, at the write boundary.
@@ -8833,12 +8818,12 @@ static FP_R131_FV_SEC int en_allow_front(const Z8FaceGalleryV2 *g, unsigned p,
         int score=(int)fp_cosine_q7_to_q15_dim(
             v, person->templates[i], is_fn ? (uint32_t)g->embed_dim : (uint32_t)Z8_FACE_EMBED_DIM
         );
-        if (score<(is_fn ? EN_DUP_FN_Q15 : EN_DUP_A1A_Q15)) return 0;
+        if (score<18022) return 0;
         for (unsigned other=0;other<g->person_count && other<Z8_ENROLL_MAX_UI_PERSONS;other++) {
             if (other==p) continue;
             int legacy=0;
             int peer=z8_face_gallery_v2_score_anchor_only(g,other,v,(uint8_t)(tag & 0xc0u),0,&legacy);
-            if (!legacy && peer>score-EN_DUP_MARGIN_Q15) return 0;
+            if (!legacy && peer>score-2621) return 0;
         }
         ++verified;
     }
@@ -10504,7 +10489,7 @@ static PBF_462 int pbf_infer_body(
     /* P0 Unified Planner: New VIP vs Auto-Detect Existing Person -> Auto-Supplement vs Explicit Supplement */
     {
         int32_t dup_sim = 0;
-        int dup_slot = en_duplicate_ex(ctx, p->target != 0u, &dup_sim);
+        int dup_slot = en_duplicate(ctx, &dup_sim);
         P0EnrollPlan plan;
         uint32_t prc = pbf_eval_p0_plan(p, ctx, vault, dup_slot, dup_sim, p->target, &plan);
         if (prc != PBF_OK) {
@@ -10592,10 +10577,10 @@ static PBF_462 int pbf_worker(void) {
             }
         } else {
             int32_t sim = 0;
-            uint32_t orig_tgt      = sh->photo_target;
-            int dup = (ctx->enroll_pend_mask == 3u) ? en_duplicate_ex(ctx, orig_tgt != 0u, &sim) : -2;
+            int dup = (ctx->enroll_pend_mask == 3u) ? en_duplicate(ctx, &sim) : -2;
             uint32_t proposed_pose = p->pose;
             uint32_t proposed_tgt  = p->target;
+            uint32_t orig_tgt      = sh->photo_target;
             P0EnrollPlan plan;
             uint32_t prc = pbf_eval_p0_plan(p, ctx, z8_face_vault_get(0), dup, sim, orig_tgt, &plan);
             uint32_t eff_tgt = (plan.decision == (uint32_t)P0_PLAN_CONFIRM_NEW) ? 0u

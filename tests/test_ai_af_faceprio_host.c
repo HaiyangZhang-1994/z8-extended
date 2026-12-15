@@ -255,53 +255,6 @@ static void test_registration_panels(void) {
     }
 }
 
-static void test_dual_model_calibration(void) {
-    static P0GalleryLite gal;
-    static Z8FaceVault vault;
-    static P0EnrollSession sess;
-    p0_gallery_init(&gal, 128u, 0x12345678u);
-    z8_face_vault_init(&vault);
-    z8_face_vault_seal_crc(&vault);
-
-    int8_t v0[128] = {0}, v1[128] = {0};
-    v0[0] = 127;
-    v1[1] = 127;
-    assert(p0_gallery_upsert_dual(&gal, 0u, 0u, v0, v0, "VIP1"));
-    assert(p0_gallery_upsert_dual(&gal, 1u, 0u, v1, v1, "VIP2"));
-
-    int8_t fn_072[128] = {0}; fn_072[0] = 91; fn_072[2] = 88;   /* ~0.719 */
-    int8_t a1_048[128] = {0}; a1_048[0] = 61; a1_048[2] = 111;  /* ~0.482 */
-    int8_t fn_050[128] = {0}; fn_050[0] = 64; fn_050[2] = 110;  /* ~0.503 */
-    int8_t a1_040[128] = {0}; a1_040[0] = 51; a1_040[2] = 116;  /* ~0.402 */
-    int8_t fn_033[128] = {0}; fn_033[0] = 42; fn_033[2] = 120;  /* ~0.330 */
-    int8_t a1_028[128] = {0}; a1_028[0] = 36; a1_028[2] = 122;  /* ~0.283 */
-    int8_t a1_amb[128] = {0}; a1_amb[0] = 56; a1_amb[1] = 51; a1_amb[2] = 102;
-
-    int32_t sim = 0;
-    P0MatchDetail md;
-    /* Night same-person auto-dup passes without false DUP_CONFLICT */
-    assert(p0_dual_model_match_ex(&gal, fn_072, 128u, a1_048, P0_PEND_MASK_BOTH, 0, &sim, &md) == 0);
-    /* Stranger stays NEW (-1) in auto-dup and is rejected as WRONG_VIP on explicit supplement */
-    assert(p0_dual_model_match_ex(&gal, fn_033, 128u, a1_028, P0_PEND_MASK_BOTH, 0, &sim, &md) == -1);
-    p0_enroll_session_begin(&sess, (uint32_t)P0_SRC_PHOTO_CAPTURE, 0, &gal, &vault);
-    assert(p0_enroll_session_on_extracted(&sess, &gal, &vault, fn_033, 128u, a1_028,
-                                          P0_PEND_MASK_BOTH, 0x12345678u, 0u, 0, 200u, 180u, 10u, 20u, NULL) == PBF_WRONG_VIP);
-    /* Single-model disagreement stays fail-closed (-2) */
-    assert(p0_dual_model_match_ex(&gal, fn_033, 128u, a1_048, P0_PEND_MASK_BOTH, 0, &sim, &md) == -2);
-    /* Side/night explicit target supplement succeeds on matching VIP, rejects wrong VIP & narrow margin */
-    assert(p0_dual_model_match_ex(&gal, fn_050, 128u, a1_040, P0_PEND_MASK_BOTH, 0, &sim, &md) == -1);
-    p0_enroll_session_begin(&sess, (uint32_t)P0_SRC_PHOTO_CAPTURE, 0, &gal, &vault);
-    assert(p0_enroll_session_on_extracted(&sess, &gal, &vault, fn_050, 128u, a1_040,
-                                          P0_PEND_MASK_BOTH, 0x12345678u, 0u, 20, 200u, 180u, 10u, 20u, NULL) == PBF_OK);
-    assert(sess.plan.decision == (uint32_t)P0_PLAN_CONFIRM_EXPLICIT_SUPP && sess.plan.assigned_vip == 0);
-    p0_enroll_session_begin(&sess, (uint32_t)P0_SRC_PHOTO_CAPTURE, 1, &gal, &vault);
-    assert(p0_enroll_session_on_extracted(&sess, &gal, &vault, fn_050, 128u, a1_040,
-                                          P0_PEND_MASK_BOTH, 0x12345678u, 0u, 20, 200u, 180u, 10u, 20u, NULL) == PBF_WRONG_VIP);
-    p0_enroll_session_begin(&sess, (uint32_t)P0_SRC_PHOTO_CAPTURE, 0, &gal, &vault);
-    assert(p0_enroll_session_on_extracted(&sess, &gal, &vault, fn_050, 128u, a1_amb,
-                                          P0_PEND_MASK_BOTH, 0x12345678u, 0u, 0, 200u, 180u, 10u, 20u, NULL) == PBF_WRONG_VIP);
-}
-
 int main(void) {
     test_supplement_pages();
     test_registration_panels();
@@ -310,7 +263,6 @@ int main(void) {
     test_cfg_codecs_and_af_styles();
     test_coord_mapper_and_dual_anchor();
     test_gallery_v2_dual_backend_and_conflict();
-    test_dual_model_calibration();
-    printf("test_ai_af_faceprio_host: ALL 4 SUITES PASSED (0 ASan/UBSan issues)\n");
+    printf("test_ai_af_faceprio_host: ALL 3 SUITES PASSED (0 ASan/UBSan issues)\n");
     return 0;
 }

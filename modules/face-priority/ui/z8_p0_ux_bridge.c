@@ -204,7 +204,6 @@ void z8_p0_grid_build_slots(P0GridPersonSlot out_slots[P0_GRID_SLOTS],
     if (pcnt > P0_GRID_SLOTS) pcnt = P0_GRID_SLOTS;
     int32_t act_vip = (ui_ok && P0_LDAR(ui->fp_active_vip_blue) != 0u)
                     ? ui->fp_active_vip_person : -1;
-    int vault_ok = (vault && vault->hdr.magic == Z8_FACE_VAULT_MAGIC) ? 1 : 0;
 
     for (uint32_t i = 0u; i < P0_GRID_SLOTS; ++i) {
         if (!ui_ok || i >= pcnt) continue;
@@ -217,7 +216,7 @@ void z8_p0_grid_build_slots(P0GridPersonSlot out_slots[P0_GRID_SLOTS],
         dst->adapt_count   = (uint8_t)(ps->flags & 0x0Fu);
         if (dst->adapt_count > 4u) dst->adapt_count = 4u;
         dst->is_active_vip = (act_vip == (int32_t)i) ? 1u : 0u;
-        dst->has_thumb     = (vault_ok && vault->entries[i][0].meta.valid) ? 1u : 0u;
+        dst->has_thumb     = p0_core_thumb(vault,i) ? 1u : 0u;
         for (uint32_t k = 0u; k < 15u; ++k) {
             dst->label[k] = ps->label[k];
             if (dst->label[k] == '\0') break;

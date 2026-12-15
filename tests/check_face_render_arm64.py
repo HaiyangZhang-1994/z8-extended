@@ -68,7 +68,32 @@ def check(build, reference=None):
             if reference and name == 'confirm':
                 assert cpu.mem_read(buf,n) == (reference / f'{w}x{h}.rgba').read_bytes()
         print(f'{w}x{h} passed')
-    print('279 glyphs and 25 registration scenes passed')
+    # The cursor and picker target may differ. Use a non-anchor core photo
+    # and a separate new portrait to make wrong-person selections visible.
+    state, slots, vault = text+512, text+1024, 0x20400000
+    cpu.mem_map(vault, 0x90000)
+    cpu.mem_write(vault, struct.pack('<I', 0x5646385A))
+    entry = vault+64+(8+2)*8256
+    cpu.mem_write(entry, bytes([1]))
+    cpu.mem_write(entry+64, struct.pack('<H', 0xf800)*4096)
+    cpu.mem_write(slots+24, bytes([1,1,1,0,0,1]))
+    n=600*380*4
+    cpu.mem_write(buf+n,canary)
+    for mode, cursor, source in [(1,1,0), (2,0,0), (2,0,1)]:
+        cpu.mem_write(state, bytes([1,mode,cursor,0,source,0,0,0,1])+bytes(15))
+        call('p0_face_grid_render_rgba',state,vault,slots,0,buf)
+        assert cpu.mem_read(buf+4*(150*600+110),4)==bytes([255,0,0,255])
+        row=67 if mode==1 else 133+source*66
+        assert cpu.mem_read(buf+4*((row+20)*600+550),4)==bytes([251,214,36,255])
+        assert cpu.mem_read(buf+n,64)==canary
+    cpu.mem_write(text+2048,struct.pack('<H',0x07e0)*4096)
+    for flags in (2<<4,4096|(2<<4),1):
+        call('z8_p0_direct_confirm_render_rgba',buf,600,380,2,0,2 if flags==1 else 0,
+             flags,1,text+2048,64,64,vault)
+        assert cpu.mem_read(buf+4*(140*600+210),4)==bytes([255,0,0,255])
+        assert cpu.mem_read(buf+4*(140*600+390),4)==bytes([0,255,0,255])
+        assert cpu.mem_read(buf+n,64)==canary
+    print('279 glyphs, 25 registration scenes and 6 supplement scenes passed')
 
 
 if __name__ == '__main__':

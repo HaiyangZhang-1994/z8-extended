@@ -170,6 +170,8 @@ P0_UX_P0_SEC int     p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                                      P0GridEvent            *out_ev);
 
 /* Pure 600x380 RGBA8888 renderer (host-testable, 0 heap, 0 globals) */
+/* Display only. Prefer the anchor, then the first available core photo. */
+P0_UX_P0_SEC const uint16_t *p0_core_thumb(const Z8FaceVault *vault, uint32_t slot);
 P0_UX_P0_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels);
 P0_UX_P0_SEC void    p0_face_grid_render_rgba(const P0FaceGridState  *st,
                                  const Z8FaceVault      *vault,

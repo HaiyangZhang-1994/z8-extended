@@ -181,9 +181,10 @@ Open the 2×4 Avatar Grid either by **long-pressing your bound `f2` button (`>= 
   - **Multi-Selector (`◀ / ▶ / ▲ / ▼`)**: Move cursor across occupied slots and the single `+` tile.
   - **`OK` on `+` empty slot**: Opens the **2-Source Registration Picker** (`Take a photo` / `Choose from photos`).
   - **`OK` on occupied slot `#2..#8`**: **1-tap fast-promote to `#1` priority** (moves person to Slot `#1`, updates white star immediately, and saves transactionally via `FACEPAIR.TXN`).
-  - **`OK` on Slot `#1`**: Re-enables Slot `#1` if disabled, or opens the **Quick Action Bar**.
-  - **`DISP` on any occupied slot**: Opens the **Quick Action Bar** (`Add Sample`, `View Samples` [default cursor on `#1`], `Pin as #1` / `Enable-Disable`, `Delete Person` with double-`OK` confirmation).
-  - **`MENU` or half-press shutter (`S1`)**: Closes the Grid cleanly back to Live View.
+  - **`OK` on Slot `#1`**: Re-enables Slot `#1` if disabled, or opens the **person menu**.
+  - **`DISP` on any occupied slot**: Opens the **person menu** (`Add Sample`, `View Samples` [default cursor on `#1`], `Pin as #1` / `Enable-Disable`, `Delete Person` with double-`OK` confirmation).
+  - Select **Add Sample** to choose a new shot or an existing photo. The portrait, name, core sample count and person number stay visible while you choose. Compare the existing sample on the left with the new one on the right. If the front thumbnail is missing, another core photo represents the same person without changing the anchor.
+  - Press `MENU` in the source picker to return to the person menu, then again to return to the grid. From the grid, press `MENU` or half-press the shutter to return to Live View.
 
 ### 4.3 Photo-Only Enrollment Workflow (Shoot-to-Register & From-Album)
 

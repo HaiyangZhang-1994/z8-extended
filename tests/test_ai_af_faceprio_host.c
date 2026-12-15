@@ -204,6 +204,35 @@ static void test_gallery_v2_dual_backend_and_conflict(void) {
     assert(z8_enroll_hud_count_missing_glyphs(z8_enroll_hud_title_utf8(&hv)) == 0u);
 }
 
+static void test_supplement_pages(void) {
+    static Z8FaceVault vault;
+    static uint8_t rgba[P0_GRID_BYTES];
+    P0GridPersonSlot slots[8]={{.valid=1,.enabled=1},{.valid=1,.enabled=1,.core_count=1}};
+    vault.hdr.magic=Z8_FACE_VAULT_MAGIC;
+    vault.entries[1][4].meta.valid=1;
+    assert(!p0_core_thumb(&vault,1)); /* Never present a learned sample as the original. */
+    vault.entries[1][2].meta.valid=1;
+    for(unsigned i=0;i<Z8_FACE_THUMB_PIXELS;i++) vault.entries[1][2].rgb565[i]=0xf800;
+    for(unsigned src=0;src<P0_SRC_USER_COUNT;src++) {
+        P0FaceGridState st;
+        P0GridEvent ev;
+        p0_face_grid_open(&st,1);
+        const uint8_t keys[]={0,P0_KEY_DISP,0,P0_KEY_OK,0,P0_KEY_MENU,0,P0_KEY_OK,0,
+                              src?P0_KEY_DOWN:0,0,P0_KEY_OK};
+        for(unsigned i=0;i<sizeof(keys);i++) {
+            assert(p0_face_grid_handle_key_mask(&st,slots,keys[i],1,i+1,&ev));
+            if(i==1 || i==3 || i==5 || i==9) {
+                assert(st.mode==((i==1 || i==5)?P0_GRID_MODE_ACTIONS:P0_GRID_MODE_SOURCE_PICK));
+                p0_face_grid_render_rgba(&st,&vault,slots,i,rgba);
+                assert(rgba[4*(150*600+110)]==255 && rgba[4*(150*600+110)+1]==0);
+            }
+        }
+        assert(ev.action==P0_GRID_ACT_START_ENROLL && ev.target_slot==1 && ev.enroll_source==src);
+    }
+    vault.entries[1][0].meta.valid=1;
+    assert(p0_core_thumb(&vault,1)==vault.entries[1][0].rgb565);
+}
+
 static void test_registration_panels(void) {
     static uint8_t pixels[720*480*4+16];
     const unsigned sizes[][2]={{720,480},{480,720},{672,504},{504,672},{600,380}};
@@ -274,6 +303,7 @@ static void test_dual_model_calibration(void) {
 }
 
 int main(void) {
+    test_supplement_pages();
     test_registration_panels();
     memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
     memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));

@@ -176,11 +176,11 @@ void z8_face_insp_render_rgba(
     const int32_t H = (int32_t)Z8_FACE_INSP_H;
 
     /* Match the native menu header, background and rules. */
-    insp_fill_rect(rgba_out, 0, 0, W, H, 34,34,34,255);
+    insp_fill_rect(rgba_out, 0, 0, W, H, 0,0,0,255);
     insp_fill_rect(rgba_out, 0, 0, W, 43, 43,43,43,255);
     insp_fill_rect(rgba_out, 0, 43, W, 2, 0,0,0,255);
-    insp_fill_rect(rgba_out, 356, 45, 2, 301, 0,0,0,255);
-    insp_fill_rect(rgba_out, 0, 346, W, H-346, 0,0,0,255);
+    insp_fill_rect(rgba_out, 356, 52, 2, 278, 43,43,43,255);
+    insp_fill_rect(rgba_out, 0, 346, W, H-346, 43,43,43,255);
 
     /* Count photo-backed samples & gallery summary */
     uint32_t core_cnt = 0u, adapt_cnt = 0u;
@@ -211,7 +211,7 @@ void z8_face_insp_render_rgba(
     volatile Z8EnrollSharedBlock *sh=z8_enroll_shared_state();
     uint32_t result=sh->check_person==person_slot ? sh->check_result : 0;
     istr_cat(&title, result==2 ? "    已匹配" : result==3 ? "    未确认" : "    样本照片");
-    insp_draw_text(rgba_out, 16, 12, 412, title.buf, -1, 255u, 255u, 255u);
+
 
     InspStr stat;
     istr_init(&stat);
@@ -220,14 +220,15 @@ void z8_face_insp_render_rgba(
     istr_cat(&stat, "/4   学习 ");
     istr_u32(&stat, gal_adapt);
     istr_cat(&stat, "/4");
-    uint32_t sw = z8_font20_measure_utf8(stat.buf, -1);
-    int32_t sx = (W - 14) - (int32_t)sw;
-    if (sx < 414) sx = 414;
-    insp_draw_text(rgba_out, sx, 12, W - 10, stat.buf, -1, 224,224,224);
+    int sx=W-14-z8_face_width(stat.buf,22);
+    int size=26;
+    while(size>18 && z8_face_width(title.buf,size)>sx-30) size-=2;
+    z8_face_text(rgba_out,W,H,14,(44-size)/2,sx-12,title.buf,size,255);
+    z8_face_text(rgba_out,W,H,sx,11,W-6,stat.buf,22,224);
 
-    insp_draw_text(rgba_out, 14, 51, 350, "核心样本", 0, 255,255,255);
-    insp_draw_text(rgba_out, 14, 199, 350, "自动学习样本", 0, 255,255,255);
-    insp_fill_rect(rgba_out, 0, 191, 356, 2, 0,0,0,255);
+    z8_face_text(rgba_out,W,H,14,48,350,"核心样本",24,255);
+    z8_face_text(rgba_out,W,H,14,196,350,"自动学习样本",24,255);
+    insp_fill_rect(rgba_out,14,189,330,1,43,43,43,255);
 
     for (uint32_t s = 0u; s < Z8_FACE_VAULT_SLOTS; ++s) {
         uint32_t row = (s < 4u) ? 0u : 1u;
@@ -252,11 +253,13 @@ void z8_face_insp_render_rgba(
         } else {
             insp_fill_rect(rgba_out,tx+33,ty+37,12,2,112,112,112,255);
         }
+        z8_face_corners(rgba_out,W,H,tx+7,ty+6,64,64,7,0,255);
         const char *label = insp_slot_label(s,has_photo,has_photo ? se->meta.source : 0u);
         int32_t x = tx+(tw-(int32_t)z8_font20_measure_utf8(label,0))/2;
         if (is_sel) {
             insp_stroke_rect(rgba_out,tx,ty,tw,th,2,251,214,36,255);
             insp_fill_rect(rgba_out,tx,ty+76,tw,th-76,251,214,36,255);
+            z8_face_corners(rgba_out,W,H,tx,ty,tw,th,9,2,0xfbd624ffu);
             insp_draw_text(rgba_out,x,ty+80,tx+tw,label,0,0,0,0);
         } else {
             uint8_t ink = has_photo ? 255 : 172;
@@ -273,6 +276,7 @@ void z8_face_insp_render_rgba(
     const int32_t px0 = 414, py0 = 54; /* 128x128 centered inside right pane x=368..588 */
     if (cur_has_photo) {
         insp_blit_thumb_2x(rgba_out, px0, py0, cur->rgb565);
+        z8_face_corners(rgba_out,W,H,px0,py0,128,128,14,0,255);
         /* Line 1: Pose & yaw degrees */
         InspStr l1;
         istr_init(&l1);
@@ -1036,11 +1040,19 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
 
     p0_cfill(rgba,cw,ch,0,0,cw,ch,0,0,0,255);
     p0_cfill(rgba,cw,ch,0,ch-46,cw,46,43,43,43,255);
-    int supplement=(flags & Z8_P0_DIR_FLAG_AUTO_SUPP) || ((flags>>4u)&15u);
+    uint32_t target=(flags>>4u)&15u;
+    uint32_t pnum=(target>=1 && target<=8) ? target : person_1based;
+    int supplement=(flags & Z8_P0_DIR_FLAG_AUTO_SUPP) || (target>=1 && target<=8);
     if (phase==Z8_P0_DIR_CONFIRM || phase==Z8_P0_DIR_ERROR) {
         p0_cfill(rgba,cw,ch,0,0,cw,54,43,43,43,255);
         z8_face_text(rgba,cw,ch,18,11,cw-8,
+            (flags & Z8_P0_DIR_FLAG_AUTO_SUPP) && cw>=440 ? P0_F20_CFM_AUTO_TITLE :
             supplement ? P0_F20_ACT_ADD_SAMPLE : P0_F20_AIM_TITLE,32,255);
+        if(supplement && pnum>=1 && pnum<=8 && cw>=240) {
+            char id[]="#0";
+            id[1]+=(char)pnum;
+            z8_face_text(rgba,cw,ch,cw-64,11,cw-4,id,32,255);
+        }
     }
     int32_t cx = (int32_t)(cw / 2u);
     int32_t top_pad = (ch > 420u) ? ((int32_t)(ch - 384u) / 2) : 0;
@@ -1053,7 +1065,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
 
     int has_port = (portrait && pw >= 16u && pw <= 160u && ph >= 16u && ph <= 160u) ? 1 : 0;
     int from_album = ((flags & Z8_P0_DIR_FLAG_FROM_ALBUM) != 0u) ? 1 : 0;
-    uint32_t pnum = (person_1based >= 1u && person_1based <= 8u) ? person_1based : 1u;
+
 
     if (phase == (uint32_t)Z8_P0_DIR_EXTRACTING) {
         int32_t card_w = ((int32_t)cw >= 360) ? 312 : ((int32_t)cw - 32);
@@ -1071,9 +1083,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
     }
 
     if (phase == (uint32_t)Z8_P0_DIR_CONFIRM) {
-        int auto_supp = ((flags & Z8_P0_DIR_FLAG_AUTO_SUPP) != 0u) ? 1 : 0;
-        uint32_t target = (flags >> 4u) & 0xFu;
-        int is_supp = (auto_supp || (target >= 1u && target <= 8u)) ? 1 : 0;
+        int is_supp = supplement;
 
         if (!is_supp) {
             /* New person registration confirm: clean centered 160x160 portrait */
@@ -1086,41 +1096,20 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             }
             z8_face_corners(rgba,cw,ch,px,py,ps,ps,16,0,255);
         } else {
-            /* Auto-Supplement or Explicit Supplement: side-by-side 2x 128x128 portraits */
-            p0_ctext_center(rgba,cw,ch,cx,btn_y-39,cw-24,
-                            auto_supp ? P0_F20_CFM_AUTO_TITLE : P0_F20_CFM_AUTO_HINT,255,255,255);
-            const int32_t p2 = ch>=460 ? 144 : 104, pgap = 40;
-            int32_t lx = cx - pgap / 2 - p2;
-            int32_t rx = cx + pgap / 2;
-            int32_t py = (btn_y-39-36+54-p2)/2;
-
-            /* Left: existing Z8FaceVault Slot 0 anchor */
-            p0_cfill(rgba, cw, ch, lx, py, p2, p2, 24u, 25u, 30u, 255u);
-            const uint16_t *base_px = (const uint16_t *)0;
-            if (vault && vault->hdr.magic == Z8_FACE_VAULT_MAGIC &&
-                vault->entries[pnum - 1u][0].meta.valid) {
-                base_px = vault->entries[pnum - 1u][0].rgb565;
-            }
-            if (base_px) {
-                p0_cblit_rgb565(rgba, cw, ch, base_px, Z8_FACE_THUMB_W, Z8_FACE_THUMB_H,
-                                lx, py, p2, p2);
-            } else {
-                p0_ctext_center(rgba, cw, ch, lx + p2 / 2, py + 54, p2 - 8,
-                                P0_F20_NO_PHOTO, 168u, 174u, 184u);
-            }
-            z8_face_corners(rgba,cw,ch,lx,py,p2,p2,12,0,255);
-
-            char lcap[24];
-            uint32_t ll = 0u;
-            char ptag[4] = { 'P', (char)('0' + pnum), ' ', '\0' };
-            lcap[0] = '\0';
-            p0_dir_str_cat(lcap, sizeof(lcap), &ll, ptag);
-            p0_dir_str_cat(lcap, sizeof(lcap), &ll, P0_F20_DIR_CAP_BASE);
-            p0_ctext_center(rgba, cw, ch, lx + p2 / 2, py + p2 + 8, p2 + 24,
-                            lcap, 168u, 174u, 184u);
-
-            /* Center arrow */
-            p0_ctext_center(rgba, cw, ch, cx, py + 52, pgap, "▶", 255u, 255u, 255u);
+            /* One comparison layout for manual additions and auto matches. */
+            int p2=ch>=460 ? 158 : 122;
+            if (p2>(int)cw/2-36) p2=(int)cw/2-36;
+            int lx=cx-30-p2, rx=cx+30;
+            int py=(54+btn_y-p2-40)/2;
+            const uint16_t *base_px=p0_core_thumb(vault,pnum-1u);
+            p0_cfill(rgba,cw,ch,lx,py,p2,p2,34,34,34,255);
+            if(base_px)
+                p0_cblit_rgb565(rgba,cw,ch,base_px,Z8_FACE_THUMB_W,Z8_FACE_THUMB_H,lx,py,p2,p2);
+            else
+                p0_ctext_center(rgba,cw,ch,lx+p2/2,py+p2/2-10,p2-8,P0_F20_NO_PHOTO,180,180,180);
+            z8_face_corners(rgba,cw,ch,lx,py,p2,p2,14,0,255);
+            p0_ctext_center(rgba,cw,ch,lx+p2/2,py+p2+12,p2+16,P0_F20_DIR_CAP_BASE,230,230,230);
+            p0_ctext_center(rgba,cw,ch,cx,py+p2/2-10,40,"▶",215,215,215);
 
             /* Right: new captured portrait */
             p0_cfill(rgba, cw, ch, rx, py, p2, p2, 24u, 25u, 30u, 255u);
@@ -1129,7 +1118,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             }
             p0_cstroke(rgba,cw,ch,rx-2,py-2,p2+4,p2+4,2,251,214,36,255);
             z8_face_corners(rgba,cw,ch,rx-2,py-2,p2+4,p2+4,14,2,0xfbd624ffu);
-            p0_ctext_center(rgba, cw, ch, rx + p2 / 2, py + p2 + 8, p2 + 24,
+            p0_ctext_center(rgba, cw, ch, rx + p2 / 2, py + p2 + 12, p2 + 24,
                             P0_F20_DIR_CAP_NEW, 247u, 215u, 35u);
         }
 
@@ -1171,7 +1160,7 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
         }
         char sub[32];
         uint32_t sl = 0u;
-        char dig[2] = { (char)('0' + pnum), '\0' };
+        char dig[2] = { (char)('0' + (pnum>=1 && pnum<=8?pnum:1)), '\0' };
         sub[0] = '\0';
         p0_dir_str_cat(sub, sizeof(sub), &sl, P0_F20_DIR_SAVED_TO);
         p0_dir_str_cat(sub, sizeof(sub), &sl, dig);

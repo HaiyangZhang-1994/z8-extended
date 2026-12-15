@@ -25,7 +25,24 @@
 #include "z8_faceprio_abi.h"
 #include "z8_xm6_reid_abi.h"
 #include "z8_ai_hub_abi.h"
+#include "z8_ai_res_guard.h"
 #include "z8_xm6_c2_probe.h"
+
+#if (defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)) || defined(Z8_XM6_C2_HOST_TEST)
+#define C2P_IMPL_ENABLED 1
+#else
+#define C2P_IMPL_ENABLED 0
+#endif
+
+#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_XM6_C2_HOST_TEST)
+#define C2P_BAREMETAL 1
+#define C2P_R463_SEC __attribute__((section(".r463_ext")))
+#define C2P_FV_SEC   __attribute__((section(".face_vault")))
+#else
+#define C2P_BAREMETAL 0
+#define C2P_R463_SEC
+#define C2P_FV_SEC
+#endif
 
 /* ============================================================================
  * 1. Bare-Metal Constants & Cacheable Async Slot Layout (Zero Static Globals!)
@@ -106,7 +123,7 @@ typedef struct z8_xm6_c2_async_slot {
     uint32_t         load_err;       /* +0x70: C2P_LERR_* diagnostic        */
     uint32_t         probe_crc32;    /* +0x74: IEEE CRC32 of XM6PROBE.BIN   */
     uint32_t         reg1_crc32;     /* +0x78: IEEE CRC32 of XM6REG1.BIN    */
-    uint32_t         _pad7c;         /* +0x7C                               */
+    uint32_t         active_seq;     /* +0x7C: monotonic req seq for cb chk */
 } Z8Xm6C2AsyncSlot;
 
 _Static_assert(sizeof(Z8Xm6C2AsyncSlot) == 128u, "Z8Xm6C2AsyncSlot must be 128 B");
@@ -115,6 +132,9 @@ _Static_assert(offsetof(Z8AiHubState, reserved_tail) == 0x360u, "AIH1 reserved_t
 _Static_assert(offsetof(Z8AiHubState, reserved_tail) + sizeof(Z8IpuL744LockBlock) == C2P_AIH_SLOT_OFFSET, "L744 ends before C2 slot");
 _Static_assert(C2P_AIH_SLOT_OFFSET + sizeof(Z8Xm6C2AsyncSlot) == sizeof(Z8AiHubState), "C2 slot ends at hub boundary");
 _Static_assert(sizeof(Z8AiHubState) == 0x400u, "AIH1 must be 1024 B");
+_Static_assert(offsetof(Z8Xm6C2AsyncSlot, req_in_flight) == 0x48u && (8u + 0x48u / 4u) == 26u, "req_in_flight == reserved_tail[26]");
+_Static_assert(offsetof(Z8Xm6C2AsyncSlot, breaker) == 0x58u && (8u + 0x58u / 4u) == 30u, "breaker == reserved_tail[30]");
+_Static_assert(offsetof(Z8Xm6C2AsyncSlot, active_seq) == 0x7Cu && (8u + 0x7Cu / 4u) == 39u, "active_seq == reserved_tail[39]");
 
 /* ============================================================================
  * 2. Low-Level Scalar Helpers (Zero Libc, Zero FP, Zero SIMD, Zero LL/SC)
@@ -162,8 +182,18 @@ static void c2p_make_fen_path(char out[64], char drv, const char *name) {
 }
 
 /* Safely read unused 1.5 MiB QData Slot 3 ARM64 base address (typically 0x0A022F0000). */
+#ifdef Z8_XM6_C2_HOST_TEST
+static const Z8Xm6C2HostOps *g_c2p_host_ops = (const Z8Xm6C2HostOps *)0;
+void z8_xm6_c2_set_host_ops(const Z8Xm6C2HostOps *ops) {
+    __atomic_store_n(&g_c2p_host_ops, ops, __ATOMIC_RELEASE);
+}
+static inline const Z8Xm6C2HostOps *c2p_hops(void) {
+    return __atomic_load_n(&g_c2p_host_ops, __ATOMIC_ACQUIRE);
+}
+#endif
+
 static uintptr_t c2p_get_arena_base(void) {
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+#if C2P_BAREMETAL
     uint64_t pool_base = *(const volatile uint64_t *)(uintptr_t)Z8_XM6_DSP_POOL_BASE_PTR_VA;
     if (pool_base < C2P_RAM_START || pool_base >= C2P_RAM_END ||
         (pool_base & UINT64_C(0xFFFF)) != 0u) {
@@ -175,19 +205,112 @@ static uintptr_t c2p_get_arena_base(void) {
         return 0u;
     }
     return (uintptr_t)arena;
+#elif defined(Z8_XM6_C2_HOST_TEST)
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->arena) ? (uintptr_t)ho->arena : 0u;
 #else
     return 0u;
 #endif
 }
 
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+#if C2P_IMPL_ENABLED
 
 static inline volatile Z8AiHubState *c2p_hub(void) {
+#if C2P_BAREMETAL
     return (volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->hub) ? (volatile Z8AiHubState *)ho->hub : (volatile Z8AiHubState *)0;
+#endif
 }
 
 static inline Z8Xm6C2AsyncSlot *c2p_slot_cached(void) {
-    return (Z8Xm6C2AsyncSlot *)(uintptr_t)(Z8_AI_HUB_STATE_VA + C2P_AIH_SLOT_OFFSET);
+    volatile Z8AiHubState *hub = c2p_hub();
+    if (!hub) return (Z8Xm6C2AsyncSlot *)0;
+    return (Z8Xm6C2AsyncSlot *)(uintptr_t)((uintptr_t)hub + (uintptr_t)C2P_AIH_SLOT_OFFSET);
+}
+
+static inline int c2p_standby_quiesced(void) {
+#if C2P_BAREMETAL
+    return (__atomic_load_n((const volatile uint32_t *)(uintptr_t)C2P_STANDBY_QUIESCE_VA,
+                            __ATOMIC_ACQUIRE) != 0u) ? 1 : 0;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (!ho || !ho->standby_quiesce) return 0;
+    return (__atomic_load_n(ho->standby_quiesce, __ATOMIC_ACQUIRE) != 0u) ? 1 : 0;
+#endif
+}
+
+static inline const volatile z8_nf_ctrl_view_t *c2p_nf_ctrl(void) {
+#if C2P_BAREMETAL
+    return (const volatile z8_nf_ctrl_view_t *)(uintptr_t)Z8_NF_CTRL_VA;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->nf_ctrl) ? (const volatile z8_nf_ctrl_view_t *)ho->nf_ctrl
+                               : (const volatile z8_nf_ctrl_view_t *)0;
+#endif
+}
+
+static inline void c2p_dsb_sy(void) {
+#if C2P_BAREMETAL
+    __asm__ volatile("dsb sy" ::: "memory");
+#else
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
+}
+
+static inline void c2p_dly_tsk(uint32_t ms) {
+#if C2P_BAREMETAL
+    (void)C2P_FN_DLY_TSK(ms);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->dly_tsk) ho->dly_tsk(ho->user, ms);
+#endif
+}
+
+static inline int32_t c2p_card_open_raw(const char *path) {
+#if C2P_BAREMETAL
+    return C2P_FN_CARD_OPEN(path, 0u, 0x20u);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->card_open) ? ho->card_open(ho->user, path, 0u, 0x20u) : -1;
+#endif
+}
+
+static inline uint32_t c2p_card_close_raw(int32_t fd) {
+#if C2P_BAREMETAL
+    return C2P_FN_CARD_CLOSE(fd);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->card_close) ? ho->card_close(ho->user, fd) : 0u;
+#endif
+}
+
+static inline uint32_t c2p_card_read_raw(int32_t fd, void *dst, uint32_t n, uint32_t *got) {
+#if C2P_BAREMETAL
+    return C2P_FN_CARD_READ(fd, dst, n, got);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->card_read) ? ho->card_read(ho->user, fd, dst, n, got) : 1u;
+#endif
+}
+
+static inline void c2p_submit_async_raw(Z8Xm6Core2DspReq *req) {
+#if C2P_BAREMETAL
+    C2P_FN_SUBMIT_ASYNC(req);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->submit_async) ho->submit_async(ho->user, req);
+#endif
+}
+
+static inline void c2p_cancel_async_raw(Z8Xm6Core2DspReq *req) {
+#if C2P_BAREMETAL
+    C2P_FN_CANCEL_ASYNC(req);
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->cancel_async) ho->cancel_async(ho->user, req);
+#endif
 }
 
 static void c2p_fill_bytes(void *dst, uint8_t val, uint32_t n) {
@@ -198,15 +321,21 @@ static void c2p_fill_bytes(void *dst, uint8_t val, uint32_t n) {
 }
 
 static uint64_t c2p_now_us(void) {
+#if C2P_BAREMETAL
     uint64_t t = 0u, f = 0u;
     __asm__ volatile("isb; mrs %0, cntvct_el0; mrs %1, cntfrq_el0"
                      : "=r"(t), "=r"(f) :: "memory");
     if (f == 0u) f = 24000000u;
     return (t / f) * UINT64_C(1000000) + ((t % f) * UINT64_C(1000000)) / f;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    return (ho && ho->now_us) ? ho->now_us(ho->user) : 0ULL;
+#endif
 }
 
 static void c2p_dcache_civac(void *addr, uint32_t bytes) {
     if (!addr || bytes == 0u) return;
+#if C2P_BAREMETAL
     uintptr_t raw   = (uintptr_t)addr;
     uintptr_t start = raw & ~(uintptr_t)63u;
     uintptr_t end   = (raw + (uintptr_t)bytes + 63u) & ~(uintptr_t)63u;
@@ -218,7 +347,11 @@ static void c2p_dcache_civac(void *addr, uint32_t bytes) {
         cur  += n;
         span -= n;
     }
-    __asm__ volatile("dsb sy" ::: "memory");
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->dcache_civac) ho->dcache_civac(ho->user, addr, bytes);
+#endif
+    c2p_dsb_sy();
 }
 
 /* Standard IEEE 802.3 CRC-32 (bitwise, zero lookup table -> zero .rodata) */
@@ -274,13 +407,13 @@ static void c2p_sync_bc(
         c2p_copy_bytes((void *)(arena + Z8_XM6_C2_OFF_ASYNC_SLOT), slot, (uint32_t)sizeof(*slot));
     }
     (void)hub; /* AIH1 +0x360..0x37f belongs exclusively to L744. */
-    __asm__ volatile("dsb sy" ::: "memory");
+    c2p_dsb_sy();
 }
 
 static int c2p_file_exists(const char *path) {
-    int32_t fd = C2P_FN_CARD_OPEN(path, 0u, 0x20u);
+    int32_t fd = c2p_card_open_raw(path);
     if (fd >= 0 && (uint32_t)fd != 0x7FFF0000u) {
-        (void)C2P_FN_CARD_CLOSE(fd);
+        (void)c2p_card_close_raw(fd);
         return 1;
     }
     return 0;
@@ -310,7 +443,7 @@ static int c2p_read_file_via_bounce(
         return -1;
     }
 
-    int32_t fd = C2P_FN_CARD_OPEN(path, 0u, 0x20u);
+    int32_t fd = c2p_card_open_raw(path);
     if (fd < 0 || (uint32_t)fd == 0x7FFF0000u) {
         return 0; /* File absent */
     }
@@ -329,7 +462,7 @@ static int c2p_read_file_via_bounce(
         }
         uint32_t got = 0u;
         c2p_dcache_civac(bounce_64k, want);
-        uint32_t rc = C2P_FN_CARD_READ(fd, bounce_64k, want, &got);
+        uint32_t rc = c2p_card_read_raw(fd, bounce_64k, want, &got);
         if (rc != 0u || got > want) {
             io_err = 1;
             break;
@@ -343,8 +476,8 @@ static int c2p_read_file_via_bounce(
         chunks++;
     }
 
-    __asm__ volatile("dsb sy" ::: "memory");
-    uint32_t close_rc = C2P_FN_CARD_CLOSE(fd);
+    c2p_dsb_sy();
+    uint32_t close_rc = c2p_card_close_raw(fd);
     if (chunks_out) *chunks_out += chunks;
     if (io_err || close_rc != 0u) {
         return -2;
@@ -354,11 +487,30 @@ static int c2p_read_file_via_bounce(
 }
 
 static int c2p_core2_mailbox_idle(void) {
+#if C2P_BAREMETAL
     const volatile uint32_t *mb = (const volatile uint32_t *)(uintptr_t)Z8_XM6_CORE2_MAILBOX_VA;
-    return (mb[0] == Z8_XM6_C2_MAILBOX_IDLE_W0 &&
-            mb[1] == Z8_XM6_C2_MAILBOX_IDLE_W1 &&
-            mb[2] == Z8_XM6_C2_MAILBOX_IDLE_W2 &&
-            mb[3] == Z8_XM6_C2_MAILBOX_IDLE_W3) ? 1 : 0;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (!ho || !ho->mailbox_words) return 0;
+    const volatile uint32_t *mb = (const volatile uint32_t *)ho->mailbox_words;
+#endif
+    return (__atomic_load_n(&mb[0], __ATOMIC_ACQUIRE) == Z8_XM6_C2_MAILBOX_IDLE_W0 &&
+            __atomic_load_n(&mb[1], __ATOMIC_ACQUIRE) == Z8_XM6_C2_MAILBOX_IDLE_W1 &&
+            __atomic_load_n(&mb[2], __ATOMIC_ACQUIRE) == Z8_XM6_C2_MAILBOX_IDLE_W2 &&
+            __atomic_load_n(&mb[3], __ATOMIC_ACQUIRE) == Z8_XM6_C2_MAILBOX_IDLE_W3) ? 1 : 0;
+}
+
+static inline void c2p_read_hw_regs(uint8_t *fw2, uint8_t *fault, uint32_t *st2) {
+#if C2P_BAREMETAL
+    *fw2   = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_CORE2_FW_LOADED_VA;
+    *fault = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_LOADER_FAULT_VA;
+    *st2   = *(const volatile uint32_t *)(uintptr_t)Z8_XM6_CORE2_CTRL_STATE_VA;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    *fw2   = (ho && ho->fw_loaded2)   ? __atomic_load_n(ho->fw_loaded2, __ATOMIC_ACQUIRE) : 0u;
+    *fault = (ho && ho->loader_fault) ? __atomic_load_n(ho->loader_fault, __ATOMIC_ACQUIRE) : 1u;
+    *st2   = (ho && ho->core2_state)  ? __atomic_load_n(ho->core2_state, __ATOMIC_ACQUIRE) : 0u;
+#endif
 }
 
 /*
@@ -367,23 +519,22 @@ static int c2p_core2_mailbox_idle(void) {
  * core2_state==2, AND all 4 Core 2 mailbox sentinel words idle before any submission.
  */
 static int c2p_core2_hw_online_idle(void) {
-    uint8_t  fw2   = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_CORE2_FW_LOADED_VA;
-    uint8_t  fault = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_LOADER_FAULT_VA;
-    uint32_t st2   = *(const volatile uint32_t *)(uintptr_t)Z8_XM6_CORE2_CTRL_STATE_VA;
+    uint8_t  fw2 = 0u, fault = 1u;
+    uint32_t st2 = 0u;
+    c2p_read_hw_regs(&fw2, &fault, &st2);
     return (fw2 == 1u && fault == 0u && st2 == 2u && c2p_core2_mailbox_idle()) ? 1 : 0;
 }
 
 static int c2p_verify_core2_sustained_idle(uint32_t samples, uint32_t gap_ms) {
     for (uint32_t i = 0u; i < samples; ++i) {
-        if (__atomic_load_n((const volatile uint32_t *)(uintptr_t)C2P_STANDBY_QUIESCE_VA,
-                            __ATOMIC_ACQUIRE) != 0u) {
+        if (c2p_standby_quiesced()) {
             return 0;
         }
         if (!c2p_core2_hw_online_idle()) {
             return 0;
         }
         if (i + 1u < samples && gap_ms > 0u) {
-            (void)C2P_FN_DLY_TSK(gap_ms);
+            c2p_dly_tsk(gap_ms);
         }
     }
     return 1;
@@ -395,7 +546,7 @@ static int c2p_wait_mailbox_idle_bounded(uint32_t max_us) {
     }
     uint64_t t0 = c2p_now_us();
     for (uint32_t sp = 0u; sp < 4096u; ++sp) {
-        __asm__ volatile("yield" ::: "memory");
+        z8_rg_yield();
         if (c2p_core2_mailbox_idle()) {
             return 1;
         }
@@ -405,7 +556,7 @@ static int c2p_wait_mailbox_idle_bounded(uint32_t max_us) {
         }
     }
     for (uint32_t m = 0u; m < 4u; ++m) {
-        (void)C2P_FN_DLY_TSK(1u);
+        c2p_dly_tsk(1u);
         if (c2p_core2_mailbox_idle()) {
             return 1;
         }
@@ -426,6 +577,7 @@ static int c2p_arm_to_dsp32(
     if (!arm_va || span_bytes < 64u || !out_dsp_va) {
         return 0;
     }
+#if C2P_BAREMETAL
     for (uint32_t pass = 0u; pass < 2u; ++pass) {
         uint32_t w_lo = (pass == 0u) ? Z8_XM6_CORE2_IOMMU_WIN_FIRST : Z8_XM6_LOADER_IOMMU_WIN;
         uint32_t w_hi = (pass == 0u) ? Z8_XM6_CORE2_IOMMU_WIN_LAST  : Z8_XM6_LOADER_IOMMU_WIN;
@@ -449,6 +601,14 @@ static int c2p_arm_to_dsp32(
         }
     }
     return 0;
+#else
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (!ho || !ho->arena || ho->arena_dsp_va == 0u) return 0;
+    if (arm_va != (uint64_t)(uintptr_t)ho->arena) return 0;
+    *out_dsp_va = ho->arena_dsp_va;
+    if (out_win) *out_win = (uint8_t)Z8_XM6_CORE2_IOMMU_WIN_FIRST;
+    return 1;
+#endif
 }
 
 /* ============================================================================
@@ -491,32 +651,85 @@ static void c2p_fill_reg1_input(int16_t *buf) {
 }
 
 /* ============================================================================
- * 4. Async Core 2 Slot 35 Submission + Bounded 200 ms Wait + Cancel/Breaker
+ * 4. Async Core 2 Slot 35 Submission + Bounded Wait + Quarantine + Seq Check
  * ============================================================================ */
 
-static void c2p_done_cb(uint32_t code, void *req_ptr) {
-    if (!req_ptr) return;
-    Z8Xm6C2AsyncSlot *slot = (Z8Xm6C2AsyncSlot *)req_ptr;
-    slot->cb_code = code;
-    __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&slot->done_flag, 1u, __ATOMIC_RELEASE);
+C2P_R463_SEC static void c2p_try_drain_quarantine(
+    volatile Z8AiHubState *hub,
+    Z8Xm6C2AsyncSlot      *slot
+) {
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    if (!slot || !z8_ai_rg_c2_is_quarantined(rg)) {
+        return;
+    }
+    if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) == 0u &&
+        c2p_core2_mailbox_idle()) {
+        z8_ai_rg_c2_clear_quarantine(hub, rg, 1);
+    }
 }
 
-static uint32_t c2p_submit_slot35_sync(
-    Z8Xm6C2AsyncSlot *slot,
-    Z8Xm6ReidReq     *req,
-    uint32_t          req_dsp_va,
-    Z8Xm6ReidResp    *resp,
-    uint32_t          resp_dsp_va,
-    uint32_t         *out_us,
-    uint32_t         *out_dsp_status,
-    uint32_t         *out_cb_code
+C2P_R463_SEC static void c2p_done_cb(uint32_t code, void *req_ptr) {
+    if (!req_ptr) return;
+    Z8Xm6C2AsyncSlot *cb_slot = (Z8Xm6C2AsyncSlot *)req_ptr;
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    uint32_t cb_seq = __atomic_load_n(&cb_slot->active_seq, __ATOMIC_ACQUIRE);
+    uint32_t q_act  = __atomic_load_n(&rg->c2_quarantine_active, __ATOMIC_SEQ_CST);
+    uint32_t q_seq  = __atomic_load_n(&rg->c2_quarantine_seq, __ATOMIC_ACQUIRE);
+    uint32_t exp    = __atomic_load_n(&rg->c2_active_slot35_seq, __ATOMIC_SEQ_CST);
+
+    if (q_act != 0u && cb_seq != 0u && cb_seq == q_seq) {
+        /* Late callback for quarantined timed-out request: drain quarantine only,
+         * NEVER set done_flag or write cb_code for any newer request! */
+        Z8Xm6C2AsyncSlot *live_slot = c2p_slot_cached();
+        __atomic_store_n(&cb_slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        if (live_slot && live_slot != cb_slot) {
+            __atomic_store_n(&live_slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        }
+        uint32_t sc = __atomic_load_n(&rg->stale_cb_dropped, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->stale_cb_dropped, sc + 1u, __ATOMIC_RELAXED);
+        if (c2p_core2_mailbox_idle()) {
+            z8_ai_rg_c2_clear_quarantine(c2p_hub(), rg, 1);
+        }
+        return;
+    }
+
+    if (q_act != 0u || exp == 0u || cb_seq != exp) {
+        /* Stale or out-of-sequence callback: drop completely without mutating active state! */
+        uint32_t sc = __atomic_load_n(&rg->stale_cb_dropped, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->stale_cb_dropped, sc + 1u, __ATOMIC_RELAXED);
+        return;
+    }
+
+    __atomic_store_n(&cb_slot->cb_code, code, __ATOMIC_RELEASE);
+    __atomic_store_n(&cb_slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&cb_slot->done_flag, 1u, __ATOMIC_SEQ_CST);
+}
+
+#ifdef Z8_XM6_C2_HOST_TEST
+void z8_xm6_c2_host_invoke_done_cb(uint32_t code, void *req_ptr) {
+    c2p_done_cb(code, req_ptr);
+}
+#endif
+
+C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
+    volatile Z8AiHubState *hub,
+    Z8Xm6C2AsyncSlot      *slot,
+    Z8Xm6ReidReq          *req,
+    uint32_t               req_dsp_va,
+    Z8Xm6ReidResp         *resp,
+    uint32_t               resp_dsp_va,
+    uint32_t              *out_us,
+    uint32_t              *out_dsp_status,
+    uint32_t              *out_cb_code
 ) {
     if (out_us) *out_us = 0u;
     if (out_dsp_status) *out_dsp_status = 0xDEADBEEFu;
     if (out_cb_code) *out_cb_code = 0u;
 
-    if (__atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u) {
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    c2p_try_drain_quarantine(hub, slot);
+    if (z8_ai_rg_c2_is_quarantined(rg) ||
+        __atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u) {
         return C2P_ERR_BREAKER;
     }
 
@@ -524,6 +737,9 @@ static uint32_t c2p_submit_slot35_sync(
     if (!c2p_core2_hw_online_idle()) {
         return C2P_ERR_NOT_READY;
     }
+
+    uint32_t my_seq = z8_ai_rg_next_c2_seq(rg);
+    req->seq = my_seq;
 
     c2p_zero_bytes(resp, (uint32_t)sizeof(*resp));
     c2p_dcache_civac(req, (uint32_t)sizeof(*req));
@@ -538,48 +754,65 @@ static uint32_t c2p_submit_slot35_sync(
     slot->dsp_req.callback   = c2p_done_cb;
     slot->dsp_req.dsp_status = 0xDEADBEEFu;
 
-    slot->cb_code = 0u;
+    __atomic_store_n(&slot->cb_code, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&slot->active_seq, my_seq, __ATOMIC_RELEASE);
     __atomic_store_n(&slot->done_flag, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&slot->req_in_flight, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&slot->req_in_flight, 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rg->c2_active_slot35_seq, my_seq, __ATOMIC_SEQ_CST);
+    z8_rg_dmb_ish();
 
     uint64_t t0 = c2p_now_us();
-    C2P_FN_SUBMIT_ASYNC(&slot->dsp_req);
+    c2p_submit_async_raw(&slot->dsp_req);
 
-    uint64_t budget_us = (uint64_t)C2P_TIMEOUT_MS * UINT64_C(1000);
+    uint32_t timeout_ms = C2P_TIMEOUT_MS;
+    uint32_t drain_ms   = C2P_DRAIN_MS;
+#ifdef Z8_XM6_C2_HOST_TEST
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->timeout_ms > 0u) timeout_ms = ho->timeout_ms;
+    if (ho && ho->drain_ms > 0u)   drain_ms   = ho->drain_ms;
+#endif
+    uint64_t budget_us = (uint64_t)timeout_ms * UINT64_C(1000);
+
     /* Short <= 2 ms yield prologue for sub-ms PING / fast NeuPro-S completion */
     for (uint32_t sp = 0u; sp < 16384u; ++sp) {
-        if (__atomic_load_n(&slot->done_flag, __ATOMIC_ACQUIRE) != 0u) {
+        if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
             break;
         }
-        __asm__ volatile("yield" ::: "memory");
+        z8_rg_yield();
         uint64_t now = c2p_now_us();
         if (now >= t0 && (now - t0) >= UINT64_C(2000)) {
             break;
         }
     }
 
-    /* Bounded dly_tsk(1) loop up to 200 ms */
+    /* Bounded dly_tsk(1) loop up to timeout_ms */
     uint32_t iters = 0u;
-    while (__atomic_load_n(&slot->done_flag, __ATOMIC_ACQUIRE) == 0u) {
+    while (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
         uint64_t now = c2p_now_us();
-        if ((now >= t0 && (now - t0) >= budget_us) || iters >= C2P_TIMEOUT_MS) {
+        if ((now >= t0 && (now - t0) >= budget_us) || iters >= timeout_ms) {
             break;
         }
-        (void)C2P_FN_DLY_TSK(1u);
+        c2p_dly_tsk(1u);
         iters++;
     }
 
     uint64_t t1 = c2p_now_us();
     uint32_t dt_us = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0u;
     if (out_us) *out_us = dt_us;
-    if (out_cb_code) *out_cb_code = slot->cb_code;
 
-    if (__atomic_load_n(&slot->done_flag, __ATOMIC_ACQUIRE) != 0u) {
+    if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
+        __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
+        if (out_cb_code) *out_cb_code = __atomic_load_n(&slot->cb_code, __ATOMIC_ACQUIRE);
         (void)c2p_wait_mailbox_idle_bounded(2000u);
         uint32_t dsp_st = slot->dsp_req.dsp_status;
         if (out_dsp_status) *out_dsp_status = dsp_st;
         c2p_dcache_civac(resp, (uint32_t)sizeof(*resp));
         if (dsp_st == Z8_XM6_REID_STATUS_OK) {
+            if (resp->magic != Z8_XM6_REID_RESP_MAGIC || resp->seq != my_seq) {
+                uint32_t sd = __atomic_load_n(&rg->stale_result_dropped, __ATOMIC_RELAXED);
+                __atomic_store_n(&rg->stale_result_dropped, sd + 1u, __ATOMIC_RELAXED);
+                return C2P_ERR_RESP_MISMATCH;
+            }
             return C2P_ERR_OK;
         }
         if (dsp_st == Z8_XM6_REID_ERR_ABORT) {
@@ -589,34 +822,61 @@ static uint32_t c2p_submit_slot35_sync(
         return C2P_ERR_DSP_STATUS;
     }
 
-    /* Timeout -> cancel + bounded drain + trip circuit breaker */
-    C2P_FN_CANCEL_ASYNC(&slot->dsp_req);
-    for (uint32_t d = 0u; d < C2P_DRAIN_MS; ++d) {
-        if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_ACQUIRE) == 0u &&
+    /* Timeout -> latch breaker & arm tentative QUARANTINE BEFORE CancelAsync so a concurrent
+     * late c2p_done_cb can NEVER race past cancel and pollute a subsequent request! */
+    __atomic_store_n(&slot->breaker, 1u, __ATOMIC_RELEASE);
+    z8_ai_rg_c2_enter_quarantine(hub, rg, my_seq, 0);
+    Z8_CONC_INJECT(Z8_CONC_PT_C2_BEFORE_CANCEL, my_seq, 0u);
+    c2p_cancel_async_raw(&slot->dsp_req);
+
+    int drained = 0;
+    for (uint32_t d = 0u; d < drain_ms; ++d) {
+        if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) == 0u &&
             c2p_core2_mailbox_idle()) {
+            drained = 1;
             break;
         }
-        (void)C2P_FN_DLY_TSK(1u);
+        c2p_dly_tsk(1u);
     }
+    if (!drained &&
+        __atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) == 0u &&
+        c2p_core2_mailbox_idle()) {
+        drained = 1;
+    }
+
     if (out_dsp_status) *out_dsp_status = slot->dsp_req.dsp_status;
-    if (out_cb_code) *out_cb_code = slot->cb_code;
-    __atomic_store_n(&slot->breaker, 1u, __ATOMIC_RELEASE);
+    if (out_cb_code) *out_cb_code = __atomic_load_n(&slot->cb_code, __ATOMIC_ACQUIRE);
+
+    if (drained) {
+        /* Cancel + drain confirmed hardware idle: exit quarantine cleanly. */
+        if (z8_ai_rg_c2_is_quarantined(rg)) {
+            z8_ai_rg_c2_clear_quarantine(hub, rg, 0);
+        }
+    } else {
+        /* Unconfirmed cancel/drain: STAY QUARANTINED! Keep C2 quarantine lease HELD
+         * so Loader CANNOT overwrite Slot 3 AND no caller can reuse req/resp/tensors. */
+        uint32_t qt = __atomic_load_n(&rg->quarantine_trips, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->quarantine_trips, qt + 1u, __ATOMIC_RELAXED);
+        Z8_CONC_INJECT(Z8_CONC_PT_C2_AFTER_TIMEOUT_QUAR, my_seq, 1u);
+    }
     return C2P_ERR_TIMEOUT;
 }
 
-#endif /* __aarch64__ && !Z8_FACEPRIO_HOST_TEST */
+#endif /* C2P_IMPL_ENABLED */
 
 /* ============================================================================
  * 5. Public Opt-In Loader, Reset, and Cooperative One-Shot Worker Runner
  * ============================================================================ */
 
 void z8_xm6_c2_probe_reset_dormant(void) {
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+#if C2P_IMPL_ENABLED
     volatile Z8AiHubState *hub = c2p_hub();
     if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
         Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
-        __atomic_store_n(&slot->armed, 0u, __ATOMIC_RELEASE);
-        slot->idle_streak = 0u;
+        if (slot) {
+            __atomic_store_n(&slot->armed, 0u, __ATOMIC_RELEASE);
+            slot->idle_streak = 0u;
+        }
     }
     uintptr_t arena = c2p_get_arena_base();
     if (arena) {
@@ -624,30 +884,21 @@ void z8_xm6_c2_probe_reset_dormant(void) {
             (volatile Z8Xm6C2ProbeTelemetry *)(arena + Z8_XM6_C2_OFF_TELEM);
         if (telem->magic == Z8_XM6_C2_PROBE_MAGIC) {
             telem->reserved[Z8_XM6_C2_RES_SLOT_ARMED] = 0u;
-            __asm__ volatile("dsb sy" ::: "memory");
+            c2p_dsb_sy();
         }
     }
 #endif
 }
 
-int z8_xm6_c2_probe_load_from_card(
-    char                     drive_letter,
-    z8_fp_read_small_file_fn read_small_file_fn
+C2P_R463_SEC static int c2p_probe_load_from_card_locked(
+    volatile Z8AiHubState *hub,
+    Z8Xm6C2AsyncSlot      *slot,
+    char                   drive_letter,
+    uint32_t               start_epoch
 ) {
-    (void)read_small_file_fn;
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
-    volatile Z8AiHubState *hub = c2p_hub();
-    if (!hub || hub->magic != Z8_AI_HUB_MAGIC) {
-        return 0;
-    }
-    /* Never borrow bounce buffer while PCNNP744 async loader is active */
-    if (hub->loader_state != Z8_AI_LDR_IDLE) {
-        return 0;
-    }
-
-    Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
-    /* Never reset while a previous DSP request is still in flight */
-    if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_ACQUIRE) != 0u) {
+    /* Never reset while a previous DSP request is still in flight or quarantined */
+    if (z8_ai_rg_c2_is_quarantined(z8_ai_rg_state()) ||
+        __atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) != 0u) {
         return 0;
     }
 
@@ -674,12 +925,18 @@ int z8_xm6_c2_probe_load_from_card(
     /* Validate 64 KiB cacheable heap DMA bounce buffer from AIH1 */
     uint64_t bounce_va = hub->bounce_buf_va;
     uint32_t bounce_cap = hub->bounce_buf_bytes;
+#if C2P_BAREMETAL
     int bounce_valid = (bounce_va >= C2P_RAM_START &&
                         bounce_va <  C2P_RAM_END &&
                         (bounce_va & 63ULL) == 0ULL &&
                         bounce_cap >= C2P_BOUNCE_CHUNK_BYTES) ? 1 : 0;
+#else
+    int bounce_valid = (bounce_va != 0ULL &&
+                        (bounce_va & 63ULL) == 0ULL &&
+                        bounce_cap >= C2P_BOUNCE_CHUNK_BYTES) ? 1 : 0;
+#endif
 
-    /* Initialize telemetry and cacheable slot cleanly */
+    /* Initialize telemetry and cacheable slot cleanly (quarantine already verified 0) */
     c2p_zero_bytes(telem, (uint32_t)sizeof(*telem));
     c2p_zero_bytes(slot, (uint32_t)sizeof(*slot));
     slot->r6_flags = C2P_R6_FLAG_AIO_STEP | C2P_R6_FLAG_CACHED_SLOT |
@@ -767,6 +1024,10 @@ int z8_xm6_c2_probe_load_from_card(
         return 0;
     }
 
+    if (!z8_ai_rg_epoch_fresh(hub, start_epoch)) {
+        return 0;
+    }
+
     uint32_t stage_mask = Z8_XM6_C2_BIT_PING;
     if (probe_ok) {
         stage_mask |= Z8_XM6_C2_BIT_T7;
@@ -780,33 +1041,52 @@ int z8_xm6_c2_probe_load_from_card(
     __atomic_store_n(&slot->armed, 1u, __ATOMIC_RELEASE);
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_LOAD_ARMED);
     return 1;
+}
+
+int z8_xm6_c2_probe_load_from_card(
+    char                     drive_letter,
+    z8_fp_read_small_file_fn read_small_file_fn
+) {
+    (void)read_small_file_fn;
+#if C2P_IMPL_ENABLED
+    volatile Z8AiHubState *hub = c2p_hub();
+    if (!hub || hub->magic != Z8_AI_HUB_MAGIC) {
+        return 0;
+    }
+    Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
+    if (!slot) return 0;
+
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    c2p_try_drain_quarantine(hub, slot);
+    if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_PROBE_LOAD)) {
+        return 0;
+    }
+    uint32_t start_epoch = 0u;
+    if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_PROBE,
+                                 Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CORE2_HW,
+                                 &start_epoch)) {
+        z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_PROBE_LOAD);
+        return 0;
+    }
+    int rc = c2p_probe_load_from_card_locked(hub, slot, drive_letter, start_epoch);
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_PROBE);
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_PROBE_LOAD);
+    return rc;
 #else
     (void)drive_letter;
     return 0;
 #endif
 }
 
-int z8_xm6_c2_probe_run_once_if_armed(void) {
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
-    if (__atomic_load_n((const volatile uint32_t *)(uintptr_t)C2P_STANDBY_QUIESCE_VA,
-                        __ATOMIC_ACQUIRE) != 0u) {
-        return 0;
-    }
-    const volatile z8_nf_ctrl_view_t *ctrl =
-        (const volatile z8_nf_ctrl_view_t *)(uintptr_t)Z8_NF_CTRL_VA;
-    if (!ctrl || ctrl->magic != Z8_NF_CTRL_MAGIC || ctrl->safe_bypass != 0u) {
-        return 0;
-    }
-
-    volatile Z8AiHubState *hub = c2p_hub();
-    if (!hub || hub->magic != Z8_AI_HUB_MAGIC || hub->loader_state != Z8_AI_LDR_IDLE) {
-        return 0;
-    }
-
-    Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
-    if (__atomic_load_n(&slot->armed, __ATOMIC_ACQUIRE) == 0u ||
+C2P_R463_SEC static int c2p_probe_run_once_locked(
+    volatile Z8AiHubState *hub,
+    Z8Xm6C2AsyncSlot      *slot,
+    uint32_t               start_epoch
+) {
+    if (z8_ai_rg_c2_is_quarantined(z8_ai_rg_state()) ||
+        __atomic_load_n(&slot->armed, __ATOMIC_ACQUIRE) == 0u ||
         __atomic_load_n(&slot->ran_once, __ATOMIC_ACQUIRE) != 0u ||
-        __atomic_load_n(&slot->req_in_flight, __ATOMIC_ACQUIRE) != 0u) {
+        __atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) != 0u) {
         return 0;
     }
 
@@ -822,10 +1102,10 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_RUN_GUARDS_OK);
 
     /* Sample Core 2 hardware readiness & idle mailbox */
-    uint8_t  fw2   = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_CORE2_FW_LOADED_VA;
-    uint8_t  fault = *(const volatile uint8_t *)(uintptr_t)Z8_XM6_LOADER_FAULT_VA;
-    uint32_t st2   = *(const volatile uint32_t *)(uintptr_t)Z8_XM6_CORE2_CTRL_STATE_VA;
-    int      idle  = c2p_core2_mailbox_idle();
+    uint8_t  fw2 = 0u, fault = 1u;
+    uint32_t st2 = 0u;
+    c2p_read_hw_regs(&fw2, &fault, &st2);
+    int idle = c2p_core2_mailbox_idle();
 
     telem->fw_loaded2   = fw2;
     telem->loader_fault = fault;
@@ -847,9 +1127,14 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
         return 0;
     }
 
-    /* Non-blocking sustained-idle accumulation across 20 ms photo_worker ticks (6 x 20ms = 120ms) */
+    /* Non-blocking sustained-idle accumulation across 20 ms photo_worker ticks */
+    uint32_t req_idle = C2P_IDLE_STABLE_SAMPLES;
+#ifdef Z8_XM6_C2_HOST_TEST
+    const Z8Xm6C2HostOps *ho = c2p_hops();
+    if (ho && ho->idle_samples > 0u) req_idle = ho->idle_samples;
+#endif
     slot->idle_streak++;
-    if (slot->idle_streak < C2P_IDLE_STABLE_SAMPLES) {
+    if (slot->idle_streak < req_idle) {
         c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_C2_IDLE_ACCUM);
         return 0;
     }
@@ -886,14 +1171,13 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     req->magic   = Z8_XM6_REID_REQ_MAGIC;
     req->version = Z8_XM6_REID_ABI_VERSION;
     req->opcode  = (uint16_t)Z8_XM6_REID_OP_PING;
-    req->seq     = 1u;
     req->nonce   = C2P_PING_NONCE;
 
     telem->ran_mask |= Z8_XM6_C2_BIT_PING;
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_PING_SUBMIT);
 
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu, cb_code = 0u;
-    uint32_t err = c2p_submit_slot35_sync(slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
+    uint32_t err = c2p_submit_slot35_sync(hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
     telem->ping_us         = dt_us;
     telem->ping_dsp_status = dsp_st;
     telem->ping_status     = resp->status;
@@ -905,7 +1189,8 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     if (err == C2P_ERR_OK &&
         resp->magic == Z8_XM6_REID_RESP_MAGIC &&
         resp->status == Z8_XM6_REID_STATUS_OK &&
-        resp->nonce_echo == (C2P_PING_NONCE ^ Z8_XM6_REID_PING_XOR)) {
+        resp->nonce_echo == (C2P_PING_NONCE ^ Z8_XM6_REID_PING_XOR) &&
+        z8_ai_rg_epoch_fresh(hub, start_epoch)) {
         telem->ping_ok = 1u;
         telem->passed_mask |= Z8_XM6_C2_BIT_PING;
         c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_PING_OK);
@@ -927,7 +1212,8 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
 
     /* P0-4 #3 & P1-3: Re-verify Core 2 is still online & continuously idle before FLAG_INIT_DEV */
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_T7_RECHECK);
-    if (!c2p_verify_core2_sustained_idle(3u, C2P_IDLE_SAMPLE_GAP_MS)) {
+    if (!c2p_verify_core2_sustained_idle(3u, C2P_IDLE_SAMPLE_GAP_MS) ||
+        !z8_ai_rg_epoch_fresh(hub, start_epoch)) {
         telem->last_err   = C2P_ERR_BUSY_SKIP;
         telem->probe_done = 1u;
         c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_DONE);
@@ -954,7 +1240,6 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     req->magic             = Z8_XM6_REID_REQ_MAGIC;
     req->version           = Z8_XM6_REID_ABI_VERSION;
     req->opcode            = (uint16_t)Z8_XM6_REID_OP_RUN_NEUPRO_TASK;
-    req->seq               = 2u;
     req->nonce             = 0x24681357u;
     req->flags             = Z8_XM6_REID_FLAG_CHECK_VTABLE |
                              Z8_XM6_REID_FLAG_INIT_RT |
@@ -973,7 +1258,7 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     telem->ran_mask |= Z8_XM6_C2_BIT_T7;
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_T7_SUBMIT);
 
-    err = c2p_submit_slot35_sync(slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
+    err = c2p_submit_slot35_sync(hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
     telem->t7_us         = dt_us;
     telem->t7_dsp_status = dsp_st;
     telem->t7_status     = resp->status;
@@ -1017,7 +1302,9 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     if ((stage_mask & Z8_XM6_C2_BIT_REG1) != 0u &&
         telem->reg1_loaded != 0u &&
         telem->t7_ok != 0u &&
-        __atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) == 0u) {
+        !z8_ai_rg_c2_is_quarantined(z8_ai_rg_state()) &&
+        __atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) == 0u &&
+        z8_ai_rg_epoch_fresh(hub, start_epoch)) {
         int16_t *r1_in  = (int16_t *)(arena + Z8_XM6_C2_OFF_REG1_IN);
         uint8_t *r1_out = (uint8_t *)(arena + Z8_XM6_C2_OFF_REG1_OUT);
         uint8_t *r1_reg = (uint8_t *)(arena + Z8_XM6_C2_OFF_REG1_BLOB);
@@ -1034,7 +1321,6 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
         req->magic             = Z8_XM6_REID_REQ_MAGIC;
         req->version           = Z8_XM6_REID_ABI_VERSION;
         req->opcode            = (uint16_t)Z8_XM6_REID_OP_RUN_NEUPRO_TASK;
-        req->seq               = 3u;
         req->nonce             = 0x35792468u;
         /* Reuse already-initialized persistent CNNHARuntime at rt_dsp (NO INIT_RT!) */
         req->flags             = Z8_XM6_REID_FLAG_CHECK_VTABLE |
@@ -1052,7 +1338,7 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
         telem->ran_mask |= Z8_XM6_C2_BIT_REG1;
         c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_REG1_SUBMIT);
 
-        err = c2p_submit_slot35_sync(slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
+        err = c2p_submit_slot35_sync(hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code);
         telem->reg1_us         = dt_us;
         telem->reg1_dsp_status = dsp_st;
         telem->reg1_status     = resp->status;
@@ -1086,13 +1372,53 @@ int z8_xm6_c2_probe_run_once_if_armed(void) {
     telem->probe_done      = 1u;
     c2p_sync_bc(arena, telem, slot, hub, Z8_XM6_C2_STEP_DONE);
     return 1;
+}
+
+int z8_xm6_c2_probe_run_once_if_armed(void) {
+#if C2P_IMPL_ENABLED
+    if (c2p_standby_quiesced()) {
+        return 0;
+    }
+    const volatile z8_nf_ctrl_view_t *ctrl = c2p_nf_ctrl();
+    if (!ctrl || ctrl->magic != Z8_NF_CTRL_MAGIC || ctrl->safe_bypass != 0u) {
+        return 0;
+    }
+
+    volatile Z8AiHubState *hub = c2p_hub();
+    if (!hub || hub->magic != Z8_AI_HUB_MAGIC) {
+        return 0;
+    }
+    Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
+    if (!slot) return 0;
+
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    c2p_try_drain_quarantine(hub, slot);
+    if (__atomic_load_n(&slot->armed, __ATOMIC_ACQUIRE) == 0u ||
+        __atomic_load_n(&slot->ran_once, __ATOMIC_ACQUIRE) != 0u) {
+        return 0;
+    }
+
+    if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_PROBE_RUN)) {
+        return 0;
+    }
+    uint32_t start_epoch = 0u;
+    if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_PROBE,
+                                 Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CORE2_HW,
+                                 &start_epoch)) {
+        z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_PROBE_RUN);
+        return 0;
+    }
+    int rc = c2p_probe_run_once_locked(hub, slot, start_epoch);
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_PROBE);
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_PROBE_RUN);
+    return rc;
 #else
     return 0;
 #endif
 }
 
 int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va) {
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+#if C2P_IMPL_ENABLED
     uintptr_t arena = c2p_get_arena_base();
     if (!arena) return -1;
     uint32_t dsp_va = 0u;
@@ -1109,33 +1435,7 @@ int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va) 
 #endif
 }
 
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
-__attribute__((noinline, section(".face_vault")))
-static int c2p_slot35_dekker_acquire(volatile Z8AiHubState *hub, Z8Xm6C2AsyncSlot *slot) {
-    if (__atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u ||
-        __atomic_load_n(&slot->armed, __ATOMIC_ACQUIRE) != 0u ||
-        __atomic_load_n(&slot->req_in_flight, __ATOMIC_ACQUIRE) != 0u) {
-        return 0;
-    }
-    __atomic_store_n(&hub->router_reserved[Z8_AI_ROUTER_RES_C2_LEASE], 1u, __ATOMIC_RELEASE);
-    __asm__ volatile("dmb ish" ::: "memory");
-    if (__atomic_load_n(&hub->router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_ACQUIRE) != 0u ||
-        __atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE ||
-        __atomic_load_n(&slot->req_in_flight, __ATOMIC_ACQUIRE) != 0u) {
-        __atomic_store_n(&hub->router_reserved[Z8_AI_ROUTER_RES_C2_LEASE], 0u, __ATOMIC_RELEASE);
-        return 0;
-    }
-    __atomic_store_n(&slot->req_in_flight, 1u, __ATOMIC_RELEASE);
-    return 1;
-}
-__attribute__((noinline, section(".face_vault")))
-static void c2p_slot35_dekker_release(volatile Z8AiHubState *hub, Z8Xm6C2AsyncSlot *slot) {
-    __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&hub->router_reserved[Z8_AI_ROUTER_RES_C2_LEASE], 0u, __ATOMIC_RELEASE);
-}
-#endif
-
-__attribute__((section(".face_vault")))
+C2P_FV_SEC
 int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t reg_dsp_va,
     uint32_t in_dsp_va,
@@ -1145,37 +1445,66 @@ int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t out_w,
     uint32_t out_h
 ) {
-#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+#if C2P_IMPL_ENABLED
     if (reg_dsp_va == 0u || in_dsp_va == 0u || out_dsp_va == 0u) {
         return -1;
     }
-    if (__atomic_load_n((const volatile uint32_t *)(uintptr_t)C2P_STANDBY_QUIESCE_VA,
-                        __ATOMIC_ACQUIRE) != 0u) {
+    if (c2p_standby_quiesced()) {
         return -2;
     }
     volatile Z8AiHubState *hub = c2p_hub();
-    if (!hub || hub->magic != Z8_AI_HUB_MAGIC || hub->router_breaker_tripped != 0u) {
+    if (!hub || __atomic_load_n(&hub->magic, __ATOMIC_ACQUIRE) != Z8_AI_HUB_MAGIC) {
         return -3;
     }
     Z8Xm6C2AsyncSlot *slot = c2p_slot_cached();
-    if (!c2p_slot35_dekker_acquire(hub, slot)) {
+    if (!slot) {
+        return -3;
+    }
+
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    c2p_try_drain_quarantine(hub, slot);
+    if (__atomic_load_n(&hub->router_breaker_tripped, __ATOMIC_ACQUIRE) != 0u) {
+        return -3;
+    }
+    if (z8_ai_rg_c2_is_quarantined(rg) ||
+        __atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u ||
+        __atomic_load_n(&slot->armed, __ATOMIC_ACQUIRE) != 0u) {
         return -4;
     }
+
+    if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_DISPATCH)) {
+        return -4;
+    }
+    uint32_t start_epoch = 0u;
+    if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_DISPATCH,
+                                 Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CORE2_HW,
+                                 &start_epoch)) {
+        z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
+        return -4;
+    }
+    if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) != 0u ||
+        z8_ai_rg_c2_is_quarantined(rg)) {
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_DISPATCH);
+        z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
+        return -4;
+    }
+
+    int rc = 0;
     if (!c2p_core2_hw_online_idle()) {
-        c2p_slot35_dekker_release(hub, slot);
-        return -5;
+        rc = -5;
+        goto out;
     }
 
     uintptr_t arena = c2p_get_arena_base();
     if (!arena) {
-        c2p_slot35_dekker_release(hub, slot);
-        return -6;
+        rc = -6;
+        goto out;
     }
     uint32_t arena_dsp = 0u;
     uint8_t  win_id    = 0u;
     if (!c2p_arm_to_dsp32((uint64_t)arena, Z8_XM6_CORE2_UNUSED_QDATA_BYTES, &arena_dsp, &win_id)) {
-        c2p_slot35_dekker_release(hub, slot);
-        return -7;
+        rc = -7;
+        goto out;
     }
 
     Z8Xm6ReidReq  *req  = (Z8Xm6ReidReq  *)(arena + Z8_XM6_C2_OFF_REQ);
@@ -1184,10 +1513,7 @@ int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t resp_dsp   = arena_dsp + Z8_XM6_C2_OFF_RESP;
     uint32_t rt_dsp     = arena_dsp + Z8_XM6_C2_OFF_RT_OBJ;
 
-    /* Check persistent CNNHARuntime vtable at arena+0x200:
-     * Invalidate ARM D-cache first so we see Core 2's written vtable cleanly.
-     * Only zero + pass FLAG_INIT_RT | FLAG_INIT_DEV on the very first run
-     * (ZERO CPM re-reset thereafter across Reg 1 -> Reg 2 -> next faces!). */
+    /* Check persistent CNNHARuntime vtable at arena+0x200 */
     uint8_t *rt_buf = (uint8_t *)(arena + Z8_XM6_C2_OFF_RT_OBJ);
     c2p_dcache_civac(rt_buf, 256u);
     uint32_t rt_vptr = *(const volatile uint32_t *)rt_buf;
@@ -1202,8 +1528,8 @@ int z8_xm6_c2_dispatch_neupro_registry(
     req->magic             = Z8_XM6_REID_REQ_MAGIC;
     req->version           = Z8_XM6_REID_ABI_VERSION;
     req->opcode            = (uint16_t)Z8_XM6_REID_OP_RUN_NEUPRO_TASK;
-    req->seq               = ++slot->run_entries;
-    req->nonce             = C2P_PING_NONCE ^ req->seq;
+    slot->run_entries++;
+    req->nonce             = C2P_PING_NONCE ^ slot->run_entries;
     req->flags             = flags;
     req->task_id           = 0u;
     req->registry_dsp_va   = reg_dsp_va;
@@ -1217,22 +1543,37 @@ int z8_xm6_c2_dispatch_neupro_registry(
 
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu, cb_code = 0u;
     uint32_t err = c2p_submit_slot35_sync(
-        slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
+        hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
     );
-    __atomic_store_n(&hub->router_reserved[Z8_AI_ROUTER_RES_C2_LEASE], 0u, __ATOMIC_RELEASE);
     if (__atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u) {
-        hub->router_breaker_tripped = 1u;
+        __atomic_store_n(&hub->router_breaker_tripped, 1u, __ATOMIC_RELEASE);
     }
     if (err != C2P_ERR_OK) {
-        return -(int)(10u + err);
+        rc = -(int)(10u + err);
+        goto out;
+    }
+    if (!z8_ai_rg_epoch_fresh(hub, start_epoch)) {
+        uint32_t sd = __atomic_load_n(&rg->stale_result_dropped, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->stale_result_dropped, sd + 1u, __ATOMIC_RELAXED);
+        rc = -21;
+        goto out;
     }
     if (resp->magic != Z8_XM6_REID_RESP_MAGIC ||
         resp->status != Z8_XM6_REID_STATUS_OK ||
         resp->step_stage != 5u ||
         resp->neupro_rc != 0u) {
-        return -20;
+        rc = -20;
+        goto out;
     }
-    return 0;
+    rc = 0;
+
+out:
+    /* Never unconditionally clear quarantine or C2_LEASE on timeout!
+     * z8_ai_rg_release_reader clears ONLY OWN_C2_DISPATCH; if timeout entered
+     * quarantine, rg->c2_quarantine_active == 1 stays held until late cb + idle. */
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_DISPATCH);
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
+    return rc;
 #else
     (void)reg_dsp_va; (void)in_dsp_va; (void)out_dsp_va;
     (void)in_w; (void)in_h; (void)out_w; (void)out_h;

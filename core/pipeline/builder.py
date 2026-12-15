@@ -200,6 +200,7 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/sq-video/src/gen_sq_native_tables.py',
         # AI AF & VIP Face Priority modules (C 4.64)
         r / 'modules/ai-af/include/z8_subject_select_abi.h',
+        r / 'modules/ai-af/z8_ai_res_guard.h',
         r / 'modules/ai-af/z8_ai_async_loader.c',
         r / 'modules/ai-af/z8_ipu_oneshot_snap.c',
         r / 'modules/ai-af/z8_ipu_snap_trampoline.S',

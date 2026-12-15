@@ -71,6 +71,8 @@ extern "C" {
 #define Z8_M1_LERR_BAD_REQ        12u /* M1DIAG.REQ invalid / missing stage=1..4 */
 #define Z8_M1_LERR_BAD_IMG_IOMMU  13u /* input image buffer failed IOMMU map */
 #define Z8_M1_LERR_BAD_RESP       14u /* Slot 36 response magic mismatch */
+#define Z8_M1_LERR_BUSY_SKIP      15u /* Loader quiescing or Core 2 M1 quarantined */
+#define Z8_M1_LERR_STALE_SEQ      16u /* Slot 36 resp seq or model_epoch mismatch */
 
 /* Exact 1,024-byte control + IPC block @ 0x0A1171E400 (64B-aligned sub-blocks) */
 typedef struct z8_m1_u384_arm_state {
@@ -168,7 +170,9 @@ typedef struct z8_m1_arm64_host_ops {
     void    *user;
 } Z8M1Arm64HostOps;
 
+struct z8_ai_hub_state;
 void pb_m1_set_host_env(Z8M1U384ArmState *st, const Z8M1Arm64HostOps *ops);
+void pb_m1_set_host_hub(struct z8_ai_hub_state *hub);
 #endif
 
 /* Called by pb_c2t_on_submit AFTER C2T1 records orig slot/img_va, BEFORE DspFramework_SubmitAsync */

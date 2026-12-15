@@ -9,6 +9,7 @@
  *   - Independent monotonic microsecond timestamps (cntvct_el0 / cntfrq_el0)
  */
 #include "z8_m1_u384_arm64.h"
+#include "z8_ai_res_guard.h"
 
 #ifndef Z8_M1_ARM64_HOST_TEST
 #define M1_SAFE_BYPASS_VA         UINT64_C(0x0A1171B050)
@@ -29,11 +30,23 @@ extern void     pb_m1_orig_veh_parser(void *ctx);
 #include <string.h>
 static Z8M1U384ArmState *g_host_st = (Z8M1U384ArmState *)0;
 static const Z8M1Arm64HostOps *g_host_ops = (const Z8M1Arm64HostOps *)0;
+static Z8AiHubState *g_host_hub = (Z8AiHubState *)0;
 void pb_m1_set_host_env(Z8M1U384ArmState *st, const Z8M1Arm64HostOps *ops) {
     g_host_st = st;
     g_host_ops = ops;
 }
+void pb_m1_set_host_hub(struct z8_ai_hub_state *hub) {
+    __atomic_store_n(&g_host_hub, hub, __ATOMIC_RELEASE);
+}
 #endif
+
+static volatile Z8AiHubState *m1_get_hub(void) {
+#ifdef Z8_M1_ARM64_HOST_TEST
+    return (volatile Z8AiHubState *)__atomic_load_n(&g_host_hub, __ATOMIC_ACQUIRE);
+#else
+    return (volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA;
+#endif
+}
 
 __attribute__((noinline))
 static uint64_t m1_now_us(void) {
@@ -404,6 +417,16 @@ static uint32_t m1_stream_bundle(Z8M1U384ArmState *st, uint8_t *dst_copy,
  */
 __attribute__((noinline))
 static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64_t orig_out) {
+    volatile Z8AiHubState *hub = m1_get_hub();
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    uint32_t boot_slot3_epoch = 0u;
+    if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_M1, Z8_AI_RFLAG_CORE2_HW, &boot_slot3_epoch)) {
+        /* Loader quiescing/active or M1 quarantined: defer bootstrap cleanly without clobbering QDATA */
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        return;
+    }
+    uint32_t boot_m1_epoch = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
+
     st->load_attempted = 1u;
     st->active = st->rt_inited = 0u;
 
@@ -411,6 +434,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
     uint32_t stage_req = Z8_M1_STAGE_OFF;
     uint32_t dflags = 0u;
     if (!m1_parse_diag_req(st, &stage_req, &dflags)) {
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
     st->diag_stage_req = stage_req;
@@ -426,6 +450,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         st->safe_skips++;
         st->load_err = Z8_M1_LERR_SAFE_FLAG;
         st->last_err = Z8_M1_LERR_SAFE_FLAG;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -435,6 +460,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
     if (err != Z8_M1_LERR_OK) {
         st->load_err = err;
         st->last_err = err;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
     st->bundle_bytes  = tot;
@@ -445,6 +471,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         st->load_err   = Z8_M1_LERR_OK;
         st->last_err   = Z8_M1_LERR_OK;
         st->stage_done = 1u;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -453,6 +480,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
     if (!m1_dram_ok(pool_base)) {
         st->load_err = Z8_M1_LERR_BAD_POOL;
         st->last_err = Z8_M1_LERR_BAD_POOL;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
     uint64_t dst_va = pool_base + Z8_M1_QDATA_SLOT31_32_OFF;
@@ -461,6 +489,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         !m1_arm_to_dsp32((uint64_t)(uintptr_t)st, (uint32_t)sizeof(Z8M1U384ArmState), &s_dsp)) {
         st->load_err = Z8_M1_LERR_IOMMU;
         st->last_err = Z8_M1_LERR_IOMMU;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
     st->bundle_arm_va = dst_va;
@@ -472,6 +501,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         st->load_err   = Z8_M1_LERR_OK;
         st->last_err   = Z8_M1_LERR_OK;
         st->stage_done = 1u;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -480,6 +510,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         st->load_err = Z8_M1_LERR_OK;
         st->last_err = Z8_M1_LERR_OK;
         st->active   = 1u; /* Disarmed immediately after 1 PING submit */
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -489,6 +520,17 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         !m1_arm_to_dsp32(*(const volatile uint64_t *)(uintptr_t)orig_in, 3u * 256u * 384u, &img_dsp)) {
         st->load_err = Z8_M1_LERR_BAD_IMG_IOMMU;
         st->last_err = Z8_M1_LERR_BAD_IMG_IOMMU;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
+        return;
+    }
+
+    /* Re-verify Loader quiesce / Slot 29 epoch before touching live QDATA */
+    if (!z8_ai_rg_epoch_fresh(hub, boot_slot3_epoch) ||
+        __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != boot_m1_epoch ||
+        z8_ai_rg_m1_is_quarantined(rg)) {
+        st->load_attempted = 0u;
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -507,6 +549,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
         st->stage_done = 1u;
         st->load_err   = cerr;
         st->last_err   = cerr;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
     }
 
@@ -514,6 +557,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, uint64_t orig_in, uint64
     st->load_err = Z8_M1_LERR_OK;
     st->last_err = Z8_M1_LERR_OK;
     st->active   = 1u;
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
 }
 
 void pb_m1_on_submit(void *req_ptr) {
@@ -533,6 +577,31 @@ void pb_m1_on_submit(void *req_ptr) {
 
     /* Fast path: default-off or Stage 1/2/3 disarmed -> 100% stock Slot 31/32 */
     if (!st->active && !st->safe_bypass_ping) return;
+
+    volatile Z8AiHubState *hub = m1_get_hub();
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+
+    /* Stage 3 Quarantine: refuse to reuse st->req/st->resp while quarantined */
+    if (z8_ai_rg_m1_is_quarantined(rg)) {
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        return;
+    }
+
+    /* Overlapping submit while prior Slot 36 is still inflight -> enter quarantine! */
+    uint32_t prev_orig = __atomic_load_n(&st->inflight_orig_slot, __ATOMIC_ACQUIRE);
+    uint32_t prev_seq  = __atomic_load_n(&rg->m1_inflight_seq, __ATOMIC_ACQUIRE);
+    if (prev_orig != 0u || prev_seq != 0u) {
+        z8_ai_rg_m1_enter_quarantine(hub, rg, (prev_seq != 0u) ? prev_seq : st->seq, 1);
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        return;
+    }
+
+    /* Stage 1+2 Unified Core 2 lease (held until pb_m1_on_complete or Slot 29 reset) */
+    uint32_t submit_slot3_epoch = 0u;
+    if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_M1, Z8_AI_RFLAG_CORE2_HW, &submit_slot3_epoch)) {
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        return;
+    }
 
     /* Determine whether this Slot 36 dispatch is a safe PING or real inference */
     int is_ping = 0;
@@ -554,12 +623,20 @@ void pb_m1_on_submit(void *req_ptr) {
                 st->stage_done = 1u;
                 st->last_err = Z8_M1_LERR_BAD_IMG_IOMMU;
             } else {
+                z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
                 return;
             }
         }
     }
 
-    st->inflight_orig_slot      = slot_id;
+    uint32_t next_seq = st->seq + 1u;
+    if (next_seq == 0u) next_seq = 1u;
+    st->seq = next_seq;
+    uint32_t cur_m1_epoch = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rg->m1_inflight_epoch, cur_m1_epoch, __ATOMIC_RELEASE);
+    __atomic_store_n(&rg->m1_inflight_seq, next_seq, __ATOMIC_SEQ_CST);
+
+    __atomic_store_n(&st->inflight_orig_slot, slot_id, __ATOMIC_RELEASE);
     st->inflight_orig_in_param  = orig_in;
     st->inflight_orig_out_param = orig_out;
     st->inflight_req_va         = (uint64_t)(uintptr_t)req_ptr;
@@ -568,7 +645,7 @@ void pb_m1_on_submit(void *req_ptr) {
     memset(mreq, 0, sizeof(Z8M1U384ModeBReq));
     mreq->magic              = Z8_M1_REQ_MAGIC;
     mreq->version            = Z8_M1_ABI_VERSION;
-    mreq->seq                = ++st->seq;
+    mreq->seq                = next_seq;
     mreq->flags              = Z8_M1_REQ_FLAG_CHECK_VTABLE |
                                (is_ping ? Z8_M1_REQ_FLAG_PING
                                         : (st->rt_inited ? 0u : Z8_M1_REQ_FLAG_INIT_RT));
@@ -610,8 +687,20 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
     if (!req_ptr) return 0u;
     volatile uint8_t *rq = (volatile uint8_t *)req_ptr;
     uint32_t slot_id = *(const volatile uint32_t *)(rq + 0x08u);
+    volatile Z8AiHubState *hub = m1_get_hub();
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
     Z8M1U384ArmState *st = m1_get_state();
-    if (!st) return slot_id;
+    if (!st) {
+        /* Safe bypass active (e.g. standby quiesce): still drain M1 lease if Slot 29/36 completes */
+        if (slot_id == 29u) {
+            uint32_t dsp_st_s = *(const volatile uint32_t *)(rq + 0x30u);
+            if (!dsp_st_s) z8_ai_rg_on_core2_slot29_reset(hub);
+        } else if (slot_id == Z8_M1_CORE2_SLOT_ID) {
+            __atomic_store_n(&rg->m1_inflight_seq, 0u, __ATOMIC_SEQ_CST);
+            z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
+        }
+        return slot_id;
+    }
 
     uint32_t dsp_st = *(const volatile uint32_t *)(rq + 0x30u);
     if (slot_id == 29u) {
@@ -629,16 +718,17 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
             st->qdata_clobbered   = 0u;
             st->safe_bypass_ping  = 0u;
             st->req_parse_flags   = 0u;
-            st->inflight_orig_slot = 0u;
+            __atomic_store_n(&st->inflight_orig_slot, 0u, __ATOMIC_RELEASE);
             st->consec_err        = 0u;
+            /* Coordinate Core 2 reset across M1 + Slot 35 + Resource Guard */
+            z8_ai_rg_on_core2_slot29_reset(hub);
         }
         return 29u;
     }
     if (slot_id != Z8_M1_CORE2_SLOT_ID) return slot_id;
 
-    uint32_t orig_slot = st->inflight_orig_slot;
+    uint32_t orig_slot = __atomic_load_n(&st->inflight_orig_slot, __ATOMIC_ACQUIRE);
     uint64_t orig_out  = st->inflight_orig_out_param;
-    st->inflight_orig_slot = 0u;
     if (orig_slot == 31u || orig_slot == 32u) {
         *(volatile uint32_t *)(rq + 0x08u) = orig_slot;
         *(volatile uint64_t *)(rq + 0x10u) = st->inflight_orig_in_param;
@@ -646,6 +736,31 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
     }
 
     m1_cache_op(&st->resp, (uint32_t)sizeof(Z8M1U384ModeBResp), 1);
+    Z8_CONC_INJECT(Z8_CONC_PT_M1_BEFORE_COMPLETE_PUB, st->resp.seq, st->seq);
+
+    /* Stage 3 Quarantine Drain: late completion for quarantined Slot 36 request */
+    if (z8_ai_rg_m1_is_quarantined(rg)) {
+        uint32_t q_seq = __atomic_load_n(&rg->m1_quarantine_seq, __ATOMIC_ACQUIRE);
+        uint32_t sc = __atomic_load_n(&rg->stale_cb_dropped, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->stale_cb_dropped, sc + 1u, __ATOMIC_RELAXED);
+        st->dual_fresh = 0u;
+        m1_write_out_param(orig_out, 0u, (const Z8Elf2OutBox *)0);
+        if (q_seq == 0u || st->resp.seq == q_seq) {
+            __atomic_store_n(&st->inflight_orig_slot, 0u, __ATOMIC_RELEASE);
+            z8_ai_rg_m1_clear_quarantine(hub, rg, 1);
+        }
+        return Z8_M1_CORE2_SLOT_ID;
+    }
+
+    /* Stage 4 Generation & Epoch Validation before publishing ANY boxes */
+    uint32_t exp_seq = __atomic_load_n(&rg->m1_inflight_seq, __ATOMIC_ACQUIRE);
+    uint32_t exp_ep  = __atomic_load_n(&rg->m1_inflight_epoch, __ATOMIC_ACQUIRE);
+    uint32_t cur_ep  = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
+    int seq_ok = (st->resp.seq == st->seq) && (exp_seq == 0u || st->resp.seq == exp_seq);
+    int ep_ok  = (cur_ep == exp_ep);
+
+    __atomic_store_n(&st->inflight_orig_slot, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&rg->m1_inflight_seq, 0u, __ATOMIC_SEQ_CST);
 
     uint64_t now = m1_now_us();
     if (st->slot36_completes == 0u) st->first_complete_us = now;
@@ -653,6 +768,16 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
     st->slot36_completes++;
 
     st->dual_fresh = 0u;
+
+    if (!seq_ok || !ep_ok) {
+        uint32_t sd = __atomic_load_n(&rg->stale_result_dropped, __ATOMIC_RELAXED);
+        __atomic_store_n(&rg->stale_result_dropped, sd + 1u, __ATOMIC_RELAXED);
+        st->last_err = Z8_M1_LERR_STALE_SEQ;
+        st->frames_err++;
+        m1_write_out_param(orig_out, 0u, (const Z8Elf2OutBox *)0);
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
+        return Z8_M1_CORE2_SLOT_ID;
+    }
 
     /* Stage 3: Isolated PING completion */
     if (st->diag_stage_req == Z8_M1_STAGE_PING) {
@@ -676,12 +801,14 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
         st->active     = 0u;
         st->stage_done = 1u;
         m1_write_out_param(orig_out, 0u, (const Z8Elf2OutBox *)0);
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return Z8_M1_CORE2_SLOT_ID;
     }
 
     /* Stage 4 safe 0-box PING bypass (after disarm or failure): preserve first failure telemetry */
     if (st->safe_bypass_ping) {
         m1_write_out_param(orig_out, 0u, (const Z8Elf2OutBox *)0);
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return Z8_M1_CORE2_SLOT_ID;
     }
 
@@ -732,6 +859,7 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
             st->safe_bypass_ping = 1u;
         }
     }
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
     return Z8_M1_CORE2_SLOT_ID;
 }
 

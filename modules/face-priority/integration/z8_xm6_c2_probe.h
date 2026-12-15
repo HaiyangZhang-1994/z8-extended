@@ -206,6 +206,40 @@ int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t out_h
 );
 
+#ifdef Z8_XM6_C2_HOST_TEST
+struct z8_ai_hub_state;
+struct z8_faceprio_state;
+struct z8_nf_ctrl_view;
+struct z8_xm6_c2_dsp_req;
+
+typedef struct z8_xm6_c2_host_ops {
+    struct z8_ai_hub_state        *hub;
+    struct z8_nf_ctrl_view        *nf_ctrl;
+    uint32_t                      *standby_quiesce;
+    void                          *arena;
+    uint32_t                       arena_dsp_va;
+    uint8_t                       *fw_loaded2;
+    uint8_t                       *loader_fault;
+    uint32_t                      *core2_state;
+    uint32_t                      *mailbox_words; /* 4 x uint32_t */
+    int32_t  (*card_open)(void *user, const char *path, uint32_t flags, uint32_t attr);
+    uint32_t (*card_read)(void *user, int32_t fd, void *dst, uint32_t n, uint32_t *got);
+    uint32_t (*card_close)(void *user, int32_t fd);
+    void     (*submit_async)(void *user, struct z8_xm6_c2_dsp_req *req);
+    void     (*cancel_async)(void *user, struct z8_xm6_c2_dsp_req *req);
+    void     (*dcache_civac)(void *user, void *addr, uint32_t bytes);
+    void     (*dly_tsk)(void *user, uint32_t ms);
+    uint64_t (*now_us)(void *user);
+    uint32_t  timeout_ms;
+    uint32_t  drain_ms;
+    uint32_t  idle_samples;
+    void     *user;
+} Z8Xm6C2HostOps;
+
+void z8_xm6_c2_set_host_ops(const Z8Xm6C2HostOps *ops);
+void z8_xm6_c2_host_invoke_done_cb(uint32_t code, void *req_ptr);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -187,7 +187,7 @@ _Static_assert(offsetof(Z8Xm6ReidResp, step_stage) == 0x2Cu, "resp.step_stage");
  * 3. ARM64 EL1 DspFramework_SubmitAsync (0x40C909A8) & Cache Coherency Helpers
  * ============================================================================ */
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(Z8_XM6_C2_HOST_TEST)
 
 /* Exact 64B wire struct for DspFramework_SubmitAsync (0x40C909A8), matching Z8Xm6DspReq */
 typedef struct z8_xm6_c2_dsp_req {
@@ -208,6 +208,10 @@ typedef struct z8_xm6_c2_dsp_req {
 _Static_assert(sizeof(Z8Xm6Core2DspReq) == 0x40u, "Z8Xm6Core2DspReq must be 64 B");
 _Static_assert(offsetof(Z8Xm6Core2DspReq, callback) == 0x28u, "dsp_req.callback");
 _Static_assert(offsetof(Z8Xm6Core2DspReq, dsp_status) == 0x30u, "dsp_req.dsp_status");
+
+#endif /* __aarch64__ || Z8_XM6_C2_HOST_TEST */
+
+#if defined(__aarch64__) && !defined(Z8_XM6_C2_HOST_TEST)
 
 /*
  * Cache coherency rules for ARM64 EL1 <-> XM6 Core 2 DMA buffers:

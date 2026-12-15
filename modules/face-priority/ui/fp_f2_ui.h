@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Nikon Z8 C 4.71 — Native Photo f2 Custom Controls (shooting) Face Priority Injection.
  *
- * Linked strictly inside Bank 29 .fp_f2_menu (0x409FA000..0x409FF000, 20 KiB).
+ * Linked strictly inside Bank 29 .fp_f2_menu (0x40B6B000..0x40B70000, 20 KiB).
  *   - Page 0x1D1 (f2 Grid): overlays right function icon child (0x4BA7) with 0x810D
  *     and overrides bottom focus label (Hook 21 @ 0x405352FC) to 0x1F6E.
  *   - Page 0x221 (f2 Picker): preserves stock rows 0..118 1-to-1, wraps Row 118 (None)

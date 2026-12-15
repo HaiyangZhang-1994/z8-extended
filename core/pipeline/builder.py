@@ -6,7 +6,7 @@ NikonFirmwarePatch fork. Starts solely from the user's official Nikon Z8 C3.11
 stock firmware (Z_8_0311.bin) and this repository's modular sources:
   - core/     : shared Pure-EL1 runtime, display lib, ext_menu, Layer 0, CJK font, packager
   - modules/  : live-photo, filmsim-hdf, lut-3d (optional!), c64-slots, portrait-video, sq-video, usb-diag (optional, default OFF!), ai-af, face-priority
-  - compat/nfp: optional non-fork external NikonFirmwarePatch v0.5.1 relocator & composer
+  - compat/nfp: optional non-fork external NikonFirmwarePatch v0.5.2 relocator & composer
 """
 from __future__ import annotations
 
@@ -1078,7 +1078,27 @@ SECTIONS {
         p0ux_objs.append(o)
         subprocess.run([live_clang, *ext_flags, '-c', str(fp_ui / rel), '-o', str(o)], check=True)
 
-    # 1f. Link ELF
+    # 1f. Link ELF (read Stage 0 bytes early to chain NFP v0.5.2 hooks dynamically)
+    stage0_bytes = s0_main.read_bytes()
+
+    def _decode_s0_branch(va: int, expect_link: bool) -> int:
+        w = struct.unpack_from('<I', stage0_bytes, va - BASE)[0]
+        op = w >> 26
+        assert op == (0x25 if expect_link else 0x05), f'Expected {"BL" if expect_link else "B"} at {va:#x}, got {w:#010x}'
+        imm = ((w & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
+        return va + imm * 4
+
+    writer_hex = stage0_bytes[0x40EA3638 - BASE:0x40EA363C - BASE].hex()
+    live_old_writer_va = _decode_s0_branch(0x40EA3638, expect_link=True)
+    assert live_old_writer_va in (0x406CC134, 0x409F262C, 0x409F32AC), (
+        f'Unexpected 0x40EA3638 writer target {live_old_writer_va:#x} ({writer_hex})'
+    )
+
+    tile0_hex = stage0_bytes[0x404CC4C8 - BASE:0x404CC4CC - BASE].hex()
+    sq_tile0_chain_va = None if tile0_hex == '55d94029' else _decode_s0_branch(0x404CC4C8, expect_link=False)
+    banner_hex = stage0_bytes[0x404D3128 - BASE:0x404D312C - BASE].hex()
+    sq_banner_chain_va = 0x404D312C if banner_hex == '150940b9' else _decode_s0_branch(0x404D3128, expect_link=False)
+
     req_s0 = [
         'fx_memset', 'fx_memcpy', 'fx_memmove', 'fx_memcmp',
         'fx_native_display_attach_global', 'fx_native_display_detach',
@@ -1090,7 +1110,7 @@ SECTIONS {
     defs.update(
         live_menu_text_resume=0x4032E134, live_system_dispatch_resume=0x40D60ECC,
         live_old_movie_press=0x40A020C4, live_irq_resume=0x40E9083C,
-        live_old_writer=0x409F262C, live_closed_resume=0x408B7C20,
+        live_old_writer=live_old_writer_va, live_closed_resume=0x408B7C20,
         live_start_resume=0x40C26808, live_stop_resume=0x40C2681C,
         live_hold_resume=0x40C2682C, live_old_pool=0x4104356C,
         live_w5_bringup_resume=0x402F2D5C, live_stock_shutter_prepare=0x40F9CCCC,
@@ -1100,6 +1120,7 @@ SECTIONS {
         sq_w5_err_resume=0x402F66F8, sq_w5_pad_resume=0x402F675C,
         sq_key_hook_resume=0x41020F84, sq_imenu_enable_resume=0x404D8CD8,
         sq_imenu_tile0_resume=0x404CC4CC, sq_imenu_banner_resume=0x404D312C,
+        sq_imenu_banner_chain=sq_banner_chain_va,
         sq_c64_bmp_desc_chain=0x40B69150, sq_c64_bmp_ptr_chain=0x40B691B0,
         sq_rec_orient_lock_resume=0x4038D514, sq_muxer_b_fps_resume=0x40D212A8,
         sq_audio_mute_b_resume=0x40727C10, sq_isp_b_keep_resume=0x40D201E0,
@@ -1239,7 +1260,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x409ec000, "Bank 1 lut_core exhausted")
 
-  .fp_f2_menu 0x409fa000 : {{
+  .fp_f2_menu 0x40b6b000 : {{
     *v71nf_fpf2_*.o(.text*)
     *(.fp_f2_menu .fp_f2_menu.text*)
     . = ALIGN(16);
@@ -1247,7 +1268,7 @@ SECTIONS {{
     *(.rodata.fp_f2*)
     *(.fp_f2_menu.rodata*)
   }}
-  ASSERT(. <= 0x409ff000, "fp_f2_menu bank 0x409FA000..0x409FF000 exhausted")
+  ASSERT(. <= 0x40b70000, "fp_f2_menu bank 0x40B6B000..0x40B70000 exhausted")
 
   /* RETIRED & ZEROED: .enroll_ux (0x40A06000..0x40A10000) -- eliminates NFP ProRes scratch alias */
 
@@ -1360,7 +1381,15 @@ SECTIONS {{
 }}
 """
     ld1_path = s1 / 'payload.ld'
-    ld1_path.write_text('\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + ld1_body, encoding='utf-8')
+    tile0_chain_def = (
+        f'sq_imenu_tile0_chain = {sq_tile0_chain_va:#x};\n'
+        if sq_tile0_chain_va is not None
+        else 'PROVIDE(sq_imenu_tile0_chain = sq_imenu_tile0_default);\n'
+    )
+    ld1_path.write_text(
+        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def + ld1_body,
+        encoding='utf-8',
+    )
     elf1 = s1 / 'payload.elf'
     all_s1_objs = (
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
@@ -1390,7 +1419,7 @@ SECTIONS {{
         'v71r7_layer0_enqueue_hook', 'v71r7_layer0_display_hook', 'v71r7_layer0_vsync_hook',
         'v71r7_power_sync_hook',
         'sq_muxer_fps_entry', 'sq_vui_fps_entry', 'sq_audio_mute_entry', 'sq_isp_gate_entry',
-        'sq_w5_tail_pad_entry', 'sq_key_hook_entry', 'sq_imenu_enable_entry', 'sq_imenu_tile0_entry',
+        'sq_w5_tail_pad_entry', 'sq_key_hook_entry', 'sq_imenu_enable_entry', 'sq_imenu_tile0_entry', 'sq_imenu_tile0_default',
         'sq_imenu_banner_entry', 'sq_bmp_desc_entry', 'sq_bmp_ptr_entry', 'sq_rec_orient_lock_entry',
         'sq_muxer_b_fps_entry', 'sq_audio_mute_b_entry', 'sq_isp_gate_b_entry',
         'sq_nctg_fps_entry', 'sq_nctg_cap_fps_entry', 'sq_pb_cfg_fix_entry',
@@ -1478,7 +1507,7 @@ SECTIONS {{
         'lut_menu':     (0x40981000, 0x40990000),
         'filmsim':      (0x409B0000, 0x409D8000),
         'lut_core':     (0x409DB000, 0x409EC000),
-        'fp_f2_menu':   (0x409FA000, 0x409FF000),
+        'fp_f2_menu':   (0x40B6B000, 0x40B70000),
         'face_vault':   (0x40A14000, 0x40A20000),
         'af_aux':       (0x40A24000, 0x40A30000),
         'af_r113':      (0x40A32000, 0x40A40000),
@@ -1586,7 +1615,6 @@ SECTIONS {
     pb_syms = {p[2]: int(p[0], 16) for l in pb_nm.splitlines() if len(p := l.split()) == 3 and pb_lo <= int(p[0], 16) < pb_hi}
     symbols.update({k: v for k, v in pb_syms.items() if k.startswith('pb_')})
 
-    stage0_bytes = s0_main.read_bytes()
     s1_img = bytearray(stage0_bytes)
     assert not any(s1_img[pb_lo - BASE:pb_hi - BASE]), 'pb-fix37 bank 0x40196000..0x4019F020 not zero in stage0'
     s1_img[pb_lo - BASE:pb_lo - BASE + len(pb_bin)] = pb_bin
@@ -1663,7 +1691,7 @@ SECTIONS {
         (0x408B7C1C, 'bf6b3c78', 'live_closed_entry',       False),
         (0x406CD6A0, '0d380694', 'live_finalize_wrap',      True),
         (0x406CD75C, '7ec0ff97', 'live_event_wrap',         True),
-        (0x40EA3638, 'fd3bed97' if plan['compat_nfp_enabled'] else 'f90300aa', 'live_writer_wrap', True),
+        (0x40EA3638, writer_hex, 'live_writer_wrap', True),
         (0x406CD468, 'ae370694', 'live_open_wrap',          True),
         (0x402F2D58, 'ff0302d1', 'live_w5_bringup_entry',   False),
         (0x40F9CB64, '08014039', 'live_shutter_entry',      True),
@@ -1692,8 +1720,8 @@ SECTIONS {
         (0x402F66F4, '3d0740f9', 'sq_w5_tail_pad_entry',       False),
         (0x41020F80, 'ab220029', 'sq_key_hook_entry',          False),
         (0x404D8CD4, '09250839', 'sq_imenu_enable_entry',      False),
-        (0x404CC4C8, '55d94029', 'sq_imenu_tile0_entry',       False),
-        (0x404D3128, '150940b9', 'sq_imenu_banner_entry',      False),
+        (0x404CC4C8, tile0_hex,  'sq_imenu_tile0_entry',       False),
+        (0x404D3128, banner_hex, 'sq_imenu_banner_entry',      False),
         (0x4032DC80, '34ed2014', 'sq_bmp_desc_entry',          False),
         (0x4032DD60, '14ed2014', 'sq_bmp_ptr_entry',           False),
         (0x4038D510, 'f75bbda9', 'sq_rec_orient_lock_entry',   False),

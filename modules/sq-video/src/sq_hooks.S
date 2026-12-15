@@ -178,6 +178,8 @@ sq_imenu_enable_entry:
  * Hook 8: 0x404CC4C8 (ldp w21, w22, [x10, #4]) — Video i-Menu Slot 10 Icon
  *   On entry: w21 = slot_idx (0..11), x10 = matched 24B descriptor entry.
  *   If Video i-menu Slot 10 is active: w21 = 1 (PNG kind), w22 = 0x8100 + mode.
+ *   Otherwise chains to sq_imenu_tile0_chain (defaults to sq_imenu_tile0_default;
+ *   chained to NFP v0.5.2 marks_i_cell when compat/nfp is active).
  * ============================================================================ */
     .global sq_imenu_tile0_entry
     .type sq_imenu_tile0_entry, %function
@@ -192,6 +194,11 @@ sq_imenu_tile0_entry:
     b   sq_imenu_tile0_resume
 .Lsq_tile0_stock:
     SQ_RESTORE_CALLER
+    b   sq_imenu_tile0_chain
+
+    .global sq_imenu_tile0_default
+    .type sq_imenu_tile0_default, %function
+sq_imenu_tile0_default:
     ldp w21, w22, [x10, #4]
     b   sq_imenu_tile0_resume
 
@@ -199,6 +206,9 @@ sq_imenu_tile0_entry:
  * Hook 9: 0x404D3128 (ldr w21, [x8, #8]) — Video i-Menu Slot 10 Banner Title
  *   On entry: x8 = matched 24B entry, x19 = banner text widget.
  *   Replaces w21 with 0x1F60 + mode when Video i-menu Slot 10 is focused.
+ *   Otherwise restores caller regs (incl. x8) and chains to sq_imenu_banner_chain
+ *   (defaults to sq_imenu_banner_resume 0x404D312C; chained to NFP v0.5.2
+ *   marks_i_refresh when compat/nfp is active).
  * ============================================================================ */
     .global sq_imenu_banner_entry
     .type sq_imenu_banner_entry, %function
@@ -208,9 +218,14 @@ sq_imenu_banner_entry:
     mov w0, w21
     mov x1, x19
     bl  sq_imenu_override_banner_text
+    cmp w0, w21
+    b.eq .Lsq_banner_stock
     mov w21, w0
     SQ_RESTORE_CALLER
     b   sq_imenu_banner_resume
+.Lsq_banner_stock:
+    SQ_RESTORE_CALLER
+    b   sq_imenu_banner_chain
 
 /* ============================================================================
  * Hook 10: 0x4032DC80 (b 0x40B69150) — BMP Descriptor Provider Chain (0x8100..0x810D)

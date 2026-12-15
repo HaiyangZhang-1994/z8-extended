@@ -1,6 +1,6 @@
 {
   "schema": "v71nf.fp_f2_tables/v1",
-  "bank": ".fp_f2_menu (0x409FA000..0x409FF000)",
+  "bank": ".fp_f2_menu (0x40B6B000..0x40B70000)",
   "preimages": {
     "fp_f2_0x1d1_vec_ptr": "0xa028ffb48",
     "fp_f2_0x221_vec_ptr": "0xa02901948",

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Nikon Z8 C 4.71 — Native Photo f2 Custom Controls (shooting) Face Priority UI.
  *
- * Linked strictly inside Bank 29 .fp_f2_menu (0x409FA000..0x409FF000, 20 KiB).
+ * Linked strictly inside Bank 29 .fp_f2_menu (0x40B6B000..0x40B70000, 20 KiB).
  * Exact architectural twin of Video g2 S&Q (sq_native_ui.c + sq_engine.c):
  *   - Page 0x1D1 (f2 Grid): overlays child function icon (0x4BA7) with 0x810D;
  *     stock NVRAM = 0 (None) automatically renders plain [Btn] on row_w!

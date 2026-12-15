@@ -4,79 +4,194 @@
   "upstream": {
     "name": "NikonFirmwarePatch",
     "repository": "https://github.com/XinmiaoZhao/NikonFirmwarePatch",
-    "tag": "v0.5.1",
-    "commit": "25fefa1",
+    "tag": "v0.5.2",
+    "commit": "b01d1a6",
     "license": "GPL-3.0-only",
-    "distribution_policy": "external-only (not forked or vendored in z8-extended)"
+    "distribution_policy": "external-only (not forked or vendored in z8-extended)",
+    "about_nfp_omitted": true
   },
   "relocations": [
     {
-      "id": "region_a_heif_photo_shared",
+      "id": "r1_heif_base",
       "orig_range": ["0x40B70000", "0x40B72000"],
-      "new_range":  ["0x40AF8000", "0x40AFA000"],
-      "delta": "-0x78000",
-      "reason": "Vacate C64 moved bank (0x40B50000..0x40B8A000)"
+      "new_range":  ["0x40955000", "0x40957000"],
+      "delta": "-0x21B000",
+      "reason": "Vacate C64 / fp_f2_menu / cjk_ext_2 upper region (0x40B50000..0x40C00000); hosts sdr-heif + photo_shared"
     },
     {
-      "id": "region_b_photo_areas_part1",
-      "orig_range": ["0x40B7C000", "0x40B85000"],
-      "new_range":  ["0x40B12000", "0x40B1B000"],
-      "delta": "-0x6A000",
-      "reason": "Vacate C64 moved bank (0x40B50000..0x40B8A000)"
+      "id": "r2_heif_retouch",
+      "orig_range": ["0x40B72000", "0x40B74000"],
+      "new_range":  ["0x409FC000", "0x409FE000"],
+      "delta": "-0x176000",
+      "orig_rw_alias": "0xA10173F00",
+      "new_rw_alias": "0xA0FFFDF00",
+      "reason": "Vacate 0x40B72000..0x40B74000 into vacated fp_f2_menu cave; relocates heif-retouch snapshot RAM"
     },
     {
-      "id": "region_c_photo_areas_part2",
-      "orig_range": ["0x40B90000", "0x40B97000"],
-      "new_range":  ["0x40AF0000", "0x40AF7000"],
-      "delta": "-0xA0000",
-      "reason": "Vacate Stage 3 CJK font bank cjk_ext_2 (0x40B8A000..0x40C00000)"
+      "id": "r3_area_geom_pb",
+      "orig_range": ["0x40B7C000", "0x40B80000"],
+      "new_range":  ["0x40969000", "0x4096D000"],
+      "delta": "-0x213000",
+      "reason": "Vacate 0x40B7C000..0x40B80000; hosts area-formula, geometry, playback and resize tables"
     },
     {
-      "id": "region_d_q3_stash_ram",
+      "id": "r4a_area_menu",
+      "orig_range": ["0x40B80000", "0x40B80684"],
+      "new_range":  ["0x4096D000", "0x4096D684"],
+      "delta": "-0x213000",
+      "reason": "Vacate 0x40B80000..0x40B80684; hosts photo-areas crop menu table"
+    },
+    {
+      "id": "r4b_area_sizes",
+      "orig_range": ["0x40B82000", "0x40B82190"],
+      "new_range":  ["0x4096E000", "0x4096E190"],
+      "delta": "-0x214000",
+      "reason": "Vacate 0x40B82000..0x40B82190; hosts area-sizes unit"
+    },
+    {
+      "id": "r5_area_icons_wide",
+      "orig_range": ["0x40B84000", "0x40B866A0"],
+      "new_range":  ["0x40B45000", "0x40B48000"],
+      "delta": "-0x03F000",
+      "reason": "Vacate 0x40B84000..0x40B866A0; hosts photo-areas A12 icon PNGs and descriptors"
+    },
+    {
+      "id": "r6_area_af_tables",
+      "orig_range": ["0x40B88000", "0x40B8F200"],
+      "new_range":  ["0x40B11000", "0x40B18200"],
+      "delta": "-0x077000",
+      "reason": "Vacate C64/cjk_ext_2 boundary (0x40B88000..0x40B8F200); hosts AF-area geometry tables"
+    },
+    {
+      "id": "r7a_area_p2_quick",
+      "orig_range": ["0x40B90000", "0x40B92F20"],
+      "new_range":  ["0x40AF4000", "0x40AF6F20"],
+      "delta": "-0x09C000",
+      "reason": "Vacate Stage 3 cjk_ext_2 (0x40B8A000..0x40C00000); hosts C-low descriptor, area-thumbnail & area-quick"
+    },
+    {
+      "id": "r7b_area_p2_variants",
+      "orig_range": ["0x40B95000", "0x40B97000"],
+      "new_range":  ["0x40AF7000", "0x40AF9000"],
+      "delta": "-0x09E000",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts photo-areas variant descriptors"
+    },
+    {
+      "id": "r8_area_rawfx",
+      "orig_range": ["0x40B98000", "0x40B9A2A8"],
+      "new_range":  ["0x40971000", "0x409732A8"],
+      "delta": "-0x227000",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-rawfx (strictly below ai_ext 0x40976000)"
+    },
+    {
+      "id": "r9_area_hlg_develop",
+      "orig_range": ["0x40B9A400", "0x40B9AF98"],
+      "new_range":  ["0x40AF9400", "0x40AF9F98"],
+      "delta": "-0x0A1000",
+      "orig_rw_alias": "0xA1019AF80",
+      "new_rw_alias": "0xA100F9F80",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-hlg-develop + relocated RW-alias state"
+    },
+    {
+      "id": "r10_area_overlay",
+      "orig_range": ["0x40B9B000", "0x40B9BF98"],
+      "new_range":  ["0x40A11000", "0x40A11F98"],
+      "delta": "-0x18A000",
+      "orig_rw_alias": "0xA1019BF80",
+      "new_rw_alias": "0xA10011F80",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-overlay + relocated RW-alias state (between retired enroll_ux and face_vault)"
+    },
+    {
+      "id": "r11_area_marks",
+      "orig_range": ["0x40B9C000", "0x40B9CE20"],
+      "new_range":  ["0x409D9000", "0x409D9E20"],
+      "delta": "-0x1C3000",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-marks (chains with sq-video at 0x404CC4C8 & 0x404D3128)"
+    },
+    {
+      "id": "r12_area_retouch",
+      "orig_range": ["0x40B9D000", "0x40B9EE3C"],
+      "new_range":  ["0x40B0B000", "0x40B0CE3C"],
+      "delta": "-0x092000",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-retouch"
+    },
+    {
+      "id": "r13_area_c120_trim",
+      "orig_range": ["0x40B9F000", "0x40B9FD38"],
+      "new_range":  ["0x40B0D000", "0x40B0DD38"],
+      "delta": "-0x092000",
+      "orig_rw_alias": "0xA1019F000",
+      "new_rw_alias": "0xA1010D000",
+      "reason": "Vacate Stage 3 cjk_ext_2; hosts area-c120 + relocated trim RW-alias state"
+    },
+    {
+      "id": "r14_q3_stash_ram",
       "orig_va": "0x40950000",
       "orig_rw_alias": "0xA0FF50000",
       "new_va": "0x40952000",
       "new_rw_alias": "0xA0FF52000",
       "delta": "+0x2000",
       "reason": "Avoid runtime write overlap onto Stage 3 cjk_ext_1 (0x408C6000..0x40951000)"
+    },
+    {
+      "id": "str_tables_photo_tight",
+      "orig_range": ["0x40A88000", "0x40AFD6A0"],
+      "new_range":  ["0x40A80000", "0x40AF2C00"],
+      "delta": "-0x008000",
+      "reason": "Tighten 36 language offset tables (3264 entries/lang, About NFP omitted) strictly below .face_ux_grid (0x40AFA000)"
     }
   ],
   "special_sites": [
     {
       "id": "playback_fit_0x407138d0",
       "va": "0x407138D0",
-      "rule": "Preserve portrait-video aspect_fix (b 0x4019ffc0 -> 0x409708f0) when present; otherwise use NFP v0.5.1 evf_fit_hook (b 0x40968400)."
+      "rule": "Preserve portrait-video aspect_fix (b 0x4019ffc0 -> 0x409708f0) when present; otherwise use NFP v0.5.2 evf_fit_hook (b 0x40968400)."
     },
     {
       "id": "pool6_slot_0x40cf4620",
       "va": "0x40CF4620",
-      "rule": "Superset monotonicity: preserve z8-extended Pool #6 slot 0x001C2000 (>= NFP v0.5.1 0x0018D800); never downgrade."
+      "rule": "Superset monotonicity: preserve z8-extended Pool #6 slot 0x001C2000 (>= NFP v0.5.2 0x0018D800); never downgrade."
     },
     {
       "id": "loader_copy_end_0x41184d8c",
       "va": "0x41184D8C",
-      "rule": "Floor 0x40B50000; preserve higher z8-extended C64 (0x40B8A000) and CJK font (0x40C00000) boundaries."
+      "rule": "Floor 0x40B50000; preserve higher z8-extended C64/fp_f2_menu (0x40B8A000) and CJK font (0x40C00000) boundaries."
+    },
+    {
+      "id": "sq_imenu_tile0_chain_0x404cc4c8",
+      "va": "0x404CC4C8",
+      "rule": "Stage 1 sq-video hooks tile 0 and dynamically chains non-S&Q tiles to relocated NFP v0.5.2 area-marks marks_i_cell when present (else stock sq_imenu_tile0_default)."
+    },
+    {
+      "id": "sq_imenu_banner_chain_0x404d3128",
+      "va": "0x404D3128",
+      "rule": "Stage 1 sq-video hooks i-menu banner refresh and dynamically chains to relocated NFP v0.5.2 area-marks marks_i_refresh when present (else stock 0x404D312C)."
+    },
+    {
+      "id": "live_precapture_writer_chain_0x40ea3638",
+      "va": "0x40EA3638",
+      "rule": "Stage 1 live-photo dynamically decodes the existing BL target at 0x40EA3638 into live_old_writer (stock 0x406CC134, NFP v0.5.1 0x409F262C, or NFP v0.5.2 0x409F32AC)."
     }
   ],
   "forbidden_banks": [
-    { "name": "z8_low_caves",  "lo": "0x40196000", "hi": "0x40200000" },
-    { "name": "cjk_ext_1",     "lo": "0x408C6000", "hi": "0x40951000" },
-    { "name": "q3_stash_zero", "lo": "0x40952000", "hi": "0x40953000" },
-    { "name": "face_ux",       "lo": "0x40958000", "hi": "0x40960000" },
-    { "name": "ai_ext",        "lo": "0x40976000", "hi": "0x4097F000" },
-    { "name": "lut_menu",      "lo": "0x40981000", "hi": "0x40990000" },
-    { "name": "filmsim_rx",    "lo": "0x409B0000", "hi": "0x409D8000" },
-    { "name": "lut_core",      "lo": "0x409DB000", "hi": "0x409EC000" },
-    { "name": "fp_f2_menu",    "lo": "0x409FA000", "hi": "0x409FF000" },
-    { "name": "enroll_ux",     "lo": "0x40A06000", "hi": "0x40A10000" },
-    { "name": "face_vault",    "lo": "0x40A14000", "hi": "0x40A20000" },
-    { "name": "af_aux",        "lo": "0x40A24000", "hi": "0x40A30000" },
-    { "name": "af_r113",       "lo": "0x40A32000", "hi": "0x40A40000" },
-    { "name": "birdnp_v2",     "lo": "0x40A42000", "hi": "0x40A50000" },
-    { "name": "face_ux_grid",  "lo": "0x40AFA000", "hi": "0x40B00000" },
-    { "name": "face_reid_p0",  "lo": "0x40B01000", "hi": "0x40B08000" },
-    { "name": "face_ux_font",  "lo": "0x40B1B000", "hi": "0x40B20000" },
-    { "name": "face_ux_p0",    "lo": "0x40B49000", "hi": "0x40B50000" },
-    { "name": "c64_and_cjk2",  "lo": "0x40B50000", "hi": "0x40C00000" }
+    { "name": "z8_low_caves",      "lo": "0x40196000", "hi": "0x40200000" },
+    { "name": "cjk_ext_1",         "lo": "0x408C6000", "hi": "0x40951000" },
+    { "name": "q3_stash_zero",     "lo": "0x40952000", "hi": "0x40953000" },
+    { "name": "face_ux",           "lo": "0x40958000", "hi": "0x40960000" },
+    { "name": "ai_ext",            "lo": "0x40976000", "hi": "0x4097F000" },
+    { "name": "lut_menu",          "lo": "0x40981000", "hi": "0x40990000" },
+    { "name": "filmsim_rx",        "lo": "0x409B0000", "hi": "0x409D8000" },
+    { "name": "lut_core",          "lo": "0x409DB000", "hi": "0x409EC000" },
+    { "name": "legacy_movie_hook", "lo": "0x40A02000", "hi": "0x40A06000" },
+    { "name": "enroll_ux_retired", "lo": "0x40A06000", "hi": "0x40A10000" },
+    { "name": "face_vault",        "lo": "0x40A14000", "hi": "0x40A20000" },
+    { "name": "af_aux",            "lo": "0x40A24000", "hi": "0x40A30000" },
+    { "name": "af_r113",           "lo": "0x40A32000", "hi": "0x40A40000" },
+    { "name": "birdnp_v2",         "lo": "0x40A42000", "hi": "0x40A50000" },
+    { "name": "face_ux_grid",      "lo": "0x40AFA000", "hi": "0x40B00000" },
+    { "name": "face_reid_p0",      "lo": "0x40B01000", "hi": "0x40B08000" },
+    { "name": "face_ux_font",      "lo": "0x40B1B000", "hi": "0x40B20000" },
+    { "name": "face_ux_p0",        "lo": "0x40B49000", "hi": "0x40B50000" },
+    { "name": "c64_fpf2_and_cjk2", "lo": "0x40B50000", "hi": "0x40C00000" }
   ]
 }

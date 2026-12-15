@@ -151,7 +151,7 @@ def main():
         ('v71r7_lut_menu_bank', 0x40981000, 0x40990000),
         ('filmsim_bank',        0x409B0000, 0x409D8000),
         ('v71r7_lut_core_bank', 0x409DB000, 0x409EC000),
-        ('nfp_strings_bank',    0x40A50000, 0x40AF0000),
+        ('nfp_strings_bank',    0x40A50000, 0x40AF3470),
     ]
     for pname, ps, pe in preserved:
         assert old[ps - BASE:pe - BASE] == new[ps - BASE:pe - BASE], f"Preserved bank {pname} modified!"

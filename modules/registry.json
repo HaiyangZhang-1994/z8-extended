@@ -75,7 +75,7 @@
       "depends": ["core"],
       "banks": [
         { "name": "c64_moved",    "lo": "0x40B50000", "hi": "0x40B5F000" },
-        { "name": "c64_moved_hi", "lo": "0x40B62000", "hi": "0x40B66000" }
+        { "name": "c64_moved_hi", "lo": "0x40B62000", "hi": "0x40B6B000" }
       ],
       "summary": "Self-contained 64-slot Custom Picture Control expansion (C-1..C-64) with dual-card persistence and Fn+dial cycling, relocated cleanly above NFP regions."
     },
@@ -139,7 +139,7 @@
       "banks": [
         { "name": "ai_core",      "lo": "0x401A3000", "hi": "0x401B0000" },
         { "name": "face_ux",      "lo": "0x40958000", "hi": "0x40960000" },
-        { "name": "fp_f2_menu",   "lo": "0x409FA000", "hi": "0x409FF000" },
+        { "name": "fp_f2_menu",   "lo": "0x40B6B000", "hi": "0x40B70000" },
         { "name": "face_vault",   "lo": "0x40A14000", "hi": "0x40A20000" },
         { "name": "face_ux_grid", "lo": "0x40AFA000", "hi": "0x40B00000" },
         { "name": "face_reid_p0", "lo": "0x40B01000", "hi": "0x40B08000" },
@@ -152,21 +152,28 @@
   },
   "compat_adapters": {
     "nfp": {
-      "name": "Upstream NikonFirmwarePatch (v0.5.1) Non-Fork Compatibility Layer",
+      "name": "Upstream NikonFirmwarePatch (v0.5.2) Non-Fork Compatibility Layer",
       "path": "compat/nfp",
       "upstream_repo": "https://github.com/XinmiaoZhao/NikonFirmwarePatch",
-      "upstream_tag": "v0.5.1",
+      "upstream_tag": "v0.5.2",
       "upstream_license": "GPL-3.0-only",
       "optional": true,
       "default_enabled": false,
       "relocated_banks": [
-        { "name": "nfp_framing_fixes", "lo": "0x40968000", "hi": "0x4096F000" },
-        { "name": "nfp_q3_stash",      "lo": "0x40952000", "hi": "0x40953000" },
-        { "name": "nfp_area_part2",    "lo": "0x40AF0000", "hi": "0x40AF7000" },
-        { "name": "nfp_heif_shared",   "lo": "0x40AF8000", "hi": "0x40AFA000" },
-        { "name": "nfp_area_part1",    "lo": "0x40B12000", "hi": "0x40B1B000" }
+        { "name": "nfp_q3_stash",       "lo": "0x40952000", "hi": "0x40953000" },
+        { "name": "nfp_heif_base",      "lo": "0x40955000", "hi": "0x40957000" },
+        { "name": "nfp_framing_fixes",  "lo": "0x40968000", "hi": "0x40969000" },
+        { "name": "nfp_area_geom_menu", "lo": "0x40969000", "hi": "0x4096F000" },
+        { "name": "nfp_area_rawfx",     "lo": "0x40971000", "hi": "0x40974000" },
+        { "name": "nfp_area_marks",     "lo": "0x409D9000", "hi": "0x409DA000" },
+        { "name": "nfp_heif_retouch",   "lo": "0x409FC000", "hi": "0x409FE000" },
+        { "name": "nfp_area_overlay",   "lo": "0x40A11000", "hi": "0x40A12000" },
+        { "name": "nfp_area_p2_hlg",    "lo": "0x40AF4000", "hi": "0x40AFA000" },
+        { "name": "nfp_area_retouch",   "lo": "0x40B0B000", "hi": "0x40B0E000" },
+        { "name": "nfp_area_af_tables", "lo": "0x40B11000", "hi": "0x40B19000" },
+        { "name": "nfp_area_icons",     "lo": "0x40B45000", "hi": "0x40B48000" }
       ],
-      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of upstream XinmiaoZhao/NikonFirmwarePatch v0.5.1, relocates its 4 conflicting regions strictly below 0x40B50000, coordinates 3 superset hooks, and composes cleanly onto z8-extended."
+      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2, relocates all 16 conflicting code/data units + 4 new RW-alias RAM pages strictly below 0x40B50000 (omitting shadowed About NFP), coordinates superset & chained hooks (0x404CC4C8, 0x404D3128, 0x40EA3638, 0x407138D0, 0x40CF4620, 0x41184D8C), and composes cleanly onto z8-extended."
     }
   },
   "profiles": {

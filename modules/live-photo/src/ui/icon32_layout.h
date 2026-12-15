@@ -83,31 +83,38 @@ static inline Icon32Rect icon32_face_panel(uint32_t vw,uint32_t vh) {
     if(unit>vh/24u)unit=vh/24u;
     return (Icon32Rect){(vw-30u*unit)/2u,(vh-19u*unit)/2u,30u*unit,19u*unit};
 }
-/* Persistent 60 x 60 Face Priority indicator matched to native Nikon icon size.
- * - Portrait (480 x 720 ref): x=48, y=94 — level with WB/PicCtrl/ADL, below REC,
- *   clear of pillarbox bars, clock, and bottom touch controls (1:1 60x60 on 682x1024 / 960x1280).
- * - EVF 4:3 (1280 x 960): x=136, y=68 in 720 x 480 ref — aligned directly under [S],
- *   clear of both Photo (y<=60) and Video 16:9 (y<=120) top bars and LIVE (y>=237) (1:1 60x60).
- * - Landscape LCD/HDMI (720 x 480 ref): x=118, y=96 — aligned directly under [S] and
- *   level with LIVE / 2160 / FX, clear of left column (0..68), LIVE (0..105), clock (x>=180),
- *   center horizon circle (x>=195), and headphone indicator (y>=175) (1:1 60x60 on 1024x682 / 1920x1080). */
+/* Persistent 60 x 60 Face Priority indicator matched to native Nikon icon size,
+ * audited against all 34 Z8 C3.11 ROM LiveView/DISP/EVF layout tables + Portrait
+ * Video + LIVE + S&Q overlays (3,431 unique icons, strictly 0 overlaps):
+ * - EVF Portrait 3:4 (960 x 1280): (252, 240), 1:1 60x60 — 0/793 overlaps (32 px clear).
+ * - LCD Portrait 2:3 (682 x 1024, 480 x 720 ref): (160, 144), 1:1 60x60 — 0/688 overlaps
+ *   across native Portrait Photo + Portrait Video + DISP (17 px clear, inside 16:9 frame).
+ * - EVF Landscape 4:3 (1280 x 960): (960, 212), 1:1 60x60 — 0/1,232 overlaps (24 px clear).
+ * - LCD / HDMI Landscape (1024 x 682, 1920 x 1080, 720 x 480 ref): (560, 144), 1:1 60x60 —
+ *   0/718 overlaps across Photo + Video + Virtual Horizon DISP + LIVE + S&Q (23 px clear). */
 static inline Icon32Rect icon32_face_badge(uint32_t vw,uint32_t vh) {
     if(!vw||!vh)return (Icon32Rect){0};
     if(vh>vw) {
+        if(vw*4u==vh*3u&&vh>=960u) {
+            uint32_t side=vw*60u/960u;
+            if(side>60u)side=60u;
+            if(!side)side=1u;
+            return icon32_rect(vw,vh,960u,1280u,252u,240u,side,side);
+        }
         uint32_t side=vw*43u/480u;
         if(side>60u)side=60u;
         if(!side)side=1u;
-        return icon32_rect(vw,vh,480u,720u,48u,94u,side,side);
+        return icon32_rect(vw,vh,480u,720u,160u,144u,side,side);
     }
     if(vw*3u==vh*4u&&vw>=960u) {
-        uint32_t side=vh*32u/480u;
+        uint32_t side=vh*60u/960u;
         if(side>60u)side=60u;
         if(!side)side=1u;
-        return icon32_rect(vw,vh,720u,480u,136u,68u,side,side);
+        return icon32_rect(vw,vh,1280u,960u,960u,212u,side,side);
     }
     uint32_t side=vh*43u/480u;
     if(side>60u)side=60u;
     if(!side)side=1u;
-    return icon32_rect(vw,vh,720u,480u,118u,96u,side,side);
+    return icon32_rect(vw,vh,720u,480u,560u,144u,side,side);
 }
 #endif

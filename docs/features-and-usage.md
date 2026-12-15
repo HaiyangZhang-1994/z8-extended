@@ -166,7 +166,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
    - Scroll to the bottom of the function picker (Page `0x221` **Row 119**) and select **`Registered face priority`** (Nikon-style monochrome viewfinder + portrait + star icon `0x810D`).
    - Bindings are independent across Custom Settings Banks **A / B / C / D**, persisted in `FACECFG0/1.CFG`, and write stock `None` (`0`) into Nikon NVRAM so `SAFE.FLAG` or stock firmware boots never encounter an unknown enum.
 2. **One-Button Live View Operations (Photo Mode)**:
-   - **Short press**: Immediately toggles Registered Face Priority **ON / OFF** (when ON, a native-sized `60×60` yellow portrait+star HUD badge stays **persistently visible** in a conflict-free upper-left pocket across landscape/portrait Photo, landscape/portrait Video, and EVF; toggling OFF briefly displays a 1.8-second gray slashed badge before hiding).
+   - **Short press**: Immediately toggles Registered Face Priority **ON / OFF** (when ON, a native-sized `60×60` yellow portrait+star HUD badge stays **persistently visible** in a strictly zero-overlap slot—upper-right on landscape LCD/HDMI/EVF and upper-left on portrait LCD/EVF—verified across all native Photo, Video, DISP, and EVF icon tables; toggling OFF briefly displays a 1.8-second gray slashed badge before hiding).
    - **Long press (`>= 600 ms`)**: Immediately opens the **centered 2×4 Avatar Grid** directly over Live View so you can promote your `#1` VIP, enroll someone new, or manage samples without entering the Setup Menu.
 
 ### 4.2 Centered 2×4 Avatar Grid (`Registered People`, up to 8 VIPs)

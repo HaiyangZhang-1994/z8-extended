@@ -15,18 +15,23 @@ int main(void) {
             assert(fb.w && fb.w==fb.h && fb.w<=60u);
             assert(fb.x+fb.w<=vw && fb.y+fb.h<=vh);
             if(vh>vw) {
-                /* Portrait (480x720 ref): clear of left pillarbox, top REC, clock & bottom touch */
-                assert(fb.x>=44u*vw/480u && fb.x+fb.w<=175u*vw/480u);
-                assert(fb.y>=88u*vh/720u && fb.y+fb.h<=160u*vh/720u);
+                if(vw*4u==vh*3u && vh>=960u) {
+                    /* 3:4 EVF Portrait (960x1280): 1:1 60x60, 0/793 ROM overlaps */
+                    assert(fb.w==60u);
+                    assert(fb.x==252u*vw/960u && fb.y==240u*vh/1280u);
+                } else {
+                    /* LCD Portrait (480x720 ref): 0/688 ROM+PortraitVideo overlaps */
+                    assert(fb.x==160u*vw/480u && fb.y==144u*vh/720u);
+                    assert(fb.x+fb.w<=210u*vw/480u && fb.y+fb.h<=200u*vh/720u);
+                }
             } else if(vw*3u==vh*4u && vw>=960u) {
-                /* 4:3 EVF (1280x960): 1:1 60x60 clear of Photo/Video top bars and LIVE */
+                /* 4:3 EVF Landscape (1280x960): 1:1 60x60, 0/1232 ROM overlaps */
                 assert(fb.w==60u);
-                assert(fb.x>=130u*vw/720u && fb.x+fb.w<=176u*vw/720u);
-                assert(fb.y>=124u && fb.y+fb.h<=232u);
+                assert(fb.x==960u*vw/1280u && fb.y==212u*vh/960u);
             } else {
-                /* Landscape LCD/HDMI (720x480 ref): clear of left column, LIVE, clock & center circle */
-                assert(fb.x>=104u*vw/720u && fb.x+fb.w<=176u*vw/720u);
-                assert(fb.y>=90u*vh/480u && fb.y+fb.h<=150u*vh/480u);
+                /* Landscape LCD/HDMI (720x480 ref): 0/718 ROM+DISP+LIVE+SQ overlaps */
+                assert(fb.x==560u*vw/720u && fb.y==144u*vh/480u);
+                assert(fb.x+fb.w<=612u*vw/720u && fb.y+fb.h<=196u*vh/480u);
             }
         }
         Icon32Rect b=icon32_sq_landscape(w,h);

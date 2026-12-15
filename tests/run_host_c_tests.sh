@@ -22,6 +22,24 @@ echo "Host ASan+UBSan: landscape S&Q badge clearance"
   "$ROOT/tests/test_sq_layout.c" -o "$TMPDIR_TESTS/test_sq_layout"
 "$TMPDIR_TESTS/test_sq_layout"
 
+echo "Host ASan+UBSan: S&Q playback reorder group fix (Hook 22 + Hook 19)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_sq_pb_group_host.c" \
+  "$ROOT/modules/sq-video/src/sq_engine.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  -o "$TMPDIR_TESTS/test_sq_pb_group_host"
+"$TMPDIR_TESTS/test_sq_pb_group_host"
+
 echo "[1/9] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \

@@ -28,6 +28,7 @@
  *   19.  0x4071AFF0 (03641794: bl #0x40cf3ffc)            -> sq_pb_cfg_fix_entry     (MoviePlayCfg slow-mo sanitizer)
  *   20.  0x40D51974 (7a9b0994: bl #0x40fb875c)            -> z8_enroll_s2_hook_entry (Full-shutter S2 enroll capture)
  *   21.  0x405352FC (e103162a: mov w1, w22)               -> fp_f2_focus_text_entry  (Photo f2 Page 0x1D1 focus label)
+ *   22.  0x40CF9A04 (88020039: strb w8, [x20])            -> sq_pb_group_fix_entry   (Playback reorder group fix)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -459,3 +460,23 @@ fp_f2_focus_text_entry:
     SQ_RESTORE_CALLER
     b   fp_f2_focus_text_resume
     .size fp_f2_focus_text_entry, . - fp_f2_focus_text_entry
+
+/* ============================================================================
+ * Hook 22: 0x40CF9A04 (strb w8, [x20]) — Playback Reorder Group Fix
+ *   At tail of 0x40CF9960 (void get_group_gop(u8 *group_out, u8 *gop_out)):
+ *   x20 = group_out, x19 = gop_out, w9 = stock_gop (live), w8 & 0xFF = stock_group
+ *   (note: 0x40CF99F8 shifts 0x04030101 >> 16 leaving upper byte 0x04 in w8!).
+ *   Saves caller-saved w9 & x30, resolves effective group via sq_on_pb_group_fix(),
+ *   stores byte to [x20], and resumes at 0x40CF9A08 (strb w9, [x19]).
+ * ============================================================================ */
+    .global sq_pb_group_fix_entry
+    .type   sq_pb_group_fix_entry, %function
+sq_pb_group_fix_entry:
+    stp x9, x30, [sp, #-16]!
+    and w0, w8, #0xff
+    bl  sq_on_pb_group_fix
+    mov w8, w0
+    ldp x9, x30, [sp], #16
+    strb w8, [x20]
+    b   sq_pb_group_fix_resume
+    .size sq_pb_group_fix_entry, . - sq_pb_group_fix_entry

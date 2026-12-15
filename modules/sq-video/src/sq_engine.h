@@ -283,6 +283,11 @@ void     sq_on_audio_mute_ptr(uint32_t *fmt_ptr);
 uint32_t sq_on_isp_frame_b(void);
 void     sq_on_nctg_fps(uint8_t *nctg_fps_pair);
 void     sq_on_pb_cfg_fix(uint8_t *play_cfg);
+uint32_t sq_pb_group_resolve(uint32_t stock_group, uint32_t safe_bypass,
+                             uint32_t play_codec, uint32_t mp4_codec,
+                             uint32_t mp4_w, uint32_t mp4_h,
+                             uint32_t mp4_ctts_state);
+uint32_t sq_on_pb_group_fix(uint32_t stock_group);
 
 /* Video i-menu (Page 0x5D8) Hooks 7..11 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
 uint32_t       sq_imenu_override_disable(uint32_t orig_disable, uint32_t mode_id, uint32_t slot_idx);

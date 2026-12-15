@@ -344,6 +344,11 @@ extern uint32_t z8_sq_host_imenu_mode_id;
 extern uint32_t z8_sq_host_imenu_slot;
 extern int16_t  z8_sq_host_g1_slot;
 extern uint32_t z8_sq_host_get_setting(uint32_t setting_id);
+extern uint32_t z8_sq_host_pb_play_codec;
+extern uint32_t z8_sq_host_pb_mp4_codec;
+extern uint32_t z8_sq_host_pb_mp4_w;
+extern uint32_t z8_sq_host_pb_mp4_h;
+extern uint32_t z8_sq_host_pb_mp4_ctts_state;
 
 static inline int sq_is_movie_mode(void) { return z8_sq_host_movie_mode != 0u; }
 static inline uint32_t sq_read_native_orient(void) { return z8_sq_host_native_orient; }
@@ -359,6 +364,11 @@ static inline int sq_is_imenu_page_top(void) { return z8_sq_host_imenu_open != 0
 static inline int16_t sq_read_g1_slot(void) { return z8_sq_host_g1_slot; }
 static inline uint32_t sq_rom_get_setting(uint32_t id) { return z8_sq_host_get_setting(id); }
 static inline int sq_valid_ram_ptr(uintptr_t a, uint32_t sz) { (void)sz; return a != 0u; }
+static inline uint32_t sq_read_pb_play_codec(void) { return z8_sq_host_pb_play_codec; }
+static inline uint32_t sq_read_pb_mp4_codec(void)  { return z8_sq_host_pb_mp4_codec; }
+static inline uint32_t sq_read_pb_mp4_w(void)      { return z8_sq_host_pb_mp4_w; }
+static inline uint32_t sq_read_pb_mp4_h(void)      { return z8_sq_host_pb_mp4_h; }
+static inline uint32_t sq_read_pb_mp4_ctts(void)   { return z8_sq_host_pb_mp4_ctts_state; }
 #else
 static inline int sq_is_movie_mode(void) {
     return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA03BD062C) != 0u;
@@ -388,6 +398,25 @@ static inline uint32_t sq_rom_get_setting(uint32_t id) {
 }
 static inline int sq_valid_ram_ptr(uintptr_t a, uint32_t sz) {
     return a >= UINT64_C(0xA00000000) && a <= UINT64_C(0xA40000000) - sz && !(a & 7u);
+}
+/* Playback engine MoviePlayCfg at 0xA031957E8 (+0x04 = codec: 0=H.264/AVC, 1=HEVC)
+ * and MP4 demuxer open info at 0xA0319F270 (populated by 0x40CFC110, cleared by
+ * 0x40CFB470): +0x00=mp4_codec (0=avcC), +0x08=width, +0x0C=height,
+ * +0x30=ctts_stss_state (2=both 'ctts'&'stss', 1='stss' only, 0=none). */
+static inline uint32_t sq_read_pb_play_codec(void) {
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA031957EC);
+}
+static inline uint32_t sq_read_pb_mp4_codec(void) {
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA0319F270);
+}
+static inline uint32_t sq_read_pb_mp4_w(void) {
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA0319F278);
+}
+static inline uint32_t sq_read_pb_mp4_h(void) {
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA0319F27C);
+}
+static inline uint32_t sq_read_pb_mp4_ctts(void) {
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA0319F2A0);
 }
 static inline void *sq_current_page_ptr(void) {
     return ((void *(*)(void))(uintptr_t)UINT64_C(0x403DBDB4))();
@@ -943,6 +972,46 @@ void sq_on_pb_cfg_fix(uint8_t *play_cfg) {
 
     wr_le32(play_cfg + 0x0Cu, fps_mode - 5u); /* 7->2 (30p), 8->3 (25p), 9->4 (24p) */
     play_cfg[0x28u] = 0u;                     /* Clear is_slow so 0x40CF9258 uses normal fps */
+}
+
+/* Pure resolver for Hook 22 (0x40CF9A04):
+ * Nikon's static group planner (0x40CF9960 -> 0x402F3260 -> 0x42A002D4) returns
+ * group=3 (IBBP [2,0,1] reorder) for 1080p 24/25/30/50/60p H.264 solely from
+ * container output FPS. 120p/100p N-RAW S&Q proxies are encoded as IPPP without
+ * B-frames (no 'ctts' box), so Nikon's MP4 demuxer sets 0xA0319F2A0 = 1 (instead
+ * of 2 when both 'ctts' and 'stss' exist). Downgrading group 3 -> 1 for opened
+ * AVC streams with ctts_stss_state < 2 fixes all four downstream consumers:
+ *   - 0x40CF94A4 (reorder callback -> sequential 0,1,2 passthrough)
+ *   - 0x40CF98A4 (decoder start -> Wave5 [0xA02E98508+0x738] & 0xA031B0D4C)
+ *   - 0x40CFFE6C (frame feeder -> skips mod-3 B-frame index adjustment)
+ *   - 0x40CF8114 (seek/scrub snapper -> aligns to k*gop + 1)
+ * All clips with B-frames ('ctts' present -> state == 2, including N-RAW/
+ * ProRes RAW/H.264 60->30 and stock 1080p <=60p AVC) stay strictly untouched. */
+uint32_t sq_pb_group_resolve(uint32_t stock_group, uint32_t safe_bypass,
+                             uint32_t play_codec, uint32_t mp4_codec,
+                             uint32_t mp4_w, uint32_t mp4_h,
+                             uint32_t mp4_ctts_state) {
+    uint32_t g = stock_group & 0xFFu;
+    if (g != 3u) return g;
+    if (safe_bypass != 0u) return g;
+    if (play_codec != 0u) return g;
+    if (mp4_codec == 0u && mp4_w != 0u && mp4_h != 0u && mp4_ctts_state < 2u) {
+        return 1u;
+    }
+    return g;
+}
+
+/* Hook 22 (0x40CF9A04): Playback Reorder Group Fix for Non-CTTS H.264 Proxies */
+uint32_t sq_on_pb_group_fix(uint32_t stock_group) {
+    return sq_pb_group_resolve(
+        stock_group,
+        z8_nf_ctrl()->safe_bypass,
+        sq_read_pb_play_codec(),
+        sq_read_pb_mp4_codec(),
+        sq_read_pb_mp4_w(),
+        sq_read_pb_mp4_h(),
+        sq_read_pb_mp4_ctts()
+    );
 }
 
 /* Hook 5 (0x402F66F4): Wave5 4-Frame Batch Flush Clean Tail-Pad */

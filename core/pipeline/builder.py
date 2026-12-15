@@ -1417,12 +1417,13 @@ SECTIONS {{
         'live_shutter_event_wait', 'live_shutter_status', 'live_shutter_volume',
         'live_layout_switch_wrap', 'live_movs_alloc_wrap', 'live_prores_bringup_entry',
         'live_subpool_carve_wrap', 'live_pb_arbiter_exit_wrap',
-        # FilmSim Photo 25 hooks (14 base + 2 Auto Review + 9 HEVC Still)
+        # FilmSim Photo 26 hooks (14 base + 2 Auto Review + 9 HEVC Still + 1 MakerNote Tag 0x006B)
         'z8_np_hook_resize', 'z8_np_hook_thumbnail', 'z8_np_hook_cleanup',
         'z8_np_wait64_stub', 'z8_np_wait54_stub', 'z8_np_thumbnail_resize_stub',
         'z8_np_engine19_stub', 'z8_np_engine19_job2_stub', 'z8_np_engine21_stub',
         'z8_np_review_scaler1_stub', 'z8_np_review_scaler2_stub',
         'z8_np_hevc19_start_stub', 'z8_np_hevc19_finish_stub', 'z8_np_hevc20_sync_stub',
+        'z8_np_mn_inject_stub',
         # Layer 0 + Power + S&Q + FacePrio / AI / CVT1
         'v71r7_layer0_enqueue_hook', 'v71r7_layer0_display_hook', 'v71r7_layer0_vsync_hook',
         'v71r7_power_sync_hook',

@@ -40,6 +40,24 @@ echo "Host ASan+UBSan: S&Q playback reorder group fix (Hook 22 + Hook 19)"
   -o "$TMPDIR_TESTS/test_sq_pb_group_host"
 "$TMPDIR_TESTS/test_sq_pb_group_host"
 
+echo "Host ASan+UBSan: Nikon MakerNote Tag 0x006B Film Grain metadata (photo_hooks.c)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DFILMSIM_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/filmsim-hdf/src/photo" \
+  -I"$ROOT/modules/filmsim-hdf/src/runtime" \
+  -I"$ROOT/modules/filmsim-hdf/src/pipeline" \
+  -I"$ROOT/modules/filmsim-hdf/src/hdf" \
+  -I"$ROOT/modules/filmsim-hdf/src/zf_grain" \
+  -I"$ROOT/modules/filmsim-hdf/src/xm6" \
+  -I"$ROOT/modules/lut-3d/lut_core" \
+  -I"$ROOT/modules/live-photo/src" \
+  "$ROOT/tests/test_mn_film_grain_host.c" \
+  "$ROOT/modules/filmsim-hdf/src/photo/photo_hooks.c" \
+  -o "$TMPDIR_TESTS/test_mn_film_grain_host"
+"$TMPDIR_TESTS/test_mn_film_grain_host"
+
 echo "[1/9] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \

@@ -49,6 +49,8 @@ SITES = [
     (0x40eb0f2c, "a843ff97", "z8_np_hevc19_start_stub",    True,  "HIF Small HEVC async start (0x40e81dcc)"),
     (0x40eb0fdc, "6743ff97", "z8_np_hevc19_finish_stub",   True,  "HIF Small HEVC async finish (0x40e81d78)"),
     (0x40eb3704, "1739ff97", "z8_np_hevc20_sync_stub",     True,  "HIF Sync HEVC encode (0x40e81b60)"),
+    # Nikon MakerNote Tag 0x006B (Film Grain metadata for Nikon NX Studio)
+    (0x40d2653c, "083f0012", "z8_np_mn_inject_stub",       False, "emit Nikon MakerNote Tag 0x006B Film Grain metadata"),
 ]
 
 

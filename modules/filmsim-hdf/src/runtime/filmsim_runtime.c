@@ -4590,3 +4590,37 @@ int filmsim_still_slots_busy(void)
     return ctx && (__atomic_load_n(&ctx->photo.phase, __ATOMIC_ACQUIRE) != Z8_NFSP_IDLE ||
                    __atomic_load_n(&ctx->photo_slot1.phase, __ATOMIC_ACQUIRE) != Z8_NFSP_IDLE);
 }
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST) && !defined(V71R7_HOST_TEST)
+__attribute__((section(".r463_ext"), minsize))
+#endif
+int filmsim_runtime_query_grain_exif(uint8_t *intensity_out, uint8_t *size_out)
+{
+    if (!filmsim_is_module_loaded()) {
+        return 0;
+    }
+    struct filmsim_runtime_context *ctx = filmsim_ctx_get();
+    if (!ctx || atomic_load_explicit(&ctx->stopped, memory_order_acquire)) {
+        return 0;
+    }
+    Z8FilmSimConfig cfg;
+    uint32_t active = 0u;
+    filmsim_resolve_live_cfg(ctx, &cfg, &active, 0);
+    if (!active || !z8_filmsim_cfg_needs_grain(&cfg)) {
+        return 0;
+    }
+    uint8_t inten = cfg.zf_intensity;
+    if (inten < 1u || inten > Z8_ZF_INTENSITY_MAX) {
+        return 0;
+    }
+    uint8_t sz = (cfg.zf_size >= Z8_ZF_SIZE_MIN && cfg.zf_size <= Z8_ZF_SIZE_MAX)
+                     ? cfg.zf_size
+                     : (uint8_t)Z8_ZF_SIZE_DEFAULT;
+    if (intensity_out) {
+        *intensity_out = inten;
+    }
+    if (size_out) {
+        *size_out = sz;
+    }
+    return 1;
+}

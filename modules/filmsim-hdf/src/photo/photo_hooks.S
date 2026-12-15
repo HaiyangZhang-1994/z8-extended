@@ -80,4 +80,19 @@ z8_np_hevc19_finish_stub:
 z8_np_hevc20_sync_stub:
     mov x1,x20
     b z8_np_hook_hevc_sync
+.global z8_np_mn_inject_stub
+.type z8_np_mn_inject_stub,%function
+z8_np_mn_inject_stub:
+    stp x29,x30,[sp,#-16]!
+    mov x0,x22
+    mov x1,x20
+    mov x2,x19
+    mov w3,w24
+    bl z8_np_hook_mn_inject
+    mov w24,w0
+    ldp x29,x30,[sp],#16
+    and w8,w24,#0xffff
+    movz x16,#0x6540
+    movk x16,#0x40d2,lsl #16
+    br x16
 .section .note.GNU-stack,"",%progbits

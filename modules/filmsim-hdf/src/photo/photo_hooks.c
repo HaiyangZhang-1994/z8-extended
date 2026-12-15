@@ -29,6 +29,8 @@ extern uint64_t filmsim_host_jpeg_engine(uint64_t engine, void *params);
 #define Z8_NP_CALL_JPEG_ENGINE(eng, p) filmsim_host_jpeg_engine((eng), (p))
 __attribute__((weak)) struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void) { return 0; }
 __attribute__((weak)) int filmsim_runtime_still_lut_active(void) { return 0; }
+__attribute__((weak)) int filmsim_runtime_query_grain_exif(uint8_t *intensity_out, uint8_t *size_out)
+{ (void)intensity_out; (void)size_out; return 0; }
 __attribute__((weak)) uint64_t filmsim_host_wait64(uint64_t o, uint32_t ev, uint64_t out, uint32_t to)
 { (void)o; (void)ev; (void)out; (void)to; return 1u; }
 __attribute__((weak)) uint64_t filmsim_host_wait54(uint64_t o, uint32_t ev, uint64_t out, uint32_t to)
@@ -537,4 +539,187 @@ uint64_t z8_np_hook_hevc_sync(void *params, uint64_t outer)
         z8_nfsp_engine_end(owner, (res & 1u) ? 1u : 0u);
     }
     return res;
+}
+
+/* ============================================================================
+ * Nikon MakerNote Tag 0x006B (Film Grain Metadata for Nikon NX Studio)
+ *
+ * Z8 C 3.11's unified little-endian TIFF IFD emitter (0x40d26464) populates
+ * emitter->active[0..cnt-1] (capacity 100, offset +0x30) in Pass 1 and emits
+ * entries + payloads in Pass 2. Hooking 0x40d2653c (between Pass 1 and Pass 2)
+ * injects a single sorted .rodata Z8TiffTagDesc for Tag 0x006B (TIFF UNDEFINED,
+ * 16 bytes: "0100" + intensity(1..6) + size(1=S,2=M,3=L) + 10 zero bytes) into
+ * MakerNote IFDs (writer_ctx+0x34 == 5, emitter+0x18 == 0x440CD0B0) whenever
+ * Nikon Zf Film Grain is active, and passes through untouched (0 bytes changed)
+ * when Grain is Off, dormant, or SAFE.FLAG is active.
+ * ============================================================================ */
+#define Z8_MN_IFD_KIND_MAKERNOTE   5u
+#define Z8_MN_DESC_TABLE_VA        UINT64_C(0x440CD0B0)
+#define Z8_MN_EMITTER_DESC_OFF     0x18u
+#define Z8_MN_EMITTER_ACTIVE_OFF   0x30u
+#define Z8_MN_EMITTER_CNT_OFF      0x350u
+#define Z8_MN_EMITTER_MAX_TAGS     100u
+#define Z8_MN_WRITER_BASE_OFF      0x10u
+#define Z8_MN_WRITER_CUR_OFF       0x20u
+#define Z8_MN_WRITER_KIND_OFF      0x34u
+#define Z8_MN_TAG_FILM_GRAIN       0x006Bu
+#define Z8_MN_TYPE_UNDEFINED       7u
+#define Z8_MN_FILM_GRAIN_BYTES     16u
+
+typedef struct {
+    uint16_t tag;       /* +0x00: 0x006B */
+    uint16_t type;      /* +0x02: 7 (TIFF UNDEFINED) */
+    uint32_t count;     /* +0x04: 16 */
+    uint32_t value_off; /* +0x08: filled by write_fn with rel_off */
+    uint32_t pad;       /* +0x0C: 0 */
+    void (*write_fn)(uint8_t *ifd_entry, const void *meta_src, void *writer_ctx); /* +0x10 */
+} Z8TiffTagDesc;
+
+_Static_assert(sizeof(Z8TiffTagDesc) == 24u, "Z8TiffTagDesc must be 24 bytes");
+_Static_assert(offsetof(Z8TiffTagDesc, write_fn) == 0x10u, "Z8TiffTagDesc.write_fn offset");
+
+Z8_NP_COLD_SECT
+void z8_mn_write_film_grain_entry(uint8_t *ifd_entry, void *writer_ctx,
+                                  uint8_t intensity, uint8_t size)
+{
+    if (!ifd_entry || !writer_ctx) {
+        return;
+    }
+    uint64_t tiff_base = 0u;
+    uint64_t cur_ptr = 0u;
+    memcpy(&tiff_base, (const uint8_t *)writer_ctx + Z8_MN_WRITER_BASE_OFF, sizeof(tiff_base));
+    memcpy(&cur_ptr, (const uint8_t *)writer_ctx + Z8_MN_WRITER_CUR_OFF, sizeof(cur_ptr));
+    if (!cur_ptr || cur_ptr < tiff_base) {
+        return;
+    }
+    uint32_t rel_off = (uint32_t)(cur_ptr - tiff_base);
+
+    /* Byte-wise writes into ifd_entry (2-byte aligned in TIFF IFD, SCTLR_EL1.A safe). */
+    ifd_entry[4]  = (uint8_t)(Z8_MN_FILM_GRAIN_BYTES & 0xFFu);
+    ifd_entry[5]  = 0u;
+    ifd_entry[6]  = 0u;
+    ifd_entry[7]  = 0u;
+    ifd_entry[8]  = (uint8_t)(rel_off & 0xFFu);
+    ifd_entry[9]  = (uint8_t)((rel_off >> 8) & 0xFFu);
+    ifd_entry[10] = (uint8_t)((rel_off >> 16) & 0xFFu);
+    ifd_entry[11] = (uint8_t)((rel_off >> 24) & 0xFFu);
+
+    uint8_t payload[Z8_MN_FILM_GRAIN_BYTES];
+    memset(payload, 0, sizeof(payload));
+    payload[0] = (uint8_t)'0';
+    payload[1] = (uint8_t)'1';
+    payload[2] = (uint8_t)'0';
+    payload[3] = (uint8_t)'0';
+    if (intensity >= 1u && intensity <= Z8_ZF_INTENSITY_MAX) {
+        payload[4] = intensity;
+        payload[5] = (size >= Z8_ZF_SIZE_MIN && size <= Z8_ZF_SIZE_MAX)
+                         ? size
+                         : (uint8_t)Z8_ZF_SIZE_DEFAULT;
+    }
+
+    uint8_t *dst = (uint8_t *)(uintptr_t)cur_ptr;
+    for (uint32_t i = 0u; i < Z8_MN_FILM_GRAIN_BYTES; ++i) {
+        dst[i] = payload[i];
+    }
+
+    uint64_t next_ptr = cur_ptr + (uint64_t)Z8_MN_FILM_GRAIN_BYTES;
+    memcpy((uint8_t *)writer_ctx + Z8_MN_WRITER_CUR_OFF, &next_ptr, sizeof(next_ptr));
+}
+
+Z8_NP_COLD_SECT
+static void z8_np_write_mn_film_grain(uint8_t *ifd_entry, const void *meta_src, void *writer_ctx)
+{
+    (void)meta_src;
+    uint8_t intensity = 0u;
+    uint8_t size = 0u;
+    if (!filmsim_runtime_query_grain_exif(&intensity, &size)) {
+        intensity = 0u;
+        size = 0u;
+    }
+    z8_mn_write_film_grain_entry(ifd_entry, writer_ctx, intensity, size);
+}
+
+static const Z8TiffTagDesc k_z8_mn_film_grain_desc = {
+    Z8_MN_TAG_FILM_GRAIN,
+    Z8_MN_TYPE_UNDEFINED,
+    Z8_MN_FILM_GRAIN_BYTES,
+    0u,
+    0u,
+    z8_np_write_mn_film_grain
+};
+
+Z8_NP_COLD_SECT
+uint32_t z8_mn_inject_film_grain_tag(void *emitter, const void *writer_ctx,
+                                     uint32_t active_cnt, uint64_t expected_desc_table,
+                                     int grain_on, const void *desc_ptr)
+{
+    if (!grain_on || !emitter || !writer_ctx || !desc_ptr) {
+        return active_cnt;
+    }
+    if (active_cnt == 0u || active_cnt >= Z8_MN_EMITTER_MAX_TAGS) {
+        return active_cnt;
+    }
+    uint32_t ifd_kind = 0u;
+    uint64_t desc_table = 0u;
+    uint16_t stored_cnt = 0u;
+    memcpy(&ifd_kind, (const uint8_t *)writer_ctx + Z8_MN_WRITER_KIND_OFF, sizeof(ifd_kind));
+    memcpy(&desc_table, (const uint8_t *)emitter + Z8_MN_EMITTER_DESC_OFF, sizeof(desc_table));
+    memcpy(&stored_cnt, (const uint8_t *)emitter + Z8_MN_EMITTER_CNT_OFF, sizeof(stored_cnt));
+    if (ifd_kind != Z8_MN_IFD_KIND_MAKERNOTE ||
+        desc_table != expected_desc_table ||
+        (uint32_t)stored_cnt != active_cnt) {
+        return active_cnt;
+    }
+
+    uint8_t *active_base = (uint8_t *)emitter + Z8_MN_EMITTER_ACTIVE_OFF;
+    uint32_t insert_pos = active_cnt;
+    for (uint32_t i = 0u; i < active_cnt; ++i) {
+        uintptr_t entry_va = 0u;
+        memcpy(&entry_va, active_base + (size_t)i * sizeof(uintptr_t), sizeof(entry_va));
+        if (!entry_va) {
+            return active_cnt;
+        }
+        uint16_t tag = 0u;
+        memcpy(&tag, (const void *)entry_va, sizeof(tag));
+        if (tag == Z8_MN_TAG_FILM_GRAIN) {
+            return active_cnt;
+        }
+        if (insert_pos == active_cnt && tag > Z8_MN_TAG_FILM_GRAIN) {
+            insert_pos = i;
+        }
+    }
+
+    for (uint32_t j = active_cnt; j > insert_pos; --j) {
+        uintptr_t prev_va = 0u;
+        memcpy(&prev_va, active_base + (size_t)(j - 1u) * sizeof(uintptr_t), sizeof(prev_va));
+        memcpy(active_base + (size_t)j * sizeof(uintptr_t), &prev_va, sizeof(prev_va));
+    }
+    uintptr_t new_va = (uintptr_t)desc_ptr;
+    memcpy(active_base + (size_t)insert_pos * sizeof(uintptr_t), &new_va, sizeof(new_va));
+
+    uint16_t next_cnt = (uint16_t)(active_cnt + 1u);
+    memcpy((uint8_t *)emitter + Z8_MN_EMITTER_CNT_OFF, &next_cnt, sizeof(next_cnt));
+    return (uint32_t)next_cnt;
+}
+
+Z8_NP_COLD_SECT
+uint32_t z8_np_hook_mn_inject(void *emitter, const void *meta_src,
+                              void *writer_ctx, uint32_t active_cnt)
+{
+    (void)meta_src;
+    if (!emitter || !writer_ctx || active_cnt == 0u || active_cnt >= Z8_MN_EMITTER_MAX_TAGS) {
+        return active_cnt;
+    }
+    uint32_t ifd_kind = 0u;
+    uint64_t desc_table = 0u;
+    memcpy(&ifd_kind, (const uint8_t *)writer_ctx + Z8_MN_WRITER_KIND_OFF, sizeof(ifd_kind));
+    memcpy(&desc_table, (const uint8_t *)emitter + Z8_MN_EMITTER_DESC_OFF, sizeof(desc_table));
+    if (ifd_kind != Z8_MN_IFD_KIND_MAKERNOTE || desc_table != Z8_MN_DESC_TABLE_VA) {
+        return active_cnt;
+    }
+    if (!filmsim_runtime_query_grain_exif(0, 0)) {
+        return active_cnt;
+    }
+    return z8_mn_inject_film_grain_tag(emitter, writer_ctx, active_cnt,
+                                       Z8_MN_DESC_TABLE_VA, 1, &k_z8_mn_film_grain_desc);
 }

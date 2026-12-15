@@ -50,6 +50,12 @@ void filmsim_async_notify_dcf_closed(const char *path, uint64_t size,
 /* Query active photo config; returns 1 and writes *out only if non-dormant. */
 int filmsim_runtime_photo_config(Z8FilmSimConfig *out, uint32_t *shot_seq_out);
 
+/* Lock-free read-only Film Grain query for EXIF/MakerNote Tag 0x006B emission.
+ * Returns 1 and writes intensity (1..6) and size (1=Small, 2=Medium, 3=Large)
+ * when Nikon Zf Film Grain is enabled (Global or Per-NP3) and module is active;
+ * returns 0 when Grain is Off, unbound, dormant, or SAFE.FLAG bypass is active. */
+int filmsim_runtime_query_grain_exif(uint8_t *intensity_out, uint8_t *size_out);
+
 /* Return photo controller handle only when photo worker is active & ready; else NULL.
  * filmsim_runtime_photo_slot(0) == filmsim_runtime_photo(); slot 1 is the V71.5 burst slot. */
 struct z8_native_filmsim_photo *filmsim_runtime_photo(void);

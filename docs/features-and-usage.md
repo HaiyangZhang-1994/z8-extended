@@ -74,7 +74,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── PCNNP700.BIN / 740 / 750 / 754.BIN  # [Optional] Upgraded People/Animal/Vehicle/Airplane detectors
 │   ├── QDATA_VEH.BIN / QDATA_ANI.BIN       # [Optional] Route B Auto-mode detectors (copy *_V2.BIN)
 │   ├── VOICE.BIN                 # [Optional] 16 kHz IMA-ADPCM voice prompt pack for enrollment
-│   ├── ZF_GRAIN.BIN              # [Optional] User-supplied 27,588 B Zf grain table (Film Grain ONLY)
+│   ├── ZF_GRAIN.BIN              # [Optional] Custom 27,588 B ZFG1 grain override (NOT required — built-in grain works out of the box)
 │   ├── LUTS/<category>/*.cube    # [Optional] 3D/1D .cube LUTs (<= 2 MiB, ASCII names; if lut-3d enabled)
 │   ├── FACEGAL2.BIN / .BAK       # Auto-managed transactional VIP Face gallery (17,024 B)
 │   ├── FACETHM.BIN / .BAK        # Auto-managed 64x64 RGB565 face thumbnail vault (528,448 B)
@@ -298,11 +298,11 @@ Persisted in dual-slot `FENESTRA/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | Row | English | 简体中文 | Options | Default | Detailed Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
-| 1 | `Film Grain` | `胶片颗粒` | `Off` / `Zf Grain` | **`Off`** | Master dynamic twisted-torus Nikon Zf grain switch (requires user-supplied `27,588 B` `FENESTRA/ZF_GRAIN.BIN`). Turning On sets strength to `3` if currently `0`. |
+| 1 | `Film Grain` | `胶片颗粒` | `Off` / `Zf Grain` | **`Off`** | Master dynamic twisted-torus silver-halide grain switch (**works out of the box via built-in clean-room procedural maps**; optional `27,588 B` `FENESTRA/ZF_GRAIN.BIN` overrides automatically if present). Turning On sets strength to `3` if currently `0`. |
 | 2 | `Grain Strength` | `颗粒强度` | `0`, `1`, `2`, `3`, `4`, `5`, `6` | **`0`** | 6 intensities × 3 sizes = 18 levels (`1..6` enables `Zf Grain`; `0` turns it Off). |
 | 3 | `Grain Size` | `颗粒尺寸` | `Small` / `Medium` / `Large` | **`Medium`** | Physical clump size (`Small` ≈ ISO 100–200, `Medium` ≈ ISO 400, `Large` ≈ pushed ISO 1600–3200). |
 | 4 | `Grain Sharpness` | `颗粒锐度` | `Sharp` / `Zf Exact` | **`Sharp`** | **`Sharp` (default)**: softens only the signed grain delta, preserving 100% 45.4MP acutance. `Zf Exact`: bit-exact Zf `BlurLineRing`. |
-| 5 | `Optical HDF` | `光学柔焦 HDF` | `Off` / `Weak` / `Medium` / `Strong` | **`Off`** | Linear-light Highlight Diffusion Filter (`1/8`, `1/4`, `1/2`). **Works without `ZF_GRAIN.BIN`.** |
+| 5 | `Optical HDF` | `光学柔焦 HDF` | `Off` / `Weak` / `Medium` / `Strong` | **`Off`** | Linear-light Highlight Diffusion Filter (`1/8`, `1/4`, `1/2`). **Works independently of Film Grain.** |
 | 6 | `HDF Style` | `光学柔焦风格` | `Standard` / `Black Mist` / `White Mist` | **`Standard`** | `Standard` (balanced halo), `Black Mist` (crisp shadows, tight cinematic bloom), or `White Mist` (lifted dreamy veil). |
 | 7 | `Apply Mode` | `应用模式` | `Global` / `Per-NP3` | **`Global`** | `Global` applies to all profiles; `Per-NP3` reads 95-slot `FLMREC0/1.CFG` & `SC*.REC` recipe bindings. |
 | 8 | `RAW (NEF) Preview` | `RAW 预览应用` | `Off` / `HDF Only` / `HDF + Grain` | **`Off`** | Applies HDF (or HDF + Grain) to embedded `.NEF` preview images while keeping 14-bit RAW sensor data strictly `0-diff` untouched. |
@@ -477,7 +477,7 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 ## 15. Flashing, Safe Bypass & Stock Rollback Checklist
 
 1. **Verify before copying**: Confirm `verify.py --check-package <output>/Z_8_0471.BIN` (or `compat/nfp/packager.py --verify <output>/Z_8_0471.BIN`) passes with exact `99,051,117` bytes, valid CRC-16, and valid SHA-1.
-2. **Prepare card**: Copy `Z_8_0471.BIN` to the root of a CFexpress or SD card and create an empty `FENESTRA/` folder at the card root (plus any optional EXPEED 7 models from `YCX81/expeed7-models`, user-supplied `ZF_GRAIN.BIN`, or `.cube` LUTs). Safely eject the card.
+2. **Prepare card**: Copy `Z_8_0471.BIN` to the root of a CFexpress or SD card and create an empty `FENESTRA/` folder at the card root (plus any optional EXPEED 7 models from `YCX81/expeed7-models`, `.cube` LUTs, or an optional custom `ZF_GRAIN.BIN` override — Film Grain already works out of the box without one). Safely eject the card.
 3. **Update on camera**: Use a charged battery → insert card → `Setup Menu → Firmware version → Update` → wait until the camera prompts you to turn power off.
 4. **Clean up**: Power off, remove the card, and **delete `Z_8_0471.BIN` from the card root immediately** (keep `FENESTRA/`).
 5. **Confirm active runtime**: Power on → verify `Setup Menu → Firmware version` shows `C 4.71` and `Setup Menu → Z8 Extensions` shows `Pure EL1 (A:)` or `Pure EL1 (B:)`.

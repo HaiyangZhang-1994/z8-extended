@@ -6529,6 +6529,208 @@ static void test_group_r_v71r27_hdf_3styles(uint8_t *zf_raw, const z8_zf_grain_m
     printf("  PASS (r)\n");
 }
 
+/* ============================================================================
+ * Test Group (s): Built-in Clean-Room Procedural Default Grain & Card Override
+ * ============================================================================ */
+
+typedef struct {
+    const uint8_t *data;
+    size_t         len;
+    size_t         pos;
+    int            force_cancel;
+} SynthCardMock;
+
+static int synth_mock_open(void *opaque, const char *path, int *fd_out)
+{
+    SynthCardMock *m = (SynthCardMock *)opaque;
+    (void)path;
+    if (!m || !m->data) return -1;
+    m->pos = 0U;
+    *fd_out = 1;
+    return 0;
+}
+
+static int synth_mock_read(void *opaque, int fd, void *buf, size_t bytes, size_t *got_out)
+{
+    SynthCardMock *m = (SynthCardMock *)opaque;
+    (void)fd;
+    if (!m || !m->data) return -1;
+    size_t rem = (m->pos < m->len) ? (m->len - m->pos) : 0U;
+    size_t n = (bytes < rem) ? bytes : rem;
+    if (n > 0U) {
+        memcpy(buf, m->data + m->pos, n);
+        m->pos += n;
+    }
+    *got_out = n;
+    return 0;
+}
+
+static int synth_mock_close(void *opaque, int fd)
+{
+    (void)opaque;
+    (void)fd;
+    return 0;
+}
+
+static int synth_mock_cancelled(void *opaque)
+{
+    SynthCardMock *m = (SynthCardMock *)opaque;
+    return (m && m->force_cancel) ? 1 : 0;
+}
+
+static void test_group_s_builtin_cleanroom_grain(const uint8_t *card_override_raw)
+{
+    printf("[Test (s)] Built-in clean-room procedural default ZFG1 grain + optional card override...\n");
+
+    uint8_t *buf = (uint8_t *)filmsim_host_alloc(FS_ZF_BUF_BYTES);
+    uint8_t *buf2 = (uint8_t *)filmsim_host_alloc(FS_ZF_BUF_BYTES);
+    z8_zf_grain_maps maps, maps2;
+
+    /* (s1) Direct synthesis: exact ZFG1 format, deterministic, Gaussian RMS/kurtosis, s16_mul_safe */
+    assert(z8_zf_grain_synth_default_bin(NULL, FS_ZF_BUF_BYTES, &maps) == Z8_ZF_GRAIN_E_ARGUMENT);
+    assert(z8_zf_grain_synth_default_bin(buf, Z8_ZF_GRAIN_FILE_BYTES - 1U, &maps) == Z8_ZF_GRAIN_E_CAPACITY);
+    assert(z8_zf_grain_synth_default_bin(buf + 1U, Z8_ZF_GRAIN_FILE_BYTES, &maps) == Z8_ZF_GRAIN_E_ALIGNMENT);
+    assert(z8_zf_grain_synth_default_bin(buf, FS_ZF_BUF_BYTES, &maps) == Z8_ZF_GRAIN_OK);
+    assert(z8_zf_grain_synth_default_bin(buf2, FS_ZF_BUF_BYTES, &maps2) == Z8_ZF_GRAIN_OK);
+    assert(memcmp(buf, buf2, Z8_ZF_GRAIN_FILE_BYTES) == 0);
+    assert(z8_zf_grain_validate_bin(buf, Z8_ZF_GRAIN_FILE_BYTES, &maps2) == Z8_ZF_GRAIN_OK);
+
+    const int16_t *arr[2] = { maps.map0, maps.map1 };
+    double rms_lo[2] = { 60.0, 90.0 };
+    double rms_hi[2] = { 70.0, 105.0 };
+    for (int k = 0; k < 2; ++k) {
+        double sum = 0.0, sq = 0.0;
+        int32_t max_abs = 0;
+        for (uint32_t i = 0U; i < Z8_ZF_GRAIN_MAP_ELEMENTS; ++i) {
+            int32_t v = arr[k][i];
+            int32_t av = (v < 0) ? -v : v;
+            if (av > max_abs) max_abs = av;
+            sum += (double)v;
+            sq += (double)v * (double)v;
+        }
+        double mean = sum / (double)Z8_ZF_GRAIN_MAP_ELEMENTS;
+        double ms = sq / (double)Z8_ZF_GRAIN_MAP_ELEMENTS;
+        double var = ms - mean * mean;
+        double m4 = 0.0;
+        for (uint32_t i = 0U; i < Z8_ZF_GRAIN_MAP_ELEMENTS; ++i) {
+            double d = (double)arr[k][i] - mean;
+            m4 += d * d * d * d;
+        }
+        double kurt = (m4 / (double)Z8_ZF_GRAIN_MAP_ELEMENTS) / (var * var);
+        assert(mean > -0.5 && mean < 0.5);
+        assert(ms >= rms_lo[k] * rms_lo[k] && ms <= rms_hi[k] * rms_hi[k]);
+        assert(max_abs <= 511); /* Guaranteed fast NEON s16_mul_safe path */
+        assert(kurt >= 2.4 && kurt <= 3.3); /* Smooth bell-curve Gaussian film grain */
+    }
+
+    /* (s2) Asset loader: missing card file -> clean-room default fallback; corrupt -> fallback;
+     *      cancelled -> E_CANCELLED; valid card ZF_GRAIN.BIN -> exact card override! */
+    z8_filmsim_zf_maps_box box;
+    SynthCardMock mock;
+    z8_filmsim_file_ops fops = {
+        .opaque = &mock,
+        .open_read = synth_mock_open,
+        .read = synth_mock_read,
+        .close = synth_mock_close,
+        .cancelled = synth_mock_cancelled
+    };
+
+    /* Missing file -> built-in default */
+    memset(&mock, 0, sizeof(mock));
+    memset(buf2, 0xCC, FS_ZF_BUF_BYTES);
+    assert(z8_filmsim_load_or_synth_zf_grain_bin(&fops, 'A', buf2, FS_ZF_BUF_BYTES, &box) == Z8_FS_ASSET_OK);
+    assert(memcmp(buf2, buf, Z8_ZF_GRAIN_FILE_BYTES) == 0);
+
+    /* Corrupt card file -> safe fallback to built-in default */
+    uint8_t corrupt[Z8_ZF_GRAIN_FILE_BYTES];
+    memcpy(corrupt, card_override_raw, sizeof(corrupt));
+    corrupt[100] ^= 0xFFU; /* Break CRC32 */
+    mock.data = corrupt;
+    mock.len = sizeof(corrupt);
+    memset(buf2, 0xCC, FS_ZF_BUF_BYTES);
+    assert(z8_filmsim_load_or_synth_zf_grain_bin(&fops, 'A', buf2, FS_ZF_BUF_BYTES, &box) == Z8_FS_ASSET_OK);
+    assert(memcmp(buf2, buf, Z8_ZF_GRAIN_FILE_BYTES) == 0);
+
+    /* Cancelled -> returns E_CANCELLED immediately */
+    mock.force_cancel = 1;
+    assert(z8_filmsim_load_or_synth_zf_grain_bin(&fops, 'A', buf2, FS_ZF_BUF_BYTES, &box) == Z8_FS_ASSET_E_CANCELLED);
+    mock.force_cancel = 0;
+
+    /* Valid card ZF_GRAIN.BIN -> card override takes priority over built-in default */
+    mock.data = card_override_raw;
+    mock.len = Z8_ZF_GRAIN_FILE_BYTES;
+    memset(buf2, 0xCC, FS_ZF_BUF_BYTES);
+    assert(z8_filmsim_load_or_synth_zf_grain_bin(&fops, 'A', buf2, FS_ZF_BUF_BYTES, &box) == Z8_FS_ASSET_OK);
+    assert(memcmp(buf2, card_override_raw, Z8_ZF_GRAIN_FILE_BYTES) == 0);
+    assert(memcmp(buf2, buf, Z8_ZF_GRAIN_FILE_BYTES) != 0);
+
+    /* (s3) End-to-end Live bake + XM6 Slot 39 vs ARM 0-diff parity on built-in default maps */
+    uint8_t *ws = (uint8_t *)filmsim_host_alloc(Z8_ZF_GRAIN_WORKSPACE_BYTES);
+    int8_t *tile = (int8_t *)filmsim_host_alloc(Z8_ZF_LIVE_TILE_BANK_BYTES);
+    assert(z8_fs_stage_grain_live_bake(3U, 2U, Z8_ZF_GRAIN_BLUR_SHARP,
+                                       &maps, 0x12345678ULL,
+                                       tile, Z8_ZF_LIVE_TILE_BANK_BYTES,
+                                       ws, Z8_ZF_GRAIN_WORKSPACE_BYTES) == Z8_FS_INT_OK);
+
+    /* Verify still photo ARM vs XM6 Slot 39 0-diff on built-in clean-room ZFG1 (Intensity 3 & 6) */
+    const uint32_t W = 128U, H = 128U;
+    uint8_t *src_y = (uint8_t *)filmsim_host_alloc(W * H);
+    uint8_t *arm_y = (uint8_t *)filmsim_host_alloc(W * H);
+    uint8_t *xm6_y = (uint8_t *)filmsim_host_alloc(W * H);
+    uint8_t *idm_ws = (uint8_t *)filmsim_host_alloc(XM6_ZF_IDM_WORKSPACE_BYTES);
+    memset(src_y, 128, W * H);
+    for (uint32_t inten = 3U; inten <= 6U; inten += 3U) {
+        z8_zf_grain_preset pr = { (uint8_t)inten, 2U, Z8_ZF_GRAIN_BLUR_SHARP, 0U };
+        z8_zf_grain_dsp_params dsp;
+        assert(z8_zf_grain_resolve_preset(&pr, &dsp) == Z8_ZF_GRAIN_OK);
+        z8_zf_grain_plane_job pjob;
+        memset(&pjob, 0, sizeof(pjob));
+        pjob.abi = Z8_ZF_GRAIN_ABI;
+        pjob.maps = &maps;
+        pjob.params = dsp;
+        pjob.src_y = src_y; pjob.src_y_bytes = W * H; pjob.src_y_stride = W;
+        pjob.dst_y = arm_y; pjob.dst_y_bytes = W * H; pjob.dst_y_stride = W;
+        pjob.width = W; pjob.height = H;
+        pjob.prng_seed = 0x5A380001U;
+        assert(z8_zf_grain_process_plane(&pjob, ws, Z8_ZF_GRAIN_WORKSPACE_BYTES) == Z8_ZF_GRAIN_OK);
+
+        TFilmGrainInputParam fin;
+        TFilmGrainOutputParam fout;
+        memset(&fin, 0, sizeof(fin));
+        memset(&fout, 0, sizeof(fout));
+        fin.src.plane_addr[0] = (uint64_t)(uintptr_t)src_y;
+        fin.src.width = (int32_t)W; fin.src.height = (int32_t)H;
+        fin.src.stride[0] = (int32_t)W;
+        fin.src.format = XM6_ZF_FMT_Y_ONLY;
+        fout = fin.src;
+        fout.plane_addr[0] = (uint64_t)(uintptr_t)xm6_y;
+        zf_grain_xm6_fill_preset(&fin, (uint8_t)inten, 2U, 0U, Z8_ZF_GRAIN_BLUR_SHARP,
+                                 0x5A380001U,
+                                 (uint64_t)(uintptr_t)maps.map0,
+                                 (uint64_t)(uintptr_t)maps.map1);
+        assert(zf_grain_xm6_run(&fin, &fout, idm_ws, XM6_ZF_IDM_WORKSPACE_BYTES, NULL) == 0);
+        assert(memcmp(arm_y, xm6_y, W * H) == 0);
+        /* Verify non-trivial midtone grain MS on flat gray 128 */
+        double gsq = 0.0;
+        for (uint32_t i = 0U; i < W * H; ++i) {
+            double d = (double)arm_y[i] - 128.0;
+            gsq += d * d;
+        }
+        double gms = gsq / (double)(W * H);
+        assert(gms > 9.0 && gms < 1600.0);
+    }
+
+    filmsim_host_free(idm_ws);
+    filmsim_host_free(xm6_y);
+    filmsim_host_free(arm_y);
+    filmsim_host_free(src_y);
+    filmsim_host_free(tile);
+    filmsim_host_free(ws);
+    filmsim_host_free(buf2);
+    filmsim_host_free(buf);
+    printf("  PASS (s)\n");
+}
+
 int main(void)
 {
     {
@@ -6593,6 +6795,7 @@ int main(void)
     test_group_p_v71r19_interleave_fused_mirror(zf_raw, &zf_maps);
     test_group_q_v71r26_dynamic_grain_and_live_sizes(&zf_maps);
     test_group_r_v71r27_hdf_3styles(zf_raw, &zf_maps);
+    test_group_s_builtin_cleanroom_grain(zf_raw);
 
     /* C 4.71 ABI & Isolation Check: HIF1 tap @ +0x198 MUST NOT overwrite hda_engine @ +0x1020 */
     {
@@ -6636,7 +6839,7 @@ int main(void)
     filmsim_host_free(zf_raw);
     free(g_host_dram);
 
-    printf("\n=== ALL 18 XM6 BRIDGE + V71.7-r27 TEST GROUPS (a..r) PASSED (0-DIFF, ASan+UBSan CLEAN) ===\n");
+    printf("\n=== ALL 19 XM6 BRIDGE + V71.7-r27 + CLEAN-ROOM GRAIN TEST GROUPS (a..s) PASSED (0-DIFF, ASan+UBSan CLEAN) ===\n");
     return 0;
 }
 

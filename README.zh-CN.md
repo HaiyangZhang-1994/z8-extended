@@ -54,7 +54,7 @@
 | :--- | :---: | :--- |
 | **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、0 字节安全旁路（`SAFE.FLAG` / 无 `FENESTRA/`）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
 | **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）、`FACENP_V3_PCS16` + `A1A` 双模型复核、Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理人物/样本）；暗化遮罩 + 白转绿引导框（动态提示多人/过小/过大/稳住）；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行）。 |
-| **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档尼康 Zf 扭曲环面颗粒（自备 `ZF_GRAIN.BIN`）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
+| **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档扭曲环面胶片颗粒（**固件内置洁净室算法合成，免外置文件开箱即用**；亦支持卡上自定义 `ZF_GRAIN.BIN` 自动优先覆盖）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
 | **`modules/lut-3d`** | **可选** | 流式 `.cube` 解析器、照片拍摄菜单第 47 行（`Page 0x5D6`）、528 KiB L2 常驻实时预览、静态 JPEG 调色（`.NEF` 零差异）。使用 `--disable lut-3d` / `--profile core-no-lut` 关闭可释放 128 KiB ROM 并保证 EVF/AF-C 稳帧 60 fps（同时完整保留光学 HDF + Zf 颗粒）。 |
 | **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.71`）**：RG45 无锁跨核资源保护与 Core 2 Slot 35/36 隔离、精简 **7+5 对焦菜单**（`策略开关` + 4 种追踪风格，与人脸注册彻底解耦）、Hook B1 眼部领航 + `37×25` PDAF 景深收敛、CVT1 分模式 CV 阈值表、Route B 模型热加载、BirdNP v2 + FaceNP v3（`pcs <= 16`）。 |
 | **`modules/sq-video`** | 必选 | **双通道慢动作与快动作（S&Q）**：A 通道（H.265/H.264/代理）+ B 通道（ProRes 422 HQ / ProRes RAW HQ / N-RAW）、双 VPS+SPS VUI 与 `NCTG` Tag `0x0016`/`0x0017` 改写、慢动作回放净化器、视频菜单第 45 行（`Page 0x551`）、`g2` 第 94 行、`g1` 视频 `i` 菜单第 39 行。 |
@@ -169,7 +169,7 @@ open "out/macos/Z8 Extended Packager.app"
 │   ├── LAND5MDL.BIN         # [可选] 5 点人脸关键点对齐模型（来自 expeed7-models）
 │   ├── BIRDNP.BIN           # [可选] 飞鸟 96x96 二次复核（将 expeed7-models 中的 BIRDNP_V2.BIN 复制重命名）
 │   ├── PCNNP744.BIN         # [可选] 飞鸟检测器覆写（将 expeed7-models 中的 PCNNP744_V4.BIN 复制重命名）
-│   ├── ZF_GRAIN.BIN         # [可选] 用户自备 27,588 字节 Zf 颗粒表（仅开启胶片颗粒时需要）
+│   ├── ZF_GRAIN.BIN         # [可选] 自定义 27,588 字节 ZFG1 颗粒表覆盖（非必需——固件内置默认颗粒开箱即用）
 │   ├── LUTS/<分类名>/*.cube  # [可选] 3D/1D .cube LUT（启用 lut-3d 模块时生效）
 │   └── SAFE.FLAG            # [可选] 空文件触发 0 字节安全旁路
 ├── DCIM/100LIVE_/           # 苹果 iOS / macOS 原生直导实况照片（.JPG/.HIF + .MOV）

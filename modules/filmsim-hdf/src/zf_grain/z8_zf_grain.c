@@ -278,6 +278,104 @@ int z8_zf_grain_validate_bin(const void *buffer, size_t bytes, z8_zf_grain_maps 
     return Z8_ZF_GRAIN_OK;
 }
 
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(__linux__) && \
+    !defined(FILMSIM_HOST_TEST) && !defined(V71R7_HOST_TEST)
+#define ZF_GRAIN_COLD_SEC __attribute__((section(".filmsim.pw"), noinline))
+#else
+#define ZF_GRAIN_COLD_SEC
+#endif
+
+ZF_GRAIN_COLD_SEC
+static void write_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)((v >> 8) & 0xFFU);
+}
+
+ZF_GRAIN_COLD_SEC
+static void write_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)((v >> 8) & 0xFFU);
+    p[2] = (uint8_t)((v >> 16) & 0xFFU);
+    p[3] = (uint8_t)((v >> 24) & 0xFFU);
+}
+
+ZF_GRAIN_COLD_SEC
+static void synth_fill_grain_map(int16_t *dst, uint32_t seed, int32_t mul, uint32_t shift)
+{
+    uint32_t st = seed;
+    int32_t half = (int32_t)(UINT32_C(1) << (shift - 1U));
+    int32_t sum = 0;
+
+    for (uint32_t i = 0U; i < Z8_ZF_GRAIN_MAP_ELEMENTS; ++i) {
+        st += UINT32_C(0x9E3779B9);
+        uint32_t z = st;
+        z = (z ^ (z >> 16)) * UINT32_C(0x85EBCA6B);
+        z = (z ^ (z >> 13)) * UINT32_C(0xC2B2AE35);
+        z ^= (z >> 16);
+
+        /* Irwin-Hall n=4 centered in [-510, +510] (smooth Gaussian bell curve, RMS ~147.8) */
+        int32_t g = (int32_t)((z & 0xFFU) + ((z >> 8) & 0xFFU) +
+                              ((z >> 16) & 0xFFU) + ((z >> 24) & 0xFFU)) - 510;
+        int32_t scaled;
+        if (g >= 0) {
+            scaled = (int32_t)(((uint32_t)(g * mul + half)) >> shift);
+        } else {
+            scaled = -(int32_t)(((uint32_t)((-g) * mul + half)) >> shift);
+        }
+        dst[i] = (int16_t)scaled;
+        sum += scaled;
+    }
+
+    /* Remove integer DC residual so |mean| < 0.5 while staying strictly within [-511, +511]. */
+    int32_t n = (int32_t)Z8_ZF_GRAIN_MAP_ELEMENTS;
+    int32_t dc = (sum >= 0) ? ((sum + (n >> 1)) / n) : -(((-sum) + (n >> 1)) / n);
+    if (dc != 0) {
+        for (uint32_t i = 0U; i < Z8_ZF_GRAIN_MAP_ELEMENTS; ++i) {
+            dst[i] = (int16_t)((int32_t)dst[i] - dc);
+        }
+    }
+}
+
+ZF_GRAIN_COLD_SEC
+int z8_zf_grain_synth_default_bin(void *buffer, size_t bytes, z8_zf_grain_maps *maps_out)
+{
+    if (!buffer) return Z8_ZF_GRAIN_E_ARGUMENT;
+    if (bytes < Z8_ZF_GRAIN_FILE_BYTES) return Z8_ZF_GRAIN_E_CAPACITY;
+    if (((uintptr_t)buffer & 1U) != 0U) return Z8_ZF_GRAIN_E_ALIGNMENT;
+
+    uint8_t *raw = (uint8_t *)buffer;
+    for (uint32_t i = 0U; i < Z8_ZF_GRAIN_HEADER_BYTES; ++i) {
+        raw[i] = 0U;
+    }
+    raw[0] = 'Z'; raw[1] = 'F'; raw[2] = 'G'; raw[3] = '1';
+    write_le16(raw + 4U,  (uint16_t)Z8_ZF_GRAIN_FILE_VERSION);
+    write_le16(raw + 6U,  (uint16_t)Z8_ZF_GRAIN_HEADER_BYTES);
+    write_le16(raw + 8U,  (uint16_t)Z8_ZF_GRAIN_MAP_DIM);
+    write_le16(raw + 10U, (uint16_t)Z8_ZF_GRAIN_MAP_COUNT);
+    write_le32(raw + 12U, (uint32_t)Z8_ZF_GRAIN_PAYLOAD_BYTES);
+    raw[24] = Z8_ZF_GRAIN_TILE_PERIOD;
+    raw[25] = Z8_ZF_GRAIN_TILE_STEP;
+    raw[26] = Z8_ZF_GRAIN_DEFAULT_KNEE_LO;
+    raw[27] = Z8_ZF_GRAIN_DEFAULT_KNEE_HI;
+
+    int16_t *m0 = (int16_t *)(void *)(raw + Z8_ZF_GRAIN_HEADER_BYTES);
+    int16_t *m1 = m0 + Z8_ZF_GRAIN_MAP_ELEMENTS;
+    /* map0_std: 7/16 * 147.8 ~= 65.0 RMS (|v| <= 223); map1_hi: 21/32 * 147.8 ~= 97.7 RMS (|v| <= 335). */
+    synth_fill_grain_map(m0, UINT32_C(0x5A384701), 7, 4U);
+    synth_fill_grain_map(m1, UINT32_C(0x5A384702), 21, 5U);
+
+    uint32_t maps_crc = z8_zf_grain_crc32_update(
+        0U, raw + Z8_ZF_GRAIN_HEADER_BYTES, Z8_ZF_GRAIN_PAYLOAD_BYTES);
+    write_le32(raw + 16U, maps_crc);
+
+    uint32_t hdr_crc = z8_zf_grain_crc32_update(0U, raw, Z8_ZF_GRAIN_HEADER_BYTES);
+    write_le32(raw + 20U, hdr_crc);
+
+    return z8_zf_grain_validate_bin(raw, Z8_ZF_GRAIN_FILE_BYTES, maps_out);
+}
+
 uint32_t z8_zf_grain_fold_seed(uint64_t shot_id)
 {
     uint64_t x = shot_id ^ UINT64_C(0x9E3779B97F4A7C15);

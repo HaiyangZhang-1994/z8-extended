@@ -214,6 +214,6 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
      - `LAND5MDL.BIN` → **`FENESTRA/LAND5MDL.BIN`**（可选，5 点关键点对齐）
      - `BIRDNP_V2.BIN` → **`FENESTRA/BIRDNP.BIN`**（可选，飞鸟 96×96 二次复核）
      - `PCNNP744_V4.BIN` → **`FENESTRA/PCNNP744.BIN`**（可选，飞鸟检测器覆写；完整模型表见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
-   - *（可选 — 胶片颗粒 / 3D LUT）* 自备 `ZF_GRAIN.BIN`（`27,588` 字节）放入 `FENESTRA/ZF_GRAIN.BIN`；`.cube` LUT 放入 `FENESTRA/LUTS/<分类名>/`。
+   - *（可选 — 3D LUT / 自定义颗粒覆盖）* 胶片颗粒已由固件内置洁净室算法直接提供、免外置文件开箱即用；按需可将 `.cube` LUT 放入 `FENESTRA/LUTS/<分类名>/`，或放入自定义 `27,588` 字节 `ZFG1` 文件 `FENESTRA/ZF_GRAIN.BIN` 覆盖默认颗粒。
    - **安全旁路**：无 `FENESTRA/` 目录或在卡根 / `FENESTRA/` 内放入空文件 `SAFE.FLAG`，开机即进入 0 字节安全旁路（等同原厂）。
    - **合体版回退原厂必读**：若打包了 `--with-nfp` 并使用过 `4:3 / 2.39:1 / 65:24` 裁切画幅，日后如需刷回官方 `Z_8_0311.bin`，务必先在 **照片拍摄菜单 → 选择影像区域** 切回 **`FX`**！

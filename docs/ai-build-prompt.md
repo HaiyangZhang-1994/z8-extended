@@ -217,6 +217,6 @@ When reporting the completed build back to the user, include:
      - `LAND5MDL.BIN` -> **`FENESTRA/LAND5MDL.BIN`** (optional 5-point landmark alignment)
      - `BIRDNP_V2.BIN` -> **`FENESTRA/BIRDNP.BIN`** (optional BirdNP v2 refinement)
      - `PCNNP744_V4.BIN` -> **`FENESTRA/PCNNP744.BIN`** (optional Bird detector override; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full model table)
-   - *(Optional — Film Grain / 3D LUT)* Place your own `ZF_GRAIN.BIN` (`27,588` bytes) in `FENESTRA/ZF_GRAIN.BIN`, and `.cube` LUT files in `FENESTRA/LUTS/<Category>/`.
+   - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FENESTRA/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FENESTRA/ZF_GRAIN.BIN`.
    - **Safe Bypass**: Booting without `FENESTRA/` or placing an empty `SAFE.FLAG` in the card root or `FENESTRA/` enters 0-byte Safe Bypass (stock behavior).
    - **Mandatory Rollback Reminder (if built with `--with-nfp`)**: Before ever flashing stock `Z_8_0311.bin` again, set **Photo Shooting Menu -> Choose image area** back to **`FX`**.

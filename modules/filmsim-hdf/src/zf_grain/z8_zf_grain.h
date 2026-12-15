@@ -199,6 +199,14 @@ uint32_t z8_zf_grain_crc32_update(uint32_t crc, const void *data, size_t bytes);
  */
 int z8_zf_grain_validate_bin(const void *buffer, size_t bytes, z8_zf_grain_maps *maps_out);
 
+/* Synthesize a clean-room procedural default ZFG1 binary image (27,588 bytes,
+ * >= 2-byte aligned) using pure integer SplitMix32 + Irwin-Hall n=4 Gaussian
+ * silver-halide noise (map0_std RMS ~65, map1_hi RMS ~98, |v| <= 335 <= 511),
+ * with valid ZFG1 header & IEEE 802.3 CRC32s, and bind maps_out.
+ * Zero proprietary data, zero FP/SIMD, zero writable .data/.bss, zero libc.
+ */
+int z8_zf_grain_synth_default_bin(void *buffer, size_t bytes, z8_zf_grain_maps *maps_out);
+
 /* Fold a 64-bit shot/frame identifier into a deterministic non-zero xorshift32 seed. */
 uint32_t z8_zf_grain_fold_seed(uint64_t shot_id);
 

@@ -56,6 +56,19 @@ int z8_filmsim_load_zf_grain_bin(const z8_filmsim_file_ops *ops,
                                  void *buf, size_t buf_bytes,
                                  z8_filmsim_zf_maps_box *zf_maps_out);
 
+/* Populate caller's aligned buffer with built-in clean-room procedural default
+ * ZFG1 grain maps (zero external files required) and bind *zf_maps_out. */
+int z8_filmsim_synth_default_zf_grain(void *buf, size_t buf_bytes,
+                                      z8_filmsim_zf_maps_box *zf_maps_out);
+
+/* Load optional card override <drive>:\FENESTRA\ZF_GRAIN.BIN if present & valid;
+ * otherwise seamlessly populate built-in clean-room default ZFG1 grain maps
+ * (respecting Z8_FS_ASSET_E_CANCELLED). */
+int z8_filmsim_load_or_synth_zf_grain_bin(const z8_filmsim_file_ops *ops,
+                                          char drive,
+                                          void *buf, size_t buf_bytes,
+                                          z8_filmsim_zf_maps_box *zf_maps_out);
+
 /* Return exact required buffer size in bytes for ZF_GRAIN.BIN. */
 size_t z8_filmsim_zf_grain_bin_bytes(void);
 

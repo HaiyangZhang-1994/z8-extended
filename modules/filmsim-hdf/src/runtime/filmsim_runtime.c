@@ -1352,10 +1352,10 @@ static __attribute__((minsize)) void filmsim_sync_assets(struct filmsim_runtime_
                 .cancelled = fs_wrap_cancelled
             };
             char drive = filmsim_card_drive();
-            int rc = z8_filmsim_load_zf_grain_bin(&fops, drive,
-                                                  ctx->zf_grain_buf,
-                                                  FS_ZF_BUF_BYTES,
-                                                  &ctx->zf_maps_box);
+            int rc = z8_filmsim_load_or_synth_zf_grain_bin(&fops, drive,
+                                                           ctx->zf_grain_buf,
+                                                           FS_ZF_BUF_BYTES,
+                                                           &ctx->zf_maps_box);
             if (rc == Z8_FS_ASSET_OK) {
                 /* Flush read-only ZF_GRAIN.BIN (27,588 B) once to DRAM for XM6 Core 0 */
                 z8_xm6_dcache_civac(&ctx->xm6, ctx->zf_grain_buf, Z8_XM6_ZFG1_CLEAN_BYTES);
@@ -4159,10 +4159,10 @@ static void filmsim_try_lazy_load_zf_for_diag(struct filmsim_runtime_context *ct
                 .cancelled = fs_wrap_cancelled
             };
             char drive = filmsim_card_drive();
-            int rc = z8_filmsim_load_zf_grain_bin(&fops, drive,
-                                                  ctx->zf_grain_buf,
-                                                  FS_ZF_BUF_BYTES,
-                                                  &ctx->zf_maps_box);
+            int rc = z8_filmsim_load_or_synth_zf_grain_bin(&fops, drive,
+                                                           ctx->zf_grain_buf,
+                                                           FS_ZF_BUF_BYTES,
+                                                           &ctx->zf_maps_box);
             if (rc == Z8_FS_ASSET_OK) {
                 z8_xm6_dcache_civac(&ctx->xm6, ctx->zf_grain_buf, Z8_XM6_ZFG1_CLEAN_BYTES);
                 ctx->zf_maps_loaded = 1u;

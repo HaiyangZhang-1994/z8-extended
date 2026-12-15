@@ -106,6 +106,18 @@ int z8_filmsim_read_exact_file(const z8_filmsim_file_ops *ops,
     return err;
 }
 
+static void bind_maps_box(const z8_zf_grain_maps *maps, z8_filmsim_zf_maps_box *zf_maps_out)
+{
+    for (unsigned i = 0U; i < 8U; ++i) {
+        zf_maps_out->storage[i] = 0U;
+    }
+    const uint8_t *src = (const uint8_t *)maps;
+    uint8_t *dst = (uint8_t *)zf_maps_out->storage;
+    for (size_t i = 0U; i < sizeof(*maps); ++i) {
+        dst[i] = src[i];
+    }
+}
+
 int z8_filmsim_load_zf_grain_bin(const z8_filmsim_file_ops *ops,
                                  char drive,
                                  void *buf, size_t buf_bytes,
@@ -127,20 +139,58 @@ int z8_filmsim_load_zf_grain_bin(const z8_filmsim_file_ops *ops,
         return rc;
     }
 
-    for (unsigned i = 0U; i < 8U; ++i) {
-        zf_maps_out->storage[i] = 0U;
-    }
     z8_zf_grain_maps maps;
     if (z8_zf_grain_validate_bin(buf, Z8_ZF_GRAIN_FILE_BYTES, &maps) != Z8_ZF_GRAIN_OK) {
         return Z8_FS_ASSET_E_VALIDATE;
     }
 
-    const uint8_t *src = (const uint8_t *)&maps;
-    uint8_t *dst = (uint8_t *)zf_maps_out->storage;
-    for (size_t i = 0U; i < sizeof(maps); ++i) {
-        dst[i] = src[i];
-    }
+    bind_maps_box(&maps, zf_maps_out);
     return Z8_FS_ASSET_OK;
+}
+
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(__linux__) && \
+    !defined(FILMSIM_HOST_TEST) && !defined(V71R7_HOST_TEST)
+#define FS_ASSETS_COLD_SEC __attribute__((section(".filmsim.pw"), noinline))
+#else
+#define FS_ASSETS_COLD_SEC
+#endif
+
+FS_ASSETS_COLD_SEC
+int z8_filmsim_synth_default_zf_grain(void *buf, size_t buf_bytes,
+                                      z8_filmsim_zf_maps_box *zf_maps_out)
+{
+    if (!buf || !zf_maps_out || buf_bytes < Z8_ZF_GRAIN_FILE_BYTES ||
+        (((uintptr_t)buf) & 1U) != 0U) {
+        return Z8_FS_ASSET_E_ARG;
+    }
+
+    z8_zf_grain_maps maps;
+    if (z8_zf_grain_synth_default_bin(buf, buf_bytes, &maps) != Z8_ZF_GRAIN_OK) {
+        return Z8_FS_ASSET_E_VALIDATE;
+    }
+
+    bind_maps_box(&maps, zf_maps_out);
+    return Z8_FS_ASSET_OK;
+}
+
+FS_ASSETS_COLD_SEC
+int z8_filmsim_load_or_synth_zf_grain_bin(const z8_filmsim_file_ops *ops,
+                                          char drive,
+                                          void *buf, size_t buf_bytes,
+                                          z8_filmsim_zf_maps_box *zf_maps_out)
+{
+    if (!buf || !zf_maps_out || buf_bytes < Z8_ZF_GRAIN_FILE_BYTES ||
+        (((uintptr_t)buf) & 1U) != 0U) {
+        return Z8_FS_ASSET_E_ARG;
+    }
+
+    if (ops) {
+        int rc = z8_filmsim_load_zf_grain_bin(ops, drive, buf, buf_bytes, zf_maps_out);
+        if (rc == Z8_FS_ASSET_OK || rc == Z8_FS_ASSET_E_CANCELLED) {
+            return rc;
+        }
+    }
+    return z8_filmsim_synth_default_zf_grain(buf, buf_bytes, zf_maps_out);
 }
 
 int z8_filmsim_format_recipe_path(char drive, uint32_t slot01, char *out, size_t cap)

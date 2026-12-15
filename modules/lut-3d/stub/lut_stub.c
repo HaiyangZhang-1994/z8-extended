@@ -16,7 +16,39 @@
 #include "lut_runtime.h"
 #include "neon_sentinel.h"
 
-/* --- Shared copy & NEON sentinel helpers needed by core/layer0 --- */
+/* --- Shared copy, anchor init & NEON sentinel helpers needed by core/layer0 --- */
+
+#ifndef V71R7_HOST_TEST
+void v71r7_anchor_init_once(void)
+{
+    V71r7DramAnchor *a = v71r7_anchor();
+    for (unsigned spin = 0u; spin < 4096u; ++spin) {
+        uint32_t m = __atomic_load_n(&a->magic, __ATOMIC_ACQUIRE);
+        if (m == V71R7_ANCHOR_MAGIC) {
+            return;
+        }
+        if (m == V71R7_ANCHOR_INIT_MAGIC) {
+#ifdef __aarch64__
+            __asm__ volatile("yield" ::: "memory");
+#endif
+            continue;
+        }
+        uint32_t exp = m;
+        if (__atomic_compare_exchange_n(&a->magic, &exp, V71R7_ANCHOR_INIT_MAGIC, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            volatile uint32_t *w = (volatile uint32_t *)a;
+            for (unsigned i = 1u; i < sizeof(*a) / 4u; ++i) {
+                w[i] = 0u;
+            }
+            if (m != 0u) {
+                __atomic_store_n(&v71r7_io_gate()->state, 0u, __ATOMIC_RELEASE);
+            }
+            __atomic_store_n(&a->magic, V71R7_ANCHOR_MAGIC, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+}
+#endif
 
 void v71r7_copy_plane_smp(uint8_t *dst, const uint8_t *src,
                           uint32_t width, uint32_t rows,

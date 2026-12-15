@@ -123,7 +123,7 @@ def _probe_python_candidate(py_path: str, env: dict[str, str]) -> dict[str, Any]
         if proc.returncode == 0 and proc.stdout.strip():
             info = json.loads(proc.stdout.strip())
             return {
-                'executable': str(Path(py_path).resolve()),
+                'executable': os.path.abspath(py_path),
                 'version': info.get('version'),
                 'packages': info.get('packages', {}),
             }
@@ -155,10 +155,7 @@ def detect_host_python(preferred: str | None = None, env: dict[str, str] | None 
     best_score = -1
 
     for cand in candidates:
-        try:
-            real = str(Path(cand).resolve())
-        except OSError:
-            continue
+        real = os.path.abspath(cand)
         if real in seen:
             continue
         seen.add(real)

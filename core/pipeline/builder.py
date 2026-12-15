@@ -260,6 +260,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/portrait-video/tools/video_layout_v2.py',
         r / 'modules/portrait-video/tools/portrait_gate_patch.py',
         r / 'modules/portrait-video/overlay52/apply_portrait52.py',
+        r / 'modules/portrait-video/overlay52/evf_layout.py',
+        r / 'modules/portrait-video/overlay52/layout_data.py',
         r / 'modules/portrait-video/overlay52/lcd_layout.py',
         r / 'modules/portrait-video/overlay53/portrait53.py',
         r / 'modules/portrait-video/crop-fix/crop_fix.S',
@@ -446,8 +448,8 @@ def run_build(
     stock_pkg: Path,
     output_dir: Path,
     plan: dict,
-    version: str = '04.64',
-    tag: str = 'p0',
+    version: str = '04.71',
+    tag: str = 'p1',
     live_clang_name: str = 'clang-21',
     movie_clang_name: str = 'clang-18',
     llvm_bin: Path | None = None,
@@ -497,19 +499,19 @@ def run_build(
     assert len(stock) == MAIN_BYTES and sha256_bytes(stock) == STOCK_MAIN_SHA256
     img = bytearray(stock)
 
-    # Optional external NFP v0.5.1 compatibility composition (NON-FORK)
+    # Optional external NFP v0.5.2 compatibility composition (NON-FORK)
     nfp_receipt = None
     if plan['compat_nfp_enabled']:
         bundle_dir = with_nfp_bundle
         if bundle_dir is None:
             if with_nfp_repo is None:
                 raise ValueError('compat/nfp enabled: pass --with-nfp <upstream-repo> or --with-nfp-bundle <dir>')
-            print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.1 ===', flush=True)
+            print('=== [Stage 0 / compat/nfp] Relocating external upstream NikonFirmwarePatch v0.5.2 ===', flush=True)
             reloc_mod = load_mod('z8ext_relocate_nfp', REPO_ROOT / 'compat/nfp/relocate_nfp.py')
             bundle_dir = reloc_mod.build_relocated_bundle(with_nfp_repo, stock_main_path, s0 / 'nfp_relocated')
         apply_nfp = load_mod('z8ext_apply_nfp', REPO_ROOT / 'compat/nfp/apply_nfp.py')
         nfp_receipt = apply_nfp.apply(img, bundle_dir=bundle_dir)
-        print(f"  [compat/nfp] Applied relocated NFP v0.5.1 ({nfp_receipt['applied_v050_windows']} windows, 0 collisions)", flush=True)
+        print(f"  [compat/nfp] Applied relocated NFP v0.5.2 ({nfp_receipt['applied_v052_windows']} windows, 0 collisions)", flush=True)
 
     # Self-contained C64 + Portrait tools (zero dependency on z8-qemu)
     c64_tools = REPO_ROOT / 'modules/c64-slots/tools'
@@ -713,8 +715,8 @@ def run_build(
 
     # EVF Pool #6 superset (0x1C2000) + C64 i-menu UI + optional XM6 DSP
     for addr, old_ws, new_w in [
-        (0x40CF4620, (0x5283000D, 0x528B000D), 0x5284000D),
-        (0x40CF4630, (0x72A002AD, 0x72A0031D), 0x72A0038D),
+        (0x40CF4620, (0x5283000D, 0x529B000D, 0x5284000D), 0x5284000D),
+        (0x40CF4630, (0x72A002AD, 0x72A0030D, 0x72A0038D), 0x72A0038D),
     ]:
         off = addr - BASE
         assert struct.unpack_from('<I', img, off)[0] in old_ws
@@ -852,7 +854,7 @@ SECTIONS {
 
     # 1b. NEON scaler
     subprocess.run([
-        live_clang, '--target=aarch64-none-elf', '-O2', '-std=c11',
+        live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11',
         '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
         '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
         '-ffunction-sections', '-fdata-sections', '-mstrict-align', '-mno-outline-atomics',
@@ -878,13 +880,16 @@ SECTIONS {
         o = obj / ('live_' + rel.replace('/', '_') + '.o')
         live_objs.append(o)
         subprocess.run([
-            live_clang, '--target=aarch64-none-elf', '-Os', '-ffreestanding', '-fno-builtin',
+            live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline',
+            '-ffreestanding', '-fno-builtin',
             '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
             '-ffunction-sections', '-fdata-sections', '-mgeneral-regs-only', '-mstrict-align',
             '-mno-outline-atomics', '-DLA_WIDTH=1024', '-DLA_HEIGHT=680', '-DLA_RING_CAPACITY=96',
             '-DLA_SAMPLE_INTERVAL_US=25000', '-DLIVE_BITRATE=12000000', '-DLIVE_IDR_US=500000',
             '-DLIVE_ENCODE_SPEED=9', '-DLIVE_FILMSIM_POOL_HOOKS=1', '-Wall', '-Wextra', '-Werror',
             '-I', str(inc_dir), '-I', str(disp_inc), '-I', str(neon_scale), '-I', str(live_src),
+            '-I', str(live_src / 'capture'), '-I', str(live_src / 'codec'),
+            '-I', str(live_src / 'ui'), '-I', str(live_src / 'audio'),
             '-I', str(live_src / 'codec/freestanding'), '-I', str(layer0_dir),
             '-I', str(filmsim_src / 'runtime'), '-I', str(filmsim_src / 'include'),
             '-c', str(live_src / rel), '-o', str(o),
@@ -893,7 +898,7 @@ SECTIONS {
 
     # 1d. Core Layer 0 + optional LUT-3D (or zero-overhead stub)
     b1_common = [
-        '--target=aarch64-none-elf', '-std=c11', '-ffreestanding', '-fno-builtin',
+        '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-std=c11', '-ffreestanding', '-fno-builtin',
         '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
         '-ffunction-sections', '-fdata-sections', '-mstrict-align', '-mno-outline-atomics',
         '-Wall', '-Wextra', '-Werror',
@@ -907,7 +912,7 @@ SECTIONS {
     for rel in ('neon_sentinel.c', 'photo_flight.c', 'smp.c', 'photo_workspace.c', 'layer0_provider.c'):
         o = obj / f'v71r7_b1_{rel}.o'
         b1_objs.append(o)
-        subprocess.run([live_clang, '-Oz', '-mno-outline', '-mgeneral-regs-only', *b1_common,
+        subprocess.run([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
                         '-c', str(layer0_dir / rel), '-o', str(o)], check=True)
     o_hooks = obj / 'v71r7_b1_lut_hooks.S.o'
     b1_objs.append(o_hooks)
@@ -918,14 +923,14 @@ SECTIONS {
         for rel in ('cube.c', 'cube_frame.c', 'layer0_color.c', 'lut_runtime.c'):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            subprocess.run([live_clang, '-Oz', '-mno-outline', '-mgeneral-regs-only', *b1_common,
+            subprocess.run([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
                             '-c', str(lut_core_dir / rel), '-o', str(o)], check=True)
-        for rel in ('cube_frame_neon.c', 'layer0_color_neon.c'):
+        for rel, opt in (('cube_frame_neon.c', '-Os'), ('layer0_color_neon.c', '-Oz')):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            subprocess.run([live_clang, '-O2', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], check=True)
+            subprocess.run([live_clang, opt, '-moutline', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], check=True)
         b2_flags = [
-            '--target=aarch64-none-elf', '-Oz', '-std=c11', '-ffreestanding', '-fno-builtin',
+            '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11', '-ffreestanding', '-fno-builtin',
             '-fno-pic', '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
             '-ffunction-sections', '-fdata-sections', '-mgeneral-regs-only', '-mstrict-align',
             '-mno-outline-atomics', '-Wall', '-Wextra', '-Werror',
@@ -952,7 +957,8 @@ SECTIONS {
         '-I', str(filmsim_src / 'include'), '-I', str(layer0_dir), '-I', str(lut_core_dir),
         '-I', str(live_src / 'ui'), '-I', str(live_src / 'codec'), '-I', str(live_src / 'codec/freestanding'),
         '-I', str(fp_src), '-I', str(fp_src / 'include'), '-I', str(fp_src / 'integration'),
-        '-I', str(fp_src / 'reid_engine'), '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
+        '-I', str(fp_src / 'xm6_neupro'), '-I', str(fp_src / 'reid_engine'),
+        '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
         '-I', str(aio_src), '-I', str(aio_inc), '-I', str(aio_m1),
     ]
     ext_objs: list[Path] = []
@@ -1034,9 +1040,9 @@ SECTIONS {
         '-ffunction-sections', '-fdata-sections', '-mstrict-align', '-moutline', '-mno-outline-atomics',
         '-Wall', '-Wextra', '-Werror',
         '-I', str(aio_src), '-I', str(aio_inc), '-I', str(ptp_src_dir),
-        '-I', str(fp_src / 'include'), '-I', str(fp_src / 'integration'),
+        '-I', str(fp_src / 'include'), '-I', str(fp_src / 'integration'), '-I', str(fp_src / 'xm6_neupro'),
         '-I', str(fp_src / 'reid_engine'), '-I', str(fp_src / 'a1a'), '-I', str(fp_ui),
-        '-I', str(ext_menu_dir), '-I', str(inc_dir),
+        '-I', str(aio_m1), '-I', str(ext_menu_dir), '-I', str(inc_dir),
     ]
     aiext_objs: list[Path] = []
     for s_name in ('z8_ipu_snap_trampoline.S', 'z8_cv_thresh_trampoline.S', 'z8_ipu_dir_lock.S'):
@@ -1196,7 +1202,8 @@ SECTIONS {{
     *(.af_r113.r116.r126 .album_entry)
   }}
   .rodata : {{ *(EXCLUDE_FILE({excl}) .rodata*) }}
-  ASSERT(. <= 0x401fcd00, "live_primary collides with PortraitPB")
+  live_primary_end = .;
+  ASSERT(live_primary_end <= 0x401fcd00, "live_primary collides with PortraitPB")
 
   .live_extra 0x401fd218 : {{ *(EXCLUDE_FILE({excl}) .live_extra) }}
   ASSERT(. <= 0x401fe000, "live_extra exhausted")
@@ -1259,16 +1266,6 @@ SECTIONS {{
     *(.v71r7_lut_core.*)
   }}
   ASSERT(. <= 0x409ec000, "Bank 1 lut_core exhausted")
-
-  .fp_f2_menu 0x40b6b000 : {{
-    *v71nf_fpf2_*.o(.text*)
-    *(.fp_f2_menu .fp_f2_menu.text*)
-    . = ALIGN(16);
-    *v71nf_fpf2_*.o(.rodata*)
-    *(.rodata.fp_f2*)
-    *(.fp_f2_menu.rodata*)
-  }}
-  ASSERT(. <= 0x40b70000, "fp_f2_menu bank 0x40B6B000..0x40B70000 exhausted")
 
   /* RETIRED & ZEROED: .enroll_ux (0x40A06000..0x40A10000) -- eliminates NFP ProRes scratch alias */
 
@@ -1373,6 +1370,16 @@ SECTIONS {{
     *(.rodata.r463_ext*)
   }}
   ASSERT(. <= 0x40b62000, "r463 ext bank exhausted")
+
+  .fp_f2_menu 0x40b6b000 : {{
+    *v71nf_fpf2_*.o(.text*)
+    *(.fp_f2_menu .fp_f2_menu.text*)
+    . = ALIGN(16);
+    *v71nf_fpf2_*.o(.rodata*)
+    *(.rodata.fp_f2*)
+    *(.fp_f2_menu.rodata*)
+  }}
+  ASSERT(. <= 0x40b70000, "fp_f2_menu bank 0x40B6B000..0x40B70000 exhausted")
 
   .data : {{ *(.data*) }}
   .bss  : {{ *(.bss*) *(COMMON) }}
@@ -1815,6 +1822,7 @@ SECTIONS {
         'schema': 'z8-extended.stage1-build/v1',
         'stage1_sha256': sha256_bytes(v_img),
         'build_id': hex(bid1),
+        'live_payload_bytes': symbols['live_primary_end'] - 0x401E2000,
         'live_ui_menu_text': hex(symbols['live_ui_menu_text']),
     }, indent=2) + '\n', encoding='utf-8')
     print(f'  [Stage 1 DONE] stage1.main SHA-256 = {sha256_bytes(v_img)} (build_id={bid1:#010x})', flush=True)

@@ -375,7 +375,16 @@ def patch(image, expected_sha256, build, recalculate_build_id=True, version='v63
     """Validate guards & bounds on baseline MAIN, apply portrait playback hooks, return (image, facts)."""
     need(len(image) == EXPECTED_SIZE, f'unexpected MAIN size: {len(image)}')
     need(sha(image) == expected_sha256, 'input SHA256 mismatch')
-    need(image[0x14EAA90:0x14EAA98] == image[-9:-1] == b'04.06.p0', 'identity mismatch')
+    ident = image[0x14EAA90:0x14EAA98]
+    need(
+        ident == image[-9:-1]
+        and len(ident) == 8
+        and ident[2:3] == b'.'
+        and ident[5:6] == b'.'
+        and ident[:2].isdigit()
+        and ident[3:5].isdigit(),
+        f'identity mismatch: {ident!r} vs {image[-9:-1]!r}',
+    )
 
     payload = build.get('live_payload_bytes')
     need(type(payload) is int and payload > 0, 'missing live_payload_bytes in build manifest')

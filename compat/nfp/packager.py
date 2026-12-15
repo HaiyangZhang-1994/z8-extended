@@ -490,7 +490,9 @@ def probe_toolchain(
     python_bin: str | None = None,
 ) -> dict[str, Any]:
     """Inspect local host toolchain readiness for building z8-extended on macOS or Linux."""
-    py_exe = str(Path(python_bin or sys.executable).resolve())
+    # Preserve venv symlinks: resolving sys.executable dereferences venv/bin/python3
+    # to the system interpreter and drops venv site-packages!
+    py_exe = os.path.abspath(python_bin or sys.executable)
     py_mods = _probe_python_modules(py_exe)
     c21 = _find_clang_major(21, live_clang)
     c18 = _find_clang_major(18, movie_clang)

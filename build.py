@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--with-nfp', type=Path, default=None,
                     help='Path to an unmodified local clone of upstream XinmiaoZhao/NikonFirmwarePatch (non-fork)')
     ap.add_argument('--with-nfp-bundle', type=Path, default=None,
-                    help='Path to a pre-generated relocated NFP v0.5.1 bundle directory (from compat/nfp/relocate_nfp.py)')
+                    help='Path to a pre-generated relocated NFP v0.5.2 bundle directory (from compat/nfp/relocate_nfp.py)')
 
     ap.add_argument('--stock', type=Path, help='Path to official Nikon Z8 C 3.11 Z_8_0311.bin')
     ap.add_argument('--output-dir', type=Path, help='Output directory for build artifacts')

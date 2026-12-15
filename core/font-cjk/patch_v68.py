@@ -10,6 +10,7 @@ Exact patched sites (every pre-patch byte asserted!):
 import argparse
 import hashlib
 import json
+import re
 import struct
 import subprocess
 import tempfile
@@ -97,7 +98,8 @@ def main():
     ap.add_argument('--cjk2', type=Path, default=HERE / 'fonts' / 'cjk_ext_2.hif')
     ap.add_argument('--c-src', type=Path, default=HERE / 'v68_patch_code.c')
     ap.add_argument('--version', type=str, default='v71r7-nofenestra-font-zh')
-    ap.add_argument('--identity', type=str, default='04.07.p0', choices=('04.07.p0', '04.08.p0', '04.09.p0', '04.10.p0', '04.11.p0', '04.12.p0', '04.13.p0', '04.14.p0', '04.15.p0', '04.16.p0', '04.17.p0', '04.18.p0', '04.19.p0', '04.20.p0', '04.21.p0', '04.22.p0', '04.23.p0', '04.24.p0', '04.25.p0', '04.26.p0', '04.27.p0', '04.28.p0', '04.29.p0', '04.30.p0', '04.31.p0', '04.32.p0', '04.33.p0', '04.34.p0', '04.35.p0', '04.36.p0', '04.37.p0', '04.38.p0', '04.39.p0', '04.40.p0', '04.41.p0', '04.42.p0', '04.43.p0', '04.44.p0', '04.45.p0', '04.46.p0', '04.47.p0', '04.48.p0', '04.49.p0', '04.50.p0', '04.51.p0', '04.52.p0', '04.53.p0', '04.54.p0', '04.55.p0', '04.56.p0', '04.57.p0', '04.61.p0', '04.62.p0', '04.63.p0', '04.64.p0', '04.65.p0', '04.66.p0', '04.67.p0', '04.68.p0', '04.69.p0', '04.70.p0', '04.71.p0', '04.71.p1'))
+    ap.add_argument('--identity', type=str, default='04.71.p1',
+                    help='8-char firmware identity NN.NN.[a-z][0-9] (e.g. 04.71.p1)')
     ap.add_argument('--out-main', type=Path, required=True)
     ap.add_argument('--out-json', type=Path, required=True)
     args = ap.parse_args()
@@ -138,81 +140,31 @@ def main():
     for addr, raw in patches.items():
         img[addr - BASE:addr - BASE + len(raw)] = raw
 
-    # Apply Zero-Fenestra 04.07.p0 / 04.08.p0 / 04.09.p0 / 04.10.p0 identity at the 3 MAIN identity sites
-    # (04.10.p0 upgrades in 1 step from C 3.11, C 4.06, C 4.07, C 4.08, and C 4.09!)
-    # 1. 0xEB29FC: mov w8, #0x3430 ('04'); movk w8, #0x302e/0x312e, lsl #16 ('.0'/'.1'); mov w9, #0x0037..0x0030
-    v0406_old = struct.pack('<3I', 0x52868608, 0x72a605c8, 0x528006c9)  # "04.06\0"
-    id_insns_map = {
-        '04.07.p0': (0x52868608, 0x72a605c8, 0x528006e9),
-        '04.08.p0': (0x52868608, 0x72a605c8, 0x52800709),
-        '04.09.p0': (0x52868608, 0x72a605c8, 0x52800729),
-        '04.10.p0': (0x52868608, 0x72a625c8, 0x52800609),
-        '04.11.p0': (0x52868608, 0x72a625c8, 0x52800629),
-        '04.12.p0': (0x52868608, 0x72a625c8, 0x52800649),
-        '04.13.p0': (0x52868608, 0x72a625c8, 0x52800669),
-        '04.14.p0': (0x52868608, 0x72a625c8, 0x52800689),
-        '04.15.p0': (0x52868608, 0x72a625c8, 0x528006a9),
-        '04.16.p0': (0x52868608, 0x72a625c8, 0x528006c9),
-        '04.17.p0': (0x52868608, 0x72a625c8, 0x528006e9),
-        '04.18.p0': (0x52868608, 0x72a625c8, 0x52800709),
-        '04.19.p0': (0x52868608, 0x72a625c8, 0x52800729),
-        '04.20.p0': (0x52868608, 0x72a645c8, 0x52800609),
-        '04.21.p0': (0x52868608, 0x72a645c8, 0x52800629),
-        '04.22.p0': (0x52868608, 0x72a645c8, 0x52800649),
-        '04.23.p0': (0x52868608, 0x72a645c8, 0x52800669),
-        '04.24.p0': (0x52868608, 0x72a645c8, 0x52800689),
-        '04.25.p0': (0x52868608, 0x72a645c8, 0x528006a9),
-        '04.26.p0': (0x52868608, 0x72a645c8, 0x528006c9),
-        '04.27.p0': (0x52868608, 0x72a645c8, 0x528006e9),
-        '04.28.p0': (0x52868608, 0x72a645c8, 0x52800709),
-        '04.29.p0': (0x52868608, 0x72a645c8, 0x52800729),
-        '04.30.p0': (0x52868608, 0x72a665c8, 0x52800609),
-        '04.31.p0': (0x52868608, 0x72a665c8, 0x52800629),
-        '04.32.p0': (0x52868608, 0x72a665c8, 0x52800649),
-        '04.33.p0': (0x52868608, 0x72a665c8, 0x52800669),
-        '04.34.p0': (0x52868608, 0x72a665c8, 0x52800689),
-        '04.35.p0': (0x52868608, 0x72a665c8, 0x528006a9),
-        '04.36.p0': (0x52868608, 0x72a665c8, 0x528006c9),
-        '04.37.p0': (0x52868608, 0x72a665c8, 0x528006e9),
-        '04.38.p0': (0x52868608, 0x72a665c8, 0x52800709),
-        '04.39.p0': (0x52868608, 0x72a665c8, 0x52800729),
-        '04.40.p0': (0x52868608, 0x72a685c8, 0x52800609),
-        '04.41.p0': (0x52868608, 0x72a685c8, 0x52800629),
-        '04.42.p0': (0x52868608, 0x72a685c8, 0x52800649),
-        '04.43.p0': (0x52868608, 0x72a685c8, 0x52800669),
-        '04.44.p0': (0x52868608, 0x72a685c8, 0x52800689),
-        '04.45.p0': (0x52868608, 0x72a685c8, 0x528006a9),
-        '04.46.p0': (0x52868608, 0x72a685c8, 0x528006c9),
-        '04.47.p0': (0x52868608, 0x72a685c8, 0x528006e9),
-        '04.48.p0': (0x52868608, 0x72a685c8, 0x52800709),
-        '04.49.p0': (0x52868608, 0x72a685c8, 0x52800729),
-        '04.50.p0': (0x52868608, 0x72a6a5c8, 0x52800609),
-        '04.51.p0': (0x52868608, 0x72a6a5c8, 0x52800629),
-    '04.52.p0': (0x52868608, 0x72a6a5c8, 0x52800649),
-    '04.53.p0': (0x52868608, 0x72a6a5c8, 0x52800669),
-    '04.54.p0': (0x52868608, 0x72a6a5c8, 0x52800689),
-    '04.55.p0': (0x52868608, 0x72a6a5c8, 0x528006a9),
-    '04.56.p0': (0x52868608, 0x72a6a5c8, 0x528006c9),
-    '04.57.p0': (0x52868608, 0x72a6a5c8, 0x528006e9),
-    '04.61.p0': (0x52868608, 0x72a6c5c8, 0x52800629),
-    '04.62.p0': (0x52868608, 0x72a6c5c8, 0x52800649),
-    '04.63.p0': (0x52868608, 0x72a6c5c8, 0x52800669),
-    '04.64.p0': (0x52868608, 0x72a6c5c8, 0x52800689),
-    '04.65.p0': (0x52868608, 0x72a6c5c8, 0x528006a9),
-    '04.66.p0': (0x52868608, 0x72a6c5c8, 0x528006c9),
-    '04.67.p0': (0x52868608, 0x72a6c5c8, 0x528006e9),
-    '04.68.p0': (0x52868608, 0x72a6c5c8, 0x52800709),
-    '04.69.p0': (0x52868608, 0x72a6c5c8, 0x52800729),
-    '04.70.p0': (0x52868608, 0x72a6e5c8, 0x52800609),
-    '04.71.p0': (0x52868608, 0x72a6e5c8, 0x52800629),
-    '04.71.p1': (0x52868608, 0x72a6e5c8, 0x52800629),
-    }
-    v_new = struct.pack('<3I', *id_insns_map[args.identity])
+    # Apply firmware identity NN.NN.[a-z][0-9] at the 3 MAIN identity sites.
+    assert re.fullmatch(r'\d\d\.\d\d\.[a-z]\d', args.identity), f"Invalid identity format: {args.identity!r}"
+
+    def _encode_ver_words(ver5: str) -> bytes:
+        raw = ver5.encode('ascii') + b'\x00'
+        lo = struct.unpack('<H', raw[0:2])[0]
+        hi = struct.unpack('<H', raw[2:4])[0]
+        tail = struct.unpack('<H', raw[4:6])[0]
+        return struct.pack(
+            '<3I',
+            0x52800008 | (lo << 5),
+            0x72A00008 | (hi << 5),
+            0x52800009 | (tail << 5),
+        )
+
+    pre_id = bytes(img[0x14EAA90:0x14EAA98])
+    assert pre_id == bytes(img[-9:-1]) and re.fullmatch(rb'\d\d\.\d\d\.[a-z]\d', pre_id), (
+        f"Unexpected pre-image identity: {pre_id!r} vs {bytes(img[-9:-1])!r}"
+    )
+    expected_old_words = _encode_ver_words(pre_id[:5].decode('ascii'))
+    assert bytes(img[0xEB29FC:0xEB2A08]) == expected_old_words, (
+        f"0xEB29FC preimage mismatch: {img[0xEB29FC:0xEB2A08].hex()} != {expected_old_words.hex()}"
+    )
+    v_new = _encode_ver_words(args.identity[:5])
     id_bytes = args.identity.encode('ascii')
-    assert len(id_bytes) == 8
-    assert bytes(img[0xEB29FC:0xEB2A08]) == v0406_old, f"0xEB29FC preimage mismatch: {img[0xEB29FC:0xEB2A08].hex()}"
-    assert bytes(img[0x14EAA90:0x14EAA98]) == b'04.06.p0'
-    assert bytes(img[-9:-1]) == b'04.06.p0'
     img[0xEB29FC:0xEB2A08] = v_new
     img[0x14EAA90:0x14EAA98] = id_bytes
     img[-9:-1] = id_bytes

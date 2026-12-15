@@ -43,7 +43,7 @@ assert not missing, f'lut_stub.c missing symbols needed by layer0_provider.c: {m
 print(f'PASS: lut_stub.o resolves all {len(lut_needed)} LUT/copy symbols required by layer0_provider.o ({sorted(lut_needed)})')
 PY
 
-echo "[2/5] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
+echo "[2/5] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries & default-off stub contract"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
@@ -53,6 +53,17 @@ echo "[2/5] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries"
   "$ROOT/modules/usb-diag/el1/z8_nf_ptp.c" \
   -o "$TMPDIR_TESTS/test_nf_ptp_host"
 "$TMPDIR_TESTS/test_nf_ptp_host"
+
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -c \
+  "$ROOT/modules/usb-diag/stub/usb_diag_stub.c" -o "$TMPDIR_TESTS/usb_diag_stub.o"
+python3 - "$TMPDIR_TESTS/usb_diag_stub.o" <<'PY'
+import subprocess, sys
+stub_def = {line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '--defined-only', sys.argv[1]], text=True).splitlines() if line.strip()}
+req = {'z8_nf_ptp_active', 'z8_nf_ptp_poll', 'z8_nf_ptp_quiesce', 'z8_nf_ptp_status_ui'}
+missing = sorted(req - stub_def)
+assert not missing, f'usb_diag_stub.c missing symbols: {missing}'
+print(f'PASS: usb_diag_stub.o resolves all {len(req)} default-off PTP symbols ({sorted(req)})')
+PY
 
 echo "[3/5] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \

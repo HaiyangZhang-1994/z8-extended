@@ -140,6 +140,7 @@ def build_plan(
         'enabled_modules': enabled,
         'disabled_modules': disabled,
         'lut_3d_enabled': 'lut-3d' in enabled,
+        'usb_diag_enabled': 'usb-diag' in enabled,
         'compat_nfp_enabled': with_nfp,
         'xm6_dsp_enabled': not no_xm6,
         'font_cjk_enabled': not skip_fontzh,

@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--check-stock', type=Path, help='Verify official Nikon Z8 C 3.11 Z_8_0311.bin size and SHA-256')
 
     ap.add_argument('--profile', default='full', help='Module profile (default: full; try core-no-lut to disable 3D LUT)')
-    ap.add_argument('--enable', action='append', default=[], help='Explicitly enable a module ID (repeatable)')
+    ap.add_argument('--enable', action='append', default=[], help='Explicitly enable an optional module ID (e.g. --enable usb-diag)')
     ap.add_argument('--disable', action='append', default=[], help='Explicitly disable an optional module ID (e.g. --disable lut-3d)')
     ap.add_argument('--with-nfp', type=Path, default=None,
                     help='Path to an unmodified local clone of upstream XinmiaoZhao/NikonFirmwarePatch (non-fork)')

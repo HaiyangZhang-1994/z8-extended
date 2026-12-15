@@ -31,7 +31,6 @@
 #include "z8_enroll_hud_card.h"
 #include "z8_pbface.h"
 #include "z8_face_vault.h"
-#include "z8_hil_ctrl.h"
 #include "z8_faceprio_abi.h"
 #include "z8_faceprio_worker.h"
 #include "z8_ai_hub_abi.h"
@@ -1882,7 +1881,6 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         ext_cfg_voice_shutdown(ctx);
         z8_face_vault_reset_dormant();
         z8_ai_ui_reset_dormant();
-        z8_hil_reset_dormant();
         __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_SAFE_FLAG, __ATOMIC_RELEASE);
         __atomic_store_n(&c->enabled_mask, 0u, __ATOMIC_RELEASE);
@@ -1928,7 +1926,6 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
             z8_allinone_on_safe_or_eject();
             z8_face_vault_reset_dormant();
             z8_ai_ui_reset_dormant();
-            z8_hil_reset_dormant();
             __atomic_store_n(&c->active_drive, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_NO_CARD, __ATOMIC_RELEASE);
@@ -2022,9 +2019,6 @@ void v71nf_ext_cfg_worker_step(void) {
 
     /* Non-blocking voice prompt AudioApplicationService FSM & mailbox poll */
     ext_cfg_voice_poll_step(ctx);
-
-    /* Non-blocking WinLab HIL file stager, CRC32 verifier & auto-update sequencer */
-    z8_hil_worker_step(active_drv_char());
 
     /* Gentle 2.5s C64 dirty-record & selector watch (0 overhead during shooting/movie!) */
     if (ctx->sc_loaded && (!ctx->last_c64_poll_us || now - ctx->last_c64_poll_us >= UINT64_C(2500000))) {

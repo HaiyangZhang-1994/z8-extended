@@ -92,7 +92,7 @@ FORBIDDEN_BANKS = (
     ('lut_core',      0x409DB000, 0x409EC000),
     ('enroll_ux',     0x40A06000, 0x40A10000),
     ('face_vault',    0x40A14000, 0x40A20000),
-    ('hil_ctrl',      0x40A24000, 0x40A30000),
+    ('af_aux',        0x40A24000, 0x40A30000),
     ('af_r113',       0x40A32000, 0x40A40000),
     ('birdnp_v2',     0x40A42000, 0x40A50000),
     ('c64_and_cjk2',  0x40B50000, 0x40C00000),

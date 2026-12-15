@@ -68,7 +68,7 @@
     { "name": "lut_core",      "lo": "0x409DB000", "hi": "0x409EC000" },
     { "name": "enroll_ux",     "lo": "0x40A06000", "hi": "0x40A10000" },
     { "name": "face_vault",    "lo": "0x40A14000", "hi": "0x40A20000" },
-    { "name": "hil_ctrl",      "lo": "0x40A24000", "hi": "0x40A30000" },
+    { "name": "af_aux",        "lo": "0x40A24000", "hi": "0x40A30000" },
     { "name": "af_r113",       "lo": "0x40A32000", "hi": "0x40A40000" },
     { "name": "birdnp_v2",     "lo": "0x40A42000", "hi": "0x40A50000" },
     { "name": "c64_and_cjk2",  "lo": "0x40B50000", "hi": "0x40C00000" }

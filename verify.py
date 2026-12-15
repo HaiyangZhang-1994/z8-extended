@@ -102,10 +102,11 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     nfp_man = load_nfp_manifest(root / 'compat/nfp/manifest.json')
     for profile in reg['profiles']:
         for with_nfp in (False, True):
-            plan = build_plan(profile=profile, with_nfp=with_nfp)
-            missing = check_paths_for_plan(plan)
-            for m in missing:
-                violations.append(f'Missing path for profile={profile} nfp={with_nfp}: {m}')
+            for extra_en in ([], ['usb-diag']):
+                plan = build_plan(profile=profile, enable=extra_en, with_nfp=with_nfp)
+                missing = check_paths_for_plan(plan)
+                for m in missing:
+                    violations.append(f'Missing path for profile={profile} en={extra_en} nfp={with_nfp}: {m}')
 
     # Double-check NFP relocated ranges never overlap declared forbidden banks
     nfp_reloc_spans = []

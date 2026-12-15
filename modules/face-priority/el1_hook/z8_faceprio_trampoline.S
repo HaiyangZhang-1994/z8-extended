@@ -35,8 +35,6 @@ z8_faceprio_a1_trampoline:
     add     x29, sp,  #144
 
     /* x0 still holds z8_commit_ctx_t *ctx; call FacePrio then Subject Policy P1-P4 */
-    bl      sy_save_face
-    ldr     x0, [sp, #0]
     bl      z8_faceprio_a1_pre_c
     ldr     x0, [sp, #0]
     bl      z8_subject_policy_on_commit

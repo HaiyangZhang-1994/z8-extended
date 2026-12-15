@@ -12,9 +12,6 @@
  */
 #include "z8_nf_ptp.h"
 #include "z8_nf_shared.h"
-#if !defined(V71R7_HOST_TEST) || defined(Z8_HIL_HOST_TEST)
-#include "z8_hil_ctrl.h"
-#endif
 #include <string.h>
 
 #ifndef V71R7_HOST_TEST
@@ -514,12 +511,7 @@ static uint32_t execute_backend_ro(const Z8NfPtp *p, uint16_t op,
         *count = 32u;
         return NF_PTP_OK;
     }
-#if !defined(V71R7_HOST_TEST) || defined(Z8_HIL_HOST_TEST)
-    if (op == NF_PTP_OP_HIL_CTRL) {
-        return z8_hil_ptp_handle(in, bytes, out, count);
-    }
-#endif
-    /* Linux bridge (6) and all other ops strictly rejected. */
+    /* Linux bridge (6), write/control opcodes, and all other ops strictly rejected. */
     return NF_PTP_UNSUPPORTED;
 }
 
@@ -729,13 +721,7 @@ static uint32_t ptp_execute(const Z8NfPtpDescriptor *d, const uint8_t *q) {
         }
         r = z8_nf_ptp_submit(p, payload, total - 12u);
         if (r == NF_PTP_OK && z8_nf_ptp_active()) {
-            uint16_t op = rd_u16(payload + 6u);
-            int fast_inline = (op != NF_PTP_OP_HIL_CTRL) ||
-                              ((total - 12u) >= (NF_PTP_HEADER + 8u) &&
-                               z8_nf_ptp_get32(payload + NF_PTP_HEADER + 4u) != Z8_HIL_SUB_SET_CAM_SETTING);
-            if (fast_inline) {
-                (void)z8_nf_ptp_poll_state(p);
-            }
+            (void)z8_nf_ptp_poll_state(p);
         }
         return ptp_send_response(q, ptp_map_error(r), 0u);
     }

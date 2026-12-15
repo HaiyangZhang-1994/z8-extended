@@ -946,7 +946,11 @@ static __attribute__((noinline)) void b1_probe_box_cells(
 /* r137. Only contract a measured, stationary eye when the remaining
  * window has two supporting depth cells and no other valid depth.
  * Never shift its centre or enlarge a small detection. */
+#if defined(__aarch64__) && !defined(Z8_AF_B1_HOST_TEST) && !defined(V71R7_HOST_TEST)
 static __attribute__((noinline,section(".face_vault.r137"))) int
+#else
+static int
+#endif
 b1_eye_window_r137(const z8_pdaf_depth_grid_t *grid, z8_af_subject_part_t *p,
                    int32_t fw, int32_t fh, int32_t prior, int32_t floor_px) {
     if (p->detect_status != 1u || p->w <= floor_px || p->h <= floor_px ||
@@ -3533,8 +3537,7 @@ B1_R117_AUX_SECTION static void b1_vip_passthrough_only(
 }
 #endif
 
-#include "z8_sync462.h"
-static void sy_b1_original(z8_af_subject_packet_t *pkt,SyRecord *snap) {
+void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     Z8AfB1State *st = b1_state();
     if (!st || !pkt) return;
     if (st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) b1_lazy_init(st);
@@ -3907,8 +3910,8 @@ static void sy_b1_original(z8_af_subject_packet_t *pkt,SyRecord *snap) {
                     b1_copy_words(&mb, (const void *)(uintptr_t)src, (uint32_t)(sizeof(mb) / 4u));
                     b1_dmb_ish();
                     if (s1 == __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE)) {
-                    if(snap){b1_copy_words(&snap->consumed,&mb,8);snap->wave_read=1;}
-                    ok = 1; break; }
+                        ok = 1; break;
+                    }
                 }
                 const z8_subject_db_t *w2_db = b1_subject_db();
                 uint32_t ref_fid = (w2_db != NULL && w2_db->frame_id != 0u) ? w2_db->frame_id : pkt->frame_id;
@@ -4300,5 +4303,3 @@ static void sy_b1_original(z8_af_subject_packet_t *pkt,SyRecord *snap) {
         b1_record_aft1_frame(st, pkt, pre_ptr, grid, meta, dg);
     }
 }
-
-#include "b1.inc"

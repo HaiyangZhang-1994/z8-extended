@@ -2632,7 +2632,7 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
     return out_flags;
 }
 
-static void sy_a1_original(z8_commit_ctx_t *ctx) {
+void z8_subject_policy_on_commit(z8_commit_ctx_t *ctx) {
     volatile z8_subject_policy_state_t *vst = pol_state();
     if (!vst) return;
     z8_subject_policy_state_t *st = (z8_subject_policy_state_t *)vst;
@@ -2653,5 +2653,3 @@ static void sy_a1_original(z8_commit_ctx_t *ctx) {
                           st->track_valid ? (st->track_cy_q8 >> 8) : v2->af_center_cy_q12);
     if (l2t_slot >= 0) pol_l2t_end_frame((z8_l2_ring_trace_t *)vtr, ctx, l2t_slot, pol_out_flags);
 }
-
-#include "a1.inc"

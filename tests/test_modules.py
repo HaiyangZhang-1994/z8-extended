@@ -56,8 +56,25 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertIn('ai-af', p_full['enabled_modules'])
         self.assertIn('face-priority', p_full['enabled_modules'])
 
+    def test_usb_diag_optional_default_off(self):
+        p_full = build_plan(profile='full')
+        p_nolut = build_plan(profile='core-no-lut')
+        p_diag = build_plan(profile='full', enable=['usb-diag'])
+        self.assertFalse(p_full['usb_diag_enabled'])
+        self.assertNotIn('usb-diag', p_full['enabled_modules'])
+        self.assertFalse(p_nolut['usb_diag_enabled'])
+        self.assertTrue(p_diag['usb_diag_enabled'])
+        self.assertIn('usb-diag', p_diag['enabled_modules'])
+        self.assertEqual(check_paths_for_plan(p_full), [])
+        self.assertEqual(check_paths_for_plan(p_diag), [])
+
     def test_cli_plan_and_check_paths(self):
-        for extra in (['--profile', 'full'], ['--profile', 'core-no-lut'], ['--profile', 'full', '--disable', 'lut-3d']):
+        for extra in (
+            ['--profile', 'full'],
+            ['--profile', 'core-no-lut'],
+            ['--profile', 'full', '--disable', 'lut-3d'],
+            ['--profile', 'full', '--enable', 'usb-diag'],
+        ):
             res = subprocess.run(
                 [sys.executable, '-B', str(REPO_ROOT / 'build.py'), '--check-paths', *extra],
                 capture_output=True, text=True, check=True,

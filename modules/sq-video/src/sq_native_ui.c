@@ -332,6 +332,7 @@ static void sq_bind_wide(void *node, uint32_t slot_idx, uint32_t lang, const uin
 }
 
 static void sq_vm_apply_layout(uint8_t *page, uint32_t count, uint32_t focus_row) {
+    ext_menu_cancel_bounce(page);
     uint32_t old = sq_abs_row(page);
     if (old < Z8_SQ_VIDEO_CHILD_ROWS) ROM_ROW_FOCUS(page, old, 0u);
     for (uint32_t i = 0u; i < Z8_SQ_VIDEO_CHILD_ROWS; ++i) {
@@ -380,10 +381,13 @@ static void sq_vm_apply_layout(uint8_t *page, uint32_t count, uint32_t focus_row
     ROM_VIEW_SET(vid, rect);
     ROM_ROW_FOCUS(page, focus_row, 1u);
     ROM_SCROLLBAR(page);
+    ext_menu_relayout_end_bar(page);
 }
 
 static void sq_vm_release(SqVideoUiCtx *u) {
     if (!u || !u->page) return;
+    uint8_t *page = u->page;
+    if (ROM_CURRENT_PAGE() == page && sq_same_video_page(page)) ext_menu_cancel_bounce(page);
     u->page = NULL;
     ++u->epoch;
     u->timer_epoch = 0u;

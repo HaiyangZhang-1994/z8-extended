@@ -668,6 +668,8 @@ typedef struct {
     uint32_t bound_kind;
     uint32_t dirty;
     uint32_t dynamic;
+    uint32_t attr_type;
+    uint32_t attr_val;
     int16_t  rect[4];
 } MockWidget;
 
@@ -697,6 +699,7 @@ typedef struct {
     void      *cur_page;
     MockWidget row_widgets[PHOTO_LUT_ROWS];
     MockWidget status_widget;
+    MockWidget end_bar_widget;
     uint8_t    disabled_flags[PHOTO_LUT_ROWS];
     uint8_t    font_records[0x240][16];
     uint8_t    text_records[0x140][24];
@@ -707,6 +710,14 @@ typedef struct {
     void     (*timer_cb)(void);
     int        repaint_count;
     int        stock_back_calls;
+    uint32_t   layout_seq;
+    uint32_t   bounce_cancel_calls;
+    uint32_t   last_bounce_cancel_seq;
+    uint32_t   last_list_layout_seq;
+    uint32_t   last_scrollbar_seq;
+    uint32_t   end_bar_layout_calls;
+    uint32_t   last_end_bar_layout_seq;
+    int16_t    last_end_bar_y0;
 } MockEnv;
 
 static void vfs_reset(MockEnv *e) {
@@ -964,6 +975,7 @@ static void *m_find_widget(void *u, uint32_t item, void *parent) {
     (void)parent;
     MockEnv *e = (MockEnv *)u;
     if (item == 0x1405u) return &e->status_widget;
+    if (item == 0x4ba3u) return &e->end_bar_widget;
     if (item >= PHOTO_LUT_ROW && item < PHOTO_LUT_ROW + PHOTO_LUT_ROWS)
         return &e->row_widgets[item - PHOTO_LUT_ROW];
     return NULL;
@@ -1038,9 +1050,53 @@ static void m_row_focus(void *u, void *page, uint32_t row, uint32_t focus) {
     if (focus) e->focused_row = row;
 }
 
-static void m_list_layout(void *u, void *page) { (void)u; (void)page; }
+static void m_list_layout(void *u, void *page) {
+    (void)page;
+    MockEnv *e = (MockEnv *)u;
+    e->last_list_layout_seq = ++e->layout_seq;
+}
 static void m_view_layout(void *u, void *page) { (void)u; (void)page; }
-static void m_scrollbar(void *u, void *page) { (void)u; (void)page; }
+static void m_scrollbar(void *u, void *page) {
+    (void)page;
+    MockEnv *e = (MockEnv *)u;
+    e->last_scrollbar_seq = ++e->layout_seq;
+}
+static void m_bounce_cancel(void *u, void *page, uint32_t flag) {
+    (void)page;
+    assert(flag == 0u);
+    MockEnv *e = (MockEnv *)u;
+    ++e->bounce_cancel_calls;
+    e->last_bounce_cancel_seq = ++e->layout_seq;
+}
+static void m_widget_attr(void *u, void *node, uint32_t type, uint32_t val) {
+    (void)u;
+    MockWidget *w = (MockWidget *)node;
+    w->attr_type = type;
+    w->attr_val = val;
+}
+static void m_end_bar_layout(void *u, void *page) {
+    /* Mirrors stock 0x403AED8C: hides 0x4BA3 (vis=0, dirty=0) on non-scrollable
+     * short lists (<= 7 rows) and repositions it without restoring vis on scrollable
+     * lists (> 7 rows), proving browser_layout must restore attr/vis before calling. */
+    MockEnv *e = (MockEnv *)u;
+    ++e->end_bar_layout_calls;
+    e->last_end_bar_layout_seq = ++e->layout_seq;
+    uint32_t vis = m_row_count(u, page);
+    if (vis > 7u) {
+        int16_t y_bottom = (int16_t)(vis * 58u + 58u);
+        e->end_bar_widget.rect[0] = 158;
+        e->end_bar_widget.rect[1] = (int16_t)(y_bottom - 16);
+        e->end_bar_widget.rect[2] = 474;
+        e->end_bar_widget.rect[3] = (int16_t)(y_bottom - 8);
+        e->last_end_bar_y0 = e->end_bar_widget.rect[1];
+    } else {
+        e->end_bar_widget.attr_type = 0x1000u;
+        e->end_bar_widget.attr_val = 0xfau;
+        e->end_bar_widget.dynamic = 0u;
+        e->end_bar_widget.dirty = 0u;
+        e->last_end_bar_y0 = 0;
+    }
+}
 static void m_set_rect(void *u, void *widget, const int16_t *b) {
     (void)u;
     memcpy(((MockWidget *)widget)->rect, b, 8u);
@@ -1118,6 +1174,9 @@ static PhotoMenuPlatOps make_plat(MockEnv *e) {
         .list_layout = m_list_layout,
         .view_layout = m_view_layout,
         .scrollbar = m_scrollbar,
+        .bounce_cancel = m_bounce_cancel,
+        .widget_attr = m_widget_attr,
+        .end_bar_layout = m_end_bar_layout,
         .set_rect = m_set_rect,
         .view_id = m_view_id,
         .view_set = m_view_set,
@@ -1232,6 +1291,10 @@ static void test_suite2_catalog_and_pagination(void) {
     assert(photo_lut_refresh(env.page_buf) == 0);
     PhotoPage snap;
     assert(photo_lut_page(&snap) && snap.level == PHOTO_ROOT && snap.count == 5u);
+    /* Short root (6 visible rows <= 7): bounce cancelled before layout, 0x4BA3 hidden by 0x403AED8C */
+    assert(env.last_bounce_cancel_seq < env.last_list_layout_seq);
+    assert(env.last_scrollbar_seq < env.last_end_bar_layout_seq);
+    assert(env.end_bar_widget.dynamic == 0u && env.end_bar_widget.dirty == 0u);
 
     /* Focus row 2 ("02-Kodak-Negative", 1-based UI row 2), set scroll/view, activate */
     set_page_row(&env, 2u, 0u);
@@ -1243,6 +1306,12 @@ static void test_suite2_catalog_and_pagination(void) {
     assert(photo_lut_page(&snap) && snap.level == PHOTO_FOLDER && snap.count == 20u && snap.next == 1u);
     assert(!strcmp(snap.category, "02-Kodak-Negative"));
     assert(!strcmp(snap.names[0], "film_00.cube"));
+    /* Transition from short root -> long folder (22 rows): 0x4BA3 restored visible & moved below row 21 */
+    assert(env.last_bounce_cancel_seq < env.last_list_layout_seq);
+    assert(env.last_scrollbar_seq < env.last_end_bar_layout_seq);
+    assert(env.end_bar_widget.attr_type == 0x1000u && env.end_bar_widget.attr_val == 0xfau);
+    assert(env.end_bar_widget.dynamic == 1u && env.end_bar_widget.dirty == 1u);
+    assert(env.last_end_bar_y0 >= (int16_t)(22 * 58));
 
     /* Navigate Next -> Page 2 (served from 512-entry folder cache!) */
     set_page_row(&env, PHOTO_ROW_NEXT, 0u);
@@ -1269,6 +1338,8 @@ static void test_suite2_catalog_and_pagination(void) {
     assert(photo_lut_page(&snap) && snap.level == PHOTO_ROOT && snap.focus == 2u);
     assert(env.focused_row == 2u);
     assert(env.view_rect[1] == 12 && env.view_rect[3] == 430);
+    /* Returning from long folder -> short root hides 0x4BA3 again cleanly */
+    assert(env.end_bar_widget.dynamic == 0u && env.end_bar_widget.dirty == 0u);
 
     /* Press Left again at root -> delegates to stock back action (returns to Photo Shooting Menu) */
     PhotoMenuAction root_back = { .page = env.page_buf, .event = 0x285u, .target = PHOTO_PARENT_PAGE };

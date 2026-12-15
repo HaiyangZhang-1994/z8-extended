@@ -43,6 +43,7 @@
 enum {
     TIMER_SLOT   = 0x1au,
     TITLE_STATUS = 0x1405u,
+    END_BAR_ITEM = 0x4ba3u,
     VALUE_CHILD  = 0x4ba7u,
     TEXT_BASE    = 0xfcu,
     FONT_FILE    = 0x207u,
@@ -380,6 +381,38 @@ static void ui_scrollbar(PhotoMenuCtx *ctx, void *page) {
 #endif
 }
 
+#ifndef V71R7_HOST_TEST
+extern void ext_menu_cancel_bounce(void *page);
+extern void ext_menu_relayout_end_bar(void *page);
+#endif
+
+static void ui_bounce_cancel(PhotoMenuCtx *ctx, void *page) {
+#ifdef V71R7_HOST_TEST
+    if (ctx && ctx->plat && ctx->plat->bounce_cancel)
+        ctx->plat->bounce_cancel(ctx->plat->user, page, 0u);
+#else
+    (void)ctx;
+    ext_menu_cancel_bounce(page);
+#endif
+}
+
+static void ui_end_bar_relayout(PhotoMenuCtx *ctx, uint8_t *page) {
+#ifdef V71R7_HOST_TEST
+    void *bar = ui_find_widget(ctx, END_BAR_ITEM, page + 0x18u);
+    if (bar) {
+        if (ctx && ctx->plat && ctx->plat->widget_attr)
+            ctx->plat->widget_attr(ctx->plat->user, bar, 0x1000u, 0xfau);
+        ui_dynamic(ctx, bar, 1u);
+        ui_dirty(ctx, bar, 1u);
+    }
+    if (ctx && ctx->plat && ctx->plat->end_bar_layout)
+        ctx->plat->end_bar_layout(ctx->plat->user, page);
+#else
+    (void)ctx;
+    ext_menu_relayout_end_bar(page);
+#endif
+}
+
 static void ui_set_rect(PhotoMenuCtx *ctx, void *widget, const int16_t *bounds) {
 #ifdef V71R7_HOST_TEST
     if (ctx && ctx->plat && ctx->plat->set_rect) ctx->plat->set_rect(ctx->plat->user, widget, bounds);
@@ -657,6 +690,8 @@ static void bind_status(PhotoMenuCtx *ctx, void *node, uint32_t language, const 
 static void release_ui(PhotoMenuCtx *ctx) {
     PhotoUiState *ui = &ctx->ui;
     if (!ui->page) return;
+    uint8_t *page = ui->page;
+    if (ui_current_page(ctx) == page && same_lut_page(page)) ui_bounce_cancel(ctx, page);
     ui->page = NULL;
     ++ui->epoch;
     ui->timer_epoch = 0u;
@@ -747,6 +782,7 @@ static int start_ui(PhotoMenuCtx *ctx, void *page) {
 
 static void browser_layout(PhotoMenuCtx *ctx, uint8_t *page, const PhotoPage *view) {
     PhotoUiState *ui = &ctx->ui;
+    ui_bounce_cancel(ctx, page);
     uint32_t old = absolute_row(page);
     int restore = (view->focus != 0u && view->focus == ui->root_focus);
     if (old < PHOTO_LUT_ROWS) ui_row_focus(ctx, page, old, 0u);
@@ -800,6 +836,7 @@ static void browser_layout(PhotoMenuCtx *ctx, uint8_t *page, const PhotoPage *vi
     ui_view_set(ctx, view_id, rect);
     ui_row_focus(ctx, page, restore ? view->focus : 0u, 1u);
     ui_scrollbar(ctx, page);
+    ui_end_bar_relayout(ctx, page);
 }
 
 static const Labels4 *category_label(const char *name) {

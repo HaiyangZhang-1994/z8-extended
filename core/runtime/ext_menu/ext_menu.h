@@ -179,6 +179,13 @@ int ext_menu_activate(void *action);
 int ext_menu_back_action(void *action);
 void ext_menu_timer(void);
 
+/* Shared native list end-of-list bounce bar (widget 0x4BA3) helpers (ext_menu_ui.c).
+ * Every dynamic-row-count list controller must cancel any in-flight overscroll bounce
+ * animation (0x403D8864) before mutating rows and run stock step 4 (0x403AED8C) after
+ * ROM_SCROLLBAR so 0x4BA3 tracks the new bottom margin (or hides on short lists). */
+void ext_menu_cancel_bounce(void *page);
+void ext_menu_relayout_end_bar(void *page);
+
 int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
                                const uint16_t **text_out, uint32_t *bytes_out);
 

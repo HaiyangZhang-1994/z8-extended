@@ -38,6 +38,7 @@
 #define ROM_DRAW_FENCE        FN(0x402e76d4, void (*)(void))
 #define ROM_DIRTY             FN(0x403f62b4, void (*)(void *, uint32_t))
 #define ROM_DYNAMIC           FN(0x403f621c, void (*)(void *, uint32_t))
+#define ROM_WIDGET_ATTR       FN(0x403f6254, void (*)(void *, uint32_t, uint32_t))
 #define ROM_SET_WIDE          FN(0x403f2a58, void (*)(const uint16_t *, uint32_t, uint32_t))
 #define ROM_BIND_TEXT         FN(0x4031e178, int (*)(void *, uint32_t, uint32_t))
 #define ROM_LANGUAGE          FN(0x4032db54, uint32_t (*)(void))
@@ -49,6 +50,8 @@
 #define ROM_LIST_LAYOUT       FN(0x403ae874, void (*)(void *))
 #define ROM_VIEW_LAYOUT       FN(0x403aeb38, void (*)(void *))
 #define ROM_SCROLLBAR         FN(0x403aec24, void (*)(void *))
+#define ROM_END_BAR_LAYOUT    FN(0x403aed8c, void (*)(void *))
+#define ROM_BOUNCE_CANCEL     FN(0x403d8864, void (*)(void *, uint32_t))
 #define ROM_RECT              FN(0x4031e2a8, void (*)(void *, const int16_t *))
 #define ROM_VIEW_ID           FN(0x403f0db8, uint32_t (*)(uint32_t))
 #define ROM_VIEW_SET          FN(0x4039ecc4, void (*)(uint32_t, const int16_t *))
@@ -63,6 +66,7 @@
 enum {
     TIMER_SLOT     = 0x1au,
     TITLE_STATUS   = 0x1405u,
+    END_BAR_ITEM   = 0x4ba3u,
     VALUE_CHILD    = 0x4ba7u,
     TEXT_BASE      = 0xfcu,
     EXT_STATUS_SLT = EXT_CHILD_ROWS, /* slot 14 for header status */
@@ -586,7 +590,27 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     }
 }
 
+void ext_menu_cancel_bounce(void *page) {
+    if (page) ROM_BOUNCE_CANCEL(page, 0u);
+}
+
+void ext_menu_relayout_end_bar(void *page) {
+    if (!page) return;
+    /* Stock 0x403AED8C hides 0x4BA3 (vis=0, dirty=0) on non-scrollable views and
+     * only repositions it (without restoring vis/attr) when scrolling returns.
+     * Restore baseline state first so scrollable views match stock page open and
+     * non-scrollable views are cleanly hidden by ROM_END_BAR_LAYOUT. */
+    void *bar = ROM_FIND_WIDGET(END_BAR_ITEM, (uint8_t *)page + 0x18u);
+    if (bar) {
+        ROM_WIDGET_ATTR(bar, 0x1000u, 0xfau);
+        ROM_DYNAMIC(bar, 1u);
+        ROM_DIRTY(bar, 1u);
+    }
+    ROM_END_BAR_LAYOUT(page);
+}
+
 static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore_root) {
+    ext_menu_cancel_bounce(page);
     uint32_t old = abs_row(page);
     if (old < EXT_CHILD_ROWS) ROM_ROW_FOCUS(page, old, 0u);
     for (uint32_t i = 0u; i < EXT_CHILD_ROWS; ++i) {
@@ -639,6 +663,7 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
     if (focus >= count) focus = 0u;
     ROM_ROW_FOCUS(page, focus, 1u);
     ROM_SCROLLBAR(page);
+    ext_menu_relayout_end_bar(page);
 }
 
 static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, uint32_t lang, WBuf *b) {
@@ -1044,6 +1069,8 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
 
 static void release_ui(ExtUiCtx *u) {
     if (!u || !u->page) return;
+    uint8_t *page = u->page;
+    if (ROM_CURRENT_PAGE() == page && same_ext_page(page)) ext_menu_cancel_bounce(page);
     u->page = NULL;
     ++u->epoch;
     u->timer_epoch = 0u;

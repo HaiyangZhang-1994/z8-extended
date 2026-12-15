@@ -104,7 +104,7 @@ def main():
     # 1. Compile nikondma_mock.c once
     print("=== Compiling nikondma_mock.c ===", flush=True)
     run([
-        str(CEVA / "clang.exe"), *ARCH, "-O2", f"-I{TESTS}",
+        str(CEVA / "clang.exe"), *ARCH, "-O2", f"-I{SRC}", f"-I{TESTS}",
         "-c", str(TESTS / "nikondma_mock.c"), "-o", str(TESTS / "nikondma_mock.o"),
     ])
 

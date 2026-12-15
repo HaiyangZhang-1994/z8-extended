@@ -4,7 +4,7 @@
   "phase": "V71.6/V71.7-XM6 Production Hardware NikonDMA Monolithic 2-PHDR (Slot 39/40 Zf FilmGrain + Slot 41 Ricoh HDF v2, fixed .ds2 + 16B DMA align)",
   "target_firmware": "Nikon Z8 C3.11 z8_xm6_elf0.elf (CEVA-XM6 Core 0, RTL v1.2.0, FP=1, VFP=0)",
   "toolchain": {
-    "suite": "CEVA-ToolBox V18.0.3 (win-lab)",
+    "suite": "CEVA-ToolBox V18.0.3",
     "compiler": "clang++ 7.1.0 (20200127.1)",
     "arch_flags": [
       "--target=cevaxm6-unknown-unknown-elf",
@@ -44,24 +44,24 @@
   },
   "source_inputs": {
     "zf_grain_xm6_opt.cpp": {
-      "bytes": 73943,
-      "sha256": "d31a41126b3d03db395d3d9c2dc3ea9fa08bbd5ae00abd4336f13600ca81ca86"
+      "bytes": 93754,
+      "sha256": "3d6557f716b28b07e7b301dd976d791c58945a627ad1a6b2e169161c22cc8e3b"
     },
     "zf_grain_xm6_ref.h": {
-      "bytes": 7582,
-      "sha256": "fb44e2e2ac9cdda795089e7ac59df648716fc4b3fad83da6dcafc5894c0f17a6"
+      "bytes": 8335,
+      "sha256": "340bac13106f11a47028667f65f14b15cde2a8f4423e6718d825ab6f5b2bb162"
     },
     "ricoh_hdf_xm6_opt.cpp": {
-      "bytes": 344427,
-      "sha256": "9707c4b6097f91a9b81ecc2d5f91fd60a451dbc654f928304b725dd5b161106c"
+      "bytes": 372803,
+      "sha256": "6c783015260fed4f32a78dfd7d2fabdf3ddfa7593c383e1d7bee135597ae5e71"
     },
     "xm6_hdf_simd.h": {
       "bytes": 19318,
       "sha256": "5440f55d286e9c171d189f3f264b5fb747933f4bf9d19561f661b8eb7769c154"
     },
     "ricoh_hdf_xm6_v2.h": {
-      "bytes": 13981,
-      "sha256": "9c0aba2d2fa8cf9e82f0fb699aa21cd7faed269adc9c45606478b4226d94b2e4"
+      "bytes": 14087,
+      "sha256": "167496b008d9ac7bed2b1ebfe5afbf3c88bf21d35ec4f2d1cd466ad8f4ce1ba2"
     },
     "z8_elf0_coexist.ld": {
       "bytes": 2914,
@@ -132,15 +132,15 @@
       "p_flags": "0x5",
       "p_align": 32,
       "vma": "0x418c4580",
-      "end_vma": "0x418ea180",
-      "size_bytes": 154624,
+      "end_vma": "0x418eaa20",
+      "size_bytes": 156832,
       "budget_bytes": 158336,
-      "headroom_bytes": 3712,
+      "headroom_bytes": 1504,
       "byte_order": "expeed7_16byte_reversed",
       "expeed7_reversed_file": "text_z8fx_0x418c4580.bin",
-      "expeed7_reversed_sha256": "f90cddcd2faaebdba773ed134bd4f8e4d40557adbe52c484eb590fc878f79f09",
+      "expeed7_reversed_sha256": "0b334166b95540a5467f3ab9bf6f896b4e3cb02ed7201bf896eba11273bd3f95",
       "raw_le_file": "text_z8fx_0x418c4580_raw_le.bin",
-      "raw_le_sha256": "eb44a1a8515f05bc3c713d5b229a3945ea99e2b254471cee3249a243fc5e8286"
+      "raw_le_sha256": "70b9ad58ebf2799baef6a536bcdfaa2e520a8a40f2775702c5d151bf09bdf532"
     },
     ".rodata.z8fx": {
       "phdr_idx": 15,
@@ -199,7 +199,7 @@
         "violation_lines": [],
         "output_tail": [],
         "text_bit_identical_to_shipped_elf": true,
-        "verified_text_sha256": "eb44a1a8515f05bc3c713d5b229a3945ea99e2b254471cee3249a243fc5e8286"
+        "verified_text_sha256": "70b9ad58ebf2799baef6a536bcdfaa2e520a8a40f2775702c5d151bf09bdf532"
       }
     },
     "obj_unresolved_symbols": [
@@ -222,12 +222,12 @@
       "_ZN8NikonDMA18CreateDescriptor2DEPNS_10DescriptorEjjjjjNS_12TRANSFER_DIRENS_13TRANSFER_MODEE": "0x00002480"
     },
     "external_call_counts": {
-      "_ZN8NikonDMA11WaitRequestEjj": 8,
+      "_ZN8NikonDMA11WaitRequestEjj": 9,
       "_ZN8NikonDMA18CreateDescriptor1DEPNS_10DescriptorEjjNS_12TRANSFER_DIRENS_13TRANSFER_MODEE": 2,
-      "_ZN8NikonDMA15DispatchRequestEPvPKvPKNS_10DescriptorE": 6,
-      "memset": 28,
+      "_ZN8NikonDMA15DispatchRequestEPvPKvPKNS_10DescriptorE": 8,
+      "memset": 25,
       "memcpy": 1,
-      "_ZN8NikonDMA21DispatchRequestNoSyncEPvPKvPKNS_10DescriptorE": 3,
+      "_ZN8NikonDMA21DispatchRequestNoSyncEPvPKvPKNS_10DescriptorE": 4,
       "_ZN8NikonDMA18CreateDescriptor2DEPNS_10DescriptorEjjjjjNS_12TRANSFER_DIRENS_13TRANSFER_MODEE": 1
     },
     "fp_instructions_found": 0,
@@ -247,7 +247,7 @@
     "stack_audit": {
       "freertos_task_stack_bytes": 12288,
       "budget_bytes": 1024,
-      "worst_overall_bytes": 620,
+      "worst_overall_bytes": 708,
       "filmgrain_worst_chain_asm": {
         "total_bytes": 12,
         "chain": [
@@ -258,7 +258,7 @@
         ]
       },
       "filmgrain_worst_chain_disasm": {
-        "total_bytes": 620,
+        "total_bytes": 700,
         "chain": [
           {
             "function": "Z8_FilmGrain_Slot39_40",
@@ -266,7 +266,7 @@
           },
           {
             "function": "zf_grain_xm6_run",
-            "frame_bytes": 604
+            "frame_bytes": 684
           },
           {
             "function": "_ZL10reflect101ij",
@@ -284,7 +284,7 @@
         ]
       },
       "ricoh_hdf_worst_chain_disasm": {
-        "total_bytes": 552,
+        "total_bytes": 708,
         "chain": [
           {
             "function": "Z8_RicohHdf_Slot41",
@@ -300,11 +300,11 @@
           },
           {
             "function": "_ZL28run_still_stage3_fused_grainPK11StillRunCtx",
-            "frame_bytes": 536
+            "frame_bytes": 688
           },
           {
             "function": "_ZL12hdf_dma_1d_rPK9HdfDmaCtxPvyj",
-            "frame_bytes": 0
+            "frame_bytes": 4
           },
           {
             "function": "_ZL19nikon_dma_1d_r_syncPvyj",

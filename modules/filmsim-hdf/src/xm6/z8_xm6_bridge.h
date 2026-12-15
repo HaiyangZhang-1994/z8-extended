@@ -23,7 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "z8_filmsim_abi.h"
-#include "../photo/z8_native_filmsim_photo.h"
+#include "z8_native_filmsim_photo.h"
 
 struct z8_xm6_bridge;
 
@@ -50,8 +50,14 @@ struct z8_xm6_bridge;
 
 /* EXPEED 7 tagDSPImageParam::format codes */
 #define Z8_XM6_FMT_Y_ONLY            0x10U
+#define Z8_XM6_FMT_Y10_3IN4          0x11U /* Packed 10-bit 3-in-4 Y-only (HIF/HLG grain) */
 #define Z8_XM6_FMT_NV16              0x30U
 #define Z8_XM6_FMT_NV12              0x40U
+#define Z8_XM6_FMT_HIF10_420         0x41U /* Packed 10-bit 3-in-4 4:2:0 HIF/HLG (NikonDMA mode 4) */
+
+/* Bit 7 on reduced_res argument of still_grain() selects 10-bit 3-in-4 HIF luma
+ * without changing Z8Xm6BridgeOps ABI. Low bit remains reduced_res (0=full, 1=reduced). */
+#define Z8_XM6_ZF_GRAIN_REDUCED_HIF10 0x80U
 
 /* Slot 41 Ricoh HDF v2 engine modes */
 #define Z8_XM6_HDF_MODE_AUTO            0U
@@ -111,6 +117,8 @@ struct z8_xm6_bridge;
 #define Z8_XM6_ZF_MAPS_MIRROR_BYTES     32768U
 #define Z8_XM6_EXT_ARENA_BYTES          (Z8_XM6_ZF_MAPS_MIRROR_OFFSET + Z8_XM6_ZF_MAPS_MIRROR_BYTES)
 #define Z8_XM6_HDF_EXT_WS_ALLOC         (Z8_XM6_EXT_ARENA_BYTES + 64U)
+_Static_assert((Z8_XM6_ZF_MAPS_MIRROR_OFFSET - Z8_XM6_STILL_HALO_OFFSET) >= (2U * 4U * 11008U),
+               "Still ext halo must hold 2x4x11008 B for 10-bit 45MP HIF");
 
 /* Bounded timeout & cancel-drain budgets (ms / us) */
 #define Z8_XM6_TIMEOUT_LIVE_MS       35U

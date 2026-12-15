@@ -5,8 +5,8 @@
  * zero writable .data/.bss, zero libc heap calls.
  */
 #include "z8_xm6_bridge.h"
-#include "../photo/z8_native_photo_platform.h"
-#include "../pipeline/z8_filmsim_stages.h"
+#include "z8_native_photo_platform.h"
+#include "z8_filmsim_stages.h"
 #include <string.h>
 
 #define XM6_FN(a, t) ((t)(uintptr_t)(a))
@@ -588,7 +588,7 @@ void z8_xm6_fill_grain_preset(Z8Xm6GrainIn *in,
     }
 
     in->bypass_flag = 0;
-    if (reduced_res) {
+    if ((reduced_res & 1U) != 0U) {
         in->map_blend_weight = k_red_w[intensity - 1U];
         in->blur_kernel_size = k_red_blur[size - 1U];
         in->mapA_addr        = (uint64_t)map0_dsp_va;
@@ -1351,19 +1351,22 @@ static uint16_t xm6_dispatch_grain_dsp_locked(struct z8_xm6_bridge *b,
         return Z8_XM6_ERR_IOMMU_OOB;
     }
 
+    uint32_t fmt_code = ((reduced_res & Z8_XM6_ZF_GRAIN_REDUCED_HIF10) != 0U)
+                            ? Z8_XM6_FMT_Y10_3IN4
+                            : Z8_XM6_FMT_Y_ONLY;
     memset(&slots->grain_in, 0, sizeof(slots->grain_in));
     slots->grain_in.src.plane_addr[0] = (uint64_t)src_y_dsp;
     slots->grain_in.src.width         = (int32_t)width;
     slots->grain_in.src.height        = (int32_t)height;
     slots->grain_in.src.stride[0]     = (int32_t)y_stride;
-    slots->grain_in.src.format        = Z8_XM6_FMT_Y_ONLY;
+    slots->grain_in.src.format        = fmt_code;
     slots->grain_in.slice_flags       = slice_flags;
     slots->grain_in.slice_row_start   = slice_row_start;
     slots->grain_in.slice_row_count   = slice_row_count;
     slots->grain_in.slice_halo_lo     = slice_halo_lo;
     slots->grain_in.slice_halo_hi     = slice_halo_hi;
 
-    z8_xm6_fill_grain_preset(&slots->grain_in, intensity, size, reduced_res,
+    z8_xm6_fill_grain_preset(&slots->grain_in, intensity, size, (uint8_t)(reduced_res & 1U),
                              blur_mode, prng_seed, map0_dsp, map1_dsp);
 
     memset(&slots->out_param, 0, sizeof(slots->out_param));
@@ -1371,7 +1374,7 @@ static uint16_t xm6_dispatch_grain_dsp_locked(struct z8_xm6_bridge *b,
     slots->out_param.width         = (int32_t)width;
     slots->out_param.height        = (int32_t)height;
     slots->out_param.stride[0]     = (int32_t)y_stride;
-    slots->out_param.format        = Z8_XM6_FMT_Y_ONLY;
+    slots->out_param.format        = fmt_code;
 
     z8_xm6_dcache_civac(b, &slots->grain_in, (uint32_t)sizeof(slots->grain_in));
     z8_xm6_dcache_civac(b, &slots->out_param, (uint32_t)sizeof(slots->out_param));
@@ -1846,16 +1849,19 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
     }
     uint8_t h_lvl = Z8_HDF_SPEC_LEVEL(hdf_level);
     uint8_t h_sty = Z8_HDF_SPEC_STYLE(hdf_level);
+    int is_10bit = (fmt_code == Z8_XM6_FMT_HIF10_420) ? 1 : 0;
+    uint32_t row_bytes = is_10bit ? (((width + 2U) / 3U) * 4U) : width;
     if (!width || !height || width > 8256U || height > 8256U || (width & 3U) != 0U ||
-        y_stride < width || c_stride < width ||
-        (fmt_code != Z8_XM6_FMT_NV16 && fmt_code != Z8_XM6_FMT_NV12) ||
+        y_stride < row_bytes || c_stride < row_bytes ||
+        (fmt_code != Z8_XM6_FMT_NV16 && fmt_code != Z8_XM6_FMT_NV12 && !is_10bit) ||
+        (is_10bit && ((y_stride & 63U) != 0U || (c_stride & 63U) != 0U || (height & 1U) != 0U)) ||
         h_lvl < Z8_HDF_WEAK || h_lvl > Z8_HDF_STRONG || h_sty > Z8_HDF_STYLE_MAX) {
         return Z8_XM6_STILL_FALLBACK_CLEAN;
     }
-    int is_nv12 = (fmt_code == Z8_XM6_FMT_NV12) ? 1 : 0;
+    int is_nv12 = (fmt_code == Z8_XM6_FMT_NV12 || is_10bit) ? 1 : 0;
     uint32_t ch = is_nv12 ? ((height + 1U) >> 1) : height;
-    if ((uint64_t)y_span < (uint64_t)(height - 1U) * y_stride + width ||
-        (uint64_t)c_span < (uint64_t)(ch - 1U) * c_stride + width) {
+    if ((uint64_t)y_span < (uint64_t)(height - 1U) * y_stride + row_bytes ||
+        (uint64_t)c_span < (uint64_t)(ch - 1U) * c_stride + row_bytes) {
         return Z8_XM6_STILL_FALLBACK_CLEAN;
     }
 
@@ -1900,7 +1906,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
             uint32_t gy0 = 0U;
             while (gy0 < gh) {
                 uint32_t gcnt = xm6_cap_s1_grid_rows_for_512m(b, src_y_dma, src_c_dma,
-                                                              width, height, y_stride, c_stride,
+                                                              row_bytes, height, y_stride, c_stride,
                                                               is_nv12, grid_b, gh, gy0,
                                                               0, 0, 0);
                 if (!gcnt) {
@@ -1915,7 +1921,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
             uint32_t want = (height - r0 < strip_target) ? (height - r0) : strip_target;
             uint32_t rcnt = xm6_cap_strip_for_512m(b, src_y_dma, src_c_dma,
                                                    dst_y_dma, dst_c_dma,
-                                                   width, height, y_stride, c_stride,
+                                                   row_bytes, height, y_stride, c_stride,
                                                    is_nv12, need_bottom_halo,
                                                    r0, want, 0, 0, 0, 0);
             if (!rcnt) {
@@ -2010,7 +2016,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
             gcnt   = gh;
         } else {
             gcnt = xm6_cap_s1_grid_rows_for_512m(b, src_y_dma, src_c_dma,
-                                                 width, height, y_stride, c_stride,
+                                                 row_bytes, height, y_stride, c_stride,
                                                  is_nv12, grid_b, gh, gy0,
                                                  &sy_orig, &sy_dsp, &sc_dsp);
             if (!gcnt) {
@@ -2101,7 +2107,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         uint32_t sy_dsp = 0U, sc_dsp = 0U, dy_dsp = 0U, dc_dsp = 0U;
         uint32_t rcnt = xm6_cap_strip_for_512m(b, src_y_dma, src_c_dma,
                                                dst_y_dma, dst_c_dma,
-                                               width, height, y_stride, c_stride,
+                                               row_bytes, height, y_stride, c_stride,
                                                is_nv12, need_bottom_halo,
                                                r0, want,
                                                &sy_dsp, &sc_dsp, &dy_dsp, &dc_dsp);
@@ -2224,8 +2230,11 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         z8_xm6_record_fallback(b, Z8_XM6_ERR_NOT_READY);
         return Z8_XM6_STILL_FALLBACK_CLEAN;
     }
-    if (!width || !height || width > 8256U || height > 8256U || y_stride < width ||
-        (uint64_t)y_span < (uint64_t)(height - 1U) * y_stride + width ||
+    int is_10bit = ((reduced_res & Z8_XM6_ZF_GRAIN_REDUCED_HIF10) != 0U) ? 1 : 0;
+    uint32_t row_bytes = is_10bit ? (((width + 2U) / 3U) * 4U) : width;
+    if (!width || !height || width > 8256U || height > 8256U || y_stride < row_bytes ||
+        (is_10bit && ((y_stride & 63U) != 0U || y_stride > 11008U)) ||
+        (uint64_t)y_span < (uint64_t)(height - 1U) * y_stride + row_bytes ||
         intensity == 0U || intensity > Z8_ZF_INTENSITY_MAX ||
         size < Z8_ZF_SIZE_MIN || size > Z8_ZF_SIZE_MAX ||
         !xm6_validate_zfg1_header(zf_raw_buf)) {
@@ -2234,7 +2243,7 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
 
     Z8Xm6GrainIn gtmp;
     memset(&gtmp, 0, sizeof(gtmp));
-    z8_xm6_fill_grain_preset(&gtmp, intensity, size, reduced_res, blur_mode, prng_seed, 0U, 0U);
+    z8_xm6_fill_grain_preset(&gtmp, intensity, size, (uint8_t)(reduced_res & 1U), blur_mode, prng_seed, 0U, 0U);
     uint32_t r_tot = xm6_grain_blur_rtot(gtmp.blur_kernel_size);
     int in_place = (xm6_strip_cpu_alias(src_y_dma) == xm6_strip_cpu_alias(dst_y_dma)) ? 1 : 0;
 
@@ -2248,7 +2257,7 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         while (r0 < height) {
             uint32_t want = (height - r0 < strip_target) ? (height - r0) : strip_target;
             uint32_t rcnt = xm6_cap_grain_strip_for_512m(b, src_y_dma, dst_y_dma,
-                                                         width, height, y_stride, r_tot,
+                                                         row_bytes, height, y_stride, r_tot,
                                                          r0, want, 0, 0);
             if (!rcnt) {
                 z8_xm6_record_fallback(b, Z8_XM6_ERR_IOMMU_OOB);
@@ -2305,7 +2314,7 @@ int z8_xm6_still_grain(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         uint32_t want = (height - r0 < strip_target) ? (height - r0) : strip_target;
         uint32_t sy_dsp = 0U, dy_dsp = 0U;
         uint32_t rcnt = xm6_cap_grain_strip_for_512m(b, src_y_dma, dst_y_dma,
-                                                     width, height, y_stride, r_tot,
+                                                     row_bytes, height, y_stride, r_tot,
                                                      r0, want, &sy_dsp, &dy_dsp);
         if (!rcnt) {
             __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);

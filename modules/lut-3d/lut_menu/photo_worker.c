@@ -1366,8 +1366,7 @@ static void photo_worker_task_entry(void *arg) {
         v71nf_ext_cfg_worker_step();
 #endif
         if (!photo_worker_slice()) {
-            uint32_t delay_ms = photo_worker_idle_delay_ms(ctx);
-            (void)w_task_delay(ctx, delay_ms);
+            (void)w_task_delay(ctx, photo_worker_idle_delay_ms(ctx));
         }
     }
 }

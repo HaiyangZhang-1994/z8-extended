@@ -153,6 +153,77 @@ static void release_cb(void *o, struct z8_nfsp_allocation *b)
     z8_fs_plat_release_class24(b);
 }
 
+int z8_fs_plat_alloc_class24_reserved(uint32_t requested, uint32_t min_reserve_bytes,
+                                      struct z8_nfsp_allocation *out)
+{
+    uint64_t resource = 0u, dma = 0u, owner, policy;
+    uint32_t actual = 0u, cls = 0u, capacity;
+    uint8_t flags[4];
+    int valid = 0;
+
+    if (!out) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!requested || !z8_fs_plat_pool_valid()) {
+        return 0;
+    }
+    uint64_t need_contig = (uint64_t)requested + (uint64_t)min_reserve_bytes;
+    if (need_contig > UINT32_MAX) {
+        return 0;
+    }
+    if (!FN(0x40d2c674, int (*)(void *))((void *)(uintptr_t)CONFIG_MUTEX)) {
+        return 0;
+    }
+
+    if (z8_fs_plat_pool_valid() && !R8(UINT64_C(0xa02f3e2b8)) &&
+        R32(CLASS24_STATE + 0x5e3cu) != 0u) {
+        owner = R64(UINT64_C(0xa03f317e0));
+        capacity = R32(CLASS24_STATE + 8u);
+        policy = R64(UINT64_C(0xa03f316b8));
+        if (owner == R64(CLASS24_STATE) && ram_ok(owner, capacity) &&
+            need_contig <= capacity &&
+            policy <= UINT64_MAX - 0x94u &&
+            read_native(0, policy + 0x90u, flags, sizeof(flags)) &&
+            flags[0] == 1u && !flags[2] && !flags[3]) {
+            /* Verified stock 0x40cdad30(cls=0x24, chunk_bytes) under CONFIG_MUTEX -> class24_mutex
+             * lock order: guarantees >= min_reserve_bytes contiguous free for Playback 0x5a..0x5f! */
+            uint32_t avail = FN(0x40cdad30, uint32_t (*)(uint32_t, uint32_t))(
+                0x24u, (uint32_t)need_contig);
+            if (avail >= 1u) {
+                out->handle = FN(0x41047478, void *(*)(uint32_t, uint32_t, uint32_t))(
+                    0x4653u, 0x24u, requested);
+                valid = out->handle &&
+                        read_native(0, (uintptr_t)out->handle + 8u, &resource, 8u) &&
+                        read_native(0, (uintptr_t)out->handle + 0x10u, &cls, 4u) && cls == 0x24u &&
+                        read_native(0, resource, &dma, 8u) &&
+                        read_native(0, resource + 8u, &actual, 4u) &&
+                        actual >= requested && (dma & 511u) == 0u &&
+                        dma >= owner && dma - owner <= capacity &&
+                        actual <= (uint64_t)capacity - (dma - owner);
+            }
+        }
+    }
+    FN(0x40d2c660, int (*)(void *))((void *)(uintptr_t)CONFIG_MUTEX);
+
+    if (!valid || !z8_fs_plat_pool_valid() ||
+        !(out->cpu = cpu_alias(dma, actual)) || ((uintptr_t)out->cpu & 511u) != 0u) {
+        z8_fs_plat_release_class24(out);
+        return 0;
+    }
+    out->dma = dma;
+    out->actual = actual;
+    return 1;
+}
+
+uint32_t z8_fs_plat_class24_free_chunks(uint32_t chunk_bytes)
+{
+    if (!z8_fs_plat_pool_valid()) {
+        return 0u;
+    }
+    return FN(0x40cdad30, uint32_t (*)(uint32_t, uint32_t))(0x24u, chunk_bytes);
+}
+
 int z8_fs_plat_alloc_class24(uint32_t requested, struct z8_nfsp_allocation *b)
 {
     uint64_t resource = 0u, dma = 0u, owner, policy;
@@ -316,6 +387,21 @@ int z8_fs_plat_alloc_class24(uint32_t requested, struct z8_nfsp_allocation *b)
         memset(b, 0, sizeof(*b));
     }
     return 0;
+}
+int z8_fs_plat_alloc_class24_reserved(uint32_t requested, uint32_t min_reserve_bytes,
+                                      struct z8_nfsp_allocation *out)
+{
+    (void)requested;
+    (void)min_reserve_bytes;
+    if (out) {
+        memset(out, 0, sizeof(*out));
+    }
+    return 0;
+}
+uint32_t z8_fs_plat_class24_free_chunks(uint32_t chunk_bytes)
+{
+    (void)chunk_bytes;
+    return 0u;
 }
 uint64_t z8_fs_plat_time_us(void) { return 0u; }
 void z8_nfsp_v66_ops(struct z8_nfsp_ops *ops)

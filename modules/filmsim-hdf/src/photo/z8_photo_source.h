@@ -37,6 +37,14 @@ int z8_photo_decode(const void *bytes, size_t length,
 enum z8_photo_layout_status z8_photo_nv16_spans(
     const struct z8_photo_descriptor *d, uint64_t *y_bytes, uint64_t *uv_bytes);
 
+/* Packed 10-bit 3-in-4 4:2:0 HIF/HLG (format=2, layout=1) helpers.
+ * Min stride matches stock FUN_4105f738/864/990: align64(floor((4*w+2)/3))
+ * == align64(((w+2)/3)*4) (e.g. w=8256 -> 11008 B, w=160 -> 256 B). */
+uint32_t z8_photo_hif10_min_stride(uint32_t width);
+int      z8_photo_is_hif10(const struct z8_photo_descriptor *d);
+enum z8_photo_layout_status z8_photo_spans(
+    const struct z8_photo_descriptor *d, uint64_t *y_bytes, uint64_t *uv_bytes);
+
 enum z8_photo_role {
     Z8_PHOTO_MAIN = 0, Z8_PHOTO_PREVIEW, Z8_PHOTO_AUX,
     Z8_PHOTO_SMALL, Z8_PHOTO_MEDIUM, Z8_PHOTO_THUMBNAIL

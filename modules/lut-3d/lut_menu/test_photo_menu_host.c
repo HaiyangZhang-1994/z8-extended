@@ -1619,6 +1619,55 @@ static void test_suite5_ro_tables(void) {
     assert(v71r7_lut_child_desc.count == 23u);
     assert(v71r7_lut_child_desc.viewport[0] == 6 && v71r7_lut_child_desc.viewport[1] == 60 &&
            v71r7_lut_child_desc.viewport[2] == 714 && v71r7_lut_child_desc.viewport[3] == 418);
+    assert(v71r7_lut_child_desc.layout == &v71r7_lut_child_layout[0][0]);
+    /* Issue #2: verify type-6 gray (0x27) border coverage outside viewport {6,60,714,418}
+     * (top_strip right of green accent bar x=4..67, right_strip flush at x=714, and footer
+     * expanded to y=418..480), zero viewport overlap, unique widget IDs, and zero terminator. */
+    assert(v71r7_lut_child_layout[0][1] == 6u && v71r7_lut_child_layout[0][14] == 0x567u);
+    /* top_strip: (70,56)-(720,60), id=0x1401 */
+    assert(v71r7_lut_child_layout[1][1] == 6u);
+    assert(v71r7_lut_child_layout[1][6] == (70u | (56u << 16)) &&
+           v71r7_lut_child_layout[1][7] == (720u | (60u << 16)));
+    assert(v71r7_lut_child_layout[1][8] == v71r7_lut_child_layout[1][6] &&
+           v71r7_lut_child_layout[1][9] == v71r7_lut_child_layout[1][7]);
+    assert(v71r7_lut_child_layout[1][10] == 0x27u && v71r7_lut_child_layout[1][14] == 0x1401u);
+    /* right_strip: (714,60)-(720,418), id=0x1406 */
+    assert(v71r7_lut_child_layout[2][1] == 6u);
+    assert(v71r7_lut_child_layout[2][6] == (714u | (60u << 16)) &&
+           v71r7_lut_child_layout[2][7] == (720u | (418u << 16)));
+    assert(v71r7_lut_child_layout[2][8] == v71r7_lut_child_layout[2][6] &&
+           v71r7_lut_child_layout[2][9] == v71r7_lut_child_layout[2][7]);
+    assert(v71r7_lut_child_layout[2][10] == 0x27u && v71r7_lut_child_layout[2][14] == 0x1406u);
+    /* footer: expanded to (0,418)-(720,480), id=0x1402 */
+    assert(v71r7_lut_child_layout[4][1] == 6u);
+    assert(v71r7_lut_child_layout[4][6] == (0u | (418u << 16)) &&
+           v71r7_lut_child_layout[4][7] == (720u | (480u << 16)));
+    assert(v71r7_lut_child_layout[4][8] == v71r7_lut_child_layout[4][6] &&
+           v71r7_lut_child_layout[4][9] == v71r7_lut_child_layout[4][7]);
+    assert(v71r7_lut_child_layout[4][10] == 0x27u && v71r7_lut_child_layout[4][14] == 0x1402u);
+    /* Verify zero overlap of all type-6 fill rects (header, top_strip, right_strip, footer)
+     * with list viewport {6,60,714,418} and green accent bar (4,56)-(67,60). */
+    const unsigned fill_idxs[4] = { 0u, 1u, 2u, 4u };
+    for (unsigned k = 0u; k < 4u; ++k) {
+        unsigned s = fill_idxs[k];
+        int x0 = (int)(v71r7_lut_child_layout[s][6] & 0xFFFFu);
+        int y0 = (int)(v71r7_lut_child_layout[s][6] >> 16);
+        int x1 = (int)(v71r7_lut_child_layout[s][7] & 0xFFFFu);
+        int y1 = (int)(v71r7_lut_child_layout[s][7] >> 16);
+        int overlaps_vp = (x0 < 714 && x1 > 6 && y0 < 418 && y1 > 60);
+        int overlaps_green = (x0 < 67 && x1 > 4 && y0 < 60 && y1 > 56);
+        assert(!overlaps_vp);
+        assert(!overlaps_green);
+    }
+    for (unsigned i = 0; i < 8u; ++i) {
+        assert(v71r7_lut_child_layout[i][14] != 0u);
+        for (unsigned j = i + 1u; j < 8u; ++j) {
+            assert(v71r7_lut_child_layout[i][14] != v71r7_lut_child_layout[j][14]);
+        }
+    }
+    for (unsigned w = 0; w < 17u; ++w) {
+        assert(v71r7_lut_child_layout[8][w] == 0u);
+    }
     assert(v71r7_lut_child_vector[0] == photo_lut_entry);
     assert(v71r7_lut_child_vector[1] == photo_lut_exit);
     assert((uintptr_t)v71r7_lut_child_vector[2] == (uintptr_t)UINT64_C(0x403b2210));

@@ -331,8 +331,27 @@ def build_lut_child_layout(main_bytes: bytes) -> List[List[int]]:
     title, footer, select, status = [resource(i) for i in (1, 7, 8, 5)]
     require(title[14] == 0x2E5 and status[14] == 0x3E7 and select[0] == 0xABE,
             "LUT browser frame resource templates differ")
+    # Static layout widgets paint ABOVE the list viewport {6,60,714,418}, so a single
+    # (72,56)-(720,426) fill would occlude the rows. Cover ONLY the three exposed
+    # strips outside {6,60,714,418} with non-overlapping type-6 gray (0x27, RGB 43,43,43)
+    # rects while leaving the viewport and left green accent bar (4,56)-(67,60) + (4,56)-(6,64)
+    # completely untouched:
+    #   - top_strip   (0x1401): (70, 56)-(720, 60)   (3 logical px clear of green bar at x=67,
+    #                                                 bridging the x=72 subpixel AA seam cleanly)
+    #   - right_strip (0x1406): (714, 60)-(720, 418) (flush with viewport right edge x=714;
+    #                                                 native scrollbar paints above layout)
+    #   - footer      (0x1402): expanded from (0,426)-(720,480) to (0,418)-(720,480) so the
+    #                           bottom strip (72,418)-(720,426) is covered with zero seam
+    #                           and zero extra layout entry.
+    top_strip = r0.copy()
+    top_strip[6:10] = [70 | (56 << 16), 720 | (60 << 16)] * 2
+    top_strip[14] = 0x1401
+    right_strip = r0.copy()
+    right_strip[6:10] = [714 | (60 << 16), 720 | (418 << 16)] * 2
+    right_strip[14] = 0x1406
     # Distinct title and status rectangles in fixed header (exact upstream geometry)
     title[0], title[7], title[14] = LUT_TITLE_TEXT, 340 | (48 << 16), 0x1400
+    footer[6:10] = [0 | (418 << 16), 720 | (480 << 16)] * 2
     footer[14] = 0x1402
     select[0], select[14] = 0x1F4A, 0x1403
     back = select.copy()
@@ -341,7 +360,7 @@ def build_lut_child_layout(main_bytes: bytes) -> List[List[int]]:
     status[6:10] = [350 | (8 << 16), 714 | (48 << 16)] * 2
     status[10:14] = [56, 56, 39, 39]
     zero_term = [0] * 17
-    return [r0, title, footer, select, back, status, zero_term]
+    return [r0, top_strip, right_strip, title, footer, select, back, status, zero_term]
 
 
 def build_lut_child_rows(main_bytes: bytes) -> List[List[int]]:
@@ -529,8 +548,8 @@ def generate_c_source(main_bytes: bytes) -> Tuple[str, Dict]:
     lines.append("};")
     lines.append("")
 
-    lines.append("/* Child Page 0x5D6 header/footer/status widget layout (7 x 68 B = 476 B) */")
-    lines.append("const uint32_t v71r7_lut_child_layout[7][17] = {")
+    lines.append("/* Child Page 0x5D6 header/border/footer/status widget layout (9 x 68 B = 612 B) */")
+    lines.append("const uint32_t v71r7_lut_child_layout[9][17] = {")
     for r in lut_layout_rows:
         lines.append("    { " + ", ".join(f"0x{w:08x}u" for w in r) + " },")
     lines.append("};")
@@ -589,7 +608,7 @@ def generate_c_source(main_bytes: bytes) -> Tuple[str, Dict]:
         "v71r7_photo_parent_lut_event_prog": 93 * EVENT_BYTES,
         "v71r7_lut_child_desc": 80,
         "v71r7_lut_child_vector": 5 * 8,
-        "v71r7_lut_child_layout": 7 * 17 * 4,
+        "v71r7_lut_child_layout": 9 * 17 * 4,
         "v71r7_lut_child_rows": LUT_CHILD_COUNT * ROW_BYTES,
         "v71r7_lut_child_events": LUT_CHILD_COUNT * 8,
         "v71r7_lut_child_event_table": 15 * EVENT_BYTES,

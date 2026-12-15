@@ -50,6 +50,20 @@ extern "C" {
 #define XM6_ZF_SLICE_IN_PLACE       0x10U /* Explicit in-place hint when BUF_SHIFTED shifts src vs out base */
 #define XM6_ZF_SLICE_HALO_STRIDE    8256U /* Per-row stride in ext halo bank (4 rows/bank = 33,024 B) */
 #define XM6_ZF_SLICE_HALO_BANK_BYTES (4U * XM6_ZF_SLICE_HALO_STRIDE) /* 33,024 B */
+#define XM6_ZF_SLICE_HALO_STRIDE_10B 11008U /* 8256 px 10-bit 3-in-4 packed (4 rows/bank = 44,032 B) */
+
+/* Nikon EXPEED 7 tagDSPImageParam::format codes (stock z8_xm6_elf0.elf) */
+#define XM6_ZF_FMT_Y_ONLY           0x10U
+#define XM6_ZF_FMT_Y10_3IN4         0x11U /* 10-bit 3-in-4 Y-only (NikonDMA TRANSFER_MODE=4) */
+#define XM6_ZF_FMT_NV16             0x30U
+#define XM6_ZF_FMT_NV12             0x40U
+#define XM6_ZF_FMT_HIF10_420        0x41U /* Nikon stock 10-bit 3-in-4 4:2:0 HIF */
+
+/* Software fallback / host-test 10-bit 3-in-4 packing selector.
+ * Hardware CEVA-XM6 ELF0 uses EXPEED 7 NikonDMA TRANSFER_MODE=4 directly. */
+#ifndef Z8_HIF_3IN4_PACK_ORDER
+#define Z8_HIF_3IN4_PACK_ORDER      0U /* 0=LE LSB-first [p0:10|p1:10|p2:10|0:2] */
+#endif
 
 /* Required IDM scratch workspace size (fits inside 192 KiB FW_APP_WORKBUF) */
 #define XM6_ZF_IDM_WORKSPACE_BYTES  131072U /* 128 KiB (actual struct ~99 KiB, 64B aligned) */

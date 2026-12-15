@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""V69 All-in-One Photo Hook Patcher (14 stock callsites, Job 2 err-85 bypass guard).
+"""V69 All-in-One Photo Hook Patcher (16 stock callsites, Job 2 err-85 bypass guard + Auto Image Review).
 
-Patches the 14 stock Nikon Z8 C3.11 photo pipeline hook sites (0x40ea44d0..0x40eb02dc)
+Patches the 16 stock Nikon Z8 C3.11 photo pipeline hook sites (0x40ea44d0..0x40eb02dc)
 to target FilmSim EL1 symbols placed in RX bank 0x409B0000..0x409D8000.
 Routes Job 2 (0x40eaf554, NEF embedded 7.04 MiB Basic preview) specifically to
 `z8_np_engine19_job2_stub` so heavy-grain presets cleanly bypass Job 2 while Job 1
-(Main Fine* JPEG, 29.5 MB) receives the full HDF + Fuji + Zf Grain pipeline.
+(Main Fine* JPEG, 29.5 MB) receives the full HDF + Zf Grain + 3D LUT pipeline, and
+routes Priority-1 Auto Image Review scalers (0x40eae7bc in FUN_40eae640, 0x40eae0e4
+in FUN_40eade18) to `z8_np_review_scaler1_stub` / `z8_np_review_scaler2_stub`.
 """
 from __future__ import annotations
 
@@ -35,6 +37,18 @@ SITES = [
     (0x40eafe58, "8e48ff97", "z8_np_engine21_stub",        True,  "medium JPEG private local descriptor"),
     (0x40eb00ec, "e947ff97", "z8_np_engine21_stub",        True,  "small JPEG private local descriptor"),
     (0x40eb02dc, "6d47ff97", "z8_np_engine19_stub",        True,  "thumbnail JPEG private local descriptor"),
+    (0x40eae7bc, "265dff97", "z8_np_review_scaler1_stub",  True,  "Auto Image Review Priority-1 scaler (FUN_40eae640)"),
+    (0x40eae0e4, "dc5eff97", "z8_np_review_scaler2_stub",  True,  "Auto Image Review Priority-1 scaler (FUN_40eade18)"),
+    # Issue #3 HIF (10-bit 4:2:0 HEIF/HLG) HEVC Still Encoder callsites (4 async pairs + 1 sync)
+    (0x40eaf0b0, "474bff97", "z8_np_hevc19_start_stub",    True,  "HIF Main HEVC async start (0x40e81dcc)"),
+    (0x40eaf0f4, "214bff97", "z8_np_hevc19_finish_stub",   True,  "HIF Main HEVC async finish (0x40e81d78)"),
+    (0x40eb0618, "ed45ff97", "z8_np_hevc19_start_stub",    True,  "HIF Preview HEVC async start (0x40e81dcc)"),
+    (0x40eb06b4, "b145ff97", "z8_np_hevc19_finish_stub",   True,  "HIF Preview HEVC async finish (0x40e81d78)"),
+    (0x40eb0aa8, "c944ff97", "z8_np_hevc19_start_stub",    True,  "HIF Medium HEVC async start (0x40e81dcc)"),
+    (0x40eb0b2c, "9344ff97", "z8_np_hevc19_finish_stub",   True,  "HIF Medium HEVC async finish (0x40e81d78)"),
+    (0x40eb0f2c, "a843ff97", "z8_np_hevc19_start_stub",    True,  "HIF Small HEVC async start (0x40e81dcc)"),
+    (0x40eb0fdc, "6743ff97", "z8_np_hevc19_finish_stub",   True,  "HIF Small HEVC async finish (0x40e81d78)"),
+    (0x40eb3704, "1739ff97", "z8_np_hevc20_sync_stub",     True,  "HIF Sync HEVC encode (0x40e81b60)"),
 ]
 
 

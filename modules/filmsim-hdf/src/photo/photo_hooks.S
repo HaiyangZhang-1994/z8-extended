@@ -55,4 +55,29 @@ z8_np_engine21_stub:
     mov x2,x21
     mov w3,#0
     b z8_np_hook_engine_ex
+.global z8_np_review_scaler1_stub
+.type z8_np_review_scaler1_stub,%function
+z8_np_review_scaler1_stub:
+    ldr x1,[x19,#0x18]
+    b z8_np_hook_review_scaler
+.global z8_np_review_scaler2_stub
+.type z8_np_review_scaler2_stub,%function
+z8_np_review_scaler2_stub:
+    mov x1,x19
+    b z8_np_hook_review_scaler
+.global z8_np_hevc19_start_stub
+.type z8_np_hevc19_start_stub,%function
+z8_np_hevc19_start_stub:
+    mov x2,x19
+    b z8_np_hook_hevc_start
+.global z8_np_hevc19_finish_stub
+.type z8_np_hevc19_finish_stub,%function
+z8_np_hevc19_finish_stub:
+    mov x1,x19
+    b z8_np_hook_hevc_finish
+.global z8_np_hevc20_sync_stub
+.type z8_np_hevc20_sync_stub,%function
+z8_np_hevc20_sync_stub:
+    mov x1,x20
+    b z8_np_hook_hevc_sync
 .section .note.GNU-stack,"",%progbits

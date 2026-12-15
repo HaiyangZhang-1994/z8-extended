@@ -101,7 +101,8 @@ int z8_filmsim_cfg_validate(const Z8FilmSimConfig *cfg)
         cfg->apply_mode > Z8_FS_APPLY_PER_NP3 ||
         cfg->xm6_mode > Z8_XM6_MODE_ARM_ONLY ||
         cfg->wysiwyg_preview > Z8_WYSIWYG_ON ||
-        cfg->hdf_style > Z8_HDF_STYLE_MAX) {
+        cfg->hdf_style > Z8_HDF_STYLE_MAX ||
+        cfg->raw_apply > Z8_RAW_APPLY_MAX) {
         return 0;
     }
     for (uint32_t i = 0U; i < (uint32_t)sizeof(cfg->reserved); ++i) {

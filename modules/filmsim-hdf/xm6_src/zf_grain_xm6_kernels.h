@@ -45,6 +45,22 @@ void     zf_xm6_add_delta_s8_u8_row(const uint8_t *src_y, const int8_t *delta,
                                     uint8_t *dst_y, uint32_t width);
 void     zf_xm6_add_delta_s16_u8_row(const uint8_t *src_y, const int16_t *delta,
                                      uint8_t *dst_y, uint32_t width);
+void     zf_xm6_u10_to_u8_row(const uint16_t *src, uint8_t *dst, uint32_t width);
+void     zf_xm6_add_delta_s16_u10_row(const uint16_t *src_y, const int16_t *delta,
+                                      uint16_t *dst_y, uint32_t width);
+
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+void     zf_xm6_nikon_dma_u10_sync(void *idm_ptr, uint64_t ext_addr,
+                                   uint32_t n3, uint32_t is_write);
+#else
+#ifndef Z8_HIF_3IN4_PACK_ORDER
+#define Z8_HIF_3IN4_PACK_ORDER 0U
+#endif
+void     zf_xm6_unpack_10bit_3in4_sw(uint16_t *dst, const uint8_t *src,
+                                     uint32_t n_samples, uint32_t pack_order);
+void     zf_xm6_pack_10bit_3in4_sw(uint8_t *dst, const uint16_t *src,
+                                   uint32_t n_samples, uint32_t pack_order);
+#endif
 
 #ifdef __cplusplus
 }

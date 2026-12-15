@@ -16,10 +16,15 @@
 #include "z8_photo_source.h"
 #include "z8_filmsim_pipeline.h"
 
-#define Z8_NFSP_MAX_BLOCKS           8u
-#define Z8_NFSP_WAIT_ALL             15u
-#define Z8_NFSP_USED_CLEANED_BIT     UINT32_C(0x80000000)
-#define Z8_NFSP_QUARANTINE_THRESHOLD 3u
+#define Z8_NFSP_MAX_BLOCKS                 8u
+#define Z8_NFSP_WAIT_ALL                   15u
+#define Z8_NFSP_USED_CLEANED_BIT           UINT32_C(0x80000000)
+#define Z8_NFSP_QUARANTINE_THRESHOLD       3u
+#define Z8_NFSP_REVIEW_PARAMS_BYTES        0x290u
+#define Z8_NFSP_REVIEW_STRIPE_COUNT_OFFSET 0x10u
+#define Z8_NFSP_REVIEW_DESC_OFFSET         0x18u
+#define Z8_NFSP_REVIEW_Y_ADDR_OFFSET       0x40u
+#define Z8_NFSP_REVIEW_UV_ADDR_OFFSET      0x60u
 
 enum z8_nfsp_phase {
     Z8_NFSP_IDLE = 0,
@@ -107,6 +112,8 @@ struct z8_native_filmsim_photo {
     uint32_t yield_slice_us; /* occupies former 4B alignment pad -> sizeof & trailing offsets 100% unchanged */
     struct z8_photo_snapshot before_border, snapshot;
     uint8_t role_plane[Z8_PHOTO_SOURCE_COUNT];
+    uint8_t hevc_inflight; /* reuses 2B align pad before planes[6] -> 0 B ABI growth */
+    uint8_t hif_flags;
     struct z8_nfsp_plane planes[Z8_PHOTO_SOURCE_COUNT];
     struct z8_nfsp_allocation blocks[Z8_NFSP_MAX_BLOCKS];
     z8_filmsim_job job;
@@ -127,9 +134,11 @@ enum z8_nfsp_engine_slot {
 };
 
 /* Returns 1 if Job 2 (0x40eaf554, fixed 7,384,576 B Basic NEF preview buffer) must
- * bypass the grained private descriptor to guarantee zero EXPEED 7 engine 15e2
- * output-limit overflow (err 85 at 0x40e82210). Returns 0 when grain is inactive
- * (pure Ricoh HDF still applies to Job 2). */
+ * bypass the graded private descriptor according to cfg->raw_apply:
+ *   - Z8_RAW_APPLY_OFF (0): bypass whenever HDF or Grain is active (pure LUT unaffected).
+ *   - Z8_RAW_APPLY_HDF_ONLY (1): allow pure HDF; bypass if shadow plane contains Grain.
+ *   - Z8_RAW_APPLY_HDF_GRAIN (2): allow both HDF and Grain (with err 85 retry guard in
+ *     z8_np_hook_engine_ex guaranteeing 0% shot failure). */
 int      z8_nfsp_job2_must_bypass(const Z8FilmSimConfig *cfg);
 
 void     z8_nfsp_init(struct z8_native_filmsim_photo *p, const struct z8_nfsp_ops *ops);
@@ -149,6 +158,7 @@ void     z8_nfsp_reclaim_cancelled(struct z8_native_filmsim_photo *p, int can_fr
 int      z8_nfsp_class24_busy(struct z8_native_filmsim_photo *p);
 void     z8_nfsp_cancel_generation(struct z8_native_filmsim_photo *p, uint64_t g);
 void     z8_nfsp_timeout_generation(struct z8_native_filmsim_photo *p, uint64_t g);
+int      z8_nfsp_yield_pending_hdf(struct z8_native_filmsim_photo *, uint64_t, uint32_t, int);
 int      z8_nfsp_poll_generation(struct z8_native_filmsim_photo *p, uint64_t g);
 int      z8_nfsp_engine_begin_ex(struct z8_native_filmsim_photo *p, uint64_t outer,
                                  const void *original_params, void *local_params,
@@ -157,6 +167,14 @@ int      z8_nfsp_engine_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
                               const void *original_params, void *local_params,
                               void *local_descriptor);
 void     z8_nfsp_engine_end(struct z8_native_filmsim_photo *p, uint64_t result);
+int      z8_nfsp_review_should_wait(struct z8_native_filmsim_photo *p, uint64_t outer);
+int      z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
+                              const void *original_params, void *local_params);
+void     z8_nfsp_review_end(struct z8_native_filmsim_photo *p);
+const void *z8_nfsp_hevc_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
+                               const void *params, int is_async);
+int      z8_nfsp_hevc_end(struct z8_native_filmsim_photo *p, uint64_t outer,
+                          uint64_t result);
 void     z8_nfsp_retire(struct z8_native_filmsim_photo *p, uint64_t outer);
 uint64_t z8_nfsp_cleanup_begin(struct z8_native_filmsim_photo *p, uint64_t outer);
 int      z8_nfsp_cleanup_poll(struct z8_native_filmsim_photo *p, uint64_t g);

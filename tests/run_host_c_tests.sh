@@ -80,8 +80,33 @@ echo "[3/5] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
   -o "$TMPDIR_TESTS/test_photo_menu_host"
 "$TMPDIR_TESTS/test_photo_menu_host"
 
-echo "[4/5] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain, NEON & Scalar)"
+echo "[4/5] Host ASan+UBSan: modules/filmsim-hdf (CEVA-XM6 Bridge + 3-Style HDF + Zf Grain + Auto Review)"
 bash "$ROOT/modules/filmsim-hdf/tests/run_xm6_bridge_test.sh"
+"$CC" "${ASAN_FLAGS[@]}" -pthread -DFILMSIM_HOST_TEST=1 \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/filmsim-hdf/src/photo" \
+  -I"$ROOT/modules/filmsim-hdf/src/runtime" \
+  -I"$ROOT/modules/filmsim-hdf/src/pipeline" \
+  -I"$ROOT/modules/filmsim-hdf/src/hdf" \
+  -I"$ROOT/modules/filmsim-hdf/src/zf_grain" \
+  -I"$ROOT/modules/filmsim-hdf/src/xm6" \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/modules/lut-3d/lut_core" \
+  -I"$ROOT/modules/live-photo/src" \
+  "$ROOT/modules/filmsim-hdf/tests/test_review_scaler_host.c" \
+  "$ROOT/modules/filmsim-hdf/src/photo/z8_native_filmsim_photo.c" \
+  "$ROOT/modules/filmsim-hdf/src/photo/z8_photo_source.c" \
+  "$ROOT/modules/filmsim-hdf/src/pipeline/z8_filmsim_pipeline.c" \
+  "$ROOT/modules/filmsim-hdf/src/pipeline/z8_filmsim_stage_hdf.c" \
+  "$ROOT/modules/filmsim-hdf/src/pipeline/z8_filmsim_stage_grain.c" \
+  "$ROOT/modules/filmsim-hdf/src/pipeline/z8_filmsim_assets.c" \
+  "$ROOT/modules/filmsim-hdf/src/hdf/z8_hdf.c" \
+  "$ROOT/modules/filmsim-hdf/src/hdf/z8_hdf_kernels.c" \
+  "$ROOT/modules/filmsim-hdf/src/zf_grain/z8_zf_grain.c" \
+  "$ROOT/modules/filmsim-hdf/src/zf_grain/z8_zf_grain_kernels.c" \
+  -lm -o "$TMPDIR_TESTS/test_review_scaler_host"
+"$TMPDIR_TESTS/test_review_scaler_host"
 
 echo "[5/5] Host ASan+UBSan: modules/ai-af + modules/face-priority + core/runtime/ext_menu (C 4.64)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \

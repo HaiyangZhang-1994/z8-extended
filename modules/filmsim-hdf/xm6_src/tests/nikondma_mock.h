@@ -18,6 +18,8 @@ typedef struct {
     uint32_t  calls_2d_e2i;
     uint32_t  calls_2d_i2e;
     uint32_t  calls_wait;
+    uint32_t  calls_create_desc;
+    uint64_t  mock_xfer_cycles;
 
     uint32_t  err_desc_not_zero;
     uint32_t  err_bad_ch_dir;

@@ -195,6 +195,18 @@ enum Z8HdfStyle {
     Z8_HDF_STYLE_COUNT      = 3U
 };
 
+/* RAW (.NEF) embedded preview HDF/Grain option (stored at Z8FilmSimConfig+31).
+ * 14-bit Bayer sensor data in .NEF is always preserved 100% lossless & untouched;
+ * this option controls whether Optical HDF and/or Nikon Zf Film Grain are applied
+ * to the .NEF embedded JPEG preview pipeline (Job 2 @ 0x40eaf554 + RAW-only previews). */
+enum Z8RawApplyMode {
+    Z8_RAW_APPLY_OFF       = 0U, /* Default (0-byte legacy compat): RAW (.NEF) previews untouched */
+    Z8_RAW_APPLY_HDF_ONLY  = 1U, /* Apply Optical HDF only to RAW (.NEF) previews */
+    Z8_RAW_APPLY_HDF_GRAIN = 2U, /* Apply both HDF and Film Grain to RAW (.NEF) previews (err 85 retry guarded) */
+    Z8_RAW_APPLY_MAX       = 2U,
+    Z8_RAW_APPLY_COUNT     = 3U
+};
+
 /* Packed HDF (level, style) byte for Layer 0 / XM6 / Live shared-frame handshakes.
  * Backward-compatible with legacy 0..3 when style == 0 (Standard):
  *   0x00              = HDF Off
@@ -242,7 +254,8 @@ typedef struct {
     uint8_t  xm6_mode;          /* enum Z8Xm6Mode (0=Auto XM6, 1=ARM Only) */
     uint8_t  wysiwyg_preview;   /* enum Z8WysiwygPreview (0=Off, 1=On) */
     uint8_t  hdf_style;         /* enum Z8HdfStyle (0=Standard, 1=Black Mist, 2=White Mist) */
-    uint8_t  reserved[33];      /* Must be 0 */
+    uint8_t  raw_apply;         /* enum Z8RawApplyMode (0=Off, 1=HDF Only, 2=HDF+Grain on .NEF previews) */
+    uint8_t  reserved[32];      /* Must be 0 */
 } Z8FilmSimConfig;
 
 _Static_assert(sizeof(Z8FilmSimConfig) == Z8_FILMSIM_CFG_BYTES,
@@ -267,7 +280,8 @@ _Static_assert(offsetof(Z8FilmSimConfig, apply_mode) == 27U, "cfg.apply_mode off
 _Static_assert(offsetof(Z8FilmSimConfig, xm6_mode) == 28U, "cfg.xm6_mode offset");
 _Static_assert(offsetof(Z8FilmSimConfig, wysiwyg_preview) == 29U, "cfg.wysiwyg_preview offset");
 _Static_assert(offsetof(Z8FilmSimConfig, hdf_style) == 30U, "cfg.hdf_style offset");
-_Static_assert(offsetof(Z8FilmSimConfig, reserved) == 31U, "cfg.reserved offset");
+_Static_assert(offsetof(Z8FilmSimConfig, raw_apply) == 31U, "cfg.raw_apply offset");
+_Static_assert(offsetof(Z8FilmSimConfig, reserved) == 32U, "cfg.reserved offset");
 
 typedef struct {
     uint32_t magic;               /* Z8_FILMSIM_CFG_MAGIC ('ZFS1') */

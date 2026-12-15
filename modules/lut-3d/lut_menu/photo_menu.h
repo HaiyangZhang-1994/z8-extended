@@ -152,7 +152,7 @@ extern const void *const         v71r7_photo_parent_events[PHOTO_PARENT_ROW_COUN
 extern const V71r7MenuEventEntry v71r7_photo_parent_lut_event_prog[93];
 extern const V71r7MenuDescriptor v71r7_lut_child_desc;
 extern const PhotoMenuCallback   v71r7_lut_child_vector[5];
-extern const uint32_t            v71r7_lut_child_layout[7][17];
+extern const uint32_t            v71r7_lut_child_layout[9][17];
 extern const V71r7MenuRow        v71r7_lut_child_rows[PHOTO_LUT_ROWS];
 extern const void *const         v71r7_lut_child_events[PHOTO_LUT_ROWS];
 extern const V71r7MenuEventEntry v71r7_lut_child_event_table[15];

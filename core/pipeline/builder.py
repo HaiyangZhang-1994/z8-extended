@@ -143,6 +143,7 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         # Core
         r / 'core/package/z8_package.py',
         r / 'core/include/z8_nf_shared.h',
+        r / 'core/include/z8_p0_dcf_cap.h',
         r / 'core/include/z8_ai_ui_abi.h',
         r / 'core/include/z8_pbface.h',
         r / 'core/display/native_display.c',
@@ -173,6 +174,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/live-photo/hooks/patch_shutter_calls.py',
         r / 'modules/live-photo/hooks/callsite-guards-r5.json',
         r / 'modules/filmsim-hdf/build_filmsim_objs.sh',
+        r / 'modules/filmsim-hdf/src/photo/z8_hdf_async.c',
+        r / 'modules/filmsim-hdf/src/photo/z8_hdf_async.h',
         r / 'modules/filmsim-hdf/filmsim_section.ld.inc',
         r / 'modules/filmsim-hdf/patch_photo_v69.py',
         r / 'modules/filmsim-hdf/patch_xm6_elf0_stage0.py',

@@ -51,6 +51,53 @@ enum z8_photo_layout_status z8_photo_nv16_spans(
     return Z8_PHOTO_LAYOUT_OK;
 }
 
+uint32_t z8_photo_hif10_min_stride(uint32_t width) {
+    uint32_t packed = ((width + 2u) / 3u) * 4u;
+    return (packed + 63u) & ~63u;
+}
+
+int z8_photo_is_hif10(const struct z8_photo_descriptor *d) {
+    return (d && d->format == 2u && d->layout == 1u) ? 1 : 0;
+}
+
+enum z8_photo_layout_status z8_photo_spans(
+    const struct z8_photo_descriptor *d, uint64_t *yb, uint64_t *cb) {
+    const uint64_t limit = UINT64_C(1) << 36;
+    if (!d || !yb || !cb) return Z8_PHOTO_LAYOUT_BAD_ARGUMENT;
+    *yb = *cb = 0;
+    if (d->format == 1u && d->layout == 0u) {
+        return z8_photo_nv16_spans(d, yb, cb);
+    }
+    if (d->format != 2u || d->layout != 1u || d->origin_x || d->origin_y) {
+        return Z8_PHOTO_LAYOUT_UNSUPPORTED;
+    }
+    if (d->width < 16u || d->height < 16u ||
+        (d->width & 3u) || (d->height & 1u) || (d->storage_height & 1u) ||
+        d->width > d->storage_width || d->height > d->storage_height) {
+        return Z8_PHOTO_LAYOUT_BAD_GEOMETRY;
+    }
+    uint32_t min_st = z8_photo_hif10_min_stride(d->storage_width);
+    if (d->y_stride < min_st || d->uv_stride < min_st ||
+        (d->y_stride & 63u) || (d->uv_stride & 63u)) {
+        return Z8_PHOTO_LAYOUT_BAD_GEOMETRY;
+    }
+    uint64_t y = (uint64_t)d->y_stride * d->storage_height;
+    uint64_t c = (uint64_t)d->uv_stride * (d->storage_height >> 1);
+    if (!d->y_address || !d->uv_address ||
+        (d->y_address & 63u) || (d->uv_address & 63u) ||
+        d->y_address >= limit || d->uv_address >= limit ||
+        y > limit - d->y_address || c > limit - d->uv_address) {
+        return Z8_PHOTO_LAYOUT_BAD_ADDRESS;
+    }
+    if (d->y_address < d->uv_address + c &&
+        d->uv_address < d->y_address + y) {
+        return Z8_PHOTO_LAYOUT_OVERLAP;
+    }
+    *yb = y;
+    *cb = c;
+    return Z8_PHOTO_LAYOUT_OK;
+}
+
 static int read_at(z8_photo_read_fn rd, void *o, uint64_t base, uint64_t off,
                    void *dst, size_t n) {
     if (!base || off > UINT64_MAX - base ||

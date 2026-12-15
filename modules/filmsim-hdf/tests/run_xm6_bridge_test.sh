@@ -41,6 +41,7 @@ COMMON_CFLAGS=(
 SRCS=(
     "${SCRIPT_DIR}/test_xm6_bridge.c"
     "${FILMSIM_DIR}/src/xm6/z8_xm6_bridge.c"
+    "${FILMSIM_DIR}/src/photo/z8_hdf_async.c"
     "${FILMSIM_DIR}/src/photo/z8_native_filmsim_photo.c"
     "${FILMSIM_DIR}/src/photo/z8_photo_source.c"
     "${FILMSIM_DIR}/src/pipeline/z8_filmsim_pipeline.c"

@@ -41,6 +41,7 @@ extern "C" {
 #define Z8_XM6_FMT_Y_ONLY               0x10U
 #define Z8_XM6_FMT_NV16                 0x30U /* 4:2:2 semi-planar Y + interleaved CbCr */
 #define Z8_XM6_FMT_NV12                 0x40U /* 4:2:0 semi-planar Y + interleaved CbCr */
+#define Z8_XM6_FMT_HIF10_420            0x41U /* Nikon stock 10-bit 3-in-4 4:2:0 HIF (NikonDMA mode 4) */
 
 /* Ricoh HDF optical strength levels (exact match to enum z8_hdf_level) */
 #define Z8_XM6_HDF_LEVEL_OFF            0U

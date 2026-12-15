@@ -6531,6 +6531,43 @@ static void test_group_r_v71r27_hdf_3styles(uint8_t *zf_raw, const z8_zf_grain_m
 
 int main(void)
 {
+    {
+        struct filmsim_runtime_context t;
+        memset(&t, 0, sizeof(t));
+        struct z8_native_filmsim_photo *p = &t.photo_slot1;
+        t.photo.phase = Z8_NFSP_READY;
+        t.photo.committed = 1;
+        t.photo.active_engines = 1;
+        p->phase = Z8_NFSP_PENDING;
+        p->cfg.hdf_level = 2;
+        p->generation = 33;
+        p->shot_seq = 8;
+        for (int i = 0; i < 40; i++) filmsim_photo_worker_step(&t);
+        assert(!z8_nfsp_poll_generation(p, 33));
+        assert(!z8_nfsp_yield_pending_hdf(p, 32, 8, 0));
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 7, 0));
+        p->source_gate = 1;
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
+        p->source_gate = 0;
+        p->cfg.hdf_level = 0;
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
+        p->cfg.hdf_level = 2;
+        assert(z8_nfsp_yield_pending_hdf(p, 33, 8, 0));
+        assert(z8_nfsp_poll_generation(p, 33));
+        assert(t.photo.phase == Z8_NFSP_READY && t.photo.active_engines == 1);
+        assert(p->phase == Z8_NFSP_BYPASS && p->photos_bypassed == 1);
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
+        p->phase = Z8_NFSP_COPY;
+        assert(!z8_nfsp_yield_pending_hdf(p, 33, 8, 1));
+        p->phase = Z8_NFSP_PENDING;
+        p->source_gate = 0;
+        p->reason = 0;
+        p->source_reads_done = 0;
+        p->generation = 34;
+        assert(z8_nfsp_yield_pending_hdf(p, 34, 0, 1));
+        assert(p->reason == Z8_NFSP_TIMEOUT && p->photos_bypassed == 2);
+        puts("PASS HDF READY + PENDING, playback, blocked deadline, stale generation and pins");
+    }
     assert(posix_memalign((void **)&g_host_dram, 512U, HOST_DRAM_SIZE) == 0);
     memset(g_host_dram, 0, HOST_DRAM_SIZE);
 
@@ -6557,9 +6594,55 @@ int main(void)
     test_group_q_v71r26_dynamic_grain_and_live_sizes(&zf_maps);
     test_group_r_v71r27_hdf_3styles(zf_raw, &zf_maps);
 
+    /* C 4.71 ABI & Isolation Check: HIF1 tap @ +0x198 MUST NOT overwrite hda_engine @ +0x1020 */
+    {
+        struct filmsim_runtime_context *rt = filmsim_ensure_context();
+        assert(rt != NULL);
+        Z8HdfAsyncEngine *orig_hda = rt->hda_engine;
+        Z8HdfAsyncEngine dummy_hda;
+        Z8HdfAsyncOps dummy_ops;
+        memset(&dummy_ops, 0, sizeof(dummy_ops));
+        z8_hdf_async_init(&dummy_hda, &dummy_ops);
+        rt->hda_engine = &dummy_hda;
+        assert(filmsim_async_get(rt) == &dummy_hda);
+        uint8_t y32[32], uv32[32];
+        memset(y32, 0x5A, sizeof(y32));
+        memset(uv32, 0xA5, sizeof(uv32));
+        filmsim_runtime_record_hif_tap(8256u, 5504u, y32, uv32);
+        assert(filmsim_async_get(rt) == &dummy_hda);
+        /* Verify reserved_lut3d_abi[0] was NEVER touched and HIF1 landed in dedicated tap slot */
+        assert(rt->reserved_lut3d_abi[0] == 0u);
+        uint32_t tap_magic = 0u, tap_wh = 0u;
+        memcpy(&tap_magic, filmsim_host_hif_tap_ptr(), 4u);
+        memcpy(&tap_wh, (const uint8_t *)filmsim_host_hif_tap_ptr() + 4u, 4u);
+        assert(tap_magic == UINT32_C(0x31464948));
+        assert(tap_wh == ((8256u << 16) | 5504u));
+        /* Verify HDA1 quarantined slot sets bit 7 (0x80) in pool_suspend mask while NFSP owns bits 0..1 */
+        dummy_hda.slots[0].blk.handle = &dummy_hda;
+        dummy_hda.slots[0].state = Z8_HDA_SLOT_QUARANTINED;
+        dummy_hda.slots[0].quarantined = 1u;
+        uint32_t m_q = filmsim_runtime_pool_suspend();
+        assert((m_q & 0x80u) != 0u);
+        rt->hda_engine = orig_hda;
+        filmsim_runtime_pool_resume();
+        if (orig_hda) { filmsim_host_free(orig_hda); rt->hda_engine = NULL; }
+        if (rt->live_stack) { filmsim_host_free(rt->live_stack); rt->live_stack = NULL; }
+        if (rt->photo_stack) { filmsim_host_free(rt->photo_stack); rt->photo_stack = NULL; }
+        atomic_store(live_ui_filmsim_context_slot(), NULL);
+        filmsim_host_free(rt);
+        printf("  PASS: C 4.71 HIF1 tap (+0x198) vs hda_engine (+0x1020) isolation + dual pool_suspend mask!\n");
+    }
+
     filmsim_host_free(zf_raw);
     free(g_host_dram);
 
     printf("\n=== ALL 18 XM6 BRIDGE + V71.7-r27 TEST GROUPS (a..r) PASSED (0-DIFF, ASan+UBSan CLEAN) ===\n");
     return 0;
+}
+
+int z8_fs_plat_alloc_class24_reserved(uint32_t bytes, uint32_t reserve, struct z8_nfsp_allocation *out)
+{
+    if ((uint64_t)g_host_dram_bump + ((bytes + 511ULL) & ~511ULL) + reserve > HOST_DRAM_SIZE)
+        return 0;
+    return z8_fs_plat_alloc_class24(bytes, out);
 }

@@ -9,6 +9,7 @@
 #include "z8_filmsim_abi.h"
 
 struct z8_native_filmsim_photo;
+struct z8_hdf_async_engine;
 struct filmsim_runtime_context;
 
 /* Polled periodically by mux_worker (CPU2 prio 31, never GUI/IRQ/CPU0 capture).
@@ -26,8 +27,25 @@ void filmsim_runtime_on_card_change(void);
  * - pool_suspend(): cancels active work, releases held class24 arena_blk so
  *   Photo->Movie/Playback layout transitions never see class 0x24 BUSY.
  * - pool_resume(): clears suspend gate so next ui_poll() lazily restores arena. */
+void filmsim_play_pressed(void);
+uint32_t filmsim_play_sequence(void);
 uint32_t filmsim_runtime_pool_suspend(void);
 void     filmsim_runtime_pool_resume(void);
+
+/* C 4.67 True Asynchronous Background HDF/Grain coordination ('HDA1'):
+ * - playback_enter(): O(1) non-blocking Playback priority handoff (0 ms HDF wait!).
+ *   Pauses Layer 0 / Live without suspending or waiting on the independent Async HDF pool.
+ * - playback_exit(): clears Playback priority so deferred HDF DCF .JPG commits drain cleanly.
+ * - async_hdf(): returns initialized Z8HdfAsyncEngine* when active, else NULL.
+ * - async_is_busy(): 1 while async FIFO has in-flight XM6 or atomic commit work.
+ * - notify_dcf_closed(): feeds closed DSC_xxxx.JPG events from src-fix37/runtime.c. */
+struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void);
+void filmsim_runtime_playback_enter(void);
+void filmsim_runtime_playback_exit(void);
+int  filmsim_runtime_async_is_busy(void);
+int  filmsim_runtime_still_lut_active(void);
+void filmsim_async_notify_dcf_closed(const char *path, uint64_t size,
+                                     uint32_t card_epoch, uint32_t ticket_gen);
 
 /* Query active photo config; returns 1 and writes *out only if non-dormant. */
 int filmsim_runtime_photo_config(Z8FilmSimConfig *out, uint32_t *shot_seq_out);
@@ -144,6 +162,15 @@ void filmsim_runtime_apply_live_i420(uint8_t *i420, unsigned width, unsigned hei
 
 /* CNTPCT_EL0 microsecond clock. */
 uint64_t filmsim_runtime_time_us(void);
+
+/* Safe read-only 72 B HIF10 raw Y/UV sample tap into Z8_NF_HIF_TAP_VA (0xA1171F500, plain stores, 0 LL/SC). */
+void filmsim_runtime_record_hif_tap(uint16_t width, uint16_t height,
+                                    const uint8_t y32[32], const uint8_t uv32[32]);
+int  filmsim_still_slots_busy(void);
+uint32_t filmsim_hda_storage_claim(void);
+#if defined(FILMSIM_HOST_TEST) || defined(V71R7_HOST_TEST)
+const void *filmsim_host_hif_tap_ptr(void);
+#endif
 
 /* EL1 Service ABI handler for Z8_FS_OP_{GET,SET,STATUS,SET_RECIPE,GET_RECIPE,
  * SYNC_RECIPES,XM6_DIAG,XM6_RESET_BREAKER} (ops 1..6, 10, 11).

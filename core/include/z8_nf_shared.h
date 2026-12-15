@@ -23,13 +23,24 @@
  *   0xA1171CE00..0xA1171CEFF : Z8AfB1State (256 B, 'AFB1' Hook B1 AF-ROI + Wave2 mbox)
  *   0xA1171CF00..0xA1171CF3F : Z8FpA0State (64 B, 'FPA0' Hook A0 handoff & shadow coast)
  *   0xA1171CF40..0xA1171CF7F : Z8FpDvMbox  (64 B, 'FPDV' single-writer Direct-Vision VIP mbox)
- *   0xA1171CF80..0xA1171D7FF : Gap (2,176 B, too small for policy candidates)
+ *   0xA1171CF80..0xA1171D07F : Z8FpFaceTelem (256 B, 'FPST' per-face score telemetry)
+ *   0xA1171D200..0xA1171D2FF : Z8AiResGuardState (256 B, 'RG45' zero-LL/SC resource guard)
+ *   0xA1171D300..0xA1171D33F : Z8AiLoaderStageMeta (64 B, pending loader slot shadow metadata)
  *   0xA1171D800..0xA1171DBFF : Z8CvThreshState (1,024 B, 'CVT1' ARM CV threshold & admission hook)
  *   0xA1171DC00..0xA1171E3FF : C2T timing (2,048 B)
  *   0xA1171E400..0xA1171E7FF : M1 ARM (1,024 B)
  *   0xA1171E800..0xA1171E81F : Slot 3 telemetry (32 B)
  *   0xA1171E840..0xA1171E87F : L0 tap sync (64 B)
  *   0xA1171E900..0xA1171F3FF : ZSP1 pol_cand_t cands[32] (2,816 B)
+ *   0xA1171F400..0xA1171F4FF : Z8HdfAsyncTelem (256 B, 'HDA1' async background HDF telemetry; RO/plain stores)
+ *   0xA1171F500..0xA1171F5FF : 'HIF1' 72 B RO sample tap (256 B slot, plain aligned stores, 0 LL/SC)
+ *   0xA1171F600..0xA1171F6FF : Z8FaceP0UxMbox (256 B, 'P0UX' P0 UX bridge mailbox)
+ *   0xA1171F700..0xA1171F8FF : Z8FaceP0ReidMbox (512 B, 'P0RD' P0 Re-ID FSM mailbox)
+ *   0xA1171F900..0xA1171F9FF : Z8FaceP0GridState (256 B, 'P0GD' P0 2x4 Avatar Grid state)
+ *   0xA1171FA00..0xA1171FBFF : Z8FaceP0A0Telem (192 B, 'P0A0') / Core2 'C2L3' (512 B slot)
+ *   0xA1171FC00..0xA1171FCFF : Z8P0DcfCapMbox (256 B, 'P0DC' Shoot-Photo DCF write-complete mbox)
+ *   0xA1171FD00..0xA1171FD3F : Z8FpF2State (64 B, 256 B slot -> FDFF, 'FPF2' Native Photo f2 bindings)
+ *   0xA1171FE00..0xA117243FF : Free gap (17,920 B)
  *   0xA11724400..0xA117244FF : Z8HilCtrlState (256 B, 'HIL1' USB HIL controller)
  *   0xA11724800..0xA11724BFF : ZFV1 + Z8EnrollSharedBlock + Z8_VOICE_ACTIVE_CTX_VA (1,024 B)
  *   0xA11724C00..0xA11724FFF : Z8AiHubState (1,024 B, 'AIH1' async loader + C2 async slot)
@@ -62,7 +73,13 @@
 #define Z8_NF_AI_UI_STATE_VA       UINT64_C(0xA1171BA00) /* 512 B (-> BBFF)                */
 #define Z8_NF_FACEPRIO_GALLERY_VA  UINT64_C(0xA1171BC00) /* 4,480 B (-> CD7F)              */
 #define Z8_NF_AF_B1_STATE_VA       UINT64_C(0xA1171CE00) /* 256 B (-> CEFF)                */
+#define Z8_NF_AI_RES_GUARD_VA      UINT64_C(0xA1171D200) /* 256 B (-> D2FF, 'RG45')        */
+#define Z8_NF_AI_LDR_STAGE_META_VA UINT64_C(0xA1171D300) /* 64 B  (-> D33F, shadow meta)   */
 #define Z8_NF_CV_THRESH_STATE_VA   UINT64_C(0xA1171D800) /* 1,024 B (-> DBFF)              */
+#define Z8_NF_HDF_ASYNC_TELEM_VA   UINT64_C(0xA1171F400) /* 256 B (-> F4FF), 'HDA1' RO     */
+#define Z8_NF_HIF_TAP_VA           UINT64_C(0xA1171F500) /* 256 B (-> F5FF), 'HIF1' RO     */
+/* 0xA1171F600..0xA1171FCFF: P0UX (F600), P0RD (F700), P0GD (F900), P0A0 (FA00), P0DC (FC00) */
+#define Z8_NF_FP_F2_STATE_VA       UINT64_C(0xA1171FD00) /* 64 B (-> FD3F, 256 B slot), 'FPF2', 0 LL/SC */
 #define Z8_NF_AI_HUB_STATE_VA      UINT64_C(0xA11724C00) /* 1,024 B (-> 4FFF)              */
 #define Z8_NF_SUBJ_POLICY_STATE_VA UINT64_C(0xA11725000) /* 384 B (-> 517F)                */
 #define Z8_NF_ROUTE_B_STATE_VA     UINT64_C(0xA11725180) /* 128 B (-> 51FF)                */
@@ -192,5 +209,38 @@ static inline int z8_nf_is_safe_bypass(void) {
     if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return 1;
     return __atomic_load_n(&c->safe_bypass, __ATOMIC_ACQUIRE) != 0u;
 }
+
+/* ============================================================================
+ * Native Photo f2 Custom Controls (shooting) Face Priority Binding State
+ * Lives strictly inside boot-cleared DRAM 0xA1171FD00..0xA1171FD3F (64 B,
+ * strictly disjoint from P0UX @ F600, P0RD @ F700, P0GD @ F900, P0A0 @ FA00,
+ * and P0DC @ FC00). Accessed exclusively with plain acquire/release (0 LL/SC).
+ * ============================================================================ */
+#define Z8_FP_F2_STATE_MAGIC       UINT32_C(0x32465046)  /* 'FPF2' */
+#define Z8_FP_F2_BTN_COUNT         16u
+#define Z8_FP_F2_BTN_VALID_MASK    UINT32_C(0xFFFF)
+
+typedef struct {
+    uint32_t magic;            /* +0x00: 'FPF2' (0x32465046)                          */
+    uint32_t active_bank;      /* +0x04: Nikon Custom Settings Bank 0..3 (0x06001700) */
+    uint32_t f2_btn_mask[4];   /* +0x08..+0x17: Per-bank A/B/C/D 16-bit button masks  */
+    uint32_t sync_count;       /* +0x18: Diagnostic counter of NVRAM syncs            */
+    uint32_t heal_count;       /* +0x1C: Diagnostic counter of self-healed bits       */
+    uint32_t reserved[8];      /* +0x20..+0x3F: Future expansion (e.g., Photo f1)     */
+} Z8FpF2State;
+_Static_assert(sizeof(Z8FpF2State) == 64u, "Z8FpF2State must be 64 B");
+_Static_assert(offsetof(Z8FpF2State, f2_btn_mask) == 0x08u, "f2_btn_mask offset");
+_Static_assert(offsetof(Z8FpF2State, sync_count) == 0x18u, "sync_count offset");
+
+#ifdef V71R7_HOST_TEST
+extern Z8FpF2State z8_fp_f2_host_state;
+static inline volatile Z8FpF2State *z8_fp_f2_state(void) {
+    return &z8_fp_f2_host_state;
+}
+#else
+static inline volatile Z8FpF2State *z8_fp_f2_state(void) {
+    return (volatile Z8FpF2State *)(uintptr_t)Z8_NF_FP_F2_STATE_VA;
+}
+#endif
 
 #endif /* Z8_NF_SHARED_H */

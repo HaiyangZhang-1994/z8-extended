@@ -51,12 +51,37 @@ void _ZN8NikonDMA11WaitRequestEjj(uint32_t channel, uint32_t sync_token);
 #define NIKON_DMA_DIR_E2I   0U
 #define NIKON_DMA_DIR_I2E   1U
 #define NIKON_DMA_MODE_RAW  0U
+#define NIKON_DMA_MODE_10B  4U /* EXPEED 7 hardware 10-bit 3-in-4 unpack/pack */
 
-static XM6_MINSIZE void nikon_dma_prep_1d(NikonDmaDesc *desc, uint32_t ch, uint32_t bytes, uint32_t dir)
+static XM6_MINSIZE void nikon_dma_prep_1d_mode(NikonDmaDesc *desc, uint32_t ch,
+                                               uint32_t length, uint32_t dir, uint32_t mode)
 {
     memset(desc, 0, sizeof(*desc));
     _ZN8NikonDMA18CreateDescriptor1DEPNS_10DescriptorEjjNS_12TRANSFER_DIRENS_13TRANSFER_MODEE(
-        desc, ch, bytes, dir, NIKON_DMA_MODE_RAW);
+        desc, ch, length, dir, mode);
+}
+
+static inline void nikon_dma_prep_1d(NikonDmaDesc *desc, uint32_t ch, uint32_t bytes, uint32_t dir)
+{
+    nikon_dma_prep_1d_mode(desc, ch, bytes, dir, NIKON_DMA_MODE_RAW);
+}
+
+static inline void nikon_dma_desc_r_nosync(void *idm_dst, uint64_t ext_src_addr, const NikonDmaDesc *desc)
+{
+    _ZN8NikonDMA21DispatchRequestNoSyncEPvPKvPKNS_10DescriptorE(
+        idm_dst, (const void *)(uintptr_t)(uint32_t)ext_src_addr, desc);
+}
+
+static inline uint32_t nikon_dma_desc_r_async(void *idm_dst, uint64_t ext_src_addr, const NikonDmaDesc *desc)
+{
+    return _ZN8NikonDMA15DispatchRequestEPvPKvPKNS_10DescriptorE(
+        idm_dst, (const void *)(uintptr_t)(uint32_t)ext_src_addr, desc);
+}
+
+static inline uint32_t nikon_dma_desc_w_async(uint64_t ext_dst_addr, const void *idm_src, const NikonDmaDesc *desc)
+{
+    return _ZN8NikonDMA15DispatchRequestEPvPKvPKNS_10DescriptorE(
+        (void *)(uintptr_t)(uint32_t)ext_dst_addr, idm_src, desc);
 }
 
 static XM6_MINSIZE void nikon_dma_prep_2d(NikonDmaDesc *desc, uint32_t ch,
@@ -162,6 +187,18 @@ static XM6_MINSIZE uint32_t nikon_dma_2d_w_async(uint64_t ext_dst_addr, uint32_t
 static XM6_MINSIZE void nikon_dma_wait(uint32_t ch, uint32_t tok)
 {
     _ZN8NikonDMA11WaitRequestEjj(ch, tok);
+}
+
+static XM6_MINSIZE void nikon_dma_desc_r_sync(void *idm_dst, uint64_t ext_src_addr, const NikonDmaDesc *desc)
+{
+    uint32_t tok = nikon_dma_desc_r_async(idm_dst, ext_src_addr, desc);
+    nikon_dma_wait(NIKON_DMA_CH_READ, tok);
+}
+
+static XM6_MINSIZE void nikon_dma_desc_w_sync(uint64_t ext_dst_addr, const void *idm_src, const NikonDmaDesc *desc)
+{
+    uint32_t tok = nikon_dma_desc_w_async(ext_dst_addr, idm_src, desc);
+    nikon_dma_wait(NIKON_DMA_CH_WRITE, tok);
 }
 
 static XM6_MINSIZE void nikon_dma_1d_r_sync(void *idm_dst, uint64_t ext_src_addr, uint32_t bytes)
@@ -344,6 +381,13 @@ static const uint16_t k_srgb_to_lin_u16[256] XM6_ALIGN32 = {
  * Explicit 1D & 2D DMA Wrapper (Zero Global State, Profile Instrumented)
  * ============================================================================ */
 
+#if !defined(__cevaxm6__)
+static inline void xm6_vpu_memcpy(void *dst, const void *src, uint32_t bytes)
+{
+    memcpy(dst, src, bytes);
+}
+#endif
+
 typedef struct {
     const Z8Xm6DmaOps *ops;
     Z8Xm6HdfProfile   *prof;
@@ -352,12 +396,14 @@ typedef struct {
 static XM6_MINSIZE void hdf_dma_1d_r(const HdfDmaCtx *d, void *idm_dst, uint64_t ext_src_addr, uint32_t bytes)
 {
     if (!bytes) return;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    (void)d;
+    nikon_dma_1d_r_sync(idm_dst, ext_src_addr, bytes);
+#else
     if (d->ops && d->ops->dma_1d_ext_to_idm) {
         d->ops->dma_1d_ext_to_idm(d->ops->ctx, idm_dst, ext_src_addr, bytes);
     } else {
-#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-        nikon_dma_1d_r_sync(idm_dst, ext_src_addr, bytes);
-#elif defined(__cevaxm6__)
+#if defined(__cevaxm6__)
         xm6_vpu_memcpy(idm_dst, (const void *)(uintptr_t)ext_src_addr, bytes);
 #else
         memcpy(idm_dst, (const void *)(uintptr_t)ext_src_addr, bytes);
@@ -367,17 +413,20 @@ static XM6_MINSIZE void hdf_dma_1d_r(const HdfDmaCtx *d, void *idm_dst, uint64_t
         d->prof->dma_ext_to_idm_bytes += bytes;
         d->prof->dma_ext_to_idm_calls += 1U;
     }
+#endif
 }
 
 static XM6_MINSIZE void hdf_dma_1d_w(const HdfDmaCtx *d, uint64_t ext_dst_addr, const void *idm_src, uint32_t bytes)
 {
     if (!bytes) return;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    (void)d;
+    nikon_dma_1d_w_sync(ext_dst_addr, idm_src, bytes);
+#else
     if (d->ops && d->ops->dma_1d_idm_to_ext) {
         d->ops->dma_1d_idm_to_ext(d->ops->ctx, ext_dst_addr, idm_src, bytes);
     } else {
-#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-        nikon_dma_1d_w_sync(ext_dst_addr, idm_src, bytes);
-#elif defined(__cevaxm6__)
+#if defined(__cevaxm6__)
         xm6_vpu_memcpy((void *)(uintptr_t)ext_dst_addr, idm_src, bytes);
 #else
         memcpy((void *)(uintptr_t)ext_dst_addr, idm_src, bytes);
@@ -387,7 +436,39 @@ static XM6_MINSIZE void hdf_dma_1d_w(const HdfDmaCtx *d, uint64_t ext_dst_addr, 
         d->prof->dma_idm_to_ext_bytes += bytes;
         d->prof->dma_idm_to_ext_calls += 1U;
     }
+#endif
 }
+
+#if !(defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA))
+static XM6_MINSIZE void hdf_dma_1d_u10(const HdfDmaCtx *d, uint16_t *idm_u16,
+                                       uint64_t ext_addr, uint32_t n_samples, uint32_t is_write)
+{
+    if (!n_samples) return;
+    uint32_t groups = xm6_udiv32(n_samples + 2U, 3U);
+    uint32_t n3 = groups * 3U;
+    uint32_t packed_bytes = groups * 4U;
+    uint8_t tmp[11024U];
+    if (is_write) {
+        zf_xm6_pack_10bit_3in4_sw(tmp, idm_u16, n3, Z8_HIF_3IN4_PACK_ORDER);
+        hdf_dma_1d_w(d, ext_addr, tmp, packed_bytes);
+    } else {
+        hdf_dma_1d_r(d, tmp, ext_addr, packed_bytes);
+        zf_xm6_unpack_10bit_3in4_sw(idm_u16, tmp, n3, Z8_HIF_3IN4_PACK_ORDER);
+    }
+}
+
+static inline void hdf_dma_1d_r_u10(const HdfDmaCtx *d, uint16_t *idm_u16,
+                                    uint64_t ext_src_addr, uint32_t n_samples)
+{
+    hdf_dma_1d_u10(d, idm_u16, ext_src_addr, n_samples, 0U);
+}
+
+static inline void hdf_dma_1d_w_u10(const HdfDmaCtx *d, uint64_t ext_dst_addr,
+                                    const uint16_t *idm_u16, uint32_t n_samples)
+{
+    hdf_dma_1d_u10(d, (uint16_t *)idm_u16, ext_dst_addr, n_samples, 1U);
+}
+#endif
 
 static XM6_MINSIZE void hdf_dma_2d_r(const HdfDmaCtx *d,
                                      void *idm_dst, uint32_t idm_stride,
@@ -395,6 +476,10 @@ static XM6_MINSIZE void hdf_dma_2d_r(const HdfDmaCtx *d,
                                      uint32_t width_bytes, uint32_t height_rows)
 {
     if (!width_bytes || !height_rows) return;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    (void)d;
+    nikon_dma_2d_r_sync(idm_dst, idm_stride, ext_src_addr, ext_stride, width_bytes, height_rows);
+#else
     if (d->ops && d->ops->dma_2d_ext_to_idm) {
         d->ops->dma_2d_ext_to_idm(d->ops->ctx, idm_dst, idm_stride,
                                   ext_src_addr, ext_stride, width_bytes, height_rows);
@@ -404,13 +489,6 @@ static XM6_MINSIZE void hdf_dma_2d_r(const HdfDmaCtx *d,
         }
         return;
     }
-#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-    nikon_dma_2d_r_sync(idm_dst, idm_stride, ext_src_addr, ext_stride, width_bytes, height_rows);
-    if (d->prof) {
-        d->prof->dma_ext_to_idm_bytes += (uint64_t)width_bytes * height_rows;
-        d->prof->dma_ext_to_idm_calls += 1U;
-    }
-#else
     uint8_t *dst_p = (uint8_t *)idm_dst;
     XM6_NO_VEC_UNROLL
     for (uint32_t r = 0U; r < height_rows; ++r) {
@@ -426,6 +504,10 @@ static XM6_MINSIZE void hdf_dma_2d_w(const HdfDmaCtx *d,
                                      uint32_t width_bytes, uint32_t height_rows)
 {
     if (!width_bytes || !height_rows) return;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    (void)d;
+    nikon_dma_2d_w_sync(ext_dst_addr, ext_stride, idm_src, idm_stride, width_bytes, height_rows);
+#else
     if (d->ops && d->ops->dma_2d_idm_to_ext) {
         d->ops->dma_2d_idm_to_ext(d->ops->ctx, ext_dst_addr, ext_stride,
                                   idm_src, idm_stride, width_bytes, height_rows);
@@ -435,13 +517,6 @@ static XM6_MINSIZE void hdf_dma_2d_w(const HdfDmaCtx *d,
         }
         return;
     }
-#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-    nikon_dma_2d_w_sync(ext_dst_addr, ext_stride, idm_src, idm_stride, width_bytes, height_rows);
-    if (d->prof) {
-        d->prof->dma_idm_to_ext_bytes += (uint64_t)width_bytes * height_rows;
-        d->prof->dma_idm_to_ext_calls += 1U;
-    }
-#else
     const uint8_t *src_p = (const uint8_t *)idm_src;
     XM6_NO_VEC_UNROLL
     for (uint32_t r = 0U; r < height_rows; ++r) {
@@ -478,6 +553,13 @@ static inline uint8_t clamp_u8(int32_t v)
     if (v < 0) return 0U;
     if (v > 255) return 255U;
     return (uint8_t)v;
+}
+
+static inline uint16_t clamp_u10(int32_t v)
+{
+    if (v < 0) return 0U;
+    if (v > 1023) return 1023U;
+    return (uint16_t)v;
 }
 
 static inline int16_t sqrdmulh_s16_fast(int16_t a, int16_t b)
@@ -576,8 +658,8 @@ static XM6_NOINLINE void xm6_comp_planar_u15(const uint8_t *src_p,
                                              uint8_t *dst_p,
                                              uint32_t tn, uint32_t lvl_idx)
 {
-    uint32_t n32 = tn & ~31U;
 #if defined(__cevaxm6__)
+    uint32_t n32 = tn & ~31U;
     if (n32 > 0U) {
         const Xm6ConstPool *cp = xm6_cp_ptr();
         /* Micro-Pass 1: knot16_invk(src) + sk -> u_buf (flat single SWP loop, 0.18 c/px/ch!) */
@@ -627,6 +709,9 @@ static XM6_NOINLINE void xm6_comp_planar_u15(const uint8_t *src_p,
             }
         }
     }
+#else
+    (void)u_buf;
+    uint32_t n32 = 0U;
 #endif
     XM6_NO_VEC_UNROLL
     for (uint32_t i = n32; i < tn; ++i) {
@@ -2765,6 +2850,7 @@ static XM6_MINSIZE void live_init_boost_u16(int16_t *boost_u16, const HdfPreset 
     }
 }
 
+#if defined(__cevaxm6__)
 static XM6_MINSIZE void live_run_stage2_common(Xm6LiveV2IdmWs *idm, Xm6LiveV2ExtWs *ext,
                                                uint32_t gh, uint32_t mono,
                                                const HdfPreset *pr, const HdfStylePreset *sp,
@@ -3604,6 +3690,7 @@ static XM6_MINSIZE int32_t run_live_evf_256_yc(const Z8Xm6HdfParams *in,
 
     return Z8_XM6_DSP_OK;
 }
+#endif /* defined(__cevaxm6__) */
 
 /* ============================================================================
  * Engine B: STILL_GENERAL (up to 45.4MP 8256x5504 NV16/NV12) — 256-bit SIMD
@@ -4741,11 +4828,13 @@ static XM6_NOINLINE uint32_t still_tile_is_black(const uint8_t * XM6_RESTRICT y_
     uchar32 ym_v = (uchar32)0U;
     uchar32 cm_v = (uchar32)0U;
     if (mono) {
+        XM6_NO_UNROLL
         for (; i + 32U <= tn; i += 32U) {
             ym_v = vmax(ym_v, *(const uchar32 *)(y_row + i));
         }
         if (vcmp(gt, ym_v, (unsigned char)2U) != 0U) return 0U;
     } else {
+        XM6_NO_UNROLL
         for (; i + 32U <= tn; i += 32U) {
             ym_v = vmax(ym_v, *(const uchar32 *)(y_row + i));
             cm_v = vmax(cm_v, vabssub(*(const uchar32 *)(c_row + i), (unsigned char)128U));
@@ -4777,9 +4866,14 @@ static XM6_NOINLINE void still_s3_ycc_to_rgb_tile(const uint8_t * XM6_RESTRICT y
                                                   uint8_t * XM6_RESTRICT r_out,
                                                   uint8_t * XM6_RESTRICT g_out,
                                                   uint8_t * XM6_RESTRICT b_out,
-                                                  uint32_t tn)
+                                                  uint32_t tn,
+                                                  uint32_t is_bt2020)
 {
     uint32_t i = 0U;
+    const short k_cr_r = is_bt2020 ? (short)(121 << 7) : (short)(103 << 7);
+    const short k_cb_b = is_bt2020 ? (short)(226 << 7) : (short)(198 << 7);
+    const short k_cb_g = is_bt2020 ? (short)( 42 << 7) : (short)( 88 << 7);
+    const short k_cr_g = is_bt2020 ? (short)(146 << 7) : (short)(183 << 7);
 #if defined(__cevaxm6__)
     for (; i + 32U <= tn; i += 32U) {
         uchar32 y32 = *(const uchar32 *)(y_row + i);
@@ -4789,9 +4883,9 @@ static XM6_NOINLINE void still_s3_ycc_to_rgb_tile(const uint8_t * XM6_RESTRICT y
         short16 y0  = (short16)vdeinterleave(y32);
         short16 y1  = (short16)vdeinterleave(odd, y32);
 
-        short16 off_r = crv + xm6_sqrdmulh_s(crv, (short)(103 << 7));
-        short16 off_b = cb  + xm6_sqrdmulh_s(cb,  (short)(198 << 7));
-        short16 off_g = -(xm6_sqrdmulh_s(cb, (short)(88 << 7)) + xm6_sqrdmulh_s(crv, (short)(183 << 7)));
+        short16 off_r = crv + xm6_sqrdmulh_s(crv, k_cr_r);
+        short16 off_b = cb  + xm6_sqrdmulh_s(cb,  k_cb_b);
+        short16 off_g = -(xm6_sqrdmulh_s(cb, k_cb_g) + xm6_sqrdmulh_s(crv, k_cr_g));
 
         *(uchar32 *)(r_out + i) = xm6_clip_interleave_u8((short16)(y0 + off_r), (short16)(y1 + off_r));
         *(uchar32 *)(g_out + i) = xm6_clip_interleave_u8((short16)(y0 + off_g), (short16)(y1 + off_g));
@@ -4802,10 +4896,10 @@ static XM6_NOINLINE void still_s3_ycc_to_rgb_tile(const uint8_t * XM6_RESTRICT y
     for (; i + 2U <= tn; i += 2U) {
         int16_t cb  = (int16_t)((int32_t)c_row[i] - 128);
         int16_t crv = (int16_t)((int32_t)c_row[i + 1U] - 128);
-        int32_t off_r = (int32_t)crv + sqrdmulh_s16_fast(crv, (int16_t)(103 << 7));
-        int32_t off_b = (int32_t)cb  + sqrdmulh_s16_fast(cb,  (int16_t)(198 << 7));
-        int32_t off_g = -(sqrdmulh_s16_fast(cb, (int16_t)(88 << 7)) +
-                          sqrdmulh_s16_fast(crv, (int16_t)(183 << 7)));
+        int32_t off_r = (int32_t)crv + sqrdmulh_s16_fast(crv, k_cr_r);
+        int32_t off_b = (int32_t)cb  + sqrdmulh_s16_fast(cb,  k_cb_b);
+        int32_t off_g = -(sqrdmulh_s16_fast(cb, k_cb_g) +
+                          sqrdmulh_s16_fast(crv, k_cr_g));
         int32_t y0 = (int32_t)y_row[i], y1 = (int32_t)y_row[i + 1U];
         r_out[i] = clamp_u8(y0 + off_r); r_out[i + 1U] = clamp_u8(y1 + off_r);
         g_out[i] = clamp_u8(y0 + off_g); g_out[i + 1U] = clamp_u8(y1 + off_g);
@@ -4813,7 +4907,7 @@ static XM6_NOINLINE void still_s3_ycc_to_rgb_tile(const uint8_t * XM6_RESTRICT y
     }
 }
 
-/* Specialized branchless RGB delta -> YCbCr tile loops (cmode hoisted outside loop!) */
+/* Deduplicated branchless RGB delta -> 8-bit YCbCr tile loop (1 SWP main pass + tiny chroma pass!) */
 static XM6_NOINLINE void still_s3_rgb_delta_to_ycc_tile(uint8_t * XM6_RESTRICT y_row,
                                                         uint8_t * XM6_RESTRICT c_row,
                                                         Xm6StillV2IdmWs *idm, uint32_t x_off,
@@ -4829,99 +4923,53 @@ static XM6_NOINLINE void still_s3_rgb_delta_to_ycc_tile(uint8_t * XM6_RESTRICT y
     int16_t * XM6_RESTRICT dcr_stash   = idm->s3.dcr_stash + (x_off >> 1);
     uint32_t i = 0U;
 #if defined(__cevaxm6__)
-    if (cmode == HDF_CHROMA_422_DIRECT) {
-        for (; i + 32U <= tn; i += 32U) {
-            uchar32 ri = *(const uchar32 *)(r_in + i);
-            uchar32 gi = *(const uchar32 *)(g_in + i);
-            uchar32 bi = *(const uchar32 *)(b_in + i);
-            uchar32 ro = *(const uchar32 *)(r_out + i);
-            uchar32 go = *(const uchar32 *)(g_out + i);
-            uchar32 bo = *(const uchar32 *)(b_out + i);
+    int16_t * XM6_RESTRICT cb_dst = (cmode == HDF_CHROMA_420_EVEN)
+                                  ? dcb_stash
+                                  : (int16_t *)(void *)idm->s3.tile_u;
+    int16_t * XM6_RESTRICT cr_dst = (cmode == HDF_CHROMA_420_EVEN)
+                                  ? dcr_stash
+                                  : ((int16_t *)(void *)idm->s3.tile_u + (HDF_STILL_TILE_PX >> 1));
+    XM6_NO_UNROLL
+    for (; i + 32U <= tn; i += 32U) {
+        uchar32 ri = *(const uchar32 *)(r_in + i);
+        uchar32 gi = *(const uchar32 *)(g_in + i);
+        uchar32 bi = *(const uchar32 *)(b_in + i);
+        uchar32 ro = *(const uchar32 *)(r_out + i);
+        uchar32 go = *(const uchar32 *)(g_out + i);
+        uchar32 bo = *(const uchar32 *)(b_out + i);
 
-            short16 dR0 = (short16)vdeinterleave(ro)      - (short16)vdeinterleave(ri);
-            short16 dR1 = (short16)vdeinterleave(odd, ro) - (short16)vdeinterleave(odd, ri);
-            short16 dG0 = (short16)vdeinterleave(go)      - (short16)vdeinterleave(gi);
-            short16 dG1 = (short16)vdeinterleave(odd, go) - (short16)vdeinterleave(odd, gi);
-            short16 dB0 = (short16)vdeinterleave(bo)      - (short16)vdeinterleave(bi);
-            short16 dB1 = (short16)vdeinterleave(odd, bo) - (short16)vdeinterleave(odd, bi);
+        short16 dR0 = (short16)vdeinterleave(ro)      - (short16)vdeinterleave(ri);
+        short16 dR1 = (short16)vdeinterleave(odd, ro) - (short16)vdeinterleave(odd, ri);
+        short16 dG0 = (short16)vdeinterleave(go)      - (short16)vdeinterleave(gi);
+        short16 dG1 = (short16)vdeinterleave(odd, go) - (short16)vdeinterleave(odd, gi);
+        short16 dB0 = (short16)vdeinterleave(bo)      - (short16)vdeinterleave(bi);
+        short16 dB1 = (short16)vdeinterleave(odd, bo) - (short16)vdeinterleave(odd, bi);
 
-            short16 dy0 = xm6_sqrdmulh_s(dR0, (short)(77 << 7)) + xm6_sqrdmulh_s(dG0, (short)(150 << 7)) + xm6_sqrdmulh_s(dB0, (short)(29 << 7));
-            short16 dy1 = xm6_sqrdmulh_s(dR1, (short)(77 << 7)) + xm6_sqrdmulh_s(dG1, (short)(150 << 7)) + xm6_sqrdmulh_s(dB1, (short)(29 << 7));
+        short16 dy0 = xm6_sqrdmulh_s(dR0, (short)(77 << 7)) + xm6_sqrdmulh_s(dG0, (short)(150 << 7)) + xm6_sqrdmulh_s(dB0, (short)(29 << 7));
+        short16 dy1 = xm6_sqrdmulh_s(dR1, (short)(77 << 7)) + xm6_sqrdmulh_s(dG1, (short)(150 << 7)) + xm6_sqrdmulh_s(dB1, (short)(29 << 7));
 
-            uchar32 y32 = *(const uchar32 *)(y_row + i);
-            *(uchar32 *)(y_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(y32) + dy0,
-                                                             (short16)vdeinterleave(odd, y32) + dy1);
+        uchar32 y32 = *(const uchar32 *)(y_row + i);
+        *(uchar32 *)(y_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(y32) + dy0,
+                                                         (short16)vdeinterleave(odd, y32) + dy1);
 
-            short16 pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
-            short16 dcb = xm6_srshr2_s16(pB) - xm6_sqrdmulh_s(pR, (short)(43 << 6)) - xm6_sqrdmulh_s(pG, (short)(85 << 6));
-            short16 dcr = xm6_srshr2_s16(pR) - xm6_sqrdmulh_s(pG, (short)(107 << 6)) - xm6_sqrdmulh_s(pB, (short)(21 << 6));
-
-            uchar32 c32 = *(const uchar32 *)(c_row + i);
-            *(uchar32 *)(c_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(c32) + dcb,
-                                                             (short16)vdeinterleave(odd, c32) + dcr);
+        short16 pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
+        *(short16 *)(cb_dst + (i >> 1)) = xm6_srshr2_s16(pB) - xm6_sqrdmulh_s(pR, (short)(43 << 6)) - xm6_sqrdmulh_s(pG, (short)(85 << 6));
+        *(short16 *)(cr_dst + (i >> 1)) = xm6_srshr2_s16(pR) - xm6_sqrdmulh_s(pG, (short)(107 << 6)) - xm6_sqrdmulh_s(pB, (short)(21 << 6));
+    }
+    if (cmode != HDF_CHROMA_420_EVEN) {
+        if (cmode == HDF_CHROMA_420_ODD) {
+            XM6_NO_UNROLL
+            for (uint32_t pj = 0U; pj < (i >> 1); pj += 16U) {
+                *(short16 *)(cb_dst + pj) = vaddmpy(rnd, *(const short16 *)(dcb_stash + pj), *(const short16 *)(cb_dst + pj), (short)1, (unsigned char)1U);
+                *(short16 *)(cr_dst + pj) = vaddmpy(rnd, *(const short16 *)(dcr_stash + pj), *(const short16 *)(cr_dst + pj), (short)1, (unsigned char)1U);
+            }
         }
-    } else if (cmode == HDF_CHROMA_420_EVEN) {
         XM6_NO_UNROLL
-        for (; i + 32U <= tn; i += 32U) {
-            uchar32 ri = *(const uchar32 *)(r_in + i);
-            uchar32 gi = *(const uchar32 *)(g_in + i);
-            uchar32 bi = *(const uchar32 *)(b_in + i);
-            uchar32 ro = *(const uchar32 *)(r_out + i);
-            uchar32 go = *(const uchar32 *)(g_out + i);
-            uchar32 bo = *(const uchar32 *)(b_out + i);
-
-            short16 dR0 = (short16)vdeinterleave(ro)      - (short16)vdeinterleave(ri);
-            short16 dR1 = (short16)vdeinterleave(odd, ro) - (short16)vdeinterleave(odd, ri);
-            short16 dG0 = (short16)vdeinterleave(go)      - (short16)vdeinterleave(gi);
-            short16 dG1 = (short16)vdeinterleave(odd, go) - (short16)vdeinterleave(odd, gi);
-            short16 dB0 = (short16)vdeinterleave(bo)      - (short16)vdeinterleave(bi);
-            short16 dB1 = (short16)vdeinterleave(odd, bo) - (short16)vdeinterleave(odd, bi);
-
-            short16 dy0 = xm6_sqrdmulh_s(dR0, (short)(77 << 7)) + xm6_sqrdmulh_s(dG0, (short)(150 << 7)) + xm6_sqrdmulh_s(dB0, (short)(29 << 7));
-            short16 dy1 = xm6_sqrdmulh_s(dR1, (short)(77 << 7)) + xm6_sqrdmulh_s(dG1, (short)(150 << 7)) + xm6_sqrdmulh_s(dB1, (short)(29 << 7));
-
-            uchar32 y32 = *(const uchar32 *)(y_row + i);
-            *(uchar32 *)(y_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(y32) + dy0,
-                                                             (short16)vdeinterleave(odd, y32) + dy1);
-
-            short16 pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
-            *(short16 *)(dcb_stash + (i >> 1)) = xm6_srshr2_s16(pB) - xm6_sqrdmulh_s(pR, (short)(43 << 6)) - xm6_sqrdmulh_s(pG, (short)(85 << 6));
-            *(short16 *)(dcr_stash + (i >> 1)) = xm6_srshr2_s16(pR) - xm6_sqrdmulh_s(pG, (short)(107 << 6)) - xm6_sqrdmulh_s(pB, (short)(21 << 6));
-        }
-    } else {
-        XM6_NO_UNROLL
-        for (; i + 32U <= tn; i += 32U) {
-            uchar32 ri = *(const uchar32 *)(r_in + i);
-            uchar32 gi = *(const uchar32 *)(g_in + i);
-            uchar32 bi = *(const uchar32 *)(b_in + i);
-            uchar32 ro = *(const uchar32 *)(r_out + i);
-            uchar32 go = *(const uchar32 *)(g_out + i);
-            uchar32 bo = *(const uchar32 *)(b_out + i);
-
-            short16 dR0 = (short16)vdeinterleave(ro)      - (short16)vdeinterleave(ri);
-            short16 dR1 = (short16)vdeinterleave(odd, ro) - (short16)vdeinterleave(odd, ri);
-            short16 dG0 = (short16)vdeinterleave(go)      - (short16)vdeinterleave(gi);
-            short16 dG1 = (short16)vdeinterleave(odd, go) - (short16)vdeinterleave(odd, gi);
-            short16 dB0 = (short16)vdeinterleave(bo)      - (short16)vdeinterleave(bi);
-            short16 dB1 = (short16)vdeinterleave(odd, bo) - (short16)vdeinterleave(odd, bi);
-
-            short16 dy0 = xm6_sqrdmulh_s(dR0, (short)(77 << 7)) + xm6_sqrdmulh_s(dG0, (short)(150 << 7)) + xm6_sqrdmulh_s(dB0, (short)(29 << 7));
-            short16 dy1 = xm6_sqrdmulh_s(dR1, (short)(77 << 7)) + xm6_sqrdmulh_s(dG1, (short)(150 << 7)) + xm6_sqrdmulh_s(dB1, (short)(29 << 7));
-
-            uchar32 y32 = *(const uchar32 *)(y_row + i);
-            *(uchar32 *)(y_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(y32) + dy0,
-                                                             (short16)vdeinterleave(odd, y32) + dy1);
-
-            short16 pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
-            short16 dcb = xm6_srshr2_s16(pB) - xm6_sqrdmulh_s(pR, (short)(43 << 6)) - xm6_sqrdmulh_s(pG, (short)(85 << 6));
-            short16 dcr = xm6_srshr2_s16(pR) - xm6_sqrdmulh_s(pG, (short)(107 << 6)) - xm6_sqrdmulh_s(pB, (short)(21 << 6));
-
-            uint32_t pair_idx = i >> 1;
-            dcb = vaddmpy(rnd, *(const short16 *)(dcb_stash + pair_idx), dcb, (short)1, (unsigned char)1U);
-            dcr = vaddmpy(rnd, *(const short16 *)(dcr_stash + pair_idx), dcr, (short)1, (unsigned char)1U);
-            uchar32 c32 = *(const uchar32 *)(c_row + i);
-            *(uchar32 *)(c_row + i) = xm6_clip_interleave_u8((short16)vdeinterleave(c32) + dcb,
-                                                             (short16)vdeinterleave(odd, c32) + dcr);
+        for (uint32_t j = 0U; j < i; j += 32U) {
+            uint32_t pj = j >> 1;
+            uchar32 c32 = *(const uchar32 *)(c_row + j);
+            *(uchar32 *)(c_row + j) = xm6_clip_interleave_u8((short16)vdeinterleave(c32) + *(const short16 *)(cb_dst + pj),
+                                                             (short16)vdeinterleave(odd, c32) + *(const short16 *)(cr_dst + pj));
         }
     }
 #endif
@@ -4963,7 +5011,127 @@ static XM6_NOINLINE void still_s3_rgb_delta_to_ycc_tile(uint8_t * XM6_RESTRICT y
     }
 }
 
+/* Vectorized 256-bit VPU BT.2020 NCL 10-bit RGB bloom delta -> 10-bit YCbCr [0..1023] update.
+ * Uses exact 32-bit int16 MAC accumulators (vmpy/vmac(rnd,...)) for 0-LSB bit-exactness across
+ * ALL (dR,dG,dB) in [-255..255]^3 and ALL y10,c10 in [0..1023] with ZERO extra .rodata! */
+static XM6_NOINLINE void still_s3_rgb_delta_to_ycc_10b_tile(uint16_t * XM6_RESTRICT y10_row,
+                                                            uint16_t * XM6_RESTRICT c10_row,
+                                                            uint8_t * XM6_RESTRICT y8_row,
+                                                            Xm6StillV2IdmWs *idm, uint32_t x_off,
+                                                            uint32_t tn, uint32_t cmode)
+{
+    const uint8_t * XM6_RESTRICT r_in  = idm->s3.tile_rgb_in[0];
+    const uint8_t * XM6_RESTRICT g_in  = idm->s3.tile_rgb_in[1];
+    const uint8_t * XM6_RESTRICT b_in  = idm->s3.tile_rgb_in[2];
+    const uint8_t * XM6_RESTRICT r_out = idm->s3.tile_rgb_out[0];
+    const uint8_t * XM6_RESTRICT g_out = idm->s3.tile_rgb_out[1];
+    const uint8_t * XM6_RESTRICT b_out = idm->s3.tile_rgb_out[2];
+    int16_t * XM6_RESTRICT dcb_stash   = idm->s3.dcb_stash + (x_off >> 1);
+    int16_t * XM6_RESTRICT dcr_stash   = idm->s3.dcr_stash + (x_off >> 1);
+    uint32_t i = 0U;
+#if defined(__cevaxm6__)
+    const Xm6ConstPool *cp = xm6_cp_ptr();
+    const uchar32 ev16   = *(const uchar32 *)cp->even16;
+    const uchar32 od16   = *(const uchar32 *)cp->odd16;
+    const uchar32 ilv_lo = *(const uchar32 *)cp->interleave_lo;
+    const uchar32 ilv_hi = *(const uchar32 *)cp->interleave_hi;
+    int16_t * XM6_RESTRICT cb_dst = (cmode == HDF_CHROMA_420_EVEN)
+                                  ? dcb_stash
+                                  : (int16_t *)(void *)idm->s3.tile_u;
+    int16_t * XM6_RESTRICT cr_dst = (cmode == HDF_CHROMA_420_EVEN)
+                                  ? dcr_stash
+                                  : ((int16_t *)(void *)idm->s3.tile_u + (HDF_STILL_TILE_PX >> 1));
+    XM6_NO_UNROLL
+    for (; i + 32U <= tn; i += 32U) {
+        uchar32 ri = *(const uchar32 *)(r_in + i);
+        uchar32 gi = *(const uchar32 *)(g_in + i);
+        uchar32 bi = *(const uchar32 *)(b_in + i);
+        uchar32 ro = *(const uchar32 *)(r_out + i);
+        uchar32 go = *(const uchar32 *)(g_out + i);
+        uchar32 bo = *(const uchar32 *)(b_out + i);
+
+        short16 dR0 = (short16)vdeinterleave(ro)      - (short16)vdeinterleave(ri);
+        short16 dR1 = (short16)vdeinterleave(odd, ro) - (short16)vdeinterleave(odd, ri);
+        short16 dG0 = (short16)vdeinterleave(go)      - (short16)vdeinterleave(gi);
+        short16 dG1 = (short16)vdeinterleave(odd, go) - (short16)vdeinterleave(odd, gi);
+        short16 dB0 = (short16)vdeinterleave(bo)      - (short16)vdeinterleave(bi);
+        short16 dB1 = (short16)vdeinterleave(odd, bo) - (short16)vdeinterleave(odd, bi);
+
+        short16 dy0 = vmac(rnd, dB0, (short)15, (unsigned char)6U, vmac(dG0, (short)174, vmpy(dR0, (short)67)));
+        short16 dy1 = vmac(rnd, dB1, (short)15, (unsigned char)6U, vmac(dG1, (short)174, vmpy(dR1, (short)67)));
+
+        ushort16 y10_lo = *(const ushort16 *)(y10_row + i);
+        ushort16 y10_hi = *(const ushort16 *)(y10_row + i + 16U);
+        short16 ny0 = vclip((short16)(vperm(y10_lo, y10_hi, ev16) + dy0), (short)0, (short)1023);
+        short16 ny1 = vclip((short16)(vperm(y10_lo, y10_hi, od16) + dy1), (short)0, (short)1023);
+        *(ushort16 *)(y10_row + i)       = (ushort16)vperm(ny0, ny1, ilv_lo);
+        *(ushort16 *)(y10_row + i + 16U) = (ushort16)vperm(ny0, ny1, ilv_hi);
+        *(uchar32 *)(y8_row + i) = vinterleave((ushort16)vshiftr(ny0, (unsigned char)2U),
+                                               (ushort16)vshiftr(ny1, (unsigned char)2U));
+
+        short16 pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
+        *(short16 *)(cb_dst + (i >> 1)) = pB - vmac(rnd, pG, (short)92, (unsigned char)7U, vmpy(pR, (short)36));
+        *(short16 *)(cr_dst + (i >> 1)) = pR - vmac(rnd, pB, (short)10, (unsigned char)7U, vmpy(pG, (short)118));
+    }
+    if (cmode != HDF_CHROMA_420_EVEN) {
+        if (cmode == HDF_CHROMA_420_ODD) {
+            XM6_NO_UNROLL
+            for (uint32_t pj = 0U; pj < (i >> 1); pj += 16U) {
+                *(short16 *)(cb_dst + pj) = vaddmpy(rnd, *(const short16 *)(dcb_stash + pj), *(const short16 *)(cb_dst + pj), (short)1, (unsigned char)1U);
+                *(short16 *)(cr_dst + pj) = vaddmpy(rnd, *(const short16 *)(dcr_stash + pj), *(const short16 *)(cr_dst + pj), (short)1, (unsigned char)1U);
+            }
+        }
+        XM6_NO_UNROLL
+        for (uint32_t j = 0U; j < i; j += 32U) {
+            uint32_t pj = j >> 1;
+            ushort16 c10_lo = *(const ushort16 *)(c10_row + j);
+            ushort16 c10_hi = *(const ushort16 *)(c10_row + j + 16U);
+            short16 ncb = vclip((short16)(vperm(c10_lo, c10_hi, ev16) + *(const short16 *)(cb_dst + pj)), (short)0, (short)1023);
+            short16 ncr = vclip((short16)(vperm(c10_lo, c10_hi, od16) + *(const short16 *)(cr_dst + pj)), (short)0, (short)1023);
+            *(ushort16 *)(c10_row + j)       = (ushort16)vperm(ncb, ncr, ilv_lo);
+            *(ushort16 *)(c10_row + j + 16U) = (ushort16)vperm(ncb, ncr, ilv_hi);
+        }
+    }
+#endif
+    XM6_NO_VEC_UNROLL
+    for (; i + 2U <= tn; i += 2U) {
+        int32_t dR0 = (int32_t)r_out[i]      - (int32_t)r_in[i];
+        int32_t dG0 = (int32_t)g_out[i]      - (int32_t)g_in[i];
+        int32_t dB0 = (int32_t)b_out[i]      - (int32_t)b_in[i];
+        int32_t dR1 = (int32_t)r_out[i + 1U] - (int32_t)r_in[i + 1U];
+        int32_t dG1 = (int32_t)g_out[i + 1U] - (int32_t)g_in[i + 1U];
+        int32_t dB1 = (int32_t)b_out[i + 1U] - (int32_t)b_in[i + 1U];
+
+        int32_t dy0 = ashr_s32(67 * dR0 + 174 * dG0 + 15 * dB0 + 32, 6U);
+        int32_t dy1 = ashr_s32(67 * dR1 + 174 * dG1 + 15 * dB1 + 32, 6U);
+        uint16_t ny0 = clamp_u10((int32_t)y10_row[i]      + dy0);
+        uint16_t ny1 = clamp_u10((int32_t)y10_row[i + 1U] + dy1);
+        y10_row[i]      = ny0;
+        y10_row[i + 1U] = ny1;
+        y8_row[i]       = (uint8_t)(ny0 >> 2);
+        y8_row[i + 1U]  = (uint8_t)(ny1 >> 2);
+
+        int32_t pR = dR0 + dR1, pG = dG0 + dG1, pB = dB0 + dB1;
+        int16_t dcb = (int16_t)(pB - ashr_s32(36 * pR + 92 * pG + 64, 7U));
+        int16_t dcr = (int16_t)(pR - ashr_s32(118 * pG + 10 * pB + 64, 7U));
+        uint32_t pair_idx = i >> 1;
+        if (cmode == HDF_CHROMA_420_EVEN) {
+            dcb_stash[pair_idx] = dcb;
+            dcr_stash[pair_idx] = dcr;
+        } else {
+            int16_t cb_d = dcb, cr_d = dcr;
+            if (cmode == HDF_CHROMA_420_ODD) {
+                cb_d = srshr1_s16_fast((int16_t)(dcb_stash[pair_idx] + cb_d));
+                cr_d = srshr1_s16_fast((int16_t)(dcr_stash[pair_idx] + cr_d));
+            }
+            c10_row[i]      = clamp_u10((int32_t)c10_row[i]      + (int32_t)cb_d);
+            c10_row[i + 1U] = clamp_u10((int32_t)c10_row[i + 1U] + (int32_t)cr_d);
+        }
+    }
+}
+
 static XM6_NOINLINE uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
+                                                          uint16_t *y10_row, uint16_t *c10_row,
                                                           Xm6StillV2IdmWs *idm,
                                                           uint32_t width, uint32_t flags,
                                                           Z8Xm6HdfProfile *prof)
@@ -4973,6 +5141,7 @@ static XM6_NOINLINE uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_
     uint32_t cmode     = (flags >> 8) & 0xFU;
     uint32_t use_vperm = (flags >> 12) & 1U;
     uint32_t vrow_nz   = (flags >> 16) & 1U;
+    uint32_t is_10bit  = (y10_row != NULL) ? 1U : 0U;
     uint32_t row_modified = 0U;
     uint32_t zeroed_tile_s = 0U;
 
@@ -5005,14 +5174,54 @@ static XM6_NOINLINE uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_
         row_modified = 1U;
 
         if (mono) {
-            xm6_comp_planar_u15(y_row + x, idm->s3.tile_s[0], idm->s3.tile_u, y_row + x, tn, lvl_idx);
+            if (is_10bit) {
+                uint8_t *out8 = idm->s3.tile_rgb_out[0];
+                xm6_comp_planar_u15(y_row + x, idm->s3.tile_s[0], idm->s3.tile_u, out8, tn, lvl_idx);
+                uint32_t k = 0U;
+#if defined(__cevaxm6__)
+                const Xm6ConstPool *cp = xm6_cp_ptr();
+                const uchar32 ev16   = *(const uchar32 *)cp->even16;
+                const uchar32 od16   = *(const uchar32 *)cp->odd16;
+                const uchar32 ilv_lo = *(const uchar32 *)cp->interleave_lo;
+                const uchar32 ilv_hi = *(const uchar32 *)cp->interleave_hi;
+                XM6_NO_UNROLL
+                for (; k + 32U <= tn; k += 32U) {
+                    uchar32 yi = *(const uchar32 *)(y_row + x + k);
+                    uchar32 yo = *(const uchar32 *)(out8 + k);
+                    short16 d0 = vshiftl((short16)((short16)vdeinterleave(yo)      - (short16)vdeinterleave(yi)),      (char)2);
+                    short16 d1 = vshiftl((short16)((short16)vdeinterleave(odd, yo) - (short16)vdeinterleave(odd, yi)), (char)2);
+                    ushort16 y10_lo = *(const ushort16 *)(y10_row + x + k);
+                    ushort16 y10_hi = *(const ushort16 *)(y10_row + x + k + 16U);
+                    short16 ny0 = vclip((short16)(vperm(y10_lo, y10_hi, ev16) + d0), (short)0, (short)1023);
+                    short16 ny1 = vclip((short16)(vperm(y10_lo, y10_hi, od16) + d1), (short)0, (short)1023);
+                    *(ushort16 *)(y10_row + x + k)       = (ushort16)vperm(ny0, ny1, ilv_lo);
+                    *(ushort16 *)(y10_row + x + k + 16U) = (ushort16)vperm(ny0, ny1, ilv_hi);
+                    *(uchar32 *)(y_row + x + k) = vinterleave((ushort16)vshiftr(ny0, (unsigned char)2U),
+                                                              (ushort16)vshiftr(ny1, (unsigned char)2U));
+                }
+#endif
+                XM6_NO_VEC_UNROLL
+                for (; k < tn; ++k) {
+                    int32_t dy = ((int32_t)out8[k] - (int32_t)y_row[x + k]) << 2;
+                    uint16_t ny = clamp_u10((int32_t)y10_row[x + k] + dy);
+                    y10_row[x + k] = ny;
+                    y_row[x + k] = (uint8_t)(ny >> 2);
+                }
+            } else {
+                xm6_comp_planar_u15(y_row + x, idm->s3.tile_s[0], idm->s3.tile_u, y_row + x, tn, lvl_idx);
+            }
         } else {
             still_s3_ycc_to_rgb_tile(y_row + x, c_row + x,
-                                     idm->s3.tile_rgb_in[0], idm->s3.tile_rgb_in[1], idm->s3.tile_rgb_in[2], tn);
+                                     idm->s3.tile_rgb_in[0], idm->s3.tile_rgb_in[1], idm->s3.tile_rgb_in[2],
+                                     tn, is_10bit);
             xm6_comp_planar_u15(idm->s3.tile_rgb_in[0], idm->s3.tile_s[0], idm->s3.tile_u, idm->s3.tile_rgb_out[0], tn, lvl_idx);
             xm6_comp_planar_u15(idm->s3.tile_rgb_in[1], idm->s3.tile_s[1], idm->s3.tile_u, idm->s3.tile_rgb_out[1], tn, lvl_idx);
             xm6_comp_planar_u15(idm->s3.tile_rgb_in[2], idm->s3.tile_s[2], idm->s3.tile_u, idm->s3.tile_rgb_out[2], tn, lvl_idx);
-            still_s3_rgb_delta_to_ycc_tile(y_row + x, c_row + x, idm, x, tn, cmode);
+            if (is_10bit) {
+                still_s3_rgb_delta_to_ycc_10b_tile(y10_row + x, c10_row + x, y_row + x, idm, x, tn, cmode);
+            } else {
+                still_s3_rgb_delta_to_ycc_tile(y_row + x, c_row + x, idm, x, tn, cmode);
+            }
         }
         x += tn;
     }
@@ -5038,6 +5247,7 @@ static XM6_NOINLINE uint32_t still_s1_acc_ch_vec(const uint16_t * XM6_RESTRICT s
         const uchar32 s3_2 = *(const uchar32 *)cp->str3_2;
         const uchar32 ev   = *(const uchar32 *)cp->even16;
         const uchar32 od   = *(const uchar32 *)cp->odd16;
+        XM6_NO_UNROLL
         for (; gx + 8U <= n_full_blocks; gx += 8U, k += 48U) {
             ushort16 r0 = *(const ushort16 *)(src + k),       r1 = *(const ushort16 *)(src + k + 16U);
             ushort16 r2 = *(const ushort16 *)(src + k + 24U), r3 = *(const ushort16 *)(src + k + 40U);
@@ -5146,7 +5356,7 @@ typedef struct {
     uint16_t s1_gy_start, s1_gy_end;
     uint16_t s3_row_start, s3_row_end;
     uint16_t src_row_origin, dst_row_origin;
-    uint8_t  is_nv12, mono, lvl_idx, s1_step, s1_sh, s1_mask;
+    uint8_t  is_nv12, is_10bit, mono, lvl_idx, s1_step, s1_sh, s1_mask;
     uint8_t  stage_mask, buf_shifted, explicit_in_place, fused_grain;
     uint32_t ch_nz[3];
     uint32_t prev_grain_y;
@@ -5169,7 +5379,8 @@ static XM6_MINSIZE int32_t still_load_persist_hdr(StillRunCtx *ctx)
     Xm6StillPersistHdr *hdr = (Xm6StillPersistHdr *)(void *)ctx->idm;
     hdf_dma_1d_r(ctx->dma, hdr, (uint64_t)(uintptr_t)&ctx->ext->hdr, sizeof(*hdr));
     uint32_t lm = (uint32_t)ctx->in->level | ((uint32_t)ctx->mono << 8) |
-                  ((uint32_t)ctx->is_nv12 << 16) | ((uint32_t)ctx->in->style << 24);
+                  ((uint32_t)ctx->is_nv12 << 16) | ((uint32_t)ctx->is_10bit << 20) |
+                  ((uint32_t)ctx->in->style << 24);
     if (hdr->magic != Z8_XM6_HDF_STILL_EXT_MAGIC ||
         hdr->width != ctx->width || hdr->height != ctx->height ||
         hdr->gw != ctx->pyr.gw || hdr->gh != ctx->pyr.gh || hdr->gws != ctx->pyr.gws ||
@@ -5197,7 +5408,8 @@ static XM6_MINSIZE void still_store_persist_hdr(const StillRunCtx *ctx, uint32_t
     hdr->ch_nz[1]     = ctx->ch_nz[1];
     hdr->ch_nz[2]     = ctx->ch_nz[2];
     hdr->level_mono   = (uint32_t)ctx->in->level | ((uint32_t)ctx->mono << 8) |
-                        ((uint32_t)ctx->is_nv12 << 16) | ((uint32_t)ctx->in->style << 24);
+                        ((uint32_t)ctx->is_nv12 << 16) | ((uint32_t)ctx->is_10bit << 20) |
+                        ((uint32_t)ctx->in->style << 24);
     hdr->grain_prev_y = grain_prev_y;
     hdf_dma_1d_w(ctx->dma, (uint64_t)(uintptr_t)&ctx->ext->hdr, hdr, sizeof(*hdr));
 }
@@ -5211,7 +5423,8 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
     const HdfPreset *pr      = ctx->pr;
     const HdfStylePreset *sp = ctx->sp;
     uint32_t width    = ctx->width, height = ctx->height;
-    uint32_t is_nv12  = ctx->is_nv12, mono = ctx->mono;
+    uint32_t is_nv12  = ctx->is_nv12, is_10bit = ctx->is_10bit, mono = ctx->mono;
+    (void)is_10bit;
     uint32_t b        = ctx->b, gw = ctx->pyr.gw, gws = ctx->pyr.gws;
     uint32_t s1_step  = ctx->s1_step, s1_sh = ctx->s1_sh, s1_mask = ctx->s1_mask, s1_sub_w = ctx->s1_sub_w;
     uint32_t sy_orig  = ctx->src_row_origin;
@@ -5229,6 +5442,13 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
     uint64_t sy_base = in->src.plane_addr[0], sc_base = in->src.plane_addr[1];
     uint32_t sy_st   = (uint32_t)in->src.stride[0], sc_st = (uint32_t)in->src.stride[1];
     uint32_t ping = 0U;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    NikonDmaDesc d_r10;
+    if (is_10bit) {
+        uint32_t n3 = xm6_udiv32(width + 2U, 3U) * 3U;
+        nikon_dma_prep_1d_mode(&d_r10, NIKON_DMA_CH_READ, n3, NIKON_DMA_DIR_E2I, NIKON_DMA_MODE_10B);
+    }
+#endif
 
     for (uint32_t gy = ctx->s1_gy_start; gy < ctx->s1_gy_end; ++gy) {
         uint32_t y_start = gy * b;
@@ -5246,7 +5466,7 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
             uint32_t y0 = y_start + ((bh >= s1_step) ? (s1_step >> 1) : 0U);
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
             uint32_t rx_tok[2] = { 0U, 0U };
-            if (dma->ops == NULL && y0 < y_end) {
+            if (!is_10bit && y0 < y_end) {
                 uint32_t b0 = ping & 1U;
                 if (!mono) {
                     uint32_t cy0 = is_nv12 ? (y0 >> 1) : y0;
@@ -5261,7 +5481,7 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
                 uint32_t bank = ping & 1U;
                 ++ping;
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-                if (dma->ops == NULL) {
+                if (!is_10bit) {
                     nikon_dma_wait(NIKON_DMA_CH_READ, rx_tok[bank]);
                     uint32_t yn = y + s1_step;
                     if (yn < y_end) {
@@ -5274,15 +5494,50 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
                             rx_tok[nb] = nikon_dma_1d_r_async(idm->s1.y_line[nb], sy_base + (uint64_t)(yn - sy_orig) * sy_st, width);
                         }
                     }
-                } else
+                } else {
+                    if (!mono) {
+                        uint32_t cy = y >> 1;
+                        nikon_dma_desc_r_nosync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        uint32_t t10 = nikon_dma_desc_r_async(idm->s1.lg_row, sc_base + (uint64_t)(cy - sc_orig) * sc_st, &d_r10);
+                        nikon_dma_wait(NIKON_DMA_CH_READ, t10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                        zf_xm6_u10_to_u8_row(idm->s1.lg_row, idm->s1.c_line[bank], width);
+                    } else {
+                        nikon_dma_desc_r_sync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                    }
+                }
+#else
+                if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                    if (!mono) {
+                        uint32_t cy = y >> 1;
+                        nikon_dma_desc_r_nosync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        uint32_t t10 = nikon_dma_desc_r_async(idm->s1.lg_row, sc_base + (uint64_t)(cy - sc_orig) * sc_st, &d_r10);
+                        nikon_dma_wait(NIKON_DMA_CH_READ, t10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                        zf_xm6_u10_to_u8_row(idm->s1.lg_row, idm->s1.c_line[bank], width);
+                    } else {
+                        nikon_dma_desc_r_sync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                    }
+#else
+                    hdf_dma_1d_r_u10(dma, idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+                    zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                    if (!mono) {
+                        uint32_t cy = y >> 1;
+                        hdf_dma_1d_r_u10(dma, idm->s1.lg_row, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                        zf_xm6_u10_to_u8_row(idm->s1.lg_row, idm->s1.c_line[bank], width);
+                    }
 #endif
-                {
+                } else {
                     hdf_dma_1d_r(dma, idm->s1.y_line[bank], sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
                     if (!mono) {
                         uint32_t cy = is_nv12 ? (y >> 1) : y;
                         hdf_dma_1d_r(dma, idm->s1.c_line[bank], sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
                     }
                 }
+#endif
 
                 ++n_rows;
                 if (still_row_is_exact_zero(idm->s1.y_line[bank], idm->s1.c_line[bank], width, mono)) {
@@ -5330,10 +5585,34 @@ static XM6_MINSIZE void run_still_stage1(StillRunCtx *ctx)
             for (uint32_t y = y_start; y < y_end; ++y) {
                 uint32_t bank = ping & 1U;
                 ++ping;
-                hdf_dma_1d_r(dma, idm->s1.y_line[bank], sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
-                if (!mono) {
-                    uint32_t cy = is_nv12 ? (y >> 1) : y;
-                    hdf_dma_1d_r(dma, idm->s1.c_line[bank], sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                    if (!mono) {
+                        uint32_t cy = y >> 1;
+                        nikon_dma_desc_r_nosync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        uint32_t t10 = nikon_dma_desc_r_async(idm->s1.lg_row, sc_base + (uint64_t)(cy - sc_orig) * sc_st, &d_r10);
+                        nikon_dma_wait(NIKON_DMA_CH_READ, t10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                        zf_xm6_u10_to_u8_row(idm->s1.lg_row, idm->s1.c_line[bank], width);
+                    } else {
+                        nikon_dma_desc_r_sync(idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                        zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                    }
+#else
+                    hdf_dma_1d_r_u10(dma, idm->s1.lr_row, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+                    zf_xm6_u10_to_u8_row(idm->s1.lr_row, idm->s1.y_line[bank], width);
+                    if (!mono) {
+                        uint32_t cy = y >> 1;
+                        hdf_dma_1d_r_u10(dma, idm->s1.lg_row, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                        zf_xm6_u10_to_u8_row(idm->s1.lg_row, idm->s1.c_line[bank], width);
+                    }
+#endif
+                } else {
+                    hdf_dma_1d_r(dma, idm->s1.y_line[bank], sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+                    if (!mono) {
+                        uint32_t cy = is_nv12 ? (y >> 1) : y;
+                        hdf_dma_1d_r(dma, idm->s1.c_line[bank], sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                    }
                 }
                 if (still_row_is_exact_zero(idm->s1.y_line[bank], idm->s1.c_line[bank], width, mono)) {
                     continue;
@@ -5472,6 +5751,7 @@ static inline uint32_t xm6_umod32(uint32_t n, uint32_t d)
 static XM6_NOINLINE XM6_MINSIZE uint32_t still_s3_hdf_one_row(const StillRunCtx *ctx,
                                                  uint32_t y,
                                                  uint8_t *y_ptr, uint8_t *c_ptr,
+                                                 uint16_t *y10_ptr, uint16_t *c10_ptr,
                                                  uint32_t cmode,
                                                  uint32_t use_vperm,
                                                  uint32_t any_ch_nz,
@@ -5522,15 +5802,16 @@ static XM6_NOINLINE XM6_MINSIZE uint32_t still_s3_hdf_one_row(const StillRunCtx 
     }
 
     uint32_t flags = (uint32_t)ctx->lvl_idx | (mono << 4) | (cmode << 8) | (use_vperm << 12) | ((vrow_nz ? 1U : 0U) << 16);
-    return still_s3_composite_row_tiled(y_ptr, c_ptr, idm, width, flags, ctx->prof);
+    return still_s3_composite_row_tiled(y_ptr, c_ptr, y10_ptr, c10_ptr, idm, width, flags, ctx->prof);
 }
 
 static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
 {
     Xm6StillV2IdmWs *idm = ctx->idm;
     const HdfDmaCtx *dma = ctx->dma;
-    uint32_t width   = ctx->width, height = ctx->height;
-    uint32_t is_nv12 = ctx->is_nv12, mono = ctx->mono;
+    uint32_t width    = ctx->width, height = ctx->height;
+    uint32_t is_nv12  = ctx->is_nv12, is_10bit = ctx->is_10bit, mono = ctx->mono;
+    (void)is_10bit;
     uint32_t gw      = ctx->pyr.gw;
     uint32_t y_start = ctx->s3_row_start;
     uint32_t y_end   = ctx->s3_row_end;
@@ -5559,11 +5840,135 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
     uint32_t copy_c_mono = (mono && !in_place && S3_DC_BASE != 0U && S3_SC_BASE != 0U) ? 1U : 0U;
     uint32_t any_ch_nz = (ctx->ch_nz[0] || (!mono && (ctx->ch_nz[1] || ctx->ch_nz[2]))) ? 1U : 0U;
 
+    if (ctx->is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+        uint32_t n3 = xm6_udiv32(width + 2U, 3U) * 3U;
+        NikonDmaDesc d_r10, d_w10;
+        nikon_dma_prep_1d_mode(&d_r10, NIKON_DMA_CH_READ,  n3, NIKON_DMA_DIR_E2I, NIKON_DMA_MODE_10B);
+        nikon_dma_prep_1d_mode(&d_w10, NIKON_DMA_CH_WRITE, n3, NIKON_DMA_DIR_I2E, NIKON_DMA_MODE_10B);
+        uint16_t *y10_ring[2] = {
+            (uint16_t *)(void *)idm->s3.y_strip[0][0],
+            (uint16_t *)(void *)idm->s3.y_strip[1][0]
+        };
+        uint16_t *c10_ptr = (uint16_t *)(void *)idm->s3.c_strip[0][0];
+        uint8_t  *c8_ptr  = idm->s3.c_strip[1][0];
+        uint8_t  *y8_ptr  = idm->s3.c_strip[1][1];
+        uint32_t rx_tok[2]    = { 0U, 0U };
+        uint32_t y_tx_tok[2]  = { 0U, 0U };
+        uint32_t y_tx_pend[2] = { 0U, 0U };
+        uint32_t c_tx_tok     = 0U;
+        uint32_t c_tx_pend    = 0U;
+        if (y_start < y_end) {
+            uint64_t sy0 = S3_SY_BASE + (uint64_t)(y_start - sy_orig) * S3_SY_ST;
+            if (!mono || copy_c_mono) {
+                uint32_t cy0 = y_start >> 1;
+                nikon_dma_desc_r_nosync(y10_ring[0], sy0, &d_r10);
+                rx_tok[0] = nikon_dma_desc_r_async(c10_ptr, S3_SC_BASE + (uint64_t)(cy0 - sc_orig) * S3_SC_ST, &d_r10);
+            } else {
+                rx_tok[0] = nikon_dma_desc_r_async(y10_ring[0], sy0, &d_r10);
+            }
+        }
+        for (uint32_t y_strip = y_start; y_strip < y_end; y_strip += 2U) {
+            uint32_t strip_h = (y_strip + 2U <= y_end) ? 2U : 1U;
+            uint32_t cy      = y_strip >> 1;
+            uint32_t c_mod   = 0U;
+            if (y_strip > y_start && (!mono || copy_c_mono)) {
+                if (c_tx_pend) {
+                    nikon_dma_wait(NIKON_DMA_CH_WRITE, c_tx_tok);
+                    c_tx_pend = 0U;
+                }
+                uint32_t rx_c = nikon_dma_desc_r_async(c10_ptr, S3_SC_BASE + (uint64_t)(cy - sc_orig) * S3_SC_ST, &d_r10);
+                nikon_dma_wait(NIKON_DMA_CH_READ, rx_tok[0]);
+                nikon_dma_wait(NIKON_DMA_CH_READ, rx_c);
+            } else {
+                nikon_dma_wait(NIKON_DMA_CH_READ, rx_tok[0]);
+            }
+            if (strip_h == 2U) {
+                if (y_tx_pend[1]) {
+                    nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[1]);
+                    y_tx_pend[1] = 0U;
+                }
+                rx_tok[1] = nikon_dma_desc_r_async(y10_ring[1], S3_SY_BASE + (uint64_t)(y_strip + 1U - sy_orig) * S3_SY_ST, &d_r10);
+            }
+            if (!mono || copy_c_mono) {
+                zf_xm6_u10_to_u8_row(c10_ptr, c8_ptr, width);
+            }
+            for (uint32_t dy = 0U; dy < strip_h; ++dy) {
+                uint32_t y = y_strip + dy;
+                if (dy == 1U) {
+                    nikon_dma_wait(NIKON_DMA_CH_READ, rx_tok[1]);
+                    if (y_strip + 2U < y_end) {
+                        if (y_tx_pend[0]) {
+                            nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[0]);
+                            y_tx_pend[0] = 0U;
+                        }
+                        rx_tok[0] = nikon_dma_desc_r_async(y10_ring[0], S3_SY_BASE + (uint64_t)(y_strip + 2U - sy_orig) * S3_SY_ST, &d_r10);
+                    }
+                }
+                uint32_t cmode = ((y & 1U) == 0U)
+                    ? ((y + 1U < height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT)
+                    : HDF_CHROMA_420_ODD;
+                zf_xm6_u10_to_u8_row(y10_ring[dy], y8_ptr, width);
+                uint32_t mod = still_s3_hdf_one_row(ctx, y, y8_ptr, c8_ptr, y10_ring[dy], c10_ptr,
+                                                    cmode, use_vperm, any_ch_nz, &cached_gy0, &cached_gy1);
+                if (!in_place || mod) {
+                    y_tx_tok[dy]  = nikon_dma_desc_w_async(S3_DY_BASE + (uint64_t)(y - dy_orig) * S3_DY_ST, y10_ring[dy], &d_w10);
+                    y_tx_pend[dy] = 1U;
+                }
+                if (!mono && mod && cmode != HDF_CHROMA_420_EVEN) {
+                    c_mod = 1U;
+                }
+            }
+            if ((!mono && (!in_place || c_mod)) || copy_c_mono) {
+                c_tx_tok  = nikon_dma_desc_w_async(S3_DC_BASE + (uint64_t)(cy - dc_orig) * S3_DC_ST, c10_ptr, &d_w10);
+                c_tx_pend = 1U;
+            }
+        }
+        if (y_tx_pend[0]) nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[0]);
+        if (y_tx_pend[1]) nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[1]);
+        if (c_tx_pend)    nikon_dma_wait(NIKON_DMA_CH_WRITE, c_tx_tok);
+#else
+        uint16_t *y10_ptr = (uint16_t *)(void *)idm->s3.y_strip[0][0];
+        uint8_t  *y8_ptr  = idm->s3.y_strip[1][0];
+        uint16_t *c10_ptr = (uint16_t *)(void *)idm->s3.c_strip[0][0];
+        uint8_t  *c8_ptr  = idm->s3.c_strip[1][0];
+        for (uint32_t y_strip = y_start; y_strip < y_end; y_strip += 2U) {
+            uint32_t strip_h = (y_strip + 2U <= y_end) ? 2U : 1U;
+            uint32_t cy      = y_strip >> 1;
+            uint32_t c_mod   = 0U;
+            if (!mono || copy_c_mono) {
+                hdf_dma_1d_r_u10(dma, c10_ptr, S3_SC_BASE + (uint64_t)(cy - sc_orig) * S3_SC_ST, width);
+                zf_xm6_u10_to_u8_row(c10_ptr, c8_ptr, width);
+            }
+            for (uint32_t dy = 0U; dy < strip_h; ++dy) {
+                uint32_t y = y_strip + dy;
+                uint32_t cmode = ((y & 1U) == 0U)
+                    ? ((y + 1U < height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT)
+                    : HDF_CHROMA_420_ODD;
+                hdf_dma_1d_r_u10(dma, y10_ptr, S3_SY_BASE + (uint64_t)(y - sy_orig) * S3_SY_ST, width);
+                zf_xm6_u10_to_u8_row(y10_ptr, y8_ptr, width);
+                uint32_t mod = still_s3_hdf_one_row(ctx, y, y8_ptr, c8_ptr, y10_ptr, c10_ptr,
+                                                    cmode, use_vperm, any_ch_nz, &cached_gy0, &cached_gy1);
+                if (!in_place || mod) {
+                    hdf_dma_1d_w_u10(dma, S3_DY_BASE + (uint64_t)(y - dy_orig) * S3_DY_ST, y10_ptr, width);
+                }
+                if (!mono && mod && cmode != HDF_CHROMA_420_EVEN) {
+                    c_mod = 1U;
+                }
+            }
+            if ((!mono && (!in_place || c_mod)) || copy_c_mono) {
+                hdf_dma_1d_w_u10(dma, S3_DC_BASE + (uint64_t)(cy - dc_orig) * S3_DC_ST, c10_ptr, width);
+            }
+        }
+#endif
+        return;
+    }
+
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
     uint32_t s3_rx_tok[2] = { 0U, 0U };
     uint32_t s3_tx_tok[2] = { 0U, 0U };
     uint32_t s3_tx_pend[2] = { 0U, 0U };
-    if (dma->ops == NULL && y_start < y_end) {
+    if (y_start < y_end) {
         uint32_t sh0 = (y_start + 2U <= y_end) ? 2U : 1U;
         uint32_t cr0 = is_nv12 ? 1U : sh0;
         uint32_t cy0 = is_nv12 ? (y_start >> 1) : y_start;
@@ -5586,38 +5991,35 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
         uint32_t cy_strip        = is_nv12 ? (y_strip >> 1) : y_strip;
 
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-        if (dma->ops == NULL) {
-            nikon_dma_wait(NIKON_DMA_CH_READ, s3_rx_tok[bank]);
-            if (y_strip + 2U < y_end) {
-                uint32_t nb  = bank ^ 1U;
-                uint32_t nys = y_strip + 2U;
-                uint32_t nsh = (nys + 2U <= y_end) ? 2U : 1U;
-                uint32_t ncr = is_nv12 ? 1U : nsh;
-                uint32_t ncy = is_nv12 ? (nys >> 1) : nys;
-                if (s3_tx_pend[nb]) {
-                    nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[nb]);
-                    s3_tx_pend[nb] = 0U;
-                }
-                if (!mono || copy_c_mono) {
-                    nikon_dma_2d_r_nosync(idm->s3.y_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
-                                          S3_SY_BASE + (uint64_t)(nys - sy_orig) * S3_SY_ST, S3_SY_ST, width, nsh);
-                    s3_rx_tok[nb] = nikon_dma_2d_r_async(idm->s3.c_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
-                                                         S3_SC_BASE + (uint64_t)(ncy - sc_orig) * S3_SC_ST, S3_SC_ST, width, ncr);
-                } else {
-                    s3_rx_tok[nb] = nikon_dma_2d_r_async(idm->s3.y_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
-                                                         S3_SY_BASE + (uint64_t)(nys - sy_orig) * S3_SY_ST, S3_SY_ST, width, nsh);
-                }
+        nikon_dma_wait(NIKON_DMA_CH_READ, s3_rx_tok[bank]);
+        if (y_strip + 2U < y_end) {
+            uint32_t nb  = bank ^ 1U;
+            uint32_t nys = y_strip + 2U;
+            uint32_t nsh = (nys + 2U <= y_end) ? 2U : 1U;
+            uint32_t ncr = is_nv12 ? 1U : nsh;
+            uint32_t ncy = is_nv12 ? (nys >> 1) : nys;
+            if (s3_tx_pend[nb]) {
+                nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[nb]);
+                s3_tx_pend[nb] = 0U;
             }
-        } else
-#endif
-        {
-            hdf_dma_2d_r(dma, idm->s3.y_strip[bank][0], Z8_XM6_HDF_MAX_WIDTH,
-                         S3_SY_BASE + (uint64_t)(y_strip - sy_orig) * S3_SY_ST, S3_SY_ST, width, strip_h);
             if (!mono || copy_c_mono) {
-                hdf_dma_2d_r(dma, idm->s3.c_strip[bank][0], Z8_XM6_HDF_MAX_WIDTH,
-                             S3_SC_BASE + (uint64_t)(cy_strip - sc_orig) * S3_SC_ST, S3_SC_ST, width, c_rows_in_strip);
+                nikon_dma_2d_r_nosync(idm->s3.y_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
+                                      S3_SY_BASE + (uint64_t)(nys - sy_orig) * S3_SY_ST, S3_SY_ST, width, nsh);
+                s3_rx_tok[nb] = nikon_dma_2d_r_async(idm->s3.c_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
+                                                     S3_SC_BASE + (uint64_t)(ncy - sc_orig) * S3_SC_ST, S3_SC_ST, width, ncr);
+            } else {
+                s3_rx_tok[nb] = nikon_dma_2d_r_async(idm->s3.y_strip[nb][0], Z8_XM6_HDF_MAX_WIDTH,
+                                                     S3_SY_BASE + (uint64_t)(nys - sy_orig) * S3_SY_ST, S3_SY_ST, width, nsh);
             }
         }
+#else
+        hdf_dma_2d_r(dma, idm->s3.y_strip[bank][0], Z8_XM6_HDF_MAX_WIDTH,
+                     S3_SY_BASE + (uint64_t)(y_strip - sy_orig) * S3_SY_ST, S3_SY_ST, width, strip_h);
+        if (!mono || copy_c_mono) {
+            hdf_dma_2d_r(dma, idm->s3.c_strip[bank][0], Z8_XM6_HDF_MAX_WIDTH,
+                         S3_SC_BASE + (uint64_t)(cy_strip - sc_orig) * S3_SC_ST, S3_SC_ST, width, c_rows_in_strip);
+        }
+#endif
 
         uint32_t y_mod_bits = 0U;
         uint32_t c_mod_bits = 0U;
@@ -5636,7 +6038,7 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
             uint8_t *y_ptr = idm->s3.y_strip[bank][dy];
             uint8_t *c_ptr = idm->s3.c_strip[bank][is_nv12 ? 0U : dy];
 
-            uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, cmode, use_vperm,
+            uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, NULL, NULL, cmode, use_vperm,
                                                 any_ch_nz, &cached_gy0, &cached_gy1);
             if (mod) y_mod_bits |= (1U << dy);
             if (!mono && mod) {
@@ -5649,7 +6051,7 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
         }
 
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-        if (dma->ops == NULL) {
+        {
             uint32_t kicked = 0U, last_tok = 0U;
             if (!in_place || (strip_h == 2U && y_mod_bits == 3U)) {
                 last_tok = nikon_dma_2d_w_async(S3_DY_BASE + (uint64_t)(y_strip - dy_orig) * S3_DY_ST, S3_DY_ST,
@@ -5693,8 +6095,8 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
                 s3_tx_tok[bank]  = last_tok;
                 s3_tx_pend[bank] = 1U;
             }
-        } else
-#endif
+        }
+#else
         {
             if (!in_place || (strip_h == 2U && y_mod_bits == 3U)) {
                 hdf_dma_2d_w(dma, S3_DY_BASE + (uint64_t)(y_strip - dy_orig) * S3_DY_ST, S3_DY_ST,
@@ -5729,13 +6131,12 @@ static XM6_MINSIZE void run_still_stage3(const StillRunCtx *ctx)
                              idm->s3.c_strip[bank][0], Z8_XM6_HDF_MAX_WIDTH, width, c_rows_in_strip);
             }
         }
+#endif
     }
 
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-    if (dma->ops == NULL) {
-        if (s3_tx_pend[0]) nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[0]);
-        if (s3_tx_pend[1]) nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[1]);
-    }
+    if (s3_tx_pend[0]) nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[0]);
+    if (s3_tx_pend[1]) nikon_dma_wait(NIKON_DMA_CH_WRITE, s3_tx_tok[1]);
 #endif
 #undef S3_SY_BASE
 #undef S3_SC_BASE
@@ -5806,13 +6207,14 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
     int32_t w = (int32_t)sp->map_blend_weight;
     int32_t w_inv = 16 - w;
     int32_t max_abs = 0;
+    unsigned sh = ctx->is_10bit ? 2U : 4U;
     uint8_t *staging = idm->s3.y_strip[0][0]; /* 16,512 B contiguous across y_strip[0][0..1] */
 
     if (sp->mapB_addr == 0ULL) {
         still_grain_read_aligned16(dma, idm->s3.grain_map, sp->mapA_addr, map_bytes, staging);
         XM6_NO_VEC_UNROLL
         for (uint32_t i = 0U; i < elems; ++i) {
-            int16_t s = (int16_t)ashr_s32(w * (int32_t)idm->s3.grain_map[i], 4U);
+            int16_t s = (int16_t)ashr_s32(w * (int32_t)idm->s3.grain_map[i], sh);
             idm->s3.grain_map[i] = s;
             int32_t ab = (s < 0) ? -(int32_t)s : (int32_t)s;
             if (ab > max_abs) max_abs = ab;
@@ -5828,7 +6230,7 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
             still_grain_read_aligned16(dma, tmp_b, sp->mapB_addr + (uint64_t)off * 2U, cnt * 2U, staging);
             XM6_NO_VEC_UNROLL
             for (uint32_t j = 0U; j < cnt; ++j) {
-                int16_t s = (int16_t)ashr_s32(w * (int32_t)tmp_a[j] + w_inv * (int32_t)tmp_b[j], 4U);
+                int16_t s = (int16_t)ashr_s32(w * (int32_t)tmp_a[j] + w_inv * (int32_t)tmp_b[j], sh);
                 idm->s3.grain_map[off + j] = s;
                 int32_t ab = (s < 0) ? -(int32_t)s : (int32_t)s;
                 if (ab > max_abs) max_abs = ab;
@@ -5869,9 +6271,9 @@ static XM6_NOINLINE XM6_MINSIZE void still_s3_grain_prepare(const StillRunCtx *c
         idm->s3.g_tone_lut[yv] = (uint8_t)t;
     }
 
-    gc->sharp    = (sp->z8_mode_flags & 1U) ? 1 : 0;
+    gc->sharp    = (ctx->is_10bit || (sp->z8_mode_flags & 1U)) ? 1 : 0;
     gc->std_tone = (k_lo == 32U && k_hi == 223U) ? 1 : 0;
-    gc->gm_s127  = (max_abs <= 127) ? 1 : 0;
+    gc->gm_s127  = ctx->is_10bit ? 0 : ((max_abs <= 127) ? 1 : 0);
     gc->gm_s511  = (max_abs <= 511) ? 1 : 0;
     gc->gm_s16k  = (max_abs <= 16383) ? 1 : 0;
     gc->M        = M;
@@ -5994,8 +6396,9 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     Xm6StillV2IdmWs *idm         = ctx->idm;
     const HdfDmaCtx *dma         = ctx->dma;
     const Z8Xm6StillSubParam *sp = ctx->sub;
-    uint32_t width   = ctx->width, height = ctx->height;
-    uint32_t is_nv12 = ctx->is_nv12, mono = ctx->mono;
+    uint32_t width    = ctx->width, height = ctx->height;
+    uint32_t is_nv12  = ctx->is_nv12, is_10bit = ctx->is_10bit, mono = ctx->mono;
+    (void)is_10bit;
     uint32_t gw      = ctx->pyr.gw;
     uint32_t y_start = ctx->s3_row_start;
     uint32_t y_end   = ctx->s3_row_end;
@@ -6030,6 +6433,14 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     uint32_t b32   = (width + 31U) >> 5;
     uint8_t *y_buf_base = idm->s3.y_strip[0][0];
     uint8_t *c_buf_base = idm->s3.c_strip[0][0];
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+    NikonDmaDesc d_r10, d_w10;
+    if (is_10bit) {
+        uint32_t n3 = xm6_udiv32(width + 2U, 3U) * 3U;
+        nikon_dma_prep_1d_mode(&d_r10, NIKON_DMA_CH_READ,  n3, NIKON_DMA_DIR_E2I, NIKON_DMA_MODE_10B);
+        nikon_dma_prep_1d_mode(&d_w10, NIKON_DMA_CH_WRITE, n3, NIKON_DMA_DIR_I2E, NIKON_DMA_MODE_10B);
+    }
+#endif
 
     if (blur == 0U) {
         uint32_t s_row = seed0;
@@ -6037,29 +6448,79 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
             zf_xm6_build_xorshift_jump_matrix(b32 * y_start, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
             s_row = zf_xm6_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
         }
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+        uint32_t b0_c_tok = 0U, b0_c_pend = 0U;
+#endif
         for (uint32_t y = y_start; y < y_end; ++y) {
-            uint8_t *y_ptr = y_buf_base;
-            uint8_t *c_ptr = c_buf_base;
-            uint32_t cy    = is_nv12 ? (y >> 1) : y;
-            hdf_dma_1d_r(dma, y_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
-            if (!mono || copy_c_mono) {
-                hdf_dma_1d_r(dma, c_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+            uint16_t *y10_ptr = is_10bit ? (uint16_t *)(void *)idm->s3.y_strip[0][0] : NULL;
+            uint16_t *c10_ptr = is_10bit ? (uint16_t *)(void *)idm->s3.c_strip[0][0] : NULL;
+            uint8_t  *y_ptr   = is_10bit ? idm->s3.y_strip[1][0] : y_buf_base;
+            uint8_t  *c_ptr   = is_10bit ? idm->s3.c_strip[1][0] : c_buf_base;
+            uint32_t cy       = is_nv12 ? (y >> 1) : y;
+            if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                if ((!mono || copy_c_mono) && ((y & 1U) == 0U || y == y_start)) {
+                    if (b0_c_pend) { nikon_dma_wait(NIKON_DMA_CH_WRITE, b0_c_tok); b0_c_pend = 0U; }
+                    nikon_dma_desc_r_nosync(y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                    uint32_t t10 = nikon_dma_desc_r_async(c10_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, &d_r10);
+                    nikon_dma_wait(NIKON_DMA_CH_READ, t10);
+                    zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+                    zf_xm6_u10_to_u8_row(c10_ptr, c_ptr, width);
+                } else {
+                    nikon_dma_desc_r_sync(y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                    zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+                }
+#else
+                hdf_dma_1d_r_u10(dma, y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+                zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+                if (!mono || copy_c_mono) {
+                    if ((y & 1U) == 0U || y == y_start) {
+                        hdf_dma_1d_r_u10(dma, c10_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                        zf_xm6_u10_to_u8_row(c10_ptr, c_ptr, width);
+                    }
+                }
+#endif
+            } else {
+                hdf_dma_1d_r(dma, y_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+                if (!mono || copy_c_mono) {
+                    hdf_dma_1d_r(dma, c_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                }
             }
             uint32_t cmode = HDF_CHROMA_422_DIRECT;
             if (is_nv12) {
                 if ((y & 1U) == 0U) cmode = (y + 1U < height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT;
                 else                cmode = HDF_CHROMA_420_ODD;
             }
-            uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, cmode, use_vperm,
+            uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, y10_ptr, c10_ptr, cmode, use_vperm,
                                                 any_ch_nz, &cached_gy0, &cached_gy1);
             if (!mono) {
                 if (!is_nv12 || cmode != HDF_CHROMA_420_EVEN) {
                     if (!in_place || mod) {
-                        hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st, c_ptr, width);
+                        uint64_t cdst = dc_base + (uint64_t)(cy - dc_orig) * dc_st;
+                        if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                            b0_c_tok  = nikon_dma_desc_w_async(cdst, c10_ptr, &d_w10);
+                            b0_c_pend = 1U;
+#else
+                            hdf_dma_1d_w_u10(dma, cdst, c10_ptr, width);
+#endif
+                        } else {
+                            hdf_dma_1d_w(dma, cdst, c_ptr, width);
+                        }
                     }
                 }
             } else if (copy_c_mono && (!is_nv12 || (y & 1U) == 0U)) {
-                hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st, c_ptr, width);
+                uint64_t cdst = dc_base + (uint64_t)(cy - dc_orig) * dc_st;
+                if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                    b0_c_tok  = nikon_dma_desc_w_async(cdst, c10_ptr, &d_w10);
+                    b0_c_pend = 1U;
+#else
+                    hdf_dma_1d_w_u10(dma, cdst, c10_ptr, width);
+#endif
+                } else {
+                    hdf_dma_1d_w(dma, cdst, c_ptr, width);
+                }
             }
 
             uint32_t y_idx = gc.fast_idx
@@ -6077,22 +6538,39 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
                     still_grain_fill_x_idx(idm->s3.g_idx_lut, x, chunk, gc.M, gc.P, gc.S);
                     x_idx_p = idm->s3.g_idx_lut;
                 }
-                if (!gc.sharp) {
-                    s_row = zf_xm6_apply_line_exact(y_ptr + x, out_tile, gm_row, x_idx_p,
-                                                    idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone);
-                } else if (gc.gm_s127) {
-                    s_row = zf_xm6_apply_line_sharp_s8(y_ptr + x, idm->s3.g_stage_out.s8, gm_row, x_idx_p,
-                                                       idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone);
-                    zf_xm6_add_delta_s8_u8_row(y_ptr + x, idm->s3.g_stage_out.s8, out_tile, chunk);
-                } else {
+                if (is_10bit) {
                     s_row = zf_xm6_apply_line_sharp_s16(y_ptr + x, idm->s3.g_stage_out.s16, gm_row, x_idx_p,
                                                         idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone, gc.gm_s511);
-                    zf_xm6_add_delta_s16_u8_row(y_ptr + x, idm->s3.g_stage_out.s16, out_tile, chunk);
+                    zf_xm6_add_delta_s16_u10_row(y10_ptr + x, idm->s3.g_stage_out.s16, y10_ptr + x, chunk);
+                } else {
+                    if (!gc.sharp) {
+                        s_row = zf_xm6_apply_line_exact(y_ptr + x, out_tile, gm_row, x_idx_p,
+                                                        idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone);
+                    } else if (gc.gm_s127) {
+                        s_row = zf_xm6_apply_line_sharp_s8(y_ptr + x, idm->s3.g_stage_out.s8, gm_row, x_idx_p,
+                                                           idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone);
+                        zf_xm6_add_delta_s8_u8_row(y_ptr + x, idm->s3.g_stage_out.s8, out_tile, chunk);
+                    } else {
+                        s_row = zf_xm6_apply_line_sharp_s16(y_ptr + x, idm->s3.g_stage_out.s16, gm_row, x_idx_p,
+                                                            idm->s3.g_tone_lut, chunk, s_row, 0U, gc.std_tone, gc.gm_s511);
+                        zf_xm6_add_delta_s16_u8_row(y_ptr + x, idm->s3.g_stage_out.s16, out_tile, chunk);
+                    }
+                    xm6_vpu_memcpy(y_ptr + x, out_tile, chunk);
                 }
-                xm6_vpu_memcpy(y_ptr + x, out_tile, chunk);
             }
-            hdf_dma_1d_w(dma, dy_base + (uint64_t)(y - dy_orig) * dy_st, y_ptr, width);
+            if (is_10bit) {
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                nikon_dma_desc_w_sync(dy_base + (uint64_t)(y - dy_orig) * dy_st, y10_ptr, &d_w10);
+#else
+                hdf_dma_1d_w_u10(dma, dy_base + (uint64_t)(y - dy_orig) * dy_st, y10_ptr, width);
+#endif
+            } else {
+                hdf_dma_1d_w(dma, dy_base + (uint64_t)(y - dy_orig) * dy_st, y_ptr, width);
+            }
         }
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+        if (b0_c_pend) nikon_dma_wait(NIKON_DMA_CH_WRITE, b0_c_tok);
+#endif
         return;
     }
 
@@ -6112,7 +6590,7 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
             hdf_dma_1d_r(dma, idm_ring[pm], prev_ext_addr, HDF_STILL_GRAIN_ROW_STRIDE);
         } else {
             uint64_t dst_r = (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[pm];
-            still_ext_copy_row(dma, dst_r, prev_ext_addr, ring_row_bytes, y_buf_base, Z8_XM6_HDF_MAX_WIDTH);
+            still_ext_copy_row(dma, dst_r, prev_ext_addr, ring_row_bytes, idm->s3.tile_s[0], HDF_STILL_TILE_PX * 2U);
         }
         y_first = y_start;
     } else {
@@ -6132,7 +6610,7 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     uint32_t y_tx_pend[4] = { 0U, 0U, 0U, 0U };
     uint32_t c_tx_tok[4]  = { 0U, 0U, 0U, 0U };
     uint32_t c_tx_pend[4] = { 0U, 0U, 0U, 0U };
-    int use_hw_dma = (dma->ops == NULL) ? 1 : 0;
+    int use_hw_dma = (!is_10bit) ? 1 : 0;
     if (use_hw_dma && y_first < y_last_excl) {
         uint32_t s0  = y_first & 3U;
         uint32_t cy0 = is_nv12 ? (y_first >> 1) : y_first;
@@ -6147,12 +6625,18 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
     }
 #endif
 
+    uint16_t *y10_ring[2] = {
+        (uint16_t *)(void *)idm->s3.y_strip[0][0],
+        (uint16_t *)(void *)idm->s3.y_strip[1][0]
+    };
     uint32_t oy = y_start;
     for (uint32_t y = y_first; y < y_last_excl; ++y) {
         uint32_t slot = y & 3U;
         uint32_t cy   = is_nv12 ? (y >> 1) : y;
-        uint8_t *y_ptr = y_buf_base + (size_t)slot * Z8_XM6_HDF_MAX_WIDTH;
-        uint8_t *c_ptr = c_buf_base + (size_t)slot * Z8_XM6_HDF_MAX_WIDTH;
+        uint16_t *y10_ptr = is_10bit ? y10_ring[y & 1U] : NULL;
+        uint16_t *c10_ptr = is_10bit ? (uint16_t *)(void *)idm->s3.c_strip[0][0] : NULL;
+        uint8_t  *y_ptr   = is_10bit ? idm->s3.c_strip[1][1] : (y_buf_base + (size_t)slot * Z8_XM6_HDF_MAX_WIDTH);
+        uint8_t  *c_ptr   = is_10bit ? idm->s3.c_strip[1][0] : (c_buf_base + (size_t)slot * Z8_XM6_HDF_MAX_WIDTH);
 
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
         if (use_hw_dma) {
@@ -6172,14 +6656,38 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
                     rx_tok[ns] = nikon_dma_1d_r_async(ybn, sy_base + (uint64_t)(yn - sy_orig) * sy_st, width);
                 }
             }
-        } else
-#endif
-        {
+        } else {
+            uint32_t y10s = y & 1U;
+            if (y_tx_pend[y10s]) { nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[y10s]); y_tx_pend[y10s] = 0U; }
+            if ((!mono || copy_c_mono) && ((y & 1U) == 0U || y == y_first)) {
+                if (c_tx_pend[0]) { nikon_dma_wait(NIKON_DMA_CH_WRITE, c_tx_tok[0]); c_tx_pend[0] = 0U; }
+                nikon_dma_desc_r_nosync(y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                uint32_t t10 = nikon_dma_desc_r_async(c10_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, &d_r10);
+                nikon_dma_wait(NIKON_DMA_CH_READ, t10);
+                zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+                zf_xm6_u10_to_u8_row(c10_ptr, c_ptr, width);
+            } else {
+                nikon_dma_desc_r_sync(y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, &d_r10);
+                zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+            }
+        }
+#else
+        if (is_10bit) {
+            hdf_dma_1d_r_u10(dma, y10_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
+            zf_xm6_u10_to_u8_row(y10_ptr, y_ptr, width);
+            if (!mono || copy_c_mono) {
+                if ((y & 1U) == 0U || y == y_first) {
+                    hdf_dma_1d_r_u10(dma, c10_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                    zf_xm6_u10_to_u8_row(c10_ptr, c_ptr, width);
+                }
+            }
+        } else {
             hdf_dma_1d_r(dma, y_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
             if (!mono || copy_c_mono) {
                 hdf_dma_1d_r(dma, c_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
             }
         }
+#endif
 
         uint32_t is_halo = (y < y_start || y >= y_end) ? 1U : 0U;
         uint32_t cmode = HDF_CHROMA_422_DIRECT;
@@ -6188,7 +6696,7 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
             else                cmode = HDF_CHROMA_420_ODD;
         }
 
-        uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, cmode, use_vperm,
+        uint32_t mod = still_s3_hdf_one_row(ctx, y, y_ptr, c_ptr, y10_ptr, c10_ptr, cmode, use_vperm,
                                             any_ch_nz, &cached_gy0, &cached_gy1);
 
         if (!is_halo) {
@@ -6206,11 +6714,17 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
                 if (use_hw_dma) {
                     c_tx_tok[slot]  = nikon_dma_1d_w_async(c_dst, c_ptr, width);
                     c_tx_pend[slot] = 1U;
-                } else
-#endif
-                {
+                } else {
+                    c_tx_tok[0]  = nikon_dma_desc_w_async(c_dst, c10_ptr, &d_w10);
+                    c_tx_pend[0] = 1U;
+                }
+#else
+                if (is_10bit) {
+                    hdf_dma_1d_w_u10(dma, c_dst, c10_ptr, width);
+                } else {
                     hdf_dma_1d_w(dma, c_dst, c_ptr, width);
                 }
+#endif
             }
         }
 
@@ -6234,8 +6748,9 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
             uint32_t r1i = xm6_umod32(oy, 3U);
             uint32_t r2i = xm6_umod32(still_reflect101((int32_t)oy + 1, height), 3U);
             uint32_t oslot = oy & 3U;
-            uint8_t *oy_buf = y_buf_base + (size_t)oslot * Z8_XM6_HDF_MAX_WIDTH;
-            uint8_t *out_tile = idm->s3.tile_rgb_out[0];
+            uint8_t  *oy_buf   = y_buf_base + (size_t)oslot * Z8_XM6_HDF_MAX_WIDTH;
+            uint16_t *oy10_buf = y10_ring[oy & 1U];
+            uint8_t  *out_tile = idm->s3.tile_rgb_out[0];
 
             for (uint32_t x = 0U; x < width; x += HDF_STILL_GRAIN_TILE_W) {
                 uint32_t chunk = width - x;
@@ -6254,14 +6769,26 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
                 } else if (is_s16) {
                     uint32_t byte_off = (24U + x) * 2U;
                     uint32_t rd_bytes = (((8U + chunk + 1U) * 2U) + 15U) & ~15U;
+#if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
+                    NikonDmaDesc dg_r;
+                    nikon_dma_prep_1d(&dg_r, NIKON_DMA_CH_READ, rd_bytes, NIKON_DMA_DIR_E2I);
+                    nikon_dma_desc_r_nosync(idm->s3.tile_s[0], (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r0i] + byte_off, &dg_r);
+                    nikon_dma_desc_r_nosync(idm->s3.tile_s[1], (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r1i] + byte_off, &dg_r);
+                    nikon_dma_desc_r_sync(idm->s3.tile_s[2],   (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r2i] + byte_off, &dg_r);
+#else
                     hdf_dma_1d_r(dma, idm->s3.tile_s[0], (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r0i] + byte_off, rd_bytes);
                     hdf_dma_1d_r(dma, idm->s3.tile_s[1], (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r1i] + byte_off, rd_bytes);
                     hdf_dma_1d_r(dma, idm->s3.tile_s[2], (uint64_t)(uintptr_t)ctx->ext->grain_ring_s16[r2i] + byte_off, rd_bytes);
+#endif
                     const int16_t *p0 = (const int16_t *)(const void *)idm->s3.tile_s[0] + 8U;
                     const int16_t *p1 = (const int16_t *)(const void *)idm->s3.tile_s[1] + 8U;
                     const int16_t *p2 = (const int16_t *)(const void *)idm->s3.tile_s[2] + 8U;
                     zf_xm6_blur3_s16_row(p0, p1, p2, idm->s3.g_stage_out.s16, chunk, gc.gm_s511, gc.gm_s16k);
-                    zf_xm6_add_delta_s16_u8_row(oy_buf + x, idm->s3.g_stage_out.s16, out_tile, chunk);
+                    if (is_10bit) {
+                        zf_xm6_add_delta_s16_u10_row(oy10_buf + x, idm->s3.g_stage_out.s16, oy10_buf + x, chunk);
+                    } else {
+                        zf_xm6_add_delta_s16_u8_row(oy_buf + x, idm->s3.g_stage_out.s16, out_tile, chunk);
+                    }
                 } else {
                     uint32_t byte_off = 16U + x;
                     uint32_t rd_bytes = (16U + chunk + 1U + 15U) & ~15U;
@@ -6279,7 +6806,9 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
                         zf_xm6_add_delta_s8_u8_row(oy_buf + x, idm->s3.g_stage_out.s8, out_tile, chunk);
                     }
                 }
-                xm6_vpu_memcpy(oy_buf + x, out_tile, chunk);
+                if (!is_10bit) {
+                    xm6_vpu_memcpy(oy_buf + x, out_tile, chunk);
+                }
             }
 
             uint64_t y_dst = dy_base + (uint64_t)(oy - dy_orig) * dy_st;
@@ -6287,22 +6816,27 @@ static XM6_MINSIZE void run_still_stage3_fused_grain(const StillRunCtx *ctx)
             if (use_hw_dma) {
                 y_tx_tok[oslot]  = nikon_dma_1d_w_async(y_dst, oy_buf, width);
                 y_tx_pend[oslot] = 1U;
-            } else
-#endif
-            {
+            } else {
+                uint32_t oy10s = oy & 1U;
+                y_tx_tok[oy10s]  = nikon_dma_desc_w_async(y_dst, oy10_buf, &d_w10);
+                y_tx_pend[oy10s] = 1U;
+            }
+#else
+            if (is_10bit) {
+                hdf_dma_1d_w_u10(dma, y_dst, oy10_buf, width);
+            } else {
                 hdf_dma_1d_w(dma, y_dst, oy_buf, width);
             }
+#endif
             ++oy;
         }
     }
 
 #if defined(XM6_TARGET_Z8_ELF0) && defined(XM6_USE_NIKON_DMA)
-    if (use_hw_dma) {
-        XM6_NO_VEC_UNROLL
-        for (uint32_t s = 0U; s < 4U; ++s) {
-            if (y_tx_pend[s]) nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[s]);
-            if (c_tx_pend[s]) nikon_dma_wait(NIKON_DMA_CH_WRITE, c_tx_tok[s]);
-        }
+    XM6_NO_VEC_UNROLL
+    for (uint32_t s = 0U; s < 4U; ++s) {
+        if (y_tx_pend[s]) nikon_dma_wait(NIKON_DMA_CH_WRITE, y_tx_tok[s]);
+        if (c_tx_pend[s]) nikon_dma_wait(NIKON_DMA_CH_WRITE, c_tx_tok[s]);
     }
 #endif
     if (y_end < height) {
@@ -6351,7 +6885,8 @@ static XM6_MINSIZE int32_t run_still_general(const Z8Xm6HdfParams *in,
 
     uint32_t s1_step  = (b >= 12U) ? 4U : ((b >= 6U) ? 2U : 1U);
     uint32_t s1_sh    = (s1_step == 4U) ? 2U : ((s1_step == 2U) ? 1U : 0U);
-    uint32_t is_nv12  = (in->src.format == Z8_XM6_FMT_NV12) ? 1U : 0U;
+    uint32_t is_10bit = (in->src.format == Z8_XM6_FMT_HIF10_420) ? 1U : 0U;
+    uint32_t is_nv12  = (in->src.format == Z8_XM6_FMT_NV12 || is_10bit) ? 1U : 0U;
 
     uint8_t  stage_mask        = Z8_XM6_HDF_STILL_STAGE_ALL;
     uint8_t  buf_shifted       = 0U;
@@ -6439,6 +6974,7 @@ static XM6_MINSIZE int32_t run_still_general(const Z8Xm6HdfParams *in,
     ctx.width             = (uint16_t)width;
     ctx.height            = (uint16_t)height;
     ctx.is_nv12           = (uint8_t)is_nv12;
+    ctx.is_10bit          = (uint8_t)is_10bit;
     ctx.mono              = in->monochrome ? 1U : 0U;
     ctx.lvl_idx           = (level >= 1U && level <= 3U) ? (uint8_t)(level - 1U) : 0U;
     ctx.b                 = (uint16_t)b;
@@ -6577,18 +7113,22 @@ XM6_MINSIZE int32_t ricoh_hdf_xm6_v2_run(const Z8Xm6HdfParams *in,
     }
     if (in->src.format != Z8_XM6_FMT_NV16 &&
         in->src.format != Z8_XM6_FMT_NV12 &&
+        in->src.format != Z8_XM6_FMT_HIF10_420 &&
         !(in->monochrome && in->src.format == Z8_XM6_FMT_Y_ONLY)) {
         return Z8_XM6_DSP_ERR_INVALID_PARAM;
     }
+    uint32_t min_stride = (in->src.format == Z8_XM6_FMT_HIF10_420)
+        ? (xm6_udiv32((uint32_t)in->src.width + 2U, 3U) * 4U)
+        : (uint32_t)in->src.width;
     if (in->src.plane_addr[0] == 0U || out->plane_addr[0] == 0U ||
-        (uint32_t)in->src.stride[0] < (uint32_t)in->src.width ||
-        (uint32_t)out->stride[0] < (uint32_t)in->src.width) {
+        (uint32_t)in->src.stride[0] < min_stride ||
+        (uint32_t)out->stride[0] < min_stride) {
         return Z8_XM6_DSP_ERR_INVALID_PARAM;
     }
     if (!in->monochrome) {
         if (in->src.plane_addr[1] == 0U || out->plane_addr[1] == 0U ||
-            (uint32_t)in->src.stride[1] < (uint32_t)in->src.width ||
-            (uint32_t)out->stride[1] < (uint32_t)in->src.width) {
+            (uint32_t)in->src.stride[1] < min_stride ||
+            (uint32_t)out->stride[1] < min_stride) {
             return Z8_XM6_DSP_ERR_INVALID_PARAM;
         }
     }
@@ -6617,6 +7157,7 @@ XM6_MINSIZE int32_t ricoh_hdf_xm6_v2_run(const Z8Xm6HdfParams *in,
     dma.ops  = dma_ops;
     dma.prof = profile;
 
+#if defined(__cevaxm6__)
     int is_live_dim = (in->src.width == (int32_t)HDF_LIVE_W &&
                        (in->src.height == 680 || in->src.height == 682) &&
                        in->src.format == Z8_XM6_FMT_NV12);
@@ -6655,6 +7196,7 @@ XM6_MINSIZE int32_t ricoh_hdf_xm6_v2_run(const Z8Xm6HdfParams *in,
                                        (Xm6LiveV2ExtWs *)ext_workspace, &dma, profile);
         }
     }
+#endif
     if (in->fused_flags != 0U && in->fused_flags != Z8_XM6_HDF_FLAG_STILL_SUBPARAM) {
         return Z8_XM6_DSP_ERR_INVALID_PARAM;
     }

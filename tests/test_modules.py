@@ -47,6 +47,11 @@ class ModuleRegistryTests(unittest.TestCase):
         ai_ext = [s for s in spans if s.owner == 'module:ai-af' and s.name == 'ai_ext']
         self.assertEqual(len(ai_ext), 1)
         self.assertLessEqual(ai_ext[0].hi, 0x4097F000)
+        # Guard retired .enroll_ux (0x40A06000..0x40A10000) stays absent and all 6 P0/f2 banks exist.
+        names = {s.name for s in spans}
+        self.assertNotIn('enroll_ux', names)
+        for req_bank in ('face_ux', 'fp_f2_menu', 'face_ux_grid', 'face_reid_p0', 'face_ux_font', 'face_ux_p0'):
+            self.assertIn(req_bank, names)
 
     def test_ai_af_and_face_priority_registered(self):
         reg = load_registry()

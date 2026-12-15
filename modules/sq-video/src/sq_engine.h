@@ -59,6 +59,23 @@
 #define Z8_SQ_TITLE_TEXT_ID        0x1F6Cu /* "Slow & Quick (S&Q)" / "慢与快动作 (S&Q)" */
 #define Z8_SQ_HELP_TEXT_ID         0x1F6Du /* Native menu / g2 help string */
 
+/* Native Photo f2 Custom Controls (Page 0x1D1 + Page 0x221 Row 119 Face Priority) */
+#ifndef Z8_FP_F2_TITLE_TEXT_ID
+#define Z8_FP_F2_TITLE_TEXT_ID     0x1F6Eu /* "Registered face priority" / localized */
+#endif
+#ifndef Z8_FP_F2_HELP_TEXT_ID
+#define Z8_FP_F2_HELP_TEXT_ID      0x1F6Fu /* Native f2 "?" help text */
+#endif
+#ifndef Z8_FP_F2_MENU_ICON_BMP
+#define Z8_FP_F2_MENU_ICON_BMP     UINT32_C(0x810D) /* 72x36 8-bit grayscale PNG */
+#endif
+#ifndef Z8_FP_F2_PICK_ITEM
+#define Z8_FP_F2_PICK_ITEM         0x3012u
+#endif
+#ifndef Z8_FP_F2_NONE_ITEM
+#define Z8_FP_F2_NONE_ITEM         0x32A6u
+#endif
+
 #define Z8_SQ_VIDEO_PARENT_PAGE    0x00FEu
 #define Z8_SQ_VIDEO_PARENT_ROWS    46u     /* 45 stock + Row 45 S&Q (0x2DE9) */
 #define Z8_SQ_VIDEO_PARENT_ITEM    0x2DE9u

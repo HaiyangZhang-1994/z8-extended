@@ -1,0 +1,443 @@
+/* SPDX-License-Identifier: MIT
+ * Phase 2A End-to-End Integration Test (Host ASan+UBSan):
+ *   Real z8_faceprio_worker.c + p0_reid_fsm.c + z8_faceprio_hook.c + Z8FaceP0ReidMbox
+ *
+ * Verifies:
+ *   P0-1. ABI & layout invariants (P0_UX_MBOX=256B, P0_REID_MBOX=512B, P0_GRID_VIEW=256B,
+ *         p0_reid_fsm_ctx_t=904B embedded in z8_fp_worker_ctx_t with 0 extra heap allocs).
+ *   P0-2. RC3 Zero-Lag Handover: 2-face scene -> on the VERY FIRST CV frame after p0_reid_fsm
+ *         authorizes LOCKED on gid=1, Hook A0 + A0b switch ss_direct_target_gid=1,
+ *         hyst_active_gid=1, chosen_gid=1, and blue=1 in 1 CV frame (even with confirm_frames=3!).
+ *   P0-3. T_track [0.36..0.46) Hold (AB220 regression): VIP FACENP score drops to ~0.415
+ *         (< T_lock 0.46, >= T_track 0.36) for 5 consecutive ticks -> remains P0_STATE_LOCKED
+ *         with 0 blue-box drops in both worker and Hook A0.
+ *   P0-4. Crossing CONFLICT_PAUSE + Shadow Preservation + Post-Cross 1-Frame Re-Lock:
+ *         overlapping faces with score tie -> P0_STATE_CONFLICT_PAUSE pauses blue box while
+ *         preserving a0_state.shadow_coast_age != 0xFF; post-cross separation -> 1-frame re-lock!
+ *   P0-5. Runtime P0_REID_MBOX cfg_gen hot-tune & AF_RESET_EPOCH cross-core isolation.
+ */
+#include "fp_worker_harness.h"
+
+typedef struct z8_fp_host_env {
+    z8_nf_ctrl_view_t     *nf_ctrl;
+    z8_faceprio_state_t   *fp_state;
+    uint8_t               *ss_manual_switch_active;
+    uint32_t              *ss_manual_override_state;
+    uint32_t              *ss_switch_cmd;
+    int32_t               *ss_selected_group_id;
+    z8_selection_entry_t  *ss_primary_entry_cache;
+    uint32_t              *ss_primary_cache_valid;
+    uint32_t              *ss_manual_switch_reason;
+    const z8_subject_db_t *subject_db;
+    int32_t               *ss_direct_target_gid;
+    int32_t               *ss_switch_slot;
+    int32_t               *ss_slot0_group_id;
+    int32_t               *ss_eye_hold_gen;
+    int32_t               *ss_eye_hold_gid;
+    uint32_t              *host_now_ms;
+    const uint32_t        *photo_af_area_mode;
+    const int16_t         *ss_af_area_q12_rect;
+    const int16_t         *ss_af_grid_xy;
+    const int16_t         *ss_frame_rect;
+} z8_fp_host_env_t;
+
+extern void     z8_faceprio_set_host_env(const z8_fp_host_env_t *env);
+extern void     z8_faceprio_hook_set_host_mailboxes(z8_fp_a0_state_t *a0, z8_fp_dv_mbox_t *dv);
+extern void     z8_faceprio_hook_set_host_p0_reid_mbox(Z8FaceP0ReidMbox *mb);
+extern void     z8_faceprio_hook_set_host_p0_a0_telem(Z8FaceP0A0Telem *tb);
+extern uint64_t z8_faceprio_a0_wrap_c(uint32_t msg_id, void *sel_list_ptr, uintptr_t orig_cb, void *cb_ctx);
+extern void     z8_faceprio_a0_post_sync_c(void);
+extern void     z8_faceprio_a1_pre_c(z8_commit_ctx_t *ctx);
+
+static void fill_sel_entry(z8_selection_entry_t *e, int32_t gid, uint32_t rank, int16_t cx) {
+    memset(e, 0, sizeof(*e));
+    e->action_mode = 2u;
+    e->group_id    = gid;
+    e->rect_x      = (int16_t)(cx - 28);
+    e->rect_y      = 100;
+    e->rect_w      = 56;
+    e->rect_h      = 56;
+    e->input_cat         = Z8_CAT_FACE_IND;
+    e->selection_rank    = rank;
+    e->selected_part_cat = Z8_CAT_FACE_IND;
+}
+
+static void seed_p0_vip_gallery(z8_fp_worker_ctx_t *ctx, uint32_t fn_fp,
+                                const int8_t vip_fn[128], const int8_t vip_a1a[64]) {
+    int8_t vip_fn_alt[128];
+    hw463_make_unit_vec(vip_fn_alt, 128u, 0u, 110, 1u, 63);
+    z8_face_gallery_v2_init(&ctx->gallery_v2, 128u, fn_fp);
+    ctx->gallery_v2.person_count = 1u;
+    z8_face_person_v2_t *p0 = &ctx->gallery_v2.persons[0];
+    p0->enabled       = 1u;
+    p0->priority_rank = 0u;
+    p0->embed_dim     = 128u;
+    strcpy(p0->label, "VIP_A");
+    p0->pose_tags[0] = (uint8_t)(Z8_FACE_TAG_BACKEND_FACENP | Z8_FACE_TAG_FRONTAL_BIT | 0u);
+    memcpy(p0->templates[0], vip_fn, 128u);
+    p0->pose_tags[1] = (uint8_t)(Z8_FACE_TAG_BACKEND_FACENP | 1u);
+    memcpy(p0->templates[1], vip_fn_alt, 128u);
+    p0->pose_tags[2] = (uint8_t)(Z8_FACE_TAG_BACKEND_A1A | Z8_FACE_TAG_FRONTAL_BIT | 0u);
+    memcpy(p0->templates[2], vip_a1a, 64u);
+    p0->template_count = 3u;
+    z8_face_gallery_v2_seal_crc(&ctx->gallery_v2);
+    ctx->gal_v2_loaded = 1u;
+    g_hw.fp_state.gallery_persons = 1u;
+}
+
+typedef struct hook_rig {
+    uint8_t              man_act;
+    uint32_t             man_ovr;
+    uint32_t             man_reason;
+    uint32_t             sw_cmd;
+    uint32_t             cache_v;
+    uint32_t             now_ms;
+    int32_t              sel_gid;
+    int32_t              direct_gid;
+    int32_t              sw_slot;
+    int32_t              slot0_gid;
+    int32_t              eye_gen;
+    int32_t              eye_gid;
+    uint32_t             cb_seen_cmd;
+    int32_t              cb_seen_direct_gid;
+    z8_selection_entry_t cache_e;
+    Z8FaceP0ReidMbox     p0_mbox;
+    Z8FaceP0A0Telem      p0_a0_telem;
+} hook_rig_t;
+
+static hook_rig_t *g_active_rig = NULL;
+
+static uint64_t mock_a0_cb(uint32_t msg_id, void *sel_list_ptr) {
+    (void)msg_id;
+    z8_selection_list_t *sl = (z8_selection_list_t *)sel_list_ptr;
+    /* Simulate Nikon ROM 0x40DAF2C4 mailbox sync overwriting sw_cmd=0,
+     * followed immediately by Hook A0b (0x410EDA58) re-injecting cmd=6,
+     * followed by Nikon 0x410EDF0C reading sw_cmd & direct_target_gid! */
+    if (g_active_rig) {
+        g_active_rig->sw_cmd = Z8_SW_CMD_AUTO_KEEP;
+        z8_faceprio_a0_post_sync_c();
+        g_active_rig->cb_seen_cmd        = g_active_rig->sw_cmd;
+        g_active_rig->cb_seen_direct_gid = g_active_rig->direct_gid;
+        if (g_active_rig->sw_cmd == Z8_SW_CMD_DIRECT_GID && g_active_rig->direct_gid >= 0) {
+            g_active_rig->sel_gid = g_active_rig->direct_gid;
+        }
+        /* Reflect ss_selected_group_id as PRIMARY in SelectionList like Nikon SubjectSelect */
+        if (sl) {
+            for (int32_t i = 0; i < sl->count; ++i) {
+                sl->entries[i].selection_rank =
+                    (sl->entries[i].group_id == g_active_rig->sel_gid) ? Z8_RANK_PRIMARY : Z8_RANK_CANDIDATE;
+            }
+        }
+    }
+    return 0ULL;
+}
+
+static void init_hook_rig(hook_rig_t *r) {
+    memset(r, 0, sizeof(*r));
+    r->sw_cmd     = 1u;
+    r->now_ms     = 5000u;
+    r->sel_gid    = 0;
+    r->direct_gid = -1;
+    r->eye_gen    = 1;
+
+    z8_fp_host_env_t henv;
+    memset(&henv, 0, sizeof(henv));
+    henv.nf_ctrl                  = &g_hw.nf_ctrl;
+    henv.fp_state                 = &g_hw.fp_state;
+    henv.ss_manual_switch_active  = &r->man_act;
+    henv.ss_manual_override_state = &r->man_ovr;
+    henv.ss_switch_cmd            = &r->sw_cmd;
+    henv.ss_selected_group_id     = &r->sel_gid;
+    henv.ss_primary_entry_cache   = &r->cache_e;
+    henv.ss_primary_cache_valid   = &r->cache_v;
+    henv.ss_manual_switch_reason  = &r->man_reason;
+    henv.subject_db               = &g_hw.subject_db;
+    henv.ss_direct_target_gid     = &r->direct_gid;
+    henv.ss_switch_slot           = &r->sw_slot;
+    henv.ss_slot0_group_id        = &r->slot0_gid;
+    henv.ss_eye_hold_gen          = &r->eye_gen;
+    henv.ss_eye_hold_gid          = &r->eye_gid;
+    henv.host_now_ms              = &r->now_ms;
+    z8_faceprio_set_host_env(&henv);
+    z8_faceprio_hook_set_host_mailboxes(&g_hw.a0_state, &g_hw.dv_mbox);
+    z8_faceprio_worker_set_host_p0_reid_mbox(&r->p0_mbox);
+    z8_faceprio_hook_set_host_p0_reid_mbox(&r->p0_mbox);
+    z8_faceprio_hook_set_host_p0_a0_telem(&r->p0_a0_telem);
+}
+
+static void clear_db_groups(void) {
+    uint32_t fid = g_hw.subject_db.frame_id;
+    memset(&g_hw.subject_db, 0, sizeof(g_hw.subject_db));
+    g_hw.subject_db.frame_id = fid;
+    for (uint32_t i = 0u; i < Z8_MAX_GROUPS; ++i) {
+        g_hw.subject_db.groups[i].group_id = -1;
+    }
+}
+
+static void run_hook_a0_frame(hook_rig_t *r, int32_t g0, int16_t cx0, int32_t g1, int16_t cx1) {
+    z8_selection_list_t sl;
+    memset(&sl, 0, sizeof(sl));
+    sl.count = 2;
+    fill_sel_entry(&sl.entries[0], g0, 0u, cx0);
+    fill_sel_entry(&sl.entries[1], g1, 1u, cx1);
+    r->sw_cmd             = Z8_SW_CMD_AUTO_KEEP;
+    r->direct_gid         = -1;
+    r->cb_seen_cmd        = 0u;
+    r->cb_seen_direct_gid = -1;
+    r->now_ms            += 16u;
+    g_active_rig          = r;
+    z8_faceprio_a0_wrap_c(Z8_MSG_CV_REQ_SUBJECT_SELECT, &sl, (uintptr_t)mock_a0_cb, NULL);
+    g_active_rig          = NULL;
+
+    z8_commit_ctx_t cctx;
+    memset(&cctx, 0, sizeof(cctx));
+    cctx.db             = &g_hw.subject_db;
+    cctx.selection_list = &sl;
+    cctx.frame_id       = g_hw.subject_db.frame_id;
+    z8_faceprio_a1_pre_c(&cctx);
+}
+
+static void test_p0_abi_and_end_to_end(void) {
+    /* P0-1: ABI & layout checks */
+    _Static_assert(sizeof(Z8FaceP0UxMbox) == 256u, "P0_UX_MBOX must be 256 B");
+    _Static_assert(sizeof(Z8FaceP0ReidMbox) == 512u, "P0_REID_MBOX must be 512 B");
+    _Static_assert(sizeof(Z8FaceP0A0Telem) == 192u, "P0_A0_TELEM must be 192 B (3 x 64 B lines)");
+    _Static_assert(sizeof(Z8FaceP0GridState) == 256u, "P0_GRID_VIEW must be 256 B");
+    _Static_assert(sizeof(p0_reid_fsm_ctx_t) == 904u, "p0_reid_fsm_ctx_t must be 904 B");
+    _Static_assert(sizeof(z8_fp_a0_state_t) == 64u, "Z8FpA0State must remain 64 B");
+    _Static_assert(sizeof(z8_fp_face_telem_t) == 256u, "FPST must remain 256 B");
+
+    hw463_reset(640u, 426u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    z8_ai_ui_state()->fp_blue_box_on = 1u;
+
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
+    assert(ctx != NULL);
+    /* Verify p0_reid lives directly inside ctx (0 extra heap allocations!) */
+    assert((uintptr_t)&ctx->p0_reid > (uintptr_t)ctx);
+    assert((uintptr_t)&ctx->p0_reid + sizeof(ctx->p0_reid) <= (uintptr_t)ctx + sizeof(*ctx));
+
+    uint32_t fn_sz = 0u;
+    uint8_t *fn_blob = hw463_build_synth_facenp_v3(16u, 0, &fn_sz);
+    const uint32_t fn_fp = 0x50300001u;
+    hw463_mount_models(fn_blob, fn_sz, fn_fp, 1, 1);
+
+    int8_t vip_fn[128], vip_a1a[64], byst_fn[128], byst_a1a[64];
+    hw463_make_unit_vec(vip_fn,   128u, 0u, 127, 1u, 0);
+    hw463_make_unit_vec(vip_a1a,   64u, 2u, 127, 3u, 0);
+    hw463_make_unit_vec(byst_fn,  128u, 10u, 127, 11u, 0);
+    hw463_make_unit_vec(byst_a1a,  64u, 12u, 127, 13u, 0);
+    seed_p0_vip_gallery(ctx, fn_fp, vip_fn, vip_a1a);
+
+    hook_rig_t rig;
+    init_hook_rig(&rig);
+    /* Explicitly set legacy confirm_frames=3 so we PROVE RC3 bypasses duplicate confirm lag! */
+    g_hw.fp_state.confirm_frames = 3u;
+
+    /* P0-2: RC3 Zero-Lag Handover on 2-face scene (gid=0 bystander, gid=1 VIP A) */
+    memcpy(g_hw.fn_v3_embed[0], byst_fn, 128u);
+    memcpy(g_hw.a1a_embed[0],   byst_a1a, 64u);
+    memcpy(g_hw.fn_v3_embed[1], vip_fn,  128u);
+    memcpy(g_hw.a1a_embed[1],   vip_a1a, 64u);
+
+    int locked_at_tick = -1;
+    for (int step = 0; step < 6; ++step) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 90,  128, 56, 56, 0, 1);
+        hw463_add_face(1u, 1, 20u, 290, 128, 56, 56, 1, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (rig.p0_mbox.magic == Z8_P0_REID_MBOX_MAGIC &&
+            rig.p0_mbox.out.state == (uint8_t)P0_STATE_LOCKED &&
+            rig.p0_mbox.out.blue_box_authorized == 1u) {
+            locked_at_tick = step;
+            break;
+        }
+    }
+    assert(locked_at_tick >= 0);
+    assert(rig.p0_mbox.out.active_gid == 1);
+    assert(rig.p0_mbox.out.active_person == 0);
+    assert(g_hw.fp_state.reid_out.matched_gid == 1);
+    assert((g_hw.fp_state.reserved[Z8_FP_RES_MATCHED_PRIO_RANK] & Z8_FP_MR_FLAG_P0_CONFIRMED) != 0u);
+
+    /* SINGLE CV frame call to Hook A0 + A0b -> MUST switch ss_direct_target_gid=1 immediately (0 lag!) */
+    rig.sel_gid = 0; /* Nikon initially on bystander gid=0 */
+    run_hook_a0_frame(&rig, 0, 90, 1, 290);
+    assert(rig.cb_seen_cmd == Z8_SW_CMD_DIRECT_GID);
+    assert(rig.cb_seen_direct_gid == 1);
+    assert(rig.sel_gid == 1);
+    assert(g_hw.fp_state.hyst_active_gid == 1);
+    assert(g_hw.a0_state.chosen_gid == 1);
+    assert(z8_ai_ui_state()->fp_active_vip_blue == 1u);
+    assert(z8_ai_ui_state()->fp_active_vip_gid == 1);
+    printf("[PASS] P0-2: RC3 Zero-Lag Handover (locked_tick=%d, 1-CV-frame ss_gid=1, blue=1)\n", locked_at_tick);
+
+    /* P0-3: T_track [0.36..0.46) Hold (AB220 regression)
+     * Mix BOTH FACENP and A1A vectors at cos ~ 0.415 (53/127 along VIP axis, 115/127 orthogonal)
+     * -> BOTH fn_sim_q15 AND fused active_avg_sim_q15 ~= 13700 (< T_lock 15073, >= T_track 11796)! */
+    int8_t vip_fn_mid[128], vip_a1a_mid[64];
+    hw463_make_unit_vec(vip_fn_mid,  128u, 0u, 53, 5u, 115);
+    hw463_make_unit_vec(vip_a1a_mid,  64u, 2u, 53, 6u, 115);
+    memcpy(g_hw.fn_v3_embed[1], vip_fn_mid,  128u);
+    memcpy(g_hw.a1a_embed[1],   vip_a1a_mid,  64u);
+
+    for (int step = 0; step < 5; ++step) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 90,  128, 56, 56, 0, 1);
+        hw463_add_face(1u, 1, 20u, 290, 128, 56, 56, 1, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(rig.p0_mbox.out.state == (uint8_t)P0_STATE_LOCKED);
+        assert(rig.p0_mbox.out.blue_box_authorized == 1u);
+        assert(rig.p0_mbox.out.active_gid == 1);
+
+        run_hook_a0_frame(&rig, 0, 90, 1, 290);
+        assert(g_hw.fp_state.hyst_active_gid == 1);
+        assert(g_hw.a0_state.chosen_gid == 1);
+        assert(z8_ai_ui_state()->fp_active_vip_blue == 1u);
+    }
+    assert(rig.p0_mbox.out.active_avg_sim_q15 >= 11796 && rig.p0_mbox.out.active_avg_sim_q15 < 15073);
+    printf("[PASS] P0-3: T_track [0.36..0.46) Hold (5/5 ticks locked, fused avg_q15=%d < T_lock 15073, 0 blue drops)\n",
+           (int)rig.p0_mbox.out.active_avg_sim_q15);
+
+    /* P0-4: Crossing CONFLICT_PAUSE + Shadow Preservation + Post-Cross 1-Frame Re-Lock
+     * First restore frontal VIP score for 2 ticks so gid=1 ring is healthy before crossing. */
+    memcpy(g_hw.fn_v3_embed[1], vip_fn,  128u);
+    memcpy(g_hw.a1a_embed[1],   vip_a1a,  64u);
+    for (int step = 0; step < 3; ++step) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 90,  128, 56, 56, 0, 1);
+        hw463_add_face(1u, 1, 20u, 290, 128, 56, 56, 1, 1);
+        z8_faceprio_cpu1_worker_tick();
+        run_hook_a0_frame(&rig, 0, 90, 1, 290);
+    }
+    int8_t tie_fn_a[128], tie_fn_b[128];
+    hw463_make_unit_vec(tie_fn_a, 128u, 0u, 100, 6u, 78); /* ~0.787 */
+    hw463_make_unit_vec(tie_fn_b, 128u, 0u, 98,  7u, 80); /* ~0.772 -> delta ~0.015 < conflict_margin */
+    memcpy(g_hw.fn_v3_embed[0], tie_fn_b, 128u);
+    memcpy(g_hw.a1a_embed[0],   vip_a1a,  64u);
+    memcpy(g_hw.fn_v3_embed[1], tie_fn_a, 128u);
+    memcpy(g_hw.a1a_embed[1],   vip_a1a,  64u);
+
+    /* Ensure Hook A0 has populated a valid shadow anchor for gid=1 before crossing */
+    assert(g_hw.a0_state.shadow_coast_age == 0u);
+
+    int conflict_hit = 0;
+    for (int step = 0; step < 5; ++step) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        /* Overlapping crossing boxes: dx=16 < 1.2 * 56 = 67 */
+        hw463_add_face(0u, 0, 10u, 184, 128, 56, 56, 0, 1);
+        hw463_add_face(1u, 1, 20u, 200, 128, 56, 56, 1, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (rig.p0_mbox.out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE) {
+            conflict_hit = 1;
+            break;
+        }
+    }
+    assert(conflict_hit == 1);
+    assert(rig.p0_mbox.out.blue_box_authorized == 0u);
+    assert(rig.p0_mbox.telem_conflict_pauses >= 1u);
+
+    /* Hook A0 MUST pause blue box immediately while PRESERVING shadow_coast_age != 0xFF! */
+    run_hook_a0_frame(&rig, 0, 184, 1, 200);
+    assert(g_hw.fp_state.hyst_active_gid == -1);
+    assert(z8_ai_ui_state()->fp_active_vip_blue == 0u);
+    assert(g_hw.a0_state.shadow_coast_age != 0xFFu);
+
+    /* Post-cross separation: VIP emerges on new gid=2 at left (cx=110), bystander on gid=0 at right (cx=290) */
+    memcpy(g_hw.fn_v3_embed[0], byst_fn, 128u);
+    memcpy(g_hw.a1a_embed[0],   byst_a1a, 64u);
+    memcpy(g_hw.fn_v3_embed[2], vip_fn,  128u);
+    memcpy(g_hw.a1a_embed[2],   vip_a1a, 64u);
+
+    int relocked_tick = -1;
+    for (int step = 0; step < 6; ++step) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 290, 128, 56, 56, 0, 1);
+        hw463_add_face(1u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (rig.p0_mbox.out.state == (uint8_t)P0_STATE_LOCKED &&
+            rig.p0_mbox.out.blue_box_authorized == 1u &&
+            rig.p0_mbox.out.active_gid == 2) {
+            relocked_tick = step;
+            break;
+        }
+    }
+    assert(relocked_tick >= 0);
+    rig.sel_gid = 0;
+    run_hook_a0_frame(&rig, 0, 290, 2, 110);
+    assert(rig.cb_seen_cmd == Z8_SW_CMD_DIRECT_GID);
+    assert(rig.cb_seen_direct_gid == 2);
+    assert(rig.sel_gid == 2);
+    assert(g_hw.fp_state.hyst_active_gid == 2);
+    assert(g_hw.a0_state.chosen_gid == 2);
+    assert(z8_ai_ui_state()->fp_active_vip_blue == 1u);
+    assert(z8_ai_ui_state()->fp_active_vip_gid == 2);
+    printf("[PASS] P0-4: Crossing CONFLICT_PAUSE (shadow preserved) + Post-Cross 1-Frame Re-Lock (gid=2, tick=%d)\n",
+           relocked_tick);
+
+    /* P0-5: Runtime cfg_gen Hot-Tune + AF_RESET_EPOCH Cross-Core Isolation */
+    rig.p0_mbox.cfg.t_lock_q15  = 16000;
+    rig.p0_mbox.cfg.t_track_q15 = 12500;
+    rig.p0_mbox.cfg_enable_mask = Z8_P0_REID_CFG_EN_OVERRIDE;
+    rig.p0_mbox.cfg_gen++;
+    hw463_advance_tick(60000ULL, 0);
+    clear_db_groups();
+    hw463_add_face(0u, 0, 10u, 290, 128, 56, 56, 0, 1);
+    hw463_add_face(1u, 2, 30u, 110, 128, 56, 56, 2, 1);
+    z8_faceprio_cpu1_worker_tick();
+    assert(ctx->p0_reid.cfg.t_lock_q15 == 16000);
+    assert(ctx->p0_reid.cfg.t_track_q15 == 12500);
+
+    /* Bump AF_RESET_EPOCH: Hook A0 must reject stale decision immediately, worker must clear P0_REID_MBOX */
+    uint32_t new_ep = g_hw.nf_ctrl.reserved[Z8_NF_RES_AF_RESET_EPOCH] + 1u;
+    g_hw.nf_ctrl.reserved[Z8_NF_RES_AF_RESET_EPOCH] = new_ep;
+    z8_p0_reid_dec_snap_t snap_before;
+    assert(z8_p0_reid_mbox_read_dec(&rig.p0_mbox, &snap_before) == 1);
+    assert(snap_before.birth_epoch != new_ep);
+
+    /* Run 1 worker tick with empty DB so reset path clears P0_REID_MBOX */
+    hw463_advance_tick(60000ULL, 0);
+    clear_db_groups();
+    z8_faceprio_cpu1_worker_tick();
+    assert(ctx->p0_reid.state == (uint8_t)P0_STATE_UNLOCKED);
+    assert(rig.p0_mbox.out.active_gid == -1);
+    assert(rig.p0_mbox.out.blue_box_authorized == 0u);
+    assert(rig.p0_mbox.birth_epoch == new_ep);
+    printf("[PASS] P0-5: Runtime cfg_gen hot-tune (16000/12500) + AF_RESET_EPOCH=%u isolation\n", new_ep);
+
+    /* P0-6 (r3): Dedicated single-writer 'P0A0' native frame-level telemetry & reset handshake */
+    assert(rig.p0_a0_telem.magic == Z8_P0_A0_TELEM_MAGIC);
+    assert(rig.p0_a0_telem.unique_fids >= 1u);
+    assert(rig.p0_a0_telem.p0_locked_fids >= 1u);
+    assert(rig.p0_a0_telem.a0_promoted_fids >= 1u);
+    assert(rig.p0_a0_telem.ss_disagree_fids == 0u);
+    assert(rig.p0_a0_telem.max_consec_disagree == 0u);
+    assert(rig.p0_mbox.telem_reserved[2] >= 1u); /* CPU1 lock_commits recorded on Line 2 */
+    /* Test duplicate frame_id deduplication + USB reset_req_seq handshake on Line 2 */
+    rig.p0_a0_telem.reset_req_seq++;
+    clear_db_groups();
+    hw463_add_face(0u, 0, 10u, 110, 128, 56, 56, 0, 1);
+    hw463_add_face(1u, 1, 20u, 290, 128, 56, 56, 1, 1);
+    run_hook_a0_frame(&rig, 0, 110, 1, 290);
+    run_hook_a0_frame(&rig, 0, 110, 1, 290); /* Same frame_id -> must increment hook_calls but NOT unique_fids */
+    assert(rig.p0_a0_telem.reset_ack_seq == rig.p0_a0_telem.reset_req_seq);
+    assert(rig.p0_a0_telem.hook_calls == 2u);
+    assert(rig.p0_a0_telem.unique_fids == 1u);
+    printf("[PASS] P0-6: 'P0A0' single-writer telemetry (dedup 2->1, ss_disagree=0, cpu1_lock_commits=%u, reset_ack=%u)\n",
+           rig.p0_mbox.telem_reserved[2], rig.p0_a0_telem.reset_ack_seq);
+
+    /* fn_blob is owned by hw463_heap_alloc -> freed cleanly by hw463_free_all() */
+    hw463_free_all();
+}
+
+int main(void) {
+    printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
+    test_p0_abi_and_end_to_end();
+    printf("=== ALL PHASE 2A P0 INTEGRATION TESTS PASSED ===\n");
+    return 0;
+}

@@ -9,6 +9,7 @@
 #include "codec/pair_journal.h"
 #include "codec/preview_writer.h"
 #include "filmsim_runtime.h"
+#include "z8_p0_dcf_cap.h"
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
 #define LIVE_EXT_SEC __attribute__((section(".ext_menu"),noinline,minsize))
 #else
@@ -213,6 +214,14 @@ void live_press_notify(void) {
  * still being collected. Manual playback transitions never use this hook. */
 __attribute__((minsize))
 uint32_t live_review_pop(uint32_t slot,void **payload) {
+ if(slot==0x1cu){
+  const volatile Z8P0DcfCapMbox *dc=z8_p0_dcf_cap_mbox();
+  if(LOAD(&dc->c0.magic)==Z8_P0_DCF_CAP_MAGIC && LOAD(&dc->c0.arm_active)!=0u){
+   void *discard=0;
+   (void)FN(0x403deca8,uint32_t (*)(uint32_t,void **))(slot,&discard);
+   return 0u;
+  }
+ }
  struct live_runtime *r=state();
  if(slot==0x1cu && r && LOAD(&r->review_gate)){
   uint32_t setting=FN(0x403ec398,uint32_t (*)(uint32_t))(0x02000408u);
@@ -251,9 +260,25 @@ static __attribute__((noinline,minsize)) int live_playback_view(void) {
 }
 /* Optional FilmSim class-0x24 coordination (enabled when linked with FilmSim). */
 #ifndef LIVE_FILMSIM_POOL_HOOKS
-#define filmsim_runtime_pool_suspend() (0u)
-#define filmsim_runtime_pool_resume()  ((void)0)
+#define filmsim_runtime_pool_suspend()    (0u)
+#define filmsim_runtime_pool_resume()     ((void)0)
+#define filmsim_runtime_playback_enter()  ((void)0)
+#define filmsim_runtime_playback_exit()   ((void)0)
+#define filmsim_runtime_async_is_busy()   (0)
+#define filmsim_async_notify_dcf_closed(p, s, e, g) ((void)(p), (void)(s), (void)(e), (void)(g))
 #endif
+
+__attribute__((section(".r463_ext.hdf"),noinline,minsize))
+uint32_t live_ticket_generation_now(void) {
+ struct live_runtime *r=state();
+ return r ? LOAD(&r->ticket_generation) : 0u;
+}
+
+__attribute__((section(".r463_ext.hdf"),noinline,minsize))
+uint32_t live_card_epoch_now(void) {
+ struct live_runtime *r=state();
+ return r ? LOAD(&r->card_epoch) : 0u;
+}
 /* Stock Wave5 bring-up hook (0x402f2d58), caller task: give Wave5 back to movie/playback.
  * crumb_pad is a pinned spare word: 0=running, 1=stock hold, 2=handoff pending,
  * 3=worker released its stream block. The worker alone owns capture.descriptor. */
@@ -268,7 +293,6 @@ void live_w5_bringup_notify(uint32_t client) {
   crumb(r,now_us(),EV_W5,client,wb);
  }
  if(client==4u)return;
- (void)filmsim_runtime_pool_suspend();
  /* Keep a second stock caller from retaining a pointer into the pool that the
   * first caller is about to free. This lock is cached runtime RAM, not W5 pool RAM. */
  uint32_t unlocked=0u;uint64_t lock_t=now_us();
@@ -277,6 +301,11 @@ void live_w5_bringup_notify(uint32_t client) {
   if(now_us()-lock_t>=6000000u){crumb(r,now_us(),EV_MODE,6u,0);return;}
   FN(0x40187b00,int32_t (*)(uint32_t))(2);
  }
+ /* Exclude worker resume throughout both slot drains.
+  * C 4.67: client==0xf9u is Photo->Playback (carves 0x5a..0x5f without destroying cls 0x24):
+  * assert Playback priority on Async HDF (0 ms wait!) instead of hard-suspending HDF! */
+ if(client==0xf9u) filmsim_runtime_playback_enter();
+ else (void)filmsim_runtime_pool_suspend();
  /* Inhibit the next worker step before preempt drops its release_req handshake.
   * V71.3 Defect 3A: immediately abort any pending pre-mux job (2 -> 4) so
   * mux_worker never opens SD files during handoff and worker frees Class 0x24
@@ -321,11 +350,9 @@ void live_w5_bringup_notify(uint32_t client) {
  if(acked)STORE(&r->crumb_pad,1u);
  STORE(&r->stock_handoff_lock,0u);
 }
-static __attribute__((section(".live_extra"),noinline,minsize)) void live_handoff_if_pool(uint32_t tag) {
- uint32_t prc=filmsim_runtime_pool_suspend();
+static __attribute__((section(".r463_ext.handoff"),noinline,minsize)) void live_handoff_if_pool(uint32_t tag) {
  struct live_runtime *r=state();
- if(!r)return;
- if(prc!=0u)crumb(r,now_us(),EV_MODE,6u,((uint64_t)tag<<32)|prc);
+ if(!r){(void)filmsim_runtime_pool_suspend();return;}
  struct live_cont_state *cs=LOAD(&r->cont);
  if(live_encoder_has_pool(&r->stream.encoder) ||
     r->capture.descriptor || r->stream.fr_desc || LOAD(&r->stream.job) ||
@@ -333,37 +360,67 @@ static __attribute__((section(".live_extra"),noinline,minsize)) void live_handof
   r->w5_mirror.handoffs++;
   live_w5_bringup_notify(tag);
  } else {
+  uint32_t free_lock=0u;
+  uint64_t start=now_us();
+  while(!__atomic_compare_exchange_n(&r->stock_handoff_lock,&free_lock,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+   free_lock=0u;
+   if(now_us()-start>=6000000u){crumb(r,now_us(),EV_MODE,6u,tag);return;}
+   FN(0x40187b00,int32_t (*)(uint32_t))(2);
+  }
+  uint32_t prc=filmsim_runtime_pool_suspend();
+  if(prc!=0u)crumb(r,now_us(),EV_MODE,6u,((uint64_t)tag<<32)|prc);
   /* Even when Live is OFF / holds no pool, latch hold=1 so worker cannot race
    * BE_LV clearing and call filmsim_runtime_pool_resume() prematurely. */
   uint32_t expected=0u;
   STORE(&r->vpad,(uint32_t)(now_us()/1000u));
   (void)__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+  STORE(&r->stock_handoff_lock,0u);
  }
 }
-/* v69/v71.3/v71.7-r17 HangFix Layer 1 + 1B: layout 0 -> non-0 switch (gated on BE_LV == 0)
- * AND PBPRCMXM Command 46 layout 0 subflag 0 -> 1 subpool carve (allowed even if BE_LV != 0
- * to close the rapid burst -> Playback teardown race). */
+static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) void live_handoff_photo_pb(uint32_t tag) {
+ struct live_runtime *r=state();
+ if(!r){filmsim_runtime_playback_enter();return;}
+ struct live_cont_state *cs=LOAD(&r->cont);
+ if(live_encoder_has_pool(&r->stream.encoder) ||
+    r->capture.descriptor || r->stream.fr_desc || LOAD(&r->stream.job) ||
+    live_cont_has_work(cs) || live_bg_copy_active()){
+  r->w5_mirror.handoffs++;
+  live_w5_bringup_notify(0xf9u);
+ } else {
+  /* Zero-freeze Photo -> Playback: assert Playback priority on Async HDF immediately
+   * without blocking on stock_handoff_lock or draining the independent HDF pool! */
+  filmsim_runtime_playback_enter();
+  uint32_t expected=0u;
+  STORE(&r->vpad,(uint32_t)(now_us()/1000u));
+  (void)__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+  (void)tag;
+ }
+}
+/* v69/v71.3/v71.7-r17/C4.67 HangFix Layer 1 + 1B:
+ * - Photo -> Playback (new_layout == 0 && new_sub != 0): ZERO-FREEZE live_handoff_photo_pb()!
+ * - Photo -> Movie (new_layout != 0, BE_LV == 0): full hard suspend returning 100% Class 0x24. */
 __attribute__((section(".live_extra"),minsize,noinline))
 uint32_t live_layout_switch_wrap(const void *req) {
  if(req && *(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03f31a68)==0u) {
   uint32_t new_layout=*(const uint32_t *)req;
   uint8_t new_sub=((const uint8_t *)req)[4];
   uint8_t cur_sub=*(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c);
-  if((new_sub!=0u && cur_sub==0u) ||
-     (new_layout!=0u && *(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03b71788)==0u))
+  if(new_layout==0u && new_sub!=0u && cur_sub==0u)
+   live_handoff_photo_pb(0xf9u);
+  else if(new_layout!=0u && *(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03b71788)==0u)
    live_handoff_if_pool(0xfeu);
  }
  return FN(0x410463e4,uint32_t (*)(const void *))(req);
 }
-/* v71.5/v71.7-r17 HangFix Layer 1C: 0x40f81680 (BL 0x41046ef8 -> 0x41045e08) carves 647.55 MiB
- * subpools 0x5a..0x5f directly from Class 0x24 bypassing 0x410463e4 (unconditional on BE_LV
- * so rapid burst -> Playback cannot race BE_LV teardown). */
+/* v71.5/v71.7-r17/C4.67 HangFix Layer 1C: 0x40f81680 (BL 0x41046ef8 -> 0x41045e08) carves 647.55 MiB
+ * subpools 0x5a..0x5f directly from Class 0x24 while Async HDF holds >= 768 MiB contiguous reserve.
+ * Uses zero-freeze live_handoff_photo_pb() so Playback opens immediately after bursts! */
 uint32_t live_subpool_carve_wrap(void);
 __attribute__((noinline,minsize))
 uint32_t live_subpool_carve_wrap(void) {
  if(*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03f31a68)==0u &&
     *(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c)==0u)
-  live_handoff_if_pool(0xfbu);
+  live_handoff_photo_pb(0xfbu);
  return FN(0x41046ef8,uint32_t (*)(void))();
 }
 /* v71.5 PB Bounce Fix (Mechanism B): while already in Photo Playback (view=2,
@@ -411,6 +468,7 @@ static __attribute__((minsize)) uint32_t live_stock_hold(struct live_runtime *r,
   STORE(&r->vpad,(uint32_t)(tn/1000u));
   if(__atomic_compare_exchange_n(&r->crumb_pad,&expected,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
    hold=1u;crumb(r,tn,EV_MODE,5u,0);
+   filmsim_play_pressed();
   }else hold=expected;
  }
  if(hold==1u){
@@ -663,6 +721,7 @@ void live_runtime_power_off_sync(void) {
      __atomic_load_n(LIVE_WLM_INFLIGHT,__ATOMIC_ACQUIRE)==0u &&
      __atomic_load_n(LIVE_PB_IO_INFLIGHT,__ATOMIC_ACQUIRE)==0u &&
      (!cs || !LOAD(&cs->mux_active)) &&
+     !filmsim_runtime_async_is_busy() &&
      !live_bg_copy_active())
    break;
   FN(0x40187b00,int32_t (*)(uint32_t))(1);
@@ -750,8 +809,15 @@ static __attribute__((section(".live_extra"),noinline,minsize)) void live_deferr
                *(volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31a6c);
  int playback=live_playback_view();
  if(photo && !gate && !hold && !playback && !LOAD(&r->standby_pause)){
-  if(*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03b71788))
-   filmsim_runtime_pool_resume();
+  uint32_t idle=0u;
+  if(*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03b71788) &&
+     __atomic_compare_exchange_n(&r->stock_handoff_lock,&idle,1u,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+   if(!LOAD(&r->crumb_pad) && !LOAD(&r->standby_pause) && !live_playback_view()) {
+    filmsim_runtime_playback_exit();
+    filmsim_runtime_pool_resume();
+   }
+   STORE(&r->stock_handoff_lock,0u);
+  }
   return;
  }
  if(hold!=1u && hold!=3u)return;
@@ -935,8 +1001,96 @@ void live_runtime_boot(void) {
 }
 static void live_ticket_open(struct live_runtime *,void *);
 __attribute__((minsize))
+/* r4: Independent Shoot-Photo DCF write-complete observer (0 LL/SC, runs even when
+ * Live Photo is OFF and Picture Review is OFF; strictly 1 atomic load when idle). */
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST) && !defined(V71R7_HOST_TEST)
+static LIVE_EXT_SEC int p0_dcf_is_photo_path(const char *s, uint32_t n) {
+ if (!s || n != 29u || s[29] != 0) return 0;
+ if ((s[0] != 'A' && s[0] != 'B') || s[1] != ':' || s[2] != '\\' ||
+     s[3] != 'D' || s[4] != 'C' || s[5] != 'I' || s[6] != 'M' || s[7] != '\\' ||
+     s[16] != '\\' || s[25] != '.') return 0;
+ if ((s[26] == 'J' && s[27] == 'P' && s[28] == 'G') ||
+     (s[26] == 'N' && s[27] == 'E' && s[28] == 'F')) return 1;
+ return 0;
+}
+
+static LIVE_EXT_SEC void p0_dcf_cap_publish_done(volatile Z8P0DcfCapMbox *dc, uint32_t req) {
+ if (LOAD(&dc->dcf.closed_req_seq) == req) return;
+ dc->dcf.closed_us = now_us();
+ dc->dcf.total_closed = dc->dcf.total_closed + 1u;
+ __atomic_thread_fence(__ATOMIC_RELEASE);
+ STORE(&dc->dcf.closed_req_seq, req);
+}
+
+static LIVE_EXT_SEC void p0_dcf_cap_on_open(const void *file) {
+ volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+ if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active)) return;
+ uint32_t req = LOAD(&dc->c0.arm_seq);
+ if (!req || LOAD(&dc->dcf.closed_req_seq) == req || !file) return;
+ const uint8_t *p = (const uint8_t *)file;
+ uint32_t fd = *(const uint32_t *)(p + 12u);
+ uint32_t id = *(const uint32_t *)(p + 0x28u);
+ uint32_t n  = *(const uint32_t *)(p + 0x94u);
+ uint32_t disk = fd >> 16u, slot = fd & 0xffffu;
+ if (disk > 1u || slot >= 30u || !p0_dcf_is_photo_path((const char *)(p + 0x74u), n)) return;
+ /* If an earlier .NEF for this same req is already open/pending, let .JPG overwrite or keep first valid */
+ if (dc->dcf.open_req_seq == req && dc->dcf.path[26] == 'J') return;
+ dc->dcf.open_fd      = fd;
+ dc->dcf.open_file_id = id;
+ dc->dcf.open_desc    = UINT64_C(0xa049d55b0) + (uint64_t)disk * 0x3f570u + (uint64_t)slot * 0x21c8u;
+ dc->dcf.file_size    = 0u;
+ dc->dcf.open_flags   = 0u;
+ for (uint32_t i = 0u; i < 30u; ++i) dc->dcf.path[i] = (char)p[0x74u + i];
+ dc->dcf.path[30] = 0; dc->dcf.path[31] = 0;
+ __atomic_thread_fence(__ATOMIC_RELEASE);
+ STORE(&dc->dcf.open_req_seq, req);
+}
+
+static LIVE_EXT_SEC void p0_dcf_cap_on_finalize(const void *file, uint64_t size) {
+ volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+ if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active) || !file) return;
+ uint32_t req = LOAD(&dc->c0.arm_seq);
+ if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
+ uint32_t fd = *(const uint32_t *)((const uint8_t *)file + 12u);
+ uint32_t id = *(const uint32_t *)((const uint8_t *)file + 0x28u);
+ if (fd == dc->dcf.open_fd && id == dc->dcf.open_file_id) {
+  dc->dcf.file_size = size;
+  dc->dcf.open_flags |= 1u;
+  if ((dc->dcf.open_flags & 4u) && size >= 4096u) p0_dcf_cap_publish_done(dc, req);
+ }
+}
+
+static LIVE_EXT_SEC void p0_dcf_cap_on_event(uint32_t file_id) {
+ volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+ if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active)) return;
+ uint32_t req = LOAD(&dc->c0.arm_seq);
+ if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
+ if (file_id == dc->dcf.open_file_id) {
+  dc->dcf.open_flags |= 2u;
+  if ((dc->dcf.open_flags & 4u) && dc->dcf.file_size >= 4096u) p0_dcf_cap_publish_done(dc, req);
+ }
+}
+
+static LIVE_EXT_SEC void p0_dcf_cap_on_close(uintptr_t descriptor) {
+ volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+ if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active)) return;
+ uint32_t req = LOAD(&dc->c0.arm_seq);
+ if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
+ if (descriptor == (uintptr_t)dc->dcf.open_desc) {
+  dc->dcf.open_flags |= 4u;
+  if (dc->dcf.file_size >= 4096u) p0_dcf_cap_publish_done(dc, req);
+ }
+}
+#else
+static inline void p0_dcf_cap_on_open(const void *file) { (void)file; }
+static inline void p0_dcf_cap_on_finalize(const void *file, uint64_t size) { (void)file; (void)size; }
+static inline void p0_dcf_cap_on_event(uint32_t file_id) { (void)file_id; }
+static inline void p0_dcf_cap_on_close(uintptr_t descriptor) { (void)descriptor; }
+#endif
+
 uint32_t live_open_wrap(void *file) {
  uint32_t result=FN(0x4085b320,uint32_t (*)(void *))(file);
+ if(result==0x04320080 && file) p0_dcf_cap_on_open(file);
  struct live_runtime *r=state();
  if(r && result==0x04320080 && file) live_ticket_open(r,file);
  if(r && LOAD(&r->writer_active)==1 && result==0x04320080 && file) {
@@ -1012,7 +1166,12 @@ static __attribute__((noinline,minsize)) int ticket_ext_kind(const char *s,uint3
 }
 static __attribute__((minsize)) uint32_t ticket_evict_floor(const struct live_runtime *r) {
  const struct live_cont_state *cs=cont_enabled(r);
- if(!cs)return LOAD(&r->press_ticket_floor);
+ if(!cs){
+  if(!LOAD(&r->capture.requested) ||
+     (LOAD(&r->stream.job)==0u && LOAD(&r->capture.press_mailbox)==0u))
+   return LOAD(&r->ticket_generation);
+  return LOAD(&r->press_ticket_floor);
+ }
  uint32_t floor=UINT32_MAX;
  for(unsigned i=0u;i<LIVE_CONT_MAX_JOBS;i++)
   if(LOAD(&cs->jobs[i].state)!=LIVE_JOB_FREE && cs->jobs[i].ticket_floor<floor)
@@ -1023,6 +1182,34 @@ static __attribute__((minsize)) uint32_t ticket_evict_floor(const struct live_ru
    floor=cs->press_q[k%LIVE_CONT_MAX_JOBS].ticket_floor;
  return floor==UINT32_MAX?LOAD(&r->ticket_generation):floor;
 }
+struct live_async_jpg_note {
+ char path[32];
+ uint64_t size;
+ uint32_t epoch;
+ uint32_t gen;
+};
+
+static __attribute__((section(".r463_ext.hdf"),noinline,minsize))
+void live_async_jpg_collect(const struct live_ticket *q,
+                            struct live_async_jpg_note *notes, unsigned *n_notes, unsigned cap) {
+ if(!q || !q->size || *n_notes>=cap) return;
+ uint32_t plen=0u;
+ while(plen<31u && q->path[plen]) plen++;
+ if(ticket_ext_kind(q->path,plen)!=1) return;
+ struct live_async_jpg_note *dst=&notes[(*n_notes)++];
+ rt_copy(dst->path,q->path,32);
+ dst->path[31]=0;
+ dst->size=q->size;
+ dst->epoch=q->card_epoch;
+ dst->gen=q->generation;
+}
+
+static __attribute__((section(".r463_ext.hdf"),noinline,minsize))
+void live_async_jpg_flush(const struct live_async_jpg_note *notes, unsigned n_notes) {
+ for(unsigned i=0u;i<n_notes;i++)
+  filmsim_async_notify_dcf_closed(notes[i].path,notes[i].size,notes[i].epoch,notes[i].gen);
+}
+
 static __attribute__((noinline,minsize)) void live_ticket_open(struct live_runtime *r,void *file) {
  const uint8_t *p=file;uint32_t fd=*(const uint32_t *)(p+12),id=*(const uint32_t *)(p+0x28),n=*(const uint32_t *)(p+0x94);
  uint32_t disk=fd>>16,slot=fd&0xffff;
@@ -1037,18 +1224,25 @@ static __attribute__((noinline,minsize)) void live_ticket_open(struct live_runti
  if(!ticket_lock(r)){__atomic_add_fetch(&r->ticket_drops,1,__ATOMIC_RELAXED);return;}
  unsigned cap=0u;struct live_ticket *tab=ticket_table(r,&cap);
  struct live_ticket *t=0;
+ struct live_async_jpg_note notes[2];unsigned n_notes=0u;
  /* Native file slots are recycled: a closed ticket on this descriptor is an
   * earlier file a pending Live may still need, so only an in-flight one is reused.
   * V71.7-r28: If an unclosed slot on this descriptor ALREADY finalized (size && success),
   * Nikon's reuse of descriptor d proves the previous file is closed (burst writer delayed
   * 0x408b7c1c teardown) — mark it closed instead of overwriting & dropping its Live Photo! */
  for(unsigned i=0;i<cap;i++)if(tab[i].open && !tab[i].closed && tab[i].descriptor==d){
-  if(tab[i].size && tab[i].success){tab[i].closed=1;continue;}
+  if(tab[i].size && tab[i].success){
+   tab[i].closed=1;
+   live_async_jpg_collect(&tab[i],notes,&n_notes,2u);
+   continue;
+  }
   t=&tab[i];break;
  }
  if(!t)for(unsigned i=0;i<cap;i++)if(!tab[i].open){t=&tab[i];break;}
  if(!t){uint32_t efloor=ticket_evict_floor(r);
   for(unsigned i=0;i<cap;i++){struct live_ticket *q=&tab[i];
+   if(q->closed && q->generation<=efloor && (!t || q->generation<t->generation))t=q;}
+  if(!t)for(unsigned i=0;i<cap;i++){struct live_ticket *q=&tab[i];
    if(q->generation<=efloor && (!t || q->generation<t->generation))t=q;}}
  if(t){*t=(struct live_ticket){0};t->descriptor=d;t->fd=fd;t->file_id=id;t->card_epoch=LOAD(&r->card_epoch);t->generation=++r->ticket_generation;
   struct live_cont_state *raw_cs=LOAD(&r->cont);
@@ -1056,9 +1250,11 @@ static __attribute__((noinline,minsize)) void live_ticket_open(struct live_runti
   rt_copy(t->path,p+0x74,32);t->open=1;}
  else r->ticket_drops++;
  ticket_unlock(r);
+ if(n_notes) live_async_jpg_flush(notes,n_notes);
 }
 __attribute__((minsize))
 uint32_t live_finalize_wrap(void *file,uint64_t size) {
+ if(file) p0_dcf_cap_on_finalize(file,size);
  struct live_runtime *r=state();
  if(r && file) {
   if(!ticket_lock(r)){__atomic_add_fetch(&r->ticket_drops,1,__ATOMIC_RELAXED);}
@@ -1079,31 +1275,40 @@ uint32_t live_finalize_wrap(void *file,uint64_t size) {
 __attribute__((minsize))
 uint32_t live_event_wrap(uint32_t event,void *payload) {
  uint32_t result=FN(0x406bd954,uint32_t (*)(uint32_t,void *))(event,payload);
+ if(event==0x04180002 && payload) p0_dcf_cap_on_event(*(const uint32_t *)payload);
  struct live_runtime *r=state();if(!r||event!=0x04180002||!payload)return result;
  if(!ticket_lock(r)){__atomic_add_fetch(&r->ticket_drops,1,__ATOMIC_RELAXED);return result;}
  uint32_t id=*(uint32_t *)payload,epoch=LOAD(&r->card_epoch);
  unsigned cap=0u,count=0;struct live_ticket *tab=ticket_table(r,&cap);
  uint64_t ts=now_us();
+ struct live_async_jpg_note notes[4];unsigned n_notes=0u;
  /* V71.7-r18: Accept dual-card duplicate file_id (Slot A + Slot B) instead of dropping
   * 0x04180002 when count > 1, eliminating the 1.50 s fallback penalty on dual-card shots! */
  for(unsigned i=0;i<cap;i++)if(tab[i].open && tab[i].file_id==id && tab[i].card_epoch==epoch){
   if(!tab[i].success){tab[i].success_us=ts;tab[i].success=1;}
+  if(tab[i].closed && tab[i].size) live_async_jpg_collect(&tab[i],notes,&n_notes,4u);
   count++;
  }
  if(!count && !cont_enabled(r))r->ticket_drops++;
- ticket_unlock(r);return result;
+ ticket_unlock(r);
+ if(n_notes) live_async_jpg_flush(notes,n_notes);
+ return result;
 }
 __attribute__((minsize))
 void live_closed_notify(uintptr_t descriptor) {
+ p0_dcf_cap_on_close(descriptor);
  struct live_runtime *r=state();if(!r)return;
  if(!ticket_lock(r)){__atomic_add_fetch(&r->ticket_drops,1,__ATOMIC_RELAXED);return;}
  unsigned cap=0u;struct live_ticket *tab=ticket_table(r,&cap);uint32_t epoch=LOAD(&r->card_epoch);
  uint64_t tclose=now_us();
+ struct live_async_jpg_note notes[4];unsigned n_notes=0u;
  for(unsigned i=0;i<cap;i++)if(tab[i].open && tab[i].descriptor==descriptor && tab[i].card_epoch==epoch){
   tab[i].closed=1;
   if(!tab[i].success && !tab[i].success_us)tab[i].success_us=tclose;
+  if(tab[i].size) live_async_jpg_collect(&tab[i],notes,&n_notes,4u);
  }
  ticket_unlock(r);
+ if(n_notes) live_async_jpg_flush(notes,n_notes);
 }
 static int live_encode_cancel(void *p){
  struct live_runtime *r=p;struct live_cont_state *cs=LOAD(&r->cont);
@@ -1725,4 +1930,14 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
  }
  STORE(&r->stream.job,4);
  return 0;
+}
+
+/* Nonblocking preflight from HIL and USB UI. Do not enter a photo slot lock. */
+__attribute__((section(".af_r113.r116.text.hda_guard"),noinline,minsize)) int filmsim_async_storage_busy(void) {
+ struct live_runtime *r=state();
+ if(r && (LOAD(&r->writer_active) || LOAD(&r->stream.job) ||
+          live_cont_has_work(LOAD(&r->cont)))) return 1;
+ extern uint32_t filmsim_hda_storage_claim(void);
+ extern int filmsim_still_slots_busy(void);
+ return filmsim_hda_storage_claim()!=0u || filmsim_still_slots_busy();
 }

@@ -20,6 +20,7 @@
 #include "z8_subject_select_abi.h"
 #include "z8_ai_hub_abi.h"
 #include "z8_faceprio_abi.h"
+#include "z8_p0_mbox_abi.h"
 #include "z8_ai_ui_abi.h"
 #include "z8_enroll_hud_card.h"
 
@@ -31,6 +32,7 @@
 #define FP_R123_HIL_SECTION    __attribute__((section(".hil_ctrl.r123"), noinline))
 #define FP_R124_HIL_SECTION    __attribute__((section(".af_r113.r116.r124"), noinline))
 #define FP_R126_RC_SECTION     __attribute__((section(".af_r113.r116.r126"), noinline))
+#define FP_P0_REID_HOOK_SEC    __attribute__((section(".face_reid_p0.text.hook"), noinline, minsize))
 #else
 #define FP_R110_SECTION
 #define FP_ENROLL_R111_SECTION
@@ -39,6 +41,7 @@
 #define FP_R123_HIL_SECTION
 #define FP_R124_HIL_SECTION    __attribute__((noinline))
 #define FP_R126_RC_SECTION     __attribute__((noinline))
+#define FP_P0_REID_HOOK_SEC    __attribute__((noinline))
 #endif
 
 /* r124 live-ablation diagnostic bits in zfp1.flags (+0x0C, bits 6..8 are unused by
@@ -112,6 +115,9 @@ static z8_fp_a0b_handoff_t g_host_a0b_handoff;
 static z8_fp_quar_gen_t g_host_quar_gen;
 static z8_fp_a0_state_t *g_host_a0_ptr = &g_host_a0_state;
 static z8_fp_dv_mbox_t  *g_host_dv_ptr = &g_host_dv_mbox;
+static Z8FaceP0ReidMbox *g_host_p0_reid_ptr = (Z8FaceP0ReidMbox *)0;
+static Z8FaceP0A0Telem   g_host_p0_a0_telem_fallback;
+static Z8FaceP0A0Telem  *g_host_p0_a0_telem_ptr = &g_host_p0_a0_telem_fallback;
 
 void z8_faceprio_set_host_env(const z8_fp_host_env_t *env) {
     g_host_env = *env;
@@ -131,11 +137,32 @@ void z8_faceprio_set_host_env(const z8_fp_host_env_t *env) {
     g_host_a0_state.shadow_coast_age = 0xFFu;
     g_host_a0_ptr = &g_host_a0_state;
     g_host_dv_ptr = &g_host_dv_mbox;
+    g_host_p0_reid_ptr = (Z8FaceP0ReidMbox *)0;
+    for (uint32_t i = 0u; i < sizeof(g_host_p0_a0_telem_fallback) / 4u; ++i) {
+        ((uint32_t *)&g_host_p0_a0_telem_fallback)[i] = 0u;
+    }
+    g_host_p0_a0_telem_ptr = &g_host_p0_a0_telem_fallback;
 }
 
 void z8_faceprio_hook_set_host_mailboxes(z8_fp_a0_state_t *a0, z8_fp_dv_mbox_t *dv) {
     g_host_a0_ptr = a0 ? a0 : &g_host_a0_state;
     g_host_dv_ptr = dv ? dv : &g_host_dv_mbox;
+}
+
+void z8_faceprio_hook_set_host_p0_reid_mbox(Z8FaceP0ReidMbox *mb) {
+    g_host_p0_reid_ptr = mb;
+}
+
+void z8_faceprio_hook_set_host_p0_a0_telem(Z8FaceP0A0Telem *tb) {
+    g_host_p0_a0_telem_ptr = tb ? tb : &g_host_p0_a0_telem_fallback;
+}
+
+static inline const volatile Z8FaceP0ReidMbox *fp_p0_reid_mbox(void) {
+    return (const volatile Z8FaceP0ReidMbox *)g_host_p0_reid_ptr;
+}
+
+static inline volatile Z8FaceP0A0Telem *fp_p0_a0_telem(void) {
+    return (volatile Z8FaceP0A0Telem *)g_host_p0_a0_telem_ptr;
 }
 
 z8_fp_a0b_handoff_t *z8_faceprio_host_a0b_handoff(void) {
@@ -280,6 +307,12 @@ static inline volatile const z8_fp_dv_mbox_t *fp_dv_mbox(void) {
 }
 static inline z8_fp_quar_gen_t *fp_quar_gen(void) {
     return (z8_fp_quar_gen_t *)(uintptr_t)Z8_FP_QUAR_GEN_VA;
+}
+static inline const volatile Z8FaceP0ReidMbox *fp_p0_reid_mbox(void) {
+    return (const volatile Z8FaceP0ReidMbox *)(uintptr_t)Z8_P0_REID_MBOX_VA;
+}
+static inline volatile Z8FaceP0A0Telem *fp_p0_a0_telem(void) {
+    return (volatile Z8FaceP0A0Telem *)(uintptr_t)Z8_P0_A0_TELEM_VA;
 }
 
 static inline volatile z8_nf_ctrl_view_t *fp_nf_ctrl(void) {
@@ -877,6 +910,219 @@ FP_R110_SECTION static inline void fp_shadow_reset(z8_fp_a0_state_t *a0) {
     fp_quar_gen_record((const z8_subject_db_t *)0, 0u, 1);
 }
 
+/* P0 RC3 Zero-Lag Handover Reader (linked into .face_reid_p0.text.hook):
+ * Reads CPU1 p0_reid_fsm's authoritative decision from P0_REID_MBOX (Zero-LL/SC seqlock),
+ * checking reset-epoch and frame freshness so Hook A0/A1 can promote confirmed locks in
+ * 1 CV frame (eliminating duplicate confirm_frames=2 lag & preserving T_track holds). */
+FP_P0_REID_HOOK_SEC static int fp_p0_try_read_decision(
+    volatile const z8_faceprio_state_t *st,
+    uint32_t                            frame_id,
+    z8_p0_reid_dec_snap_t              *out
+) {
+    if (!z8_p0_reid_mbox_read_dec(fp_p0_reid_mbox(), out)) {
+        return 0;
+    }
+    const volatile z8_nf_ctrl_view_t *c = fp_nf_ctrl();
+    if (c && __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC) {
+        uint32_t cur_ep = __atomic_load_n(&c->reserved[Z8_NF_RES_AF_RESET_EPOCH], __ATOMIC_ACQUIRE);
+        if (out->birth_epoch != cur_ep) {
+            return 0;
+        }
+    }
+    uint32_t age = frame_id - out->frame_id;
+    uint32_t max_stale = (st && st->max_stale_frames) ? st->max_stale_frames : Z8_FP_DEFAULT_MAX_STALE_FRAMES;
+    uint32_t max_act_stale = (max_stale <= 0x7FFFFFFFu) ? (max_stale * 2u) : 0xFFFFFFFFu;
+    if (age <= max_stale) {
+        return 1;
+    }
+    if (st && st->hyst_active_gid >= 0 &&
+        out->out.state == (uint8_t)P0_STATE_LOCKED &&
+        out->out.active_gid == st->hyst_active_gid &&
+        age <= max_act_stale) {
+        return 1;
+    }
+    return 0;
+}
+
+/* P0 r3 Native Camera-Frame Hook A0 Telemetry (linked into .face_reid_p0.text.hook):
+ * Exclusively writes Lines 0..1 of Z8FaceP0A0Telem ('P0A0' @ 0x0A1171FA00);
+ * NEVER writes to CPU1-owned Z8FaceP0ReidMbox! Deduplicates all counters strictly by
+ * frame_id so real camera FPS, promotion success, HeadInd redirect, true SS disagreement,
+ * max consecutive disagree streak, and lock-to-SS latency are measured at full native rate. */
+FP_P0_REID_HOOK_SEC static void fp_p0_a0_telem_record(
+    volatile const z8_faceprio_state_t *st,
+    uint32_t                            frame_id,
+    uint32_t                            now_ms,
+    int32_t                             target_gid,
+    int32_t                             inject_gid,
+    int32_t                             post_ss_gid,
+    int                                 promoted_ok
+) {
+    volatile Z8FaceP0A0Telem *tb = fp_p0_a0_telem();
+    if (!tb) return;
+
+    uint32_t req = z8_p0_ldar_u32(&tb->reset_req_seq);
+    uint32_t need_init = (z8_p0_ldar_u32(&tb->magic) != Z8_P0_A0_TELEM_MAGIC ||
+                          tb->reset_ack_seq != req) ? 1u : 0u;
+    uint32_t s = need_init ? 0u : z8_p0_ldar_u32(&tb->telem_seq);
+    z8_p0_stlr_u32(&tb->telem_seq, (s + 1u) | 1u);
+    z8_p0_dmb_ishst();
+
+    if (need_init) {
+        tb->abi_ver              = Z8_P0_MBOX_ABI_VER;
+        tb->reset_ack_seq        = req;
+        tb->hook_calls           = 0u;
+        tb->unique_fids          = 0u;
+        tb->p0_locked_fids       = 0u;
+        tb->a0_promoted_fids     = 0u;
+        tb->head_redirect_fids   = 0u;
+        tb->ss_disagree_fids     = 0u;
+        tb->cur_consec_disagree  = 0u;
+        tb->max_consec_disagree  = 0u;
+        tb->last_lock_to_ss_fids = 0u;
+        tb->max_lock_to_ss_fids  = 0u;
+        tb->last_fid             = 0xFFFFFFFFu;
+        tb->first_ts_ms          = now_ms;
+        tb->last_ts_ms           = now_ms;
+        tb->last_lock_dec_seq    = 0u;
+        tb->lock_synced_dec_seq  = 0u;
+        tb->last_p0_gid          = -1;
+        tb->last_inject_gid      = -1;
+        tb->last_post_ss_gid     = -1;
+        tb->p0_unlocked_fids     = 0u;
+        tb->p0_pause_fids        = 0u;
+        tb->p0_coast_fids        = 0u;
+        tb->lock_sync_events     = 0u;
+        tb->magic                = Z8_P0_A0_TELEM_MAGIC;
+    }
+
+    tb->hook_calls++;
+    if (frame_id != tb->last_fid) {
+        tb->last_fid = frame_id;
+        tb->unique_fids++;
+        if (tb->first_ts_ms == 0u) tb->first_ts_ms = now_ms;
+        tb->last_ts_ms       = now_ms;
+        tb->last_inject_gid  = inject_gid;
+        tb->last_post_ss_gid = post_ss_gid;
+
+        z8_p0_reid_dec_snap_t p0d;
+        int have_p0 = fp_p0_try_read_decision(st, frame_id, &p0d);
+        if (have_p0) {
+            if (p0d.out.state == (uint8_t)P0_STATE_LOCKED &&
+                p0d.out.blue_box_authorized != 0u &&
+                p0d.out.active_gid >= 0) {
+                tb->p0_locked_fids++;
+                tb->last_p0_gid = p0d.out.active_gid;
+                if (tb->last_lock_dec_seq != p0d.dec_seq &&
+                    tb->lock_synced_dec_seq != p0d.dec_seq) {
+                    tb->last_lock_dec_seq = p0d.dec_seq;
+                }
+                if (target_gid >= 0 && inject_gid >= 0 && inject_gid != target_gid) {
+                    tb->head_redirect_fids++;
+                }
+                int ss_agree = (promoted_ok != 0 && target_gid == p0d.out.active_gid) ? 1 : 0;
+                if (ss_agree) {
+                    tb->a0_promoted_fids++;
+                    tb->cur_consec_disagree = 0u;
+                    if (tb->lock_synced_dec_seq != p0d.dec_seq) {
+                        uint32_t lag = (frame_id >= p0d.frame_id) ? (frame_id - p0d.frame_id) : 0u;
+                        if (lag <= 1000u) {
+                            tb->last_lock_to_ss_fids = lag;
+                            if (lag > tb->max_lock_to_ss_fids) tb->max_lock_to_ss_fids = lag;
+                            tb->lock_sync_events++;
+                        }
+                        tb->lock_synced_dec_seq = p0d.dec_seq;
+                    }
+                } else {
+                    tb->ss_disagree_fids++;
+                    tb->cur_consec_disagree++;
+                    if (tb->cur_consec_disagree > tb->max_consec_disagree) {
+                        tb->max_consec_disagree = tb->cur_consec_disagree;
+                    }
+                }
+            } else {
+                tb->last_p0_gid         = -1;
+                tb->cur_consec_disagree = 0u;
+                if (p0d.out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE) tb->p0_pause_fids++;
+                else if (p0d.out.state == (uint8_t)P0_STATE_COASTING)  tb->p0_coast_fids++;
+                else                                                   tb->p0_unlocked_fids++;
+            }
+        }
+    }
+
+    z8_p0_dmb_ishst();
+    z8_p0_stlr_u32(&tb->telem_seq, (s + 2u) & ~1u);
+}
+
+/* P0 RC3 Zero-Lag Fast Path helpers (linked into .face_reid_p0.text.hook so
+ * .af_r113 and .face_ux grow by < 48 B total!) */
+FP_P0_REID_HOOK_SEC static int fp_p0_a1_fast_path(
+    volatile z8_faceprio_state_t *st,
+    const z8_commit_ctx_t        *ctx,
+    int32_t                      *out_cx,
+    int32_t                      *out_person,
+    uint32_t                     *out_rank,
+    int                          *out_idx
+) {
+    z8_p0_reid_dec_snap_t p0d;
+    if (!fp_p0_try_read_decision(st, ctx->frame_id, &p0d)) {
+        return 0;
+    }
+    const z8_selection_list_t *sl = ctx->selection_list;
+    uint32_t p0_tag = ((((p0d.dec_seq & 0xFFu) << 8u) | (p0d.frame_id & 0xFFu)) | 1u) & 0xFFFFu;
+    uint32_t packed_ar0 = st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK];
+    uint32_t prev_tag0  = (packed_ar0 >> 16u) & 0xFFFFu;
+    uint32_t max_hold0  = st->hold_frames ? st->hold_frames : Z8_FP_DEFAULT_HOLD_FRAMES;
+    if (p0d.out.state == (uint8_t)P0_STATE_LOCKED &&
+        p0d.out.blue_box_authorized != 0u &&
+        p0d.out.active_gid >= 0) {
+        int p0_idx = fp_find_entry_by_gid(sl, p0d.out.active_gid);
+        if (p0_idx >= 0) {
+            st->hyst_active_gid     = p0d.out.active_gid;
+            st->hyst_pending_gid    = -1;
+            st->hyst_confirm_streak = 0u;
+            st->hyst_hold_remaining = max_hold0;
+            z8_fp_quar_gen_t *qg = fp_quar_gen();
+            if (qg) qg->pending_meta = 0u;
+            st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] =
+                ((p0_tag & 0xFFFFu) << 16u) |
+                (packed_ar0 & 0xFF00u) |
+                ((uint32_t)p0d.out.active_prio_rank & 0xFFu);
+            int32_t cx = 0;
+            if (fp_resolve_face_cx(ctx->db, &sl->entries[p0_idx], &cx)) {
+                *out_cx = cx;
+            } else {
+                *out_cx = (int32_t)sl->entries[p0_idx].rect_x + ((int32_t)sl->entries[p0_idx].rect_w / 2);
+            }
+            if (out_person) *out_person = p0d.out.active_person;
+            if (out_rank)   *out_rank   = (uint32_t)p0d.out.active_prio_rank;
+            *out_idx = p0_idx;
+            return 1;
+        }
+    } else if (p0d.out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE ||
+               (p0d.out.state == (uint8_t)P0_STATE_UNLOCKED && p0_tag != prev_tag0 &&
+                (p0d.out.out_flags & (P0_OUT_FLAG_CONFLICT_PAUSE | P0_OUT_FLAG_REVOKED |
+                                      P0_OUT_FLAG_GEN_RECYCLED | P0_OUT_FLAG_TELEPORT_REJ)) != 0u)) {
+        st->hyst_active_gid     = -1;
+        st->hyst_pending_gid    = -1;
+        st->hyst_confirm_streak = 0u;
+        st->hyst_hold_remaining = 0u;
+        z8_fp_quar_gen_t *qg = fp_quar_gen();
+        if (qg) qg->pending_meta = 0u;
+        if (p0d.out.state != (uint8_t)P0_STATE_CONFLICT_PAUSE) {
+            z8_fp_a0_state_t *a0h = fp_a0_state();
+            if (a0h && a0h->magic == Z8_FP_A0_STATE_MAGIC) fp_shadow_reset(a0h);
+        }
+        st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] = ((p0_tag & 0xFFFFu) << 16u) | 255u;
+        fp_publish_blue_status(0, -1, -1, 255u);
+        if (out_person) *out_person = -1;
+        if (out_rank)   *out_rank   = 255u;
+        *out_idx = -1;
+        return 1;
+    }
+    return 0;
+}
+
 /* Mode 3 (REID) target selector with asymmetric priority hysteresis:
  *   - Fast promote (confirm_frames, default 3) when a higher-priority VIP appears.
  *   - Hold-protected demote: NEVER switch down to a lower-priority VIP while the
@@ -890,6 +1136,10 @@ FP_R116_HOOK_SECTION static int fp_select_reid_hysteresis(
     uint32_t *out_rank
 ) {
     const z8_selection_list_t *sl = ctx->selection_list;
+    int p0_idx = -1;
+    if (fp_p0_a1_fast_path(st, ctx, out_cx, out_person, out_rank, &p0_idx)) {
+        return p0_idx;
+    }
     z8_reid_publish_t snap;
     int valid_match = 0;
     int32_t cand_gid = -1;
@@ -1025,7 +1275,8 @@ FP_R116_HOOK_SECTION static int fp_select_reid_hysteresis(
     }
     if (fp_hyst_pending_update(st, sl, (const z8_subject_db_t *)0,
                                valid_match ? cand_gid : -1, cand_rank,
-                               have_snap ? snap.matched_gid : -1, req_confirm,
+                               have_snap ? snap.matched_gid : -1,
+                               ((mr_word & Z8_FP_MR_FLAG_P0_CONFIRMED) != 0u) ? 1u : req_confirm,
                                (uint32_t)is_new_reid | ((uint32_t)active_still_in_sl << 1u) |
                                ((uint32_t)have_snap << 2u) | ((active_rank & 0xFFu) << 8u))) {
         st->hyst_active_gid     = cand_gid;
@@ -1461,6 +1712,102 @@ static __attribute__((noinline)) int fp_sync_shadow_from_dv(
     return 1;
 }
 
+typedef struct fp_p0_a0_io {
+    uint32_t frame_id;
+    uint32_t max_hold;
+    uint32_t prev_tag;
+    uint32_t active_rank;
+    uint32_t active_gen;
+    uint32_t save_tag;
+    int32_t  resolved_person;
+    int      reassoc_hit;
+} fp_p0_a0_io_t;
+
+/* Returns: 0 = fall through to legacy reid_out, 1 = P0 locked & promoted, -1 = P0 paused/revoked */
+FP_P0_REID_HOOK_SEC static int fp_p0_a0_fast_path(
+    volatile z8_faceprio_state_t *st,
+    z8_fp_a0_state_t             *a0,
+    const z8_subject_db_t        *db,
+    fp_p0_a0_io_t                *io,
+    int32_t                      *out_person,
+    uint32_t                     *out_rank
+) {
+    z8_p0_reid_dec_snap_t p0d;
+    if (!fp_p0_try_read_decision(st, io->frame_id, &p0d)) {
+        return 0;
+    }
+    uint32_t p0_tag = ((((p0d.dec_seq & 0xFFu) << 8u) | (p0d.frame_id & 0xFFu)) | 1u) & 0xFFFFu;
+    int p0_is_new = (p0_tag != io->prev_tag) ? 1 : 0;
+    io->save_tag = p0_tag;
+    if (p0d.out.state == (uint8_t)P0_STATE_LOCKED &&
+        p0d.out.blue_box_authorized != 0u &&
+        p0d.out.active_gid >= 0) {
+        const z8_subject_group_t *p0_grp =
+            fp_db_find_human_geom_ex(db, p0d.out.active_gid, 1, (z8_rect16_t *)0, (uint32_t *)0);
+        int p0_gen_ok = 1;
+        if (p0_grp && p0d.active_gen_valid != 0u &&
+            (p0_grp->generation_id & 0xFFFFu) != (uint32_t)p0d.active_gen16) {
+            p0_gen_ok = 0;
+        }
+        if (p0_grp != NULL && p0_gen_ok) {
+            int switched_gid = (st->hyst_active_gid != p0d.out.active_gid) ? 1 : 0;
+            st->hyst_active_gid     = p0d.out.active_gid;
+            st->hyst_hold_remaining = io->max_hold;
+            st->hyst_pending_gid    = -1;
+            st->hyst_confirm_streak = 0u;
+            io->active_rank         = (uint32_t)p0d.out.active_prio_rank;
+            z8_fp_quar_gen_t *qg = fp_quar_gen();
+            if (qg) qg->pending_meta = 0u;
+            if (switched_gid) {
+                io->active_gen  = 0u;
+                fp_shadow_reset(a0);
+                io->reassoc_hit = 0;
+            }
+            io->resolved_person = p0d.out.active_person;
+            return 1;
+        }
+    } else if (p0d.out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE) {
+        int32_t old_act = st->hyst_active_gid;
+        st->hyst_active_gid     = -1;
+        st->hyst_pending_gid    = -1;
+        st->hyst_confirm_streak = 0u;
+        st->hyst_hold_remaining = 0u;
+        z8_fp_quar_gen_t *qg = fp_quar_gen();
+        if (qg) qg->pending_meta = 0u;
+        st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] = ((p0_tag & 0xFFFFu) << 16u) | 255u;
+        fp_release_ss_gid_if_owned(st, old_act);
+        fp_publish_blue_status(0, -1, -1, 255u);
+        if (out_person) *out_person = -1;
+        if (out_rank)   *out_rank   = 255u;
+        return -1;
+    } else if (p0d.out.state == (uint8_t)P0_STATE_UNLOCKED && p0_is_new &&
+               (p0d.out.out_flags & (P0_OUT_FLAG_REVOKED | P0_OUT_FLAG_GEN_RECYCLED |
+                                     P0_OUT_FLAG_TELEPORT_REJ | P0_OUT_FLAG_CONFLICT_PAUSE)) != 0u) {
+        int32_t old_act = st->hyst_active_gid;
+        st->hyst_active_gid     = -1;
+        st->hyst_pending_gid    = -1;
+        st->hyst_confirm_streak = 0u;
+        st->hyst_hold_remaining = 0u;
+        z8_fp_quar_gen_t *qg = fp_quar_gen();
+        if (qg) qg->pending_meta = 0u;
+        fp_shadow_reset(a0);
+        st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] = ((p0_tag & 0xFFFFu) << 16u) | 255u;
+        fp_release_ss_gid_if_owned(st, old_act);
+        fp_publish_blue_status(0, -1, -1, 255u);
+        if (out_person) *out_person = -1;
+        if (out_rank)   *out_rank   = 255u;
+        return -1;
+    } else if (p0d.out.state == (uint8_t)P0_STATE_UNLOCKED &&
+               p0d.out.blue_box_authorized == 0u &&
+               st->hyst_active_gid < 0) {
+        st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] = ((p0_tag & 0xFFFFu) << 16u) | 255u;
+        if (out_person) *out_person = -1;
+        if (out_rank)   *out_rank   = 255u;
+        return -1;
+    }
+    return 0;
+}
+
 FP_ENROLL_R111_SECTION static int32_t fp_db_select_reid_hysteresis(
     volatile z8_faceprio_state_t *st,
     z8_fp_a0_state_t             *a0,
@@ -1615,8 +1962,26 @@ FP_ENROLL_R111_SECTION static int32_t fp_db_select_reid_hysteresis(
     uint32_t packed_mr    = 0u;
     int      have_snap        = fp_snapshot_reid_out(&st->reid_out, &snap);
     int      strong_cold_reid = 0;
+    int      p0_handled       = 0;
+    uint32_t p0_save_tag      = prev_tag;
+    int32_t  p0_resolved_person = -1;
 
-    if (have_snap) {
+    /* P0 RC3 Zero-Lag Fast Path (Hook A0, out-of-line in .face_reid_p0.text.hook) */
+    {
+        fp_p0_a0_io_t pio = { frame_id, max_hold, prev_tag, active_rank, active_gen, prev_tag, -1, reassoc_hit };
+        int p0_rc = fp_p0_a0_fast_path(st, a0, db, &pio, out_person, out_rank);
+        if (p0_rc < 0) return -1;
+        if (p0_rc > 0) {
+            active_rank        = pio.active_rank;
+            active_gen         = pio.active_gen;
+            reassoc_hit        = pio.reassoc_hit;
+            p0_save_tag        = pio.save_tag;
+            p0_resolved_person = pio.resolved_person;
+            p0_handled         = 1;
+        }
+    }
+
+    if (!p0_handled && have_snap) {
         cur_reid_tag = ((((snap.seq & 0xFFu) << 8u) | (snap.matched_frame_id & 0xFFu)) | 1u) & 0xFFFFu;
         packed_mr = st->reserved[Z8_FP_RES_MATCHED_PRIO_RANK];
         uint32_t age = frame_id - snap.matched_frame_id;
@@ -1664,8 +2029,8 @@ FP_ENROLL_R111_SECTION static int32_t fp_db_select_reid_hysteresis(
         }
     }
 
-    int is_new_reid  = (have_snap && cur_reid_tag != prev_tag) ? 1 : 0;
-    if (have_snap && is_new_reid && snap.matched_gid < 0 &&
+    int is_new_reid  = (!p0_handled && have_snap && cur_reid_tag != prev_tag) ? 1 : 0;
+    if (!p0_handled && have_snap && is_new_reid && snap.matched_gid < 0 &&
         (packed_mr & (Z8_FP_MR_FLAG_CONFLICT_REJECT | Z8_FP_MR_FLAG_HARD_REVOKE)) != 0u) {
         int32_t old_act = st->hyst_active_gid;
         st->hyst_active_gid     = -1;
@@ -1684,58 +2049,61 @@ FP_ENROLL_R111_SECTION static int32_t fp_db_select_reid_hysteresis(
         if (out_rank)   *out_rank   = 255u;
         return -1;
     }
-    int active_in_db = (st->hyst_active_gid >= 0 &&
-                        fp_db_find_human_geom_ex(db, st->hyst_active_gid, 1, (z8_rect16_t *)0, (uint32_t *)0) != NULL);
+    if (!p0_handled) {
+        int active_in_db = (st->hyst_active_gid >= 0 &&
+                            fp_db_find_human_geom_ex(db, st->hyst_active_gid, 1, (z8_rect16_t *)0, (uint32_t *)0) != NULL);
 
-    uint32_t eff_confirm = (st->hyst_active_gid < 0 &&
-                            a0->shadow_coast_age == 0xFFu &&
-                            strong_cold_reid) ? 1u : req_confirm;
-    if (valid_match) {
-        if (cand_gid == st->hyst_active_gid) {
-            st->hyst_hold_remaining = max_hold;
-            active_rank = cand_rank;
-        } else if (active_in_db && active_rank < cand_rank) {
-            /* Asymmetric priority protection: while a higher-priority VIP remains continuously
-             * visible in SubjectDb, NEVER demote down to a lower-priority VIP! */
-            if (st->hyst_hold_remaining > 1u && is_new_fid) {
-                st->hyst_hold_remaining--;
-            } else if (st->hyst_hold_remaining == 0u) {
-                st->hyst_hold_remaining = 1u;
-            }
-        }
-    } else {
-        if (st->hyst_active_gid >= 0) {
-            if (active_in_db) {
-                /* 120 Hz half-press persistence: never expire a continuously visible VIP */
+        uint32_t eff_confirm = (((packed_mr & Z8_FP_MR_FLAG_P0_CONFIRMED) != 0u) ||
+                                (st->hyst_active_gid < 0 &&
+                                 a0->shadow_coast_age == 0xFFu &&
+                                 strong_cold_reid)) ? 1u : req_confirm;
+        if (valid_match) {
+            if (cand_gid == st->hyst_active_gid) {
+                st->hyst_hold_remaining = max_hold;
+                active_rank = cand_rank;
+            } else if (active_in_db && active_rank < cand_rank) {
+                /* Asymmetric priority protection: while a higher-priority VIP remains continuously
+                 * visible in SubjectDb, NEVER demote down to a lower-priority VIP! */
                 if (st->hyst_hold_remaining > 1u && is_new_fid) {
                     st->hyst_hold_remaining--;
                 } else if (st->hyst_hold_remaining == 0u) {
                     st->hyst_hold_remaining = 1u;
                 }
-            } else if (st->hyst_hold_remaining > 0u) {
-                if (is_new_fid) st->hyst_hold_remaining--;
-            } else {
-                int32_t old_act = st->hyst_active_gid;
-                st->hyst_active_gid = -1;
-                active_rank = 255u;
-                fp_release_ss_gid_if_owned(st, old_act);
+            }
+        } else {
+            if (st->hyst_active_gid >= 0) {
+                if (active_in_db) {
+                    /* 120 Hz half-press persistence: never expire a continuously visible VIP */
+                    if (st->hyst_hold_remaining > 1u && is_new_fid) {
+                        st->hyst_hold_remaining--;
+                    } else if (st->hyst_hold_remaining == 0u) {
+                        st->hyst_hold_remaining = 1u;
+                    }
+                } else if (st->hyst_hold_remaining > 0u) {
+                    if (is_new_fid) st->hyst_hold_remaining--;
+                } else {
+                    int32_t old_act = st->hyst_active_gid;
+                    st->hyst_active_gid = -1;
+                    active_rank = 255u;
+                    fp_release_ss_gid_if_owned(st, old_act);
+                }
             }
         }
-    }
-    if (fp_hyst_pending_update(st, (const z8_selection_list_t *)0, db,
-                               valid_match ? cand_gid : -1, cand_rank,
-                               have_snap ? snap.matched_gid : -1, eff_confirm,
-                               (uint32_t)is_new_reid | ((uint32_t)active_in_db << 1u) |
-                               ((uint32_t)have_snap << 2u) | ((active_rank & 0xFFu) << 8u))) {
-        st->hyst_active_gid     = cand_gid;
-        st->hyst_hold_remaining = max_hold;
-        active_rank             = cand_rank;
-        active_gen              = 0u;
-        fp_shadow_reset(a0);
-        reassoc_hit             = 0;
+        if (fp_hyst_pending_update(st, (const z8_selection_list_t *)0, db,
+                                   valid_match ? cand_gid : -1, cand_rank,
+                                   have_snap ? snap.matched_gid : -1, eff_confirm,
+                                   (uint32_t)is_new_reid | ((uint32_t)active_in_db << 1u) |
+                                   ((uint32_t)have_snap << 2u) | ((active_rank & 0xFFu) << 8u))) {
+            st->hyst_active_gid     = cand_gid;
+            st->hyst_hold_remaining = max_hold;
+            active_rank             = cand_rank;
+            active_gen              = 0u;
+            fp_shadow_reset(a0);
+            reassoc_hit             = 0;
+        }
     }
 
-    uint32_t save_tag = have_snap ? cur_reid_tag : prev_tag;
+    uint32_t save_tag = p0_handled ? p0_save_tag : (have_snap ? cur_reid_tag : prev_tag);
     st->reserved[Z8_FP_RES_ACTIVE_PRIO_RANK] = ((save_tag & 0xFFFFu) << 16u) |
                                                ((active_gen & 0xFFu) << 8u) |
                                                (active_rank & 0xFFu);
@@ -1828,7 +2196,9 @@ FP_ENROLL_R111_SECTION static int32_t fp_db_select_reid_hysteresis(
     }
 
     int32_t resolved_person;
-    if (valid_match && cand_gid == st->hyst_active_gid) {
+    if (p0_handled) {
+        resolved_person = p0_resolved_person;
+    } else if (valid_match && cand_gid == st->hyst_active_gid) {
         resolved_person = cand_person;
     } else if (a0->shadow_coast_age == 0u && (a0->shadow_meta & 0x0Fu) < 15u) {
         resolved_person = (int32_t)(a0->shadow_meta & 0x0Fu);
@@ -2162,6 +2532,7 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
 
     if (target_gid < 0) {
         uint64_t ret = ((z8_ss_cb_fn_t)fn_ptr)(msg_id, sl);
+        int32_t post_ss = ss_gid_ptr ? *ss_gid_ptr : -1;
         a0->handled_frame_id = frame_id;
         a0->was_promoted     = 0u;
         a0->orig_primary_gid = orig_ss_gid;
@@ -2170,6 +2541,9 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
         a0->matched_person   = -1;
         a0->matched_rank     = 255u;
         a0->handled_valid |= 1u;
+        if (mode == Z8_FP_MODE_REID) {
+            fp_p0_a0_telem_record(st, frame_id, now_ms, -1, -1, post_ss, 0);
+        }
         return ret;
     }
 
@@ -2213,6 +2587,7 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
 
     if (!can_inject || (human_cnt == 1u && orig_ss_gid == inject_gid)) {
         uint64_t ret = ((z8_ss_cb_fn_t)fn_ptr)(msg_id, sl);
+        int32_t post_ss = ss_gid_ptr ? *ss_gid_ptr : -1;
         int sl_idx = fp_find_entry_by_gid(sl, target_gid);
         int sl_is_pri = (sl_idx >= 0 && sl->entries[sl_idx].selection_rank == Z8_RANK_PRIMARY);
         a0->handled_frame_id = frame_id;
@@ -2232,6 +2607,10 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
             a0->handled_valid = (a0->handled_valid & ~1u) | 2u;
         } else if (sl_idx < 0) {
             a0->handled_valid |= 1u;
+        }
+        if (mode == Z8_FP_MODE_REID) {
+            int ok_nocmd = (post_ss == inject_gid || sl_is_pri) ? 1 : 0;
+            fp_p0_a0_telem_record(st, frame_id, now_ms, target_gid, inject_gid, post_ss, ok_nocmd);
         }
         return ret;
     }
@@ -2302,6 +2681,9 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
     a0->matched_rank     = matched_rank;
     if (promoted_ok) {
         a0->handled_valid |= 1u;
+    }
+    if (mode == Z8_FP_MODE_REID) {
+        fp_p0_a0_telem_record(st, frame_id, now_ms, target_gid, inject_gid, post_ss_gid, promoted_ok);
     }
     return ret;
 }
@@ -2794,7 +3176,9 @@ void z8_faceprio_layer0_tap_c(uint32_t route, const void *pkt) {
     st->tap_frames++;
 }
 
+#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(V71R7_HOST_TEST)
 __attribute__((section(".face_vault")))
+#endif
 void z8_faceprio_layer0_tap_sync_c(uint32_t route, const void *pkt,
                                    int has_stamp, uint64_t source_stamp,
                                    uint64_t enqueue_us) {

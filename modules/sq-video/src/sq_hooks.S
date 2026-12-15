@@ -15,8 +15,8 @@
  *    7. 0x404D8CD4 (09250839: strb w9, [x8, #521])       -> sq_imenu_enable_entry
  *    8. 0x404CC4C8 (55d94029: ldp w21, w22, [x10,#4])    -> sq_imenu_tile0_entry
  *    9. 0x404D3128 (150940b9: ldr w21, [x8, #8])         -> sq_imenu_banner_entry
- *   10. 0x4032DC80 (34ed2014: b 0x40b69150)              -> sq_bmp_desc_entry       (0x8100..0x810C)
- *   11. 0x4032DD60 (14ed2014: b 0x40b691b0)              -> sq_bmp_ptr_entry        (0x8100..0x810C)
+ *   10. 0x4032DC80 (34ed2014: b 0x40b69150)              -> sq_bmp_desc_entry       (0x8100..0x810D)
+ *   11. 0x4032DD60 (14ed2014: b 0x40b691b0)              -> sq_bmp_ptr_entry        (0x8100..0x810D)
  *   12. 0x4038D510 (f75bbda9: stp x23,x22,[sp,#-0x30]!)  -> sq_rec_orient_lock_entry
  *   13. 0x40D212A4 (a20640f9: ldr x2, [x21, #0x8])       -> sq_muxer_b_fps_entry    (Pipeline B ProRes/N-RAW)
  *   14. 0x40727C0C (083140b9: ldr w8, [x8, #0x30])       -> sq_audio_mute_b_entry   (Pipeline B audio mute)
@@ -26,6 +26,8 @@
  *   17.  0x4053C728 (e103162a: mov w1, w22)               -> sq_g2_focus_text_entry  (g2 Page 0x1F6 focus label)
  *   18.  0x40523ED8 (61620091: add x1, x19, #24)          -> sq_g1_banner_text_entry (g1 Page 0x1F4 focus banner)
  *   19.  0x4071AFF0 (03641794: bl #0x40cf3ffc)            -> sq_pb_cfg_fix_entry     (MoviePlayCfg slow-mo sanitizer)
+ *   20.  0x40D51974 (7a9b0994: bl #0x40fb875c)            -> z8_enroll_s2_hook_entry (Full-shutter S2 enroll capture)
+ *   21.  0x405352FC (e103162a: mov w1, w22)               -> fp_f2_focus_text_entry  (Photo f2 Page 0x1D1 focus label)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -211,7 +213,7 @@ sq_imenu_banner_entry:
     b   sq_imenu_banner_resume
 
 /* ============================================================================
- * Hook 10: 0x4032DC80 (b 0x40B69150) — BMP Descriptor Provider Chain (0x8100..0x810B)
+ * Hook 10: 0x4032DC80 (b 0x40B69150) — BMP Descriptor Provider Chain (0x8100..0x810D)
  *   Matches C64 hook_c64_bmp_desc (0x40B69150) ABI verbatim:
  *     w8 = bmp_id, x1 = output struct ([+0]=u16 type 0x0100, [+4]=u32 size, [+16]=u64 ptr)
  *     Non-matching IDs tail-branch directly into C64 (0x40B69150)!
@@ -221,7 +223,7 @@ sq_imenu_banner_entry:
 sq_bmp_desc_entry:
     mov w10, #0x8100
     sub w11, w8, w10
-    cmp w11, #13
+    cmp w11, #14
     b.hs .Lsq_bmp_desc_chain
     stp x19, x30, [sp, #-32]!
     mov x19, x1
@@ -239,7 +241,7 @@ sq_bmp_desc_entry:
     b   sq_c64_bmp_desc_chain
 
 /* ============================================================================
- * Hook 11: 0x4032DD60 (b 0x40B691B0) — BMP Pointer Provider Chain (0x8100..0x810B)
+ * Hook 11: 0x4032DD60 (b 0x40B691B0) — BMP Pointer Provider Chain (0x8100..0x810D)
  *   Matches C64 hook_c64_bmp_ptr (0x40B691B0) ABI verbatim:
  *     w0 = bmp_id, x1 = uint32_t *size_out, x2 = const uint8_t **ptr_out
  *     Non-matching IDs tail-branch directly into C64 (0x40B691B0)!
@@ -249,7 +251,7 @@ sq_bmp_desc_entry:
 sq_bmp_ptr_entry:
     mov w11, #0x8100
     sub w12, w0, w11
-    cmp w12, #13
+    cmp w12, #14
     b.hs .Lsq_bmp_ptr_chain
     stp x19, x20, [sp, #-32]!
     str x30, [sp, #16]
@@ -424,3 +426,21 @@ z8_enroll_s2_hook_entry:
 .Ls2_swallowed:
     ldp x0, x30, [sp], #16
     ret
+
+/* ============================================================================
+ * Hook 21: 0x405352FC (mov w1, w22) — Photo f2 Custom Controls (Page 0x1D1) Focus Label
+ *   On entry: x0 = x26 (bottom focus-label widget 0x0A81), w20 = focused btn_row_idx (0..24),
+ *             w22 = orig text_id. Replaces saved x1 with fp_f2_override_focus_text(w22, w20)
+ *             before bl 0x403f645c (ROM_SET_RES).
+ * ============================================================================ */
+    .global fp_f2_focus_text_entry
+    .type   fp_f2_focus_text_entry, %function
+fp_f2_focus_text_entry:
+    SQ_SAVE_CALLER
+    mov w0, w22
+    mov w1, w20
+    bl  fp_f2_override_focus_text
+    str x0, [sp, #8]         /* replace saved x1 (leaving x0=x26 & w22 intact) */
+    SQ_RESTORE_CALLER
+    b   fp_f2_focus_text_resume
+    .size fp_f2_focus_text_entry, . - fp_f2_focus_text_entry

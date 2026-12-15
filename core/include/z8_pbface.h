@@ -10,12 +10,14 @@ typedef struct {
     Z8PbfBox rect; uint32_t zoom,detail;
     const uint16_t *preview;
     uint16_t preview_w,preview_h;
-    uint8_t hi_res,auto_tried,_pad0,_pad1;
+    uint8_t hi_res,auto_tried,target,pose,fixed,auto_supp,auto_core_cnt,_pad_p0;
 } Z8PbfView;
 enum {PBF_LOADING=1,PBF_SELECT,PBF_CONFIRM,PBF_SAVING,PBF_DONE,PBF_ERROR,PBF_MOVE,PBF_READING,PBF_ANALYZE};
+#define Z8_PBF_HAS_PHOTO_ENROLL_ERRS 1
 enum {
     PBF_SOURCE=1,PBF_NOFACE,PBF_QUALITY,PBF_DUP,PBF_FULL,PBF_MODEL,PBF_SAVE,PBF_CHANGED,PBF_BUSY,
-    PBF_Q_BLUR=10,PBF_Q_POSE=11,PBF_Q_EYE=12,PBF_Q_LM=13,PBF_Q_VERIFY=14,PBF_Q_SMALL=15,PBF_Q_CROP=16
+    PBF_Q_BLUR=10,PBF_Q_POSE=11,PBF_Q_EYE=12,PBF_Q_LM=13,PBF_Q_VERIFY=14,PBF_Q_SMALL=15,PBF_Q_CROP=16,
+    PBF_WRONG_VIP=17,PBF_NO_SLOT=18,PBF_UNTRUSTED=19,PBF_MULTI_FACE=20,PBF_DUP_CONFLICT=21
 };
 #define PBF_IS_QUALITY_ERR(e) ((e)==PBF_QUALITY || ((e)>=PBF_Q_BLUR && (e)<=PBF_Q_CROP))
 typedef struct {
@@ -51,6 +53,7 @@ _Static_assert(sizeof(Z8PbfDiag) == 48u, "Z8PbfDiag must be 48 B");
 void z8_pbface_draw(uint8_t *rgba,const Z8PbfView *v);
 int z8_pbface_detect(const Z8PbfImage *image,Z8PbfBox *boxes,uint32_t max);
 int z8_pbface_read(uint32_t id,uint8_t *dst,uint32_t cap,Z8PbfImage *image);
+int z8_pbface_read_center_path(const char *path,uint8_t *dst,uint32_t cap,Z8PbfImage *image,uint8_t *out_tier);
 int z8_pbface_refine(const Z8PbfImage *,Z8PbfBox *,uint32_t);
 int z8_pbface_roi(uint32_t,uint8_t *,uint32_t,Z8PbfImage *,Z8PbfBox,uint32_t,uint32_t);
 int z8_pbface_verify(const uint8_t *tile,const int32_t *lm);
@@ -66,9 +69,10 @@ typedef struct {
     uint64_t session_at,lease_us;
     uint32_t auto_roi,auto_fallback_done;
     Z8PbfBox auto_box;
+    uint32_t target,request_gen,request_vgen,request_seq,pose,opened_seq;
     Z8PbfDiag diag;
     uint16_t preview_w,preview_h;
-    uint8_t preview_valid,_pad_pv;
+    uint8_t preview_valid,sn_fallback_tried,fast_tier,_pad_pv;
     uint8_t tile[96*144];
     uint16_t preview_rgb565[96*96];
 } Z8Pbf;
@@ -86,9 +90,15 @@ typedef struct {
 #define PBF_462
 #endif
 int z8_pbf_bind(Z8Pbf *);
+int z8_pbf_try_auto_open(Z8Pbf *, uint32_t, uint32_t);
 int z8_pbf_advance(Z8Pbf *,uint32_t,uint32_t,uint32_t,uint64_t);
 void z8_pbf_finish(Z8Pbf *,int,int);
 int z8_pbf_interrupted(void);
 void z8_fp_album_tick(void);
+int z8_p0_direct_is_active(void);
+int z8_p0_direct_poll(Z8Pbf *p,uint64_t now_us,int paused,char out_path[32]);
+void z8_p0_direct_on_decoded(Z8Pbf *p,int ok,int n,uint8_t tier,uint16_t decode_ms,uint8_t *portrait_buf_51200,uint64_t now_us);
+int z8_pbf_cas_job(Z8Pbf *p,uint32_t expected,uint32_t desired);
+void z8_pbf_kick_face_start(void);
 
 #endif

@@ -13,6 +13,23 @@ static inline uint32_t icon32_orientation(void) {
 
 typedef struct { uint16_t x,y,w,h; } Icon32Rect;
 
+/* Same normalized half-short-edge as the upright photo crop. */
+static inline Icon32Rect guide_rect(uint32_t w,uint32_t h) {
+    uint32_t side=((w<h?w:h)/2u)&~1u;
+    return (Icon32Rect){(uint16_t)((w-side)/2u),(uint16_t)((h-side)/2u),(uint16_t)side,(uint16_t)side};
+}
+static inline void guide_pixels(uint8_t *pixels,uint32_t ready){
+    for(unsigned y=0u;y<64u;y++)for(unsigned x=0u;x<64u;x++){
+        unsigned ix=x<32u?x:63u-x,iy=y<32u?y:63u-y;
+        unsigned edge=ix<iy?ix:iy;
+        uint8_t *p=pixels+4u*(64u*y+x);
+        p[0]=(uint8_t)(edge==0u?(ready?40u:255u):0u);
+        p[1]=(uint8_t)(edge==0u?255u:0u);
+        p[2]=(uint8_t)(edge==0u?(ready?110u:255u):0u);
+        p[3]=(uint8_t)(edge==0u?255u:edge==1u?92u:0u);
+    }
+}
+
 /* Anchor fractions refer to the old scene. Destination extents are backing
  * pixels. The image renderer uses the same viewport for scene and target,
  * so both edges land on integers even on letterboxed/transposed outputs. */

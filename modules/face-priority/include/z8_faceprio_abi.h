@@ -508,6 +508,7 @@ _Static_assert(sizeof(((z8_faceprio_state_t *)0)->reserved) == 64u, "reserved 16
 #define Z8_FP_MR_FLAG_HARD_REVOKE      (1u << 26) /* 0x04000000u: active target revoked; drop lock immediately */
 #define Z8_FP_COMPAT_FLAG_FN_PCS_BAD   (1u << 27) /* 0x08000000u: FACENP PCS/compat self-audit bad */
 #define Z8_FP_COMPAT_FLAG_A1A_PRIMARY  (1u << 28) /* 0x10000000u: preserved legacy gallery routed to A1A-primary */
+#define Z8_FP_MR_FLAG_P0_CONFIRMED     (1u << 29) /* 0x20000000u: P0 ReID FSM authorized lock (0-lag RC3 handoff) */
 
 /* Flag bits for z8_faceprio_state_t.flags */
 #define Z8_FP_FLAG_STANDALONE_NO_NF    (1u << 0) /* Skip Z8NfControlState check (for pure PoC) */

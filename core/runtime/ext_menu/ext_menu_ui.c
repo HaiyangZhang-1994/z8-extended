@@ -14,6 +14,7 @@
 #include "ext_menu.h"
 #include "z8_voice_prompt.h"
 #include "z8_face_vault.h"
+#include "z8_p0_ux_bridge.h"
 #include "z8_faceprio_abi.h"
 #include "z8_subject_policy_abi.h"
 #include "z8_subject_policy_v2_abi.h"
@@ -84,7 +85,8 @@ enum ExtViewId {
     VIEW_FACE_LIST   = 8u,
     VIEW_FACE_DETAIL = 9u,
     VIEW_AF_OPT      = 10u,
-    VIEW_AF_MORE     = 11u
+    VIEW_AF_MORE     = 11u,
+    VIEW_PHOTO_SOURCE = 12u
 };
 
 /* ============================================================================
@@ -169,6 +171,9 @@ static const ExtLabel4 k_hdf_std     = LABEL4("Standard", "标准", "標準", "�
 static const ExtLabel4 k_hdf_bm      = LABEL4("Black Mist", "黑柔 (通透)", "黑柔 (通透)", "ブラックミスト");
 static const ExtLabel4 k_hdf_wm      = LABEL4("White Mist", "白柔 (柔雾)", "白柔 (柔和)", "ホワイトミスト");
 static const ExtLabel4 k_fs_mode     = LABEL4("Apply Mode", "应用模式", "套用模式", "適用モード");
+static const ExtLabel4 k_fs_raw      = LABEL4("RAW (NEF) Preview", "RAW 预览应用", "RAW 預覽套用", "RAW プレビュー");
+static const ExtLabel4 k_raw_hdf     = LABEL4("HDF Only", "仅 HDF", "僅 HDF", "HDF のみ");
+static const ExtLabel4 k_raw_all     = LABEL4("HDF + Grain", "HDF + 颗粒", "HDF + 顆粒", "HDF + グレイン");
 static const ExtLabel4 k_fs_live     = LABEL4("Live Link", "实况视频联动", "實況影片聯動", "ライブ連動");
 static const ExtLabel4 k_fs_wysi     = LABEL4("Live View Preview", "取景实时预览", "取景即時預覽", "ライブプレビュー");
 static const ExtLabel4 k_fs_xm6      = LABEL4("XM6 Engine", "XM6 加速", "XM6 加速", "XM6 エンジン");
@@ -214,18 +219,21 @@ static const ExtLabel4 k_fp_mode     = LABEL4("Priority Mode", "优先模式", "
 static const ExtLabel4 k_fp_m_reid   = LABEL4("Registered VIP", "已注册优先", "已註冊優先", "登録優先");
 static const ExtLabel4 k_fp_m_left   = LABEL4("Leftmost Face", "最左人脸", "最左人臉", "左優先");
 static const ExtLabel4 k_fp_m_right  = LABEL4("Rightmost Face", "最右人脸", "最右人臉", "右優先");
-extern void z8_fp_request_album(void);
-static const ExtLabel4 k_fp_album = LABEL4("Register from photo", "从照片注册", "從相片註冊", "画像から登録");
-static const ExtLabel4 k_fp_enroll   = LABEL4("New Registered Face", "注册人脸", "新增機身註冊人臉", "新規顔登録");
-static const ExtLabel4 k_fp_enr_go   = LABEL4("Start (LV)", "开始", "開始 (去取景)", "開始 (撮影画面)");
-static const ExtLabel4 k_fp_enr_arm  = LABEL4("Armed (Half-Press)", "半按快门开始", "半按去取景", "待機 (半押し)");
-static const ExtLabel4 k_fp_enr_err  = LABEL4("No Model on Card", "卡上缺少人脸模型", "卡上缺少人臉模型", "モデル未検出");
+extern int z8_fp_photo_session(uint32_t target, uint32_t capture);
+static const ExtLabel4 shot_label  = LABEL4("Take a photo","拍摄照片注册","拍攝照片註冊","撮影して登録");
+static const ExtLabel4 enable_review __attribute__((unused)) = LABEL4("Enable image review","请开启拍摄后显示","請開啟拍攝後顯示","撮影直後の画像確認をオン");
+static const ExtLabel4 album_label = LABEL4("Choose from photos","从相册注册","從相簿註冊","画像から登録");
+static const ExtLabel4 shot_add    = LABEL4("Take sample photo","拍摄照片补充","拍攝照片補充","撮影して追加");
+static const ExtLabel4 album_add   = LABEL4("Choose sample photo","从相册补充","從相簿補充","画像から追加");
+static const ExtLabel4 k_fp_enroll = LABEL4("Register person", "人像注册", "人像註冊", "人物登録");
+static const ExtLabel4 k_fp_cancel = LABEL4("Cancel registration", "取消注册", "取消註冊", "登録を中止");
+static const ExtLabel4 k_fp_busy = LABEL4("Try again later","请稍后重试","請稍後重試","しばらくお待ちください");
 static const ExtLabel4 k_fp_enr_vid  = LABEL4("Switch to Photo Mode", "请先切换至照片模式", "請先切換至照片模式", "静止画モードへ切替");
 static const ExtLabel4 k_fp_voice    = LABEL4("Enroll Voice Guide", "语音引导", "註冊語音引導", "登録音声ガイド");
 static const ExtLabel4 k_fp_v_voice  = LABEL4("Voice", "语音", "語音", "音声");
 static const ExtLabel4 k_fp_v_beep   = LABEL4("Tone Only", "仅提示音", "僅提示音", "電子音のみ");
 static const ExtLabel4 k_fp_learn    = LABEL4("Auto Learn", "自动学习", "自動補充記憶", "自動最適化");
-static const ExtLabel4 k_fp_trig     = LABEL4("Capture Mode", "拍摄方式", "註冊拍攝方式", "登録撮影方式");
+static const ExtLabel4 k_fp_trig     = LABEL4("Live view trigger", "实时取景触发方式", "實時取景觸發方式", "ライブビュー操作");
 static const ExtLabel4 k_fp_t_auto   = LABEL4("Steady + OK", "稳定后按OK", "穩定後按OK", "安定後にOK");
 static const ExtLabel4 k_fp_t_manual = LABEL4("Manual OK/S2", "手动拍摄", "手動OK/快門", "手動OK/シャッター");
 static const ExtLabel4 k_fp_list     = LABEL4("Registered People", "已注册人脸", "已註冊人臉列表", "登録リスト");
@@ -237,7 +245,6 @@ static const ExtLabel4 k_fp_s_strict = LABEL4("Strict", "严格", "精準", "高
 static const ExtLabel4 k_fp_mvip     = LABEL4("Multi-VIP Priority", "多目标优先级", "多目標優先級", "複数時の優先");
 static const ExtLabel4 k_fp_mv_ord   = LABEL4("List Order (#1..#8)", "按列表顺序", "按列表順序", "リスト順");
 static const ExtLabel4 k_fp_mv_best  = LABEL4("Best Match", "最佳匹配", "最佳匹配", "一致度優先");
-static const ExtLabel4 k_fp_hotkey   = LABEL4("Photo LV Hotkey", "取景快捷键", "取景快捷鍵", "撮影時ボタン");
 static const ExtLabel4 k_fp_reload   = LABEL4("Reload Card Gallery", "重新载入人脸库", "重新載入人臉庫", "顔データ再読込");
 static const ExtLabel4 k_fp_status   = LABEL4("Status", "状态", "狀態", "状態");
 static const ExtLabel4 k_fp_empty    = LABEL4("(Empty - Tap OK to Reg)", "未注册人脸  按 OK 注册", "(無資料 - 按 OK 註冊)", "(未登録 - OK で登録)");
@@ -246,7 +253,7 @@ static const ExtLabel4 k_fpd_up      = LABEL4("Move Priority Up", "上移", "優
 static const ExtLabel4 k_fpd_down    = LABEL4("Move Priority Down", "下移", "優先下移一位", "優先度を下げる");
 static const ExtLabel4 k_fpd_pin     = LABEL4("Pin as #1 Priority", "移至首位", "設為第一優先", "最優先 (#1) に固定");
 static const ExtLabel4 k_fpd_inspect = LABEL4("View Sample Photos", "查看样本照片", "檢視樣本照片", "登録サンプル確認");
-static const ExtLabel4 k_fpd_angle   = LABEL4("Add Side / Angle (LV)", "补拍其他角度", "補充多角度 (取景)", "横顔・角度追加 (撮影)");
+static const ExtLabel4 k_fpd_angle   = LABEL4("Add sample", "补充学习样本", "補充樣本", "サンプル追加");
 static const ExtLabel4 k_fpd_rstlrn  = LABEL4("Reset Learned Data", "重置学习样本", "重設記憶樣本", "自動データ消去");
 static const ExtLabel4 k_fpd_del     = LABEL4("Delete Person", "删除此人", "刪除此人物", "削除");
 static const ExtLabel4 k_fpd_delcfm  = LABEL4("Tap OK again to Delete!", "再按 OK 确认删除", "再次按 OK 確認刪除!", "もう一度 OK で削除!");
@@ -560,17 +567,18 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     switch (view) {
     case VIEW_ROOT:        return 10u;
     case VIEW_LIVE:        return 7u;
-    case VIEW_FILMSIM:     return 12u;
+    case VIEW_FILMSIM:     return 13u;
     case VIEW_LUT:         return 8u;
     case VIEW_C64:         return 6u;
     case VIEW_SQ:          return 7u;
-    case VIEW_FACEPRIO:    return 14u;
+    case VIEW_FACEPRIO:    return 12u;
     case VIEW_FACE_LIST: {
         uint32_t n = s->fp_person_count;
         if (n > Z8_ENROLL_MAX_UI_PERSONS) n = Z8_ENROLL_MAX_UI_PERSONS;
         return (n == 0u) ? 2u : (1u + n);
     }
     case VIEW_FACE_DETAIL: return 9u;
+    case VIEW_PHOTO_SOURCE: return 3u;
     case VIEW_AF_OPT:      return sizeof(af_main_rows);
     case VIEW_AF_MORE:     return sizeof(af_more_rows);
     case VIEW_DIAG:        return 6u;
@@ -732,9 +740,13 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
                                   (s->fs_cfg.hdf_style == Z8_HDF_STYLE_WHITE_MIST) ? &k_hdf_wm : &k_hdf_std;
             wb_kv_lbl(b, &k_fs_hdf_sty, hs, lang);
         } else if (row == 7u) wb_kv_lbl(b, &k_fs_mode, s->fs_cfg.apply_mode ? &k_per_np3 : &k_global, lang);
-        else if (row == 8u) wb_kv_lbl(b, &k_fs_live, s->fs_cfg.live_link ? &k_on : &k_off, lang);
-        else if (row == 9u) wb_kv_lbl(b, &k_fs_wysi, s->fs_cfg.wysiwyg_preview ? &k_on : &k_off, lang);
-        else if (row == 10u) wb_kv_lbl(b, &k_fs_xm6, s->fs_cfg.xm6_mode ? &k_arm_only : &k_auto, lang);
+        else if (row == 8u) {
+            const ExtLabel4 *rm = (s->fs_cfg.raw_apply == Z8_RAW_APPLY_HDF_ONLY)  ? &k_raw_hdf :
+                                  (s->fs_cfg.raw_apply == Z8_RAW_APPLY_HDF_GRAIN) ? &k_raw_all : &k_off;
+            wb_kv_lbl(b, &k_fs_raw, rm, lang);
+        } else if (row == 9u) wb_kv_lbl(b, &k_fs_live, s->fs_cfg.live_link ? &k_on : &k_off, lang);
+        else if (row == 10u) wb_kv_lbl(b, &k_fs_wysi, s->fs_cfg.wysiwyg_preview ? &k_on : &k_off, lang);
+        else if (row == 11u) wb_kv_lbl(b, &k_fs_xm6, s->fs_cfg.xm6_mode ? &k_arm_only : &k_auto, lang);
         else {
             const ExtLabel4 *ds = (s->xm6_diag_state == Z8_NF_XM6_DIAG_RUNNING) ? &k_diag_busy :
                                   (s->xm6_diag_state == Z8_NF_XM6_DIAG_PASS)    ? &k_diag_pass :
@@ -840,8 +852,6 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         break;
 
     case VIEW_FACEPRIO:
-        if (row == 3u) { wb_cat_w(b,pick4(u->face_video_warn==2u ? &k_fp_enr_vid : &k_fp_album,lang)); wb_cat_a(b," >"); break; }
-        if (row>3u) --row;
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
         else if (row == 1u) {
             const ExtLabel4 *ml = (s->fp_mode == Z8_FP_MODE_REID)      ? &k_fp_m_reid :
@@ -849,14 +859,9 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
                                   (s->fp_mode == Z8_FP_MODE_RIGHTMOST) ? &k_fp_m_right : &k_off;
             wb_kv_lbl(b, &k_fp_mode, ml, lang);
         } else if (row == 2u) {
-            const ExtLabel4 *el = u->face_video_warn==1u
-                                ? &k_fp_enr_vid
-                                : (s->fp_enroll_state == Z8_ENROLL_ERROR && s->fp_enroll_err == Z8_ENROLL_ERR_NO_MODEL)
-                                ? &k_fp_enr_err
-                                : (s->fp_enroll_state != Z8_ENROLL_IDLE)
-                                ? &k_fp_enr_arm
-                                : &k_fp_enr_go;
-            wb_kv_lbl(b, &k_fp_enroll, el, lang);
+            int idle = (s->fp_enroll_state == Z8_ENROLL_IDLE);
+            wb_cat_w(b, pick4(idle ? &k_fp_enroll : &k_fp_cancel, lang));
+            if (idle) wb_cat_a(b, " >");
         } else if (row == 3u) {
             wb_cat_w(b, pick4(&k_fp_list, lang));
             wb_cat_a(b, ": ");
@@ -871,22 +876,16 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         } else if (row == 6u) {
             wb_kv_lbl(b, &k_fp_mvip, (s->fp_multi_vip_policy == Z8_FP_VIP_POLICY_BEST) ? &k_fp_mv_best : &k_fp_mv_ord, lang);
         } else if (row == 7u) {
-            wb_cat_w(b, pick4(&k_fp_hotkey, lang));
-            wb_cat_a(b, ": ");
-            if (s->fp_hotkey_btn == Z8_FP_HOTKEY_FN2) wb_cat_a(b, "Fn2");
-            else if (s->fp_hotkey_btn == Z8_FP_HOTKEY_FN3) wb_cat_a(b, "Fn3");
-            else wb_cat_w(b, pick4(&k_off, lang));
-        } else if (row == 8u) {
             const ExtLabel4 *vl = (s->fp_voice_mode == Z8_VOICE_MODE_OFF)       ? &k_off :
                                   (s->fp_voice_mode == Z8_VOICE_MODE_BEEP_ONLY) ? &k_fp_v_beep : &k_fp_v_voice;
             wb_kv_lbl(b, &k_fp_voice, vl, lang);
-        } else if (row == 9u) {
+        } else if (row == 8u) {
             wb_kv_lbl(b, &k_fp_learn, s->fp_auto_learn_on ? &k_on : &k_off, lang);
-        } else if (row == 10u) {
+        } else if (row == 9u) {
             wb_kv_lbl(b, &k_fp_trig,
                       (s->fp_enroll_trigger_mode == Z8_ENROLL_TRIG_MANUAL) ? &k_fp_t_manual : &k_fp_t_auto,
                       lang);
-        } else if (row == 11u) {
+        } else if (row == 10u) {
             wb_cat_w(b, pick4(&k_fp_reload, lang));
         } else {
             wb_cat_w(b, pick4(&k_fp_status, lang));
@@ -907,11 +906,23 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         }
         break;
 
+    case VIEW_PHOTO_SOURCE: {
+        const ExtLabel4 *label = (row == 0u) ? &k_back_up :
+            (row == 1u) ? &shot_label : &album_label;
+        if (u->face_sel_slot < 8u && row == 1u) label = &shot_add;
+        if (u->face_sel_slot < 8u && row == 2u) label = &album_add;
+        if (row && u->face_video_warn == 1u) label = &k_fp_enr_vid;
+        if (row && u->face_video_warn == 4u + row) label = &k_fp_busy;
+        wb_cat_w(b, pick4(label, lang));
+        if (row && u->face_sel_slot < 8u) { wb_cat_a(b, "  VIP "); wb_cat_u32(b, u->face_sel_slot + 1u); }
+        break;
+    }
     case VIEW_FACE_LIST:
         if (row == 0u) {
             wb_cat_w(b, pick4(&k_back_up, lang));
         } else if (s->fp_person_count == 0u) {
             wb_cat_w(b, pick4(&k_fp_empty, lang));
+            wb_cat_a(b, " >");
         } else {
             uint32_t slot = row - 1u;
             if (slot < Z8_ENROLL_MAX_UI_PERSONS && s->fp_persons[slot].valid) {
@@ -929,6 +940,9 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
                 if (s->fp_active_vip_blue && s->fp_active_vip_person == (int32_t)slot) {
                     wb_cat_a(b, " *");
                 }
+                wb_cat_a(b, " >");
+            } else {
+                wb_cat_a(b, "VIP "); wb_cat_u32(b, slot + 1u); wb_cat_a(b, " ...");
             }
         }
         break;
@@ -957,7 +971,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             wb_cat_w(b, pick4(&k_fpd_angle, lang));
             wb_cat_a(b, " ("); wb_cat_u32(b, ps->angle_count); wb_cat_a(b, "/4");
             if (lcnt > 0u) { wb_cat_a(b, "+"); wb_cat_u32(b, lcnt); }
-            wb_cat_a(b, ")");
+            wb_cat_a(b, ") >");
         } else if (row == 7u) {
             wb_cat_w(b, pick4(&k_fpd_rstlrn, lang));
             wb_cat_a(b, " ("); wb_cat_u32(b, lcnt); wb_cat_a(b, "/4)");
@@ -1002,7 +1016,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
 
     case VIEW_DIAG:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
-        else if (row == 1u) wb_kv_a(b, &k_dg_fw, "C 4.64 AI+S&Q EL1", lang);
+        else if (row == 1u) wb_kv_a(b, &k_dg_fw, "C 4.71r2 AI+S&Q EL1", lang);
         else if (row == 2u) {
             wb_cat_w(b, pick4(&k_dg_saves, lang));
             wb_cat_a(b, ": OK "); wb_cat_u32(b, s->cfg_saves_ok);
@@ -1054,8 +1068,14 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
     uint32_t lang = ROM_LANGUAGE();
     uint32_t cnt = view_row_count(u->view, &snap);
 
-    /* Hash snapshot + UI state so periodic timer only repaints on real changes */
-    uint32_t h = ext_crc32_ieee((const uint8_t *)&snap, sizeof(snap));
+    /* Do not dirty the native touch-scroll backing surface on unrelated AF counters.
+     * Hash the actual localized rows and header, never struct padding. */
+    uint32_t h = snap.safe_bypass ^ (snap.bypass_reason << 4) ^ (snap.active_drive << 12);
+    for (uint32_t i=0; i<cnt; ++i) {
+        WBuf row;
+        format_row(u,&snap,i,lang,&row);
+        h = (h * 16777619u) ^ ext_crc32_ieee((const uint8_t *)row.buf, (row.len+1u)*2u);
+    }
     h ^= (u->view << 24u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^
          (u->face_sel_slot << 4u) ^ (u->face_video_warn << 3u) ^ (u->face_del_armed << 2u) ^ u->reset_done;
 
@@ -1075,6 +1095,13 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
             format_row(u, &snap, i, lang, &wb);
             void *node = ROM_FIND_WIDGET(EXT_ROW_BASE_ITEM + i, page + 0x18u);
             bind_wide_slot(node, i, lang, wb.buf);
+        }
+        /* Focus after binding the actual text, including the native row cursor. */
+        if ((u->view == VIEW_FACE_LIST || u->view == VIEW_PHOTO_SOURCE) && relayout && cnt > 1u) {
+            ROM_ROW_FOCUS(page, 0u, 0u);
+            st_u16(page + 0x32u, 1u);
+            ROM_ROW_FOCUS(page, 1u, 1u);
+            ROM_SCROLLBAR(page);
         }
         void *st = ROM_FIND_WIDGET(TITLE_STATUS, page + 0x18u);
         if (st) {
@@ -1154,6 +1181,22 @@ static void leave_subview(ExtUiCtx *u) {
         render_view(u, u->page, 1, 0);
         return;
     }
+    if (u->view == VIEW_PHOTO_SOURCE) {
+        uint32_t origin = (u->face_sel_slot < 8u) ? 6u : (u->face_sel_slot == 9u) ? 1u : 2u;
+        u->view = (u->face_sel_slot < 8u) ? VIEW_FACE_DETAIL :
+            (u->face_sel_slot == 9u) ? VIEW_FACE_LIST : VIEW_FACEPRIO;
+        if (u->face_sel_slot >= 8u) u->face_sel_slot = 0u;
+        render_view(u, u->page, 1, 0);
+        if (origin < u->row_count && abs_row(u->page) != origin) {
+            ROM_ROW_FOCUS(u->page, abs_row(u->page), 0u);
+            st_u16(u->page + 0x32u, (uint16_t)origin);
+            ROM_ROW_FOCUS(u->page, origin, 1u);
+            ROM_SCROLLBAR(u->page);
+            ROM_MARK(u->page + 0x18u, UINT64_C(0x403efe48));
+            ROM_REDRAW(UINT64_C(0x403efe74), 3u, 7u);
+        }
+        return;
+    }
     if (u->view == VIEW_FACE_DETAIL) {
         u->view = VIEW_FACE_LIST;
         render_view(u, u->page, 1, 0);
@@ -1181,7 +1224,7 @@ int ext_menu_back_action(void *action_arg) {
     return 0;
 }
 
-ENROLL_WIRE_SECTION static int ext_try_start_face_enroll(ExtUiCtx *u, int32_t slot) {
+ENROLL_WIRE_SECTION __attribute__((unused)) static int ext_try_start_face_enroll(ExtUiCtx *u, int32_t slot) {
     if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA != 0u) {
         u->face_video_warn = 1u;
         return 0; /* Video mode: remain in menu displaying "Switch to Photo Mode" */
@@ -1293,15 +1336,18 @@ int ext_menu_activate(void *action_arg) {
             c.apply_mode = c.apply_mode ? 0u : 1u;
             ext_cfg_apply_filmsim(&c);
         } else if (row == 8u) {
-            c.live_link = c.live_link ? 0u : 1u;
+            c.raw_apply = (uint8_t)((c.raw_apply + 1u) % Z8_RAW_APPLY_COUNT);
             ext_cfg_apply_filmsim(&c);
         } else if (row == 9u) {
-            c.wysiwyg_preview = c.wysiwyg_preview ? 0u : 1u;
+            c.live_link = c.live_link ? 0u : 1u;
             ext_cfg_apply_filmsim(&c);
         } else if (row == 10u) {
-            c.xm6_mode = c.xm6_mode ? 0u : 1u;
+            c.wysiwyg_preview = c.wysiwyg_preview ? 0u : 1u;
             ext_cfg_apply_filmsim(&c);
         } else if (row == 11u) {
+            c.xm6_mode = c.xm6_mode ? 0u : 1u;
+            ext_cfg_apply_filmsim(&c);
+        } else if (row == 12u) {
             ext_cfg_request_action(Z8_NF_ACT_XM6_DIAG);
         }
         break;
@@ -1337,19 +1383,6 @@ int ext_menu_activate(void *action_arg) {
         break;
 
     case VIEW_FACEPRIO:
-        if (row == 3u) {
-            if (s.fp_enroll_state!=Z8_ENROLL_IDLE || s.safe_bypass) return 0;
-            if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) {
-                u->face_video_warn=2u; break;
-            }
-            if (!ROM_PLAY_ALLOWED()) return 0;
-            z8_fp_request_album();
-            release_ui(u);
-            ROM_EXIT_MENU_TO_PLAYBACK();
-            return 0;
-        }
-        if (row>3u) --row;
-        if (row != 2u) u->face_video_warn = 0u;
         if (row == 1u) {
             /* Cycle: Off -> Registered VIP -> Leftmost -> Rightmost -> Off */
             uint32_t nxt = (s.fp_mode == Z8_FP_MODE_OFF)      ? Z8_FP_MODE_REID :
@@ -1358,13 +1391,23 @@ int ext_menu_activate(void *action_arg) {
             ext_cfg_apply_faceprio(nxt, s.fp_blue_box_on, s.fp_sensitivity,
                                    s.fp_multi_vip_policy, s.fp_hotkey_btn);
         } else if (row == 2u) {
-            if (s.fp_enroll_state == Z8_ENROLL_IDLE || s.fp_enroll_state == Z8_ENROLL_ERROR) {
-                if (ext_try_start_face_enroll(u, -1)) return 0;
-            } else {
-                u->face_video_warn = 0u;
+            if (s.fp_enroll_state != Z8_ENROLL_IDLE) {
                 z8_face_enroll_cancel();
+            } else if (!s.safe_bypass) {
+                u->face_sel_slot = 8u;
+                u->view = VIEW_PHOTO_SOURCE;
+                u->face_video_warn = 0u;
+                render_view(u, u->page, 1, 0);
+                return 0;
             }
         } else if (row == 3u) {
+            if (!s.safe_bypass && s.fp_enroll_state == Z8_ENROLL_IDLE) {
+                /* P0: Launch Nikon-aesthetic 2x4 Avatar Grid (reuses 912 KB inspector canvas!) */
+                z8_p0_grid_open(0u);
+                release_ui(u);
+                ROM_EXIT_MENU_TO_LV();
+                return 0;
+            }
             u->face_del_armed = 0u;
             u->view = VIEW_FACE_LIST;
             render_view(u, u->page, 1, 0);
@@ -1381,30 +1424,43 @@ int ext_menu_activate(void *action_arg) {
             ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, s.fp_sensitivity,
                                    np, s.fp_hotkey_btn);
         } else if (row == 7u) {
-            uint32_t nh = (s.fp_hotkey_btn + 1u) % Z8_FP_HOTKEY_COUNT;
-            ext_cfg_apply_faceprio(s.fp_mode, s.fp_blue_box_on, s.fp_sensitivity,
-                                   s.fp_multi_vip_policy, nh);
-        } else if (row == 8u) {
             uint32_t nv = (s.fp_voice_mode + 1u) % Z8_VOICE_MODE_COUNT;
             ext_cfg_apply_face_voice_mode(nv);
-        } else if (row == 9u) {
+        } else if (row == 8u) {
             ext_cfg_apply_face_auto_learn(s.fp_auto_learn_on ? 0u : 1u);
-        } else if (row == 10u) {
+        } else if (row == 9u) {
             uint32_t nt = (s.fp_enroll_trigger_mode + 1u) % Z8_ENROLL_TRIG_COUNT;
             ext_cfg_apply_face_trigger_mode(nt);
-        } else if (row == 11u) {
+        } else if (row == 10u) {
             ext_cfg_request_action(Z8_NF_ACT_RELOAD_FACE);
         }
         break;
 
+    case VIEW_PHOTO_SOURCE: {
+        uint32_t target = (u->face_sel_slot < 8u) ? (u->face_sel_slot + 1u) : 0u;
+        if (s.safe_bypass || s.fp_enroll_state != Z8_ENROLL_IDLE ||
+            (target && (target > s.fp_person_count || !s.fp_persons[target - 1u].valid))) return 0;
+        if (row != 1u && row != 2u) return 0;
+        if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) { u->face_video_warn = 1u; break; }
+        /* r4: Shoot-Photo (row==1) works independently of Picture Review (0x02000408) via P0DC DCF
+         * write-complete observer; Album (row==2) requires playback allowed. */
+        if (row == 2u && !ROM_PLAY_ALLOWED()) { u->face_video_warn = 4u + row; break; }
+        if (!z8_fp_photo_session(target, row == 1u ? 1u : 0u)) { u->face_video_warn = 4u + row; break; }
+        release_ui(u);
+        if (row == 1u) ROM_EXIT_MENU_TO_LV(); else ROM_EXIT_MENU_TO_PLAYBACK();
+        return 0;
+    }
     case VIEW_FACE_LIST:
         if (s.fp_person_count == 0u) {
-            if (ext_try_start_face_enroll(u, -1)) return 0;
-            u->view = VIEW_FACEPRIO;
+            if (s.safe_bypass || s.fp_enroll_state != Z8_ENROLL_IDLE) return 0;
+            u->face_sel_slot = 9u; /* return to empty list */
+            u->face_video_warn = 0u;
+            u->view = VIEW_PHOTO_SOURCE;
             render_view(u, u->page, 1, 0);
             return 0;
         }
-        if (row >= 1u && (row - 1u) < s.fp_person_count && (row - 1u) < Z8_ENROLL_MAX_UI_PERSONS) {
+        if (row >= 1u && (row - 1u) < s.fp_person_count && (row - 1u) < Z8_ENROLL_MAX_UI_PERSONS &&
+            s.fp_persons[row - 1u].valid) {
             u->face_sel_slot  = row - 1u;
             u->face_del_armed = 0u;
             u->view = VIEW_FACE_DETAIL;
@@ -1440,8 +1496,8 @@ int ext_menu_activate(void *action_arg) {
             ROM_EXIT_MENU_TO_LV();
             return 0;
         } else if (row == 6u) {
-            if (ext_try_start_face_enroll(u, (int32_t)slot)) return 0;
-            u->view = VIEW_FACEPRIO;
+            u->view = VIEW_PHOTO_SOURCE;
+            u->face_video_warn = 0u;
             render_view(u, u->page, 1, 0);
             return 0;
         } else if (row == 7u) {

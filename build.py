@@ -59,8 +59,8 @@ def main(argv: list[str] | None = None) -> int:
 
     ap.add_argument('--stock', type=Path, help='Path to official Nikon Z8 C 3.11 Z_8_0311.bin')
     ap.add_argument('--output-dir', type=Path, help='Output directory for build artifacts')
-    ap.add_argument('--version', default='04.64', help='Public firmware version NN.NN (default: 04.64)')
-    ap.add_argument('--tag', default='p0', help='Internal 2-char build tag [a-z][0-9] (default: p0)')
+    ap.add_argument('--version', default='04.71', help='Public firmware version NN.NN (default: 04.71)')
+    ap.add_argument('--tag', default='p1', help='Internal 2-char build tag [a-z][0-9] (default: p1)')
     ap.add_argument('--live-clang', default='clang-21', help='Clang 21 binary for EL1 payloads')
     ap.add_argument('--movie-clang', default='clang-18', help='Optional Clang 18 binary for legacy movie_hook')
     ap.add_argument('--llvm-bin', type=Path, help='Optional directory containing ld.lld / llvm-objcopy / llvm-nm')

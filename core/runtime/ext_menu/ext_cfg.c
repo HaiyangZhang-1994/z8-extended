@@ -219,6 +219,7 @@ static void fs_cfg_finalize(Z8FilmSimConfig *c, uint32_t seq) {
     if (c->zf_blur_mode > Z8_ZF_BLUR_SHARP) c->zf_blur_mode = Z8_ZF_BLUR_DEFAULT;
     if (c->hdf_level > Z8_HDF_STRONG) c->hdf_level = Z8_HDF_OFF;
     if (c->hdf_style > Z8_HDF_STYLE_MAX) c->hdf_style = Z8_HDF_STYLE_STANDARD;
+    if (c->raw_apply > Z8_RAW_APPLY_MAX) c->raw_apply = Z8_RAW_APPLY_OFF;
     c->live_link       = c->live_link ? 1u : 0u;
     c->apply_mode      = c->apply_mode ? 1u : 0u;
     c->xm6_mode        = c->xm6_mode ? 1u : 0u;
@@ -242,6 +243,7 @@ static int fs_cfg_valid(const Z8FilmSimConfig *c) {
         c->zf_size < Z8_ZF_SIZE_MIN || c->zf_size > Z8_ZF_SIZE_MAX ||
         c->zf_blur_mode > 1u || c->hdf_level > Z8_HDF_STRONG ||
         c->hdf_style > Z8_HDF_STYLE_MAX ||
+        c->raw_apply > Z8_RAW_APPLY_MAX ||
         c->live_link > 1u || c->apply_mode > 1u || c->xm6_mode > 1u ||
         c->wysiwyg_preview > 1u)
         return 0;
@@ -256,6 +258,7 @@ static void fs_cfg_default(Z8FilmSimConfig *c) {
     c->zf_blur_mode    = Z8_ZF_BLUR_DEFAULT;
     c->hdf_level       = Z8_HDF_OFF;
     c->hdf_style       = Z8_HDF_STYLE_STANDARD;
+    c->raw_apply       = Z8_RAW_APPLY_OFF;
     c->live_link       = Z8_LIVE_LINK_OFF;
     c->apply_mode      = Z8_FS_APPLY_GLOBAL;
     c->xm6_mode        = Z8_XM6_MODE_AUTO;
@@ -1453,6 +1456,15 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
                          (best.reserved[2] < Z8_ENROLL_TRIG_COUNT) ? best.reserved[2] : Z8_ENROLL_TRIG_MANUAL,
                          __ATOMIC_RELEASE);
 
+        /* Native Photo f2 Custom Controls bindings: reserved[4..11] (4x u16 LE) -> Z8FpF2State */
+        z8_fp_f2_ensure_init();
+        volatile Z8FpF2State *f2st = z8_fp_f2_state();
+        for (uint32_t b = 0u; b < 4u; ++b) {
+            uint32_t m = (uint32_t)best.reserved[4u + 2u * b] |
+                         ((uint32_t)best.reserved[5u + 2u * b] << 8u);
+            __atomic_store_n(&f2st->f2_btn_mask[b], m & Z8_FP_F2_BTN_VALID_MASK, __ATOMIC_RELEASE);
+        }
+
         volatile z8_faceprio_state_t *fp = (volatile z8_faceprio_state_t *)(uintptr_t)Z8_FACEPRIO_STATE_VA;
         if (fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
             /* Post-4/4 Bug #2a fix: ALWAYS sync sensitivity thresholds & hysteresis on boot
@@ -1590,6 +1602,12 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_sq_reset_all();
         ext_cfg_apply_faceprio(Z8_FP_MODE_OFF, 1u, Z8_FP_SENS_STANDARD,
                                Z8_FP_VIP_POLICY_ORDER, Z8_FP_HOTKEY_OFF);
+        z8_fp_f2_ensure_init();
+        for (uint32_t b = 0u; b < 4u; ++b) {
+            __atomic_store_n(&z8_fp_f2_state()->f2_btn_mask[b], 0u, __ATOMIC_RELEASE);
+            ctx->fp_cfg.reserved[4u + 2u * b] = 0u;
+            ctx->fp_cfg.reserved[5u + 2u * b] = 0u;
+        }
         ext_cfg_apply_face_voice_mode(Z8_VOICE_MODE_VOICE);
         ext_cfg_apply_face_auto_learn(0u);
         ext_cfg_apply_face_trigger_mode(Z8_ENROLL_TRIG_MANUAL);
@@ -1794,6 +1812,14 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
             uint32_t vm = __atomic_load_n(&sh->voice_mode, __ATOMIC_ACQUIRE);
             ctx->fp_cfg.reserved[0] = (uint8_t)((vm < Z8_VOICE_MODE_COUNT) ? vm : 0u);
         }
+        const volatile Z8FpF2State *f2st = z8_fp_f2_state();
+        if (__atomic_load_n(&f2st->magic, __ATOMIC_ACQUIRE) == Z8_FP_F2_STATE_MAGIC) {
+            for (uint32_t b = 0u; b < 4u; ++b) {
+                uint32_t m = __atomic_load_n(&f2st->f2_btn_mask[b], __ATOMIC_ACQUIRE) & Z8_FP_F2_BTN_VALID_MASK;
+                ctx->fp_cfg.reserved[4u + 2u * b] = (uint8_t)(m & 0xFFu);
+                ctx->fp_cfg.reserved[5u + 2u * b] = (uint8_t)((m >> 8u) & 0xFFu);
+            }
+        }
         uint32_t ns = ctx->fp_slot ^ 1u;
         ctx->fp_seq++;
         ext_fp_cfg_finalize(&ctx->fp_cfg, ctx->fp_seq);
@@ -1881,6 +1907,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         ext_cfg_voice_shutdown(ctx);
         z8_face_vault_reset_dormant();
         z8_ai_ui_reset_dormant();
+        z8_fp_f2_reset_dormant();
         __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_SAFE_FLAG, __ATOMIC_RELEASE);
         __atomic_store_n(&c->enabled_mask, 0u, __ATOMIC_RELEASE);
@@ -1926,6 +1953,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
             z8_allinone_on_safe_or_eject();
             z8_face_vault_reset_dormant();
             z8_ai_ui_reset_dormant();
+            z8_fp_f2_reset_dormant();
             __atomic_store_n(&c->active_drive, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_NO_CARD, __ATOMIC_RELEASE);

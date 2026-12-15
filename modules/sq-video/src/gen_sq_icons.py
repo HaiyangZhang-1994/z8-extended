@@ -409,13 +409,162 @@ def render_menu_icon_72x36() -> Image.Image:
     return fg.resize((mw, mh), Image.Resampling.LANCZOS)
 
 
+def render_fp_f2_icon_72x36() -> Image.Image:
+    """Render 72x36 8-bit grayscale Nikon f2 native menu icon (0x810D, Registered face priority):
+    pure black (0) background, white (255) AF corner brackets framing a crisp human head-and-shoulders
+    silhouette with a sharp 5-point priority star at top-right (matching stock 0x1766 / 0x17F0 DNA)."""
+    mw, mh = 72, 36
+    W, H = mw * SS, mh * SS
+    fg = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(fg)
+
+    # 1. Clean human head-and-shoulders silhouette centered inside AF frame (cx=29)
+    cx = 29 * SS
+    # Head oval (y=7..18, clean 2px breathing gap below top AF rail)
+    hrx, hry = int(5.0 * SS), int(5.4 * SS)
+    hcy = int(12.6 * SS)
+    d.ellipse([cx - hrx, hcy - hry, cx + hrx, hcy + hry], fill=255)
+
+    # Smooth rounded shoulders dome (y=19.8..28.0, clipped cleanly above bottom AF rail!)
+    srx, sry = int(10.0 * SS), int(8.6 * SS)
+    scy = int(28.0 * SS)
+    d.ellipse([cx - srx, scy - sry, cx + srx, scy + sry], fill=255)
+    # Erase everything below y=28.0 so a crisp 2px black gap separates shoulders from bottom AF rail
+    d.rectangle([0, 28 * SS, W, H], fill=0)
+
+    # 2. Crisp pixel-aligned AF corner brackets (x=11..47, y=3..33, stroke=3px, arm=9x8px)
+    bx0, bx1 = 11 * SS, 47 * SS
+    by0, by1 = 3 * SS, 33 * SS
+    t = 3 * SS
+    arm_x = 9 * SS
+    arm_y = 8 * SS
+
+    # Top-left bracket
+    d.rectangle([bx0, by0, bx0 + arm_x - 1, by0 + t - 1], fill=255)
+    d.rectangle([bx0, by0, bx0 + t - 1, by0 + arm_y - 1], fill=255)
+    # Top-right bracket
+    d.rectangle([bx1 - arm_x, by0, bx1 - 1, by0 + t - 1], fill=255)
+    d.rectangle([bx1 - t, by0, bx1 - 1, by0 + arm_y - 1], fill=255)
+    # Bottom-left bracket
+    d.rectangle([bx0, by1 - t, bx0 + arm_x - 1, by1 - 1], fill=255)
+    d.rectangle([bx0, by1 - arm_y, bx0 + t - 1, by1 - 1], fill=255)
+    # Bottom-right bracket
+    d.rectangle([bx1 - arm_x, by1 - t, bx1 - 1, by1 - 1], fill=255)
+    d.rectangle([bx1 - t, by1 - arm_y, bx1 - 1, by1 - 1], fill=255)
+
+    # Replace the top right corner with a priority star.
+    d.rectangle([37*SS, 0, W-1, 14*SS], fill=0)
+    star = [(47,0),(49,6),(56,6),(51,10),(53,17),
+            (47,13),(41,17),(43,10),(38,6),(45,6)]
+    d.polygon([(x*SS,y*SS) for x,y in star], fill=255)
+    return fg.resize((mw, mh), Image.Resampling.BOX)
+
+
+def format_png_c_array(name: str, png_bytes: bytes, section_macro: str = "") -> str:
+    sec = f" {section_macro}" if section_macro else ""
+    lines = [f"static const uint8_t {name}[{len(png_bytes)}]{sec} = {{"]
+    for i in range(0, len(png_bytes), 16):
+        chunk = ", ".join(f"0x{b:02x}" for b in png_bytes[i:i + 16])
+        lines.append(f"    {chunk},")
+    lines.append("};")
+    return "\n".join(lines)
+
+
+def update_sq_imenu_pngs_header(hdr_path: Path, png13_bytes: bytes) -> None:
+    """Update sq_imenu_pngs.h cleanly in-place to 14 PNGs (0x8100..0x810D) preserving 00..12 verbatim."""
+    import re
+    txt = hdr_path.read_text(encoding="utf-8")
+    # Preserve arrays k_sq_imenu_png_00 .. k_sq_imenu_png_12 verbatim
+    m_arrs = re.search(
+        r"(static const uint8_t k_sq_imenu_png_00\[\d+\]\s*=\s*\{.*?static const uint8_t k_sq_imenu_png_12\[\d+\]\s*=\s*\{.*?\};)",
+        txt,
+        flags=re.DOTALL,
+    )
+    if not m_arrs:
+        raise ValueError(f"Could not locate k_sq_imenu_png_00..12 in {hdr_path}")
+    existing_arrays = m_arrs.group(1)
+
+    sizes = [int(sz) for sz in re.findall(r"static const uint8_t k_sq_imenu_png_(?:0\d|1[012])\[(\d+)\]", existing_arrays)]
+    if len(sizes) != 13:
+        raise ValueError(f"Expected 13 existing PNG arrays, found {len(sizes)}")
+    sizes.append(len(png13_bytes))
+
+    out = [
+        "/* Auto-generated 14 Nikon Z8 8-bit grayscale PNG icons:",
+        " *   - 0x8100..0x810B: 88x36 S&Q Video i-menu tiles (12 modes)",
+        " *   - 0x810C: 72x36 S&Q g2/g1 menu icon",
+        " *   - 0x810D: 72x36 Registered Face Priority f2 menu icon (placed in Bank 29 .fp_f2_menu)",
+        " */",
+        "#ifndef Z8_SQ_IMENU_PNGS_H",
+        "#define Z8_SQ_IMENU_PNGS_H",
+        "#include <stdint.h>",
+        "",
+        "#define Z8_SQ_IMENU_BMP_BASE   0x8100u",
+        "#define Z8_SQ_IMENU_BMP_COUNT  14u",
+        "#define Z8_SQ_MENU_ICON_BMP    0x810Cu",
+        "#ifndef Z8_FP_F2_MENU_ICON_BMP",
+        "#define Z8_FP_F2_MENU_ICON_BMP 0x810Du",
+        "#endif",
+        "",
+        "#if defined(__aarch64__) && !defined(V71R7_HOST_TEST)",
+        '#define Z8_FP_F2_PNG_RODATA __attribute__((section(".fp_f2_menu.rodata")))',
+        "#else",
+        "#define Z8_FP_F2_PNG_RODATA",
+        "#endif",
+        "",
+        existing_arrays,
+        "",
+        format_png_c_array("k_sq_imenu_png_13", png13_bytes, "Z8_FP_F2_PNG_RODATA"),
+        "",
+        "static const uint8_t *const k_sq_imenu_png_ptrs[Z8_SQ_IMENU_BMP_COUNT] = {",
+    ]
+    for i in range(14):
+        out.append(f"    k_sq_imenu_png_{i:02d},")
+    out.append("};")
+    out.append("")
+    out.append("static const uint32_t k_sq_imenu_png_sizes[Z8_SQ_IMENU_BMP_COUNT] = {")
+    for sz in sizes:
+        out.append(f"    {sz}u,")
+    out.append("};")
+    out.append("")
+    out.append("#endif /* Z8_SQ_IMENU_PNGS_H */")
+    hdr_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out-header", type=Path, required=True)
-    ap.add_argument("--preview-dir", type=Path, required=True)
+    ap.add_argument("--out-header", type=Path, default=None)
+    ap.add_argument("--preview-dir", type=Path, default=None)
     ap.add_argument("--bg-png", type=Path, default=None)
     ap.add_argument("--out-menu-png", type=Path, default=None)
+    ap.add_argument("--out-fp-f2-png", type=Path, default=None)
+    ap.add_argument("--update-imenu-pngs", type=Path, default=None)
     args = ap.parse_args()
+
+    if args.out_fp_f2_png or args.update_imenu_pngs:
+        import io
+        im_f2 = render_fp_f2_icon_72x36()
+        assert im_f2.size == (72, 36) and im_f2.mode == "L"
+        buf = io.BytesIO()
+        im_f2.save(buf, format="PNG", optimize=True)
+        png13_bytes = buf.getvalue()
+        if args.out_fp_f2_png:
+            args.out_fp_f2_png.parent.mkdir(parents=True, exist_ok=True)
+            args.out_fp_f2_png.write_bytes(png13_bytes)
+            # Also save a crisp 6x zoomed preview right next to it on dark Nikon menu background
+            zoom = Image.new("RGB", (72 * 6 + 32, 36 * 6 + 32), (24, 24, 24))
+            fg_rgb = Image.merge("RGB", (im_f2, im_f2, im_f2)).resize((72 * 6, 36 * 6), Image.Resampling.NEAREST)
+            zoom.paste(fg_rgb, (16, 16))
+            zoom.save(args.out_fp_f2_png.with_name(args.out_fp_f2_png.stem + "_6x.png"))
+            print(f"Saved 72x36 f2 icon 0x810D PNG: {args.out_fp_f2_png} ({len(png13_bytes)} B)")
+        if args.update_imenu_pngs:
+            update_sq_imenu_pngs_header(args.update_imenu_pngs, png13_bytes)
+            print(f"Updated {args.update_imenu_pngs} with 14th icon k_sq_imenu_png_13 ({len(png13_bytes)} B)")
+        if args.out_header is None and args.preview_dir is None:
+            return
+
+    if args.out_header is None or args.preview_dir is None:
+        ap.error("--out-header and --preview-dir are required unless only --out-fp-f2-png/--update-imenu-pngs is passed")
 
     args.preview_dir.mkdir(parents=True, exist_ok=True)
 

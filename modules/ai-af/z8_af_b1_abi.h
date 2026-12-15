@@ -451,6 +451,7 @@ static inline void z8_af_b1_read_user_af_center_q12(int32_t *out_cx_q12, int32_t
 #endif
 
 #ifdef Z8_AF_B1_HOST_TEST
+struct z8_ai_hub_state;
 typedef struct z8_af_b1_host_env {
     z8_nf_ctrl_view_t          *nf_ctrl;
     Z8AfB1State                *b1_state;
@@ -466,6 +467,7 @@ typedef struct z8_af_b1_host_env {
     uint8_t                    *l4_af_in_focus;
     uint64_t                  (*now_us_fn)(void);
     const uint32_t             *photo_af_area_mode;  /* Optional 0x0A03D484A0 SettingDB mode */
+    struct z8_ai_hub_state     *ai_hub;              /* Optional AIH1 hub for Wave2 epoch check */
 } z8_af_b1_host_env_t;
 
 void z8_af_b1_set_host_env(const z8_af_b1_host_env_t *env);

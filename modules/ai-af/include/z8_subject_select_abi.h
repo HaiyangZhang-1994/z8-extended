@@ -250,7 +250,13 @@ typedef struct z8_subject_group {
     uint32_t selection_rank;               /* +0x14: z8_selection_rank_t (2=PRIMARY,1=SEC,0=CAND)  */
     uint32_t priority_flag;                /* +0x18: sub-priority / tie-break flag (from 0x40FF8174)*/
     int32_t  selected_part_cat;            /* +0x1C: active part z8_subject_category_t (or -1)     */
-    uint8_t  _reserved20[0x14];            /* +0x20..+0x33: auxiliary flags / counters             */
+    union {
+        uint8_t  _reserved20[0x14];        /* +0x20..+0x33: legacy raw slice                       */
+        struct {
+            uint8_t  _unused20[8];         /* +0x20..+0x27: unused / zero-filled (0x4100064C)      */
+            uint32_t family_detect_counts[3]; /* +0x28..+0x33: [0]=Human,[1]=Animal,[2]=Vehicle    */
+        };
+    };
     uint32_t state;                        /* +0x34: z8_subject_state_t (2 = ACTIVE)               */
     int32_t  generation_id;                /* +0x38: monotonic group creation/generation counter   */
     uint32_t _reserved3c;                  /* +0x3C                                                */
@@ -288,11 +294,17 @@ typedef struct z8_subject_part {
     uint8_t  _pad011[3];           /* +0x011..+0x013                                            */
     uint32_t detect_state;         /* +0x014: 0=none, 1=init, 2=detected, 3=lost (0x40FED1E4)   */
     uint64_t detect_ts;            /* +0x018: detection update timestamp (0x40FED218)           */
-    uint8_t  tracking_active;      /* +0x020: 1 if optical/template tracker active (0x40FE6E78) */
+    union {
+        uint8_t  tracking_active;  /* Legacy alias; true +0x020 is occluded / lost-hold (re_01) */
+        uint8_t  occluded_020;     /* +0x020: 1 if occluded / lost-hold (0x41009D38/9E60/9F98)  */
+    };
     uint8_t  _pad021[7];           /* +0x021..+0x027                                            */
     uint64_t track_ts;             /* +0x028: tracker update timestamp (0x40FED23C)             */
-    uint8_t  hold_active;          /* +0x030: 1 if coasting/holding (0x40FE6E68, 0x40FED200)    */
-    uint8_t  occluded_flag;        /* +0x031: 1 if occluded/suppressed (0x40FED260)             */
+    union {
+        uint8_t  hold_active;      /* Legacy alias; true +0x030 is KLT drift_flag (re_01)       */
+        uint8_t  klt_drift_030;    /* +0x030: KLT drift_flag (0=clean, 1=hold, 2=severe drift)  */
+    };
+    uint8_t  occluded_flag;        /* +0x031: secondary overlap/drift flag (0x40FED260)         */
     uint8_t  _pad032[6];           /* +0x032..+0x037                                            */
     uint64_t coast_ts;             /* +0x038: coast/lost timer timestamp (0x40FED0DC)           */
     uint8_t  stale_flag;           /* +0x040: 1 if stale/unreliable (0x40FED120, 0x410F08A8)    */
@@ -319,11 +331,17 @@ typedef struct z8_subject_part {
     uint8_t  eye_open_state_095;   /* +0x095: 3-bit state (0x4100CEB0)                          */
     uint8_t  _pad096;              /* +0x096                                                    */
     uint8_t  eye_open_state_097;   /* +0x097: 2-bit state (0x4100CEC8)                          */
-    uint8_t  _pad098[4];           /* +0x098..+0x09B                                            */
+    union {
+        uint8_t  _pad098[4];       /* Legacy alias; true +0x098 is KLT drift_mismatch_count     */
+        uint32_t klt_drift_cnt_098;/* +0x098: KLT drift mismatch counter (0x41009150/95D4)      */
+    };
     uint16_t aux_buf_len;          /* +0x09C: length of heap buffer at +0x0A0 (0x40FF88A0)      */
     uint16_t _pad09e;              /* +0x09E                                                    */
     void    *aux_feature_ptr;      /* +0x0A0: optional heap feature/history ptr (0x40FF887C)    */
-    uint32_t age_frames;           /* +0x0A8: age / lifetime counter (0x4100CE88)               */
+    union {
+        uint32_t age_frames;       /* Legacy alias; true +0x0A8 is color-hist EMD (re_01)       */
+        int32_t  hist_emd_0a8;     /* +0x0A8: color-hist EMD (drift thresh >= 9176 / 0x23D8)    */
+    };
     uint32_t _pad0ac;              /* +0x0AC                                                    */
     int16_t  sub_pt_raw_x;         /* +0x0B0: AnimalE sub-point raw X (0x41010DBC)              */
     int16_t  sub_pt_raw_y;         /* +0x0B2: AnimalE sub-point raw Y (0x41010DB8)              */
@@ -394,7 +412,10 @@ typedef struct z8_subject_part {
     uint8_t  _pad2ab;              /* +0x2AB                                                    */
     int32_t  group_id;             /* +0x2AC: owning z8_subject_group_t.group_id (0x40FF7FF8)   */
     int32_t  category_id;          /* +0x2B0: z8_subject_category_t (0..13) (0x41010BA8)        */
-    uint32_t miss_count;           /* +0x2B4: consecutive frames without raw detection          */
+    union {
+        uint32_t miss_count;       /* Legacy alias; true +0x2B4 is sub_species_id (re_01)       */
+        int32_t  sub_species_id;   /* +0x2B4: 1=Bird,2/3=Dog/Cat,4/5=Car/Moto,6=Train,7=Plane   */
+    };
     uint16_t hit_count;            /* +0x2B8: cumulative detection hit count (0x4100B130)       */
     uint8_t  _pad2ba[14];          /* +0x2BA..+0x2C7                                            */
     uint32_t state;                /* +0x2C8: z8_subject_state_t (2 = ACTIVE) (0x40FF7FE4)      */
@@ -584,10 +605,12 @@ typedef struct z8_af_subject_packet {
     uint8_t               flag_849;          /* +0x1D1D                                   */
     uint8_t               flag_1dfc;         /* +0x1D1E                                   */
     uint8_t               _pad1d1f;          /* +0x1D1F                                   */
-    int16_t               roi_x;             /* +0x1D20                                   */
-    int16_t               roi_y;             /* +0x1D22                                   */
-    int16_t               roi_w;             /* +0x1D24                                   */
-    int16_t               roi_h;             /* +0x1D26                                   */
+    /* Nikon SS_FRAME_RECT copied by 0x410FA8B0 and consumed by 0x4103D154 -> 0x0A03EE3D70
+     * (+0x1D20 byte = frame_rect_valid, +0x1D24/+0x1D26 = 384x256 frame_w/h): DO NOT MUTATE! */
+    int16_t               roi_x;             /* +0x1D20: SS_FRAME_RECT valid/x (READ-ONLY) */
+    int16_t               roi_y;             /* +0x1D22: SS_FRAME_RECT y       (READ-ONLY) */
+    int16_t               roi_w;             /* +0x1D24: SS_FRAME_RECT frame_w (READ-ONLY) */
+    int16_t               roi_h;             /* +0x1D26: SS_FRAME_RECT frame_h (READ-ONLY) */
 } z8_af_subject_packet_t;
 
 _Static_assert(sizeof(z8_af_subject_packet_t) == 0x1D28, "z8_af_subject_packet_t must be 0x1D28 bytes");

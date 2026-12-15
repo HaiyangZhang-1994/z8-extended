@@ -15,6 +15,7 @@
 #include "z8_face_geom_v2.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_face_vault.h"
+#include "fp_f2_ui.h"
 #include "ext_menu.h"
 
 #include <assert.h>
@@ -51,16 +52,8 @@ uint32_t z8_ai_crc32_buf(const uint8_t *buf, uint32_t len) {
     return ext_crc32_ieee(buf, len);
 }
 
-int  z8_face_insp_is_active(void) { return 0; }
-void z8_face_insp_close(void) {}
-void z8_face_insp_release_heap_buf(void) {}
-int  z8_face_insp_handle_keys(int in_lv, const uint8_t *raw_body, uint32_t *decoded_words,
-                              int32_t *out_reenter_slot, uint32_t *out_del_gal_arg) {
-    (void)in_lv; (void)raw_body; (void)decoded_words;
-    if (out_reenter_slot) *out_reenter_slot = -1;
-    if (out_del_gal_arg) *out_del_gal_arg = 0u;
-    return 0;
-}
+Z8FpF2State      z8_fp_f2_host_state;
+Z8FpF2HostMocks  z8_fp_f2_host_mocks;
 
 static void test_cfg_codecs_and_af_styles(void) {
     ExtFacePrioCfg fp;

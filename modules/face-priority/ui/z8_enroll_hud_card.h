@@ -431,6 +431,8 @@ typedef struct z8_enroll_shared_block {
     uint32_t pb_req_seq;    /* menu single writer (pure stlr) */
     uint32_t pb_ok_rel_seq; /* key task single writer: OK released for req_seq */
     uint32_t pb_abort_seq;  /* key task single writer: MENU/Play abort for req_seq */
+    uint32_t photo_target, photo_capture, photo_gen, photo_shot_seq, photo_vgen;
+    uint32_t guide_frame, guide_track; /* CPU2 only; HUD reads top 2 bits (448 B exact!) */
 } Z8EnrollSharedBlock;
 
 _Static_assert(offsetof(Z8EnrollSharedBlock, voice_clip_count) == 0x3Cu, "voice_clip_count offset +0x3C");

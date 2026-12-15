@@ -39,6 +39,12 @@ extern void z8_enroll_hud_release_heap_buf(void);
 extern int z8_face_insp_compose_scene_img(uint32_t status,
                                           uint8_t **out_scene_data, uint32_t *out_scene_cap,
                                           uint32_t *out_scene_bytes);
+extern int z8_p0_guide_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                         uint8_t **out_scene_data, uint32_t *out_scene_cap,
+                                         uint32_t *out_scene_bytes);
+extern int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                                  uint8_t **out_scene_data, uint32_t *out_scene_cap,
+                                                  uint32_t *out_scene_bytes);
 extern void z8_face_insp_release_heap_buf(void);
 extern void z8_sq_imenu_poll_redraw(void);
 #define FN(a,t) ((t)(uintptr_t)(a))
@@ -449,6 +455,9 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     int is_sq=(status&UINT32_C(0x80000000))!=0u;
     int is_ai=(status&UINT32_C(0x40000000))!=0u;
     int is_enr=is_ai&&((status&UINT32_C(0x20000000))!=0u);
+    int guide=(status&~UINT32_C(0xFF))==UINT32_C(0x48000000);
+    int is_dir=(status&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000);
+    _Static_assert(ICON32_SHOOT_MAX_PIXELS>=4096u,"guide backing");
     int is_insp=is_ai&&((status&UINT32_C(0x10000000))!=0u);
     Icon32Asset asset=icon32_shoot_select(target[0],target[1],target[2]);
     uint32_t vw=u->display.viewport[2]-u->display.viewport[0];
@@ -467,6 +476,9 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         } else {
             b=icon32_shoot_rect(vw,vh,14u,asset.y,asset.dw,asset.dh,UINT32_MAX,0u,asset.w);
         }
+    } else if(guide||is_dir||(is_insp&&(status&0x80u))) {
+        /* r5: Full-viewport aspect-matched Canon Dimmed Guide & Direct Confirm Dialog */
+        b=(Icon32Rect){0u,0u,(uint16_t)vw,(uint16_t)vh};
     } else if(is_insp) {
         /* Centered 600x380 Flagship Nikon Visual Face Sample Inspector Wall */
         b=icon32_rect(vw,vh,720u,480u,60u,50u,600u,380u);
@@ -487,7 +499,13 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     u->commands[n++]=(FxSceneCommand){FX_SCENE_RECT,x,y,b.w,b.h,0u};
     u->scene.data=u->badge_data;u->scene.data_capacity=sizeof(u->badge_data);
     u->scene.data_bytes=0u;
-    if(is_insp&&z8_face_insp_compose_scene_img(status,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+    if(is_dir) {
+        if(z8_p0_direct_confirm_compose_scene_img(status,vw,vh,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+            u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
+        }
+    } else if(guide&&z8_p0_guide_compose_scene_img(status,vw,vh,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+        u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
+    } else if(is_insp&&z8_face_insp_compose_scene_img(status,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
         u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
     } else if(is_enr&&z8_enroll_hud_compose_scene_img(status,0u,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
         u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
@@ -496,10 +514,15 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         for(uint32_t i=0;label[i]&&i<12u&&4u+i*6u+5u<=b.w&&b.h>=11u;i++)
             u->commands[n++]=(FxSceneCommand){FX_SCENE_GLYPH,(uint16_t)(x+4u+i*6u),(uint16_t)(y+4u),(uint16_t)label[i],1u,0xffffffu};
     } else {
-        FxSceneImage im={w,h,w*4u,FX_SCENE_RGBA8,sizeof(FxSceneImage),0u};
+        Icon32Rect fb=guide?guide_rect(vw,vh):b;
+        if(guide)u->commands[1]=(FxSceneCommand){FX_SCENE_RECT,fb.x,fb.y,fb.w,fb.h,0u};
+        uint32_t sw=guide?64u:w,sh=guide?64u:h;
+        FxSceneImage im={sw,sh,sw*4u,FX_SCENE_RGBA8,sizeof(FxSceneImage),0u};
         for(size_t j=0;j<sizeof(im);j++)u->badge_data[j]=((const uint8_t *)&im)[j];
         uint8_t *p=u->badge_data+sizeof(im);
-        if(is_sq) {
+        if(guide) {
+            guide_pixels(p,status&1u);
+        } else if(is_sq) {
             z8_sq_osd_compose_rotated_rgba(status,sq_rot,p);
         } else if(is_ai) {
             z8_ai_hud_compose_rgba(status,0u,p);
@@ -509,8 +532,8 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
                 icon32_state_rgba(&asset,i,phase,(status&LIVE_BUSY)!=0,progress,p+4u*i);
             }
         }
-        u->scene.data_bytes=sizeof(im)+w*h*4u;
-        u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
+        u->scene.data_bytes=sizeof(im)+sw*sh*4u;
+        u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,fb.x,fb.y,fb.w,fb.h,0u};
     }
     u->scene.count=n;
 }
@@ -600,6 +623,8 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         uint32_t pg=*(const volatile uint32_t *)(uintptr_t)Z8_NF_PORTRAIT_GATE_VA?1u:0u;
         pose|=(no<<16)|(pg<<20);
     } else if(is_ai) {
+        if((status&~UINT32_C(0xFF))==UINT32_C(0x48000000))pose|=1u<<25;
+        if((status&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000))pose|=1u<<26;
         pose|=(1u<<22)|((status&UINT32_C(0x20000000))?(1u<<23):0u)|((status&UINT32_C(0x10000000))?(1u<<24):0u);
     }
     uint32_t saved=(is_sq||is_ai)?0u:atomic_load(&u->save_error);
@@ -740,11 +765,12 @@ void live_ui_poll(void) {
     filmsim_runtime_ui_poll();
     int lp_en=livephoto_is_module_loaded();
     int sq_en=z8_nf_mod_enabled(Z8_NF_MOD_SQ);
+    int fp_en=z8_nf_mod_enabled(Z8_NF_MOD_FACEPRIO);
     if(!lp_en) {
         if(live_shutter_mute_get())live_shutter_mute_set(0u);
         if(live_status()&LIVE_REQUESTED)live_requested_set(0u);
     }
-    if(!lp_en&&!sq_en) {
+    if(!lp_en&&!sq_en&&!fp_en) {
         if(u->display.attached||u->display_status!=UINT32_MAX)hide(u);
         return;
     }

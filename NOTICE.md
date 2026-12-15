@@ -19,7 +19,7 @@ Each component retains its own license and per-file SPDX header:
 
 ## Companion Repositories (Decoupled Ecosystem)
 
-- **[YCX81/z8-extended](https://github.com/YCX81/z8-extended)** (this repo) — Modular Pure-EL1 firmware extensions (`C 4.64`, Zero Fenestra, non-fork `compat/nfp/`).
+- **[YCX81/z8-extended](https://github.com/YCX81/z8-extended)** (this repo) — Modular Pure-EL1 firmware extensions (`C 4.71`, Zero Fenestra, non-fork `compat/nfp/`).
 - **[YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)** — EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `BIRDNP_V2`, and `PCNNP*`/`QDATA*` detector sets).
 - **[YCX81/fenestra-z8](https://github.com/YCX81/fenestra-z8)** — Emulation-only Fenestra Z8 port, Core runtime, and `.wlm` plugin SDK (`CC BY-NC-SA 4.0 + EXCEPTIONS.md`).
 - **[YCX81/z8-qemu](https://github.com/YCX81/z8-qemu)** — Unified QEMU 11.1.1 Nikon Z8 hardware emulator and interactive lab (`GPL-2.0-or-later`).

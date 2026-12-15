@@ -15,6 +15,7 @@
  * gen_sq_native_tables.py (0 missing glyphs across zh-CN, zh-TW, JA).
  */
 #include "ext_menu.h"
+#include "fp_f2_ui.h"
 #include "sq_imenu_pngs.h"
 #include <string.h>
 
@@ -149,6 +150,9 @@ static const uint16_t *sq_pick4(const SqLabel4 *l, uint32_t lang) {
 int sq_native_lookup_text(int32_t language, uint32_t text_id,
                           const uint16_t **text_out, uint32_t *bytes_out) {
     if (!text_out || !bytes_out) return 0;
+    if (text_id == Z8_FP_F2_TITLE_TEXT_ID || text_id == Z8_FP_F2_HELP_TEXT_ID) {
+        return fp_f2_lookup_text((uint32_t)language, text_id, text_out, bytes_out);
+    }
     const SqLabel4 *lbl = NULL;
     if (text_id == Z8_SQ_TITLE_TEXT_ID) lbl = &k_sq_title;
     else if (text_id == Z8_SQ_HELP_TEXT_ID) lbl = &k_sq_help;

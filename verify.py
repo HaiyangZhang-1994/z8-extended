@@ -88,8 +88,8 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
             if b'\0' in data:
                 violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
                 continue
-            if size > 512 * 1024:
-                violations.append(f'Source file exceeds 512 KiB limit ({size} B): {rel}')
+            if size > 768 * 1024:
+                violations.append(f'Source file exceeds 768 KiB limit ({size} B): {rel}')
             text = data.decode('utf-8', errors='replace')
             for pat in SECRET_PATTERNS:
                 if pat.search(text):

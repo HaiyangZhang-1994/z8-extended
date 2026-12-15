@@ -227,6 +227,7 @@ static void nb_start(PbRuntime*r){
 }
 uint32_t pb_ui_poll_wrap(void *flags){
  uint32_t native_result=pb_ui_old_poll(flags);PbRuntime*r=pb_runtime_get();
+ if(!r && z8_pbf_bind(0)){pb_boot();r=pb_runtime_get();}
  if(!r)return native_result;
  r->ui_polls++;
  if(atomic_exchange_explicit(&r->nb_request,0,memory_order_acq_rel)){nb_start(r);if(LOAD(&r->nb_stage)==2u)return native_result;}
@@ -284,7 +285,9 @@ void pb_ui_leave(void){
 void pb_ui_state_notify(void){
  /* Native view2/state1 owner, before its business callback handles a key.
   * Normal Play exits without calling the separate event1 teardown handler. */
- PbRuntime*r=pb_runtime_get();if(!r||!playback_owner())return;
+ PbRuntime*r=pb_runtime_get();
+ if(!r && z8_pbf_bind(0)){pb_boot();r=pb_runtime_get();}
+ if(!r||!playback_owner())return;
  r->ui_state_calls++;
  if(r->display.display.attached&&(LOAD(&r->ui_leaving)||(!(LOAD(&r->gate)&1)&&LOAD(&r->render_request)!=4u))){
   pb_display_detach(&r->display);r->ui_detached++;r->ui_state_detached++;
@@ -429,7 +432,7 @@ static void pb_ensure_buffers(PbRuntime *r){
 static void pb_release_buffers(PbRuntime *r){
  if(r->display.display.attached||LOAD(&r->render_request)!=0u||
     atomic_load_explicit(&r->display.display.readers,memory_order_acquire)||
-    LOAD(&r->nb_stage)!=0u)return;
+    LOAD(&r->nb_stage)!=0u||z8_p0_direct_is_active())return;
  void *p;
  if((p=r->pixels)!=0){r->pixels=0;FN(0x40d2c448,void(*)(void*))(p);}
 }
@@ -441,10 +444,40 @@ static int pbf_current(PbRuntime *r,uint32_t *id){
         && !LOAD(&r->nb_stage) && !r->playing && !LOAD(&r->nb_request)
         && current(id) && ((*id>>29)&3u)<2u;
 }
+/* r5 Pillar 3: Zero-Playback Direct Confirm driver running directly in LiveView on CPU2.
+ * Heavy FSM logic lives in payload.elf (.face_vault.p0dir) to keep .pb headroom generous! */
+static __attribute__((noinline,minsize)) int pb_direct_shoot_work(PbRuntime *r) {
+    Z8Pbf *p=(Z8Pbf *)(r+1);
+    if (!z8_pbf_bind(p) && !z8_p0_direct_is_active()) return 0;
+    int paused=pb_standby_paused(r) || LOAD(&r->shutdown);
+    char path[32];
+    path[0]='\0';
+    int rc=z8_p0_direct_poll(p,now_us(),paused,path);
+    if (rc<=0) return 0;
+    if (rc==2) {
+        pb_ensure_buffers(r);
+        int ok=0,n=0;
+        uint8_t tier=0u;
+        uint64_t t0=now_us();
+        if (r->pixels && pb_io_enter(r)) {
+            ok=z8_pbface_read_center_path(path,r->pixels+1572864,460800u,&p->view.image,&tier);
+            pb_io_leave();
+        }
+        uint64_t dt=now_us()-t0;
+        uint16_t dms=(dt<UINT64_C(65535000))?(uint16_t)(dt/1000u):65535u;
+        if (ok && !PBF_GET(p->cancel)) {
+            n=z8_pbface_detect(&p->view.image,p->view.boxes,8u);
+        }
+        z8_p0_direct_on_decoded(p,ok,n,tier,dms,r->pixels?(r->pixels+1048576):(uint8_t *)0,now_us());
+    }
+    return 1;
+}
 static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
+    if (pb_direct_shoot_work(r)) return 1;
     Z8Pbf *p=(Z8Pbf *)(r+1);
     uint32_t id=0,ep=LOAD(&r->media_epoch),key=LOAD(&r->key_epoch);
     if (!z8_pbf_bind(p) || !pbf_current(r,&id)) id=0;
+    if(!p->view.phase && !PBF_GET(p->event) && id) (void)z8_pbf_try_auto_open(p,id,ep);
     if(!p->view.phase && !PBF_GET(p->event)) {PBF_SET(p->available,id);return 0;}
     uint32_t phase=p->view.phase;
     if (phase && !p->dirty) {
@@ -482,7 +515,12 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
                  p->view.rect,p->overview.image.w,p->overview.image.h) : z8_pbface_read(id,r->pixels+1048576,460800,&p->view.image);
             pb_io_leave();
         }
-        if(ok && !PBF_GET(p->cancel) && PBF_GET(p->event)!=PBK_BACK) n=action==3 ? z8_pbface_refine(&p->view.image,p->view.boxes,8) : z8_pbface_detect(&p->view.image,p->view.boxes,8);
+        if(ok && !PBF_GET(p->cancel) && PBF_GET(p->event)!=PBK_BACK) {
+            if(p->view.fixed) {
+                /* Strict HD square detection: feed exact candidate count n & boxes[0..n-1] to p0_hd_strict_box_precheck. */
+                if(action==3)n=z8_pbface_detect(&p->view.image,p->view.boxes,8);
+            } else n=action==3 ? z8_pbface_refine(&p->view.image,p->view.boxes,8) : z8_pbface_detect(&p->view.image,p->view.boxes,8);
+        }
         if (!pbf_current(r,&current_id)||id!=current_id||LOAD(&r->media_epoch)!=ep||
             LOAD(&r->key_epoch)!=key || PBF_GET(p->cancel) || (action==2 && PBF_GET(p->event)==PBK_BACK)){
             z8_pbf_advance(p,0,ep,key,now_us());hide(r);return 1;
@@ -616,13 +654,15 @@ void pb_boot(void){
  /* Badge pixels buffer deferred to worker() while livephoto.wlm is loaded (legacy i420/jpeg reclaimed). */
  live_native_sync_init(&r->sync,'A',1);
  uintptr_t z=0;if(!__atomic_compare_exchange_n(p,&z,(uintptr_t)r,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED)){FN(0x40d2c448,void(*)(void*))(r);return;}
- FxRegistry*g=pb_registry();if(g)fx_registry_claim(&g->spare[0],(uintptr_t)pb_audio_handoff);
+ FxRegistry*g=pb_registry();if(g){fx_registry_claim(&g->spare[0],(uintptr_t)pb_audio_handoff);fx_registry_claim(&g->spare[3],(uintptr_t)pb_boot);}
  r->stack=FN(0x40d2c408,void*(*)(uint32_t,uint32_t))(65552,0);if(!r->stack){r->error=0xe001;return;}
  struct {uint32_t attributes,reserved;uintptr_t context,entry;uint32_t priority,reserved2;uint64_t stack_bytes;uintptr_t stack;uint32_t processor,affinity;} task={0,0,(uintptr_t)r,(uintptr_t)worker,30,0,65536,((uintptr_t)r->stack+15)&~(uintptr_t)15,3,4};
  int32_t tid=FN(0x40185064,int32_t(*)(const void*))(&task);
  if(tid<1||FN(0x401855e0,int32_t(*)(int32_t))(tid))r->error=0xe002;
 }
 void pb_system_notify(const void *message){
+ FxRegistry *g=pb_registry();
+ if(g)fx_registry_claim(&g->spare[3],(uintptr_t)pb_boot);
  PbRuntime*r=pb_runtime_get();if(!r||!message)return;
  uint32_t event=*(const uint32_t*)((const uint8_t*)message+32);
  /* PM lifecycle (C3.11 0x40d67260 / 0x40d6a6a0, aligned with src-fix37):

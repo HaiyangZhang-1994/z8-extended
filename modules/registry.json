@@ -130,19 +130,24 @@
       "summary": "SubjectPolicy v2 four-style AF optimization, Hook B1 eye-lead + 37x25 depth shrink, CVT1 per-mode CV threshold tuning, Route B NeuPro-S hot-loader, BirdNP v2 & FaceNP v3 (pcs<=16) runtimes, and M1_Unified_384 Mode B Core 2 harness."
     },
     "face-priority": {
-      "name": "VIP Face Priority Re-ID, Spatial Blue-Box, Live & Album Auto-ROI Enrollment",
+      "name": "VIP Face Priority Re-ID (P0 FSM), 2x4 Avatar Grid, Fast Direct Confirm & Native f2 Fn",
       "path": "modules/face-priority",
       "license": "MIT",
       "optional": false,
       "default_enabled": true,
       "depends": ["core", "ai-af", "live-photo", "sq-video"],
       "banks": [
-        { "name": "ai_core",    "lo": "0x401A3000", "hi": "0x401B0000" },
-        { "name": "enroll_ux",  "lo": "0x40A06000", "hi": "0x40A10000" },
-        { "name": "face_vault", "lo": "0x40A14000", "hi": "0x40A20000" },
-        { "name": "r463_ext",   "lo": "0x40B5F000", "hi": "0x40B62000" }
+        { "name": "ai_core",      "lo": "0x401A3000", "hi": "0x401B0000" },
+        { "name": "face_ux",      "lo": "0x40958000", "hi": "0x40960000" },
+        { "name": "fp_f2_menu",   "lo": "0x409FA000", "hi": "0x409FF000" },
+        { "name": "face_vault",   "lo": "0x40A14000", "hi": "0x40A20000" },
+        { "name": "face_ux_grid", "lo": "0x40AFA000", "hi": "0x40B00000" },
+        { "name": "face_reid_p0", "lo": "0x40B01000", "hi": "0x40B08000" },
+        { "name": "face_ux_font", "lo": "0x40B1B000", "hi": "0x40B20000" },
+        { "name": "face_ux_p0",   "lo": "0x40B49000", "hi": "0x40B50000" },
+        { "name": "r463_ext",     "lo": "0x40B5F000", "hi": "0x40B62000" }
       ],
-      "summary": "Dual-model FACENP v3 + A1A cross-verified VIP Face Priority Re-ID, multi-person conflict rejection, unique Plane 3 sky-blue VIP focus box, 5-point LAND5 alignment, live & direct-playback high-res auto-ROI album enrollment, voice/chime cues, and 600x380 Sample Inspector Wall."
+      "summary": "Dual-model FACENP v3 + A1A P0 Re-ID state machine (sliding window, hysteresis, crossing recovery, P0A0 telemetry), native Photo f2 Custom Controls binding (short-press toggle / long-press 2x4 avatar grid), strict single-face center-box shoot enrollment with fast 1620x1080 zero-playback confirm, Plane 3 sky-blue VIP focus box, 5-point LAND5 alignment, voice/chime cues, and Sample Inspector Wall. Retires and zeroes .enroll_ux (0x40A06000..0x40A10000) to avoid the Legacy Movie Hook scratch alias."
     }
   },
   "compat_adapters": {

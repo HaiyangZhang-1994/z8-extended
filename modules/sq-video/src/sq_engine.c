@@ -10,6 +10,7 @@
  */
 #include "sq_engine.h"
 #include "ext_menu.h"
+#include "fp_f2_ui.h"
 #include "z8_ai_ui_abi.h"
 #include "sq_icon_assets.h"
 #include "sq_imenu_pngs.h"
@@ -969,6 +970,12 @@ void sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     if (!raw_body || !decoded_words) return;
     /* Photo LiveView quick hotkey (default OFF!) & on-camera face enrollment keys */
     z8_fp_on_key_decode(raw_body, decoded_words);
+#ifndef V71R7_HOST_TEST
+    if (decoded_words[1] & 2u) {
+        extern void filmsim_play_pressed(void);
+        filmsim_play_pressed();
+    }
+#endif
     if (!z8_sq_is_enabled()) return;
     volatile Z8SqRuntimeState *st = z8_sq_state();
 
@@ -1172,7 +1179,7 @@ uint32_t sq_imenu_override_banner_text(uint32_t orig_text_id, void *banner_widge
     return Z8_SQ_IMENU_TEXT_BASE + mode;
 }
 
-/* Hooks 10 & 11 (0x4032DC80 / 0x4032DD60): Serve 13 grayscale PNGs (0x8100..0x810B + 0x810C 72x36) */
+/* Hooks 10 & 11 (0x4032DC80 / 0x4032DD60): Serve 14 grayscale PNGs (0x8100..0x810B + 0x810C/0x810D 72x36) */
 const uint8_t *sq_bmp_lookup(uint32_t bmp_id, uint32_t *size_out) {
     if (bmp_id < Z8_SQ_IMENU_BMP_BASE ||
         bmp_id >= Z8_SQ_IMENU_BMP_BASE + Z8_SQ_IMENU_BMP_COUNT)
@@ -1249,6 +1256,7 @@ void z8_sq_imenu_poll_redraw(void) {
             st->g_sync_last_us = now;
             if (!sq_quiesced() && sq_read_rec_state() == 0u) {
                 z8_sq_sync_native_state();
+                z8_fp_f2_sync_native_state();
             }
         }
     }

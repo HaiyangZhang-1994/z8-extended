@@ -23,6 +23,7 @@
 #include "slotcard.h"
 #include "slotcard_cfg.h"
 #include "sq_engine.h"
+#include "fp_f2_ui.h"
 
 /* ============================================================================
  * 1. Native Menu Constants (Setup Menu 0x297 Row 0 -> Child Page 0x5D5)
@@ -139,6 +140,11 @@ extern const ExtMenuDescriptor v71nf_sq_g2_pick_desc;
 extern const ExtMenuCallback   v71nf_sq_g1_grid_vector[5];
 extern const ExtMenuCallback   v71nf_sq_g1_pick_vector[5];
 extern const ExtMenuDescriptor v71nf_sq_g1_pick_desc;
+
+/* Generated pure-const RO tables in fp_f2_ro_tables.c (Photo f2 Page 0x1D1 + 0x221, Bank 29) */
+extern const ExtMenuCallback   v71nf_fp_f2_grid_vector[5];
+extern const ExtMenuCallback   v71nf_fp_f2_pick_vector[5];
+extern const ExtMenuDescriptor v71nf_fp_f2_pick_desc;
 
 /* Native S&Q UI Callbacks (sq_native_ui.c) */
 int  sq_video_menu_entry(void *page);

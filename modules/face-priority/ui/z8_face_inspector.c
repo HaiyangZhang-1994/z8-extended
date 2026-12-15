@@ -11,6 +11,8 @@
  */
 #include "z8_face_vault.h"
 #include "z8_enroll_hud_card.h"
+#include "z8_p0_ux_bridge.h"
+#include "p0_ui_labels.h"
 #include "z8_ai_ui_abi.h"
 #include <string.h>
 
@@ -453,6 +455,25 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
     int has_preview=(phase==PBF_CONFIRM && v && v->preview &&
                      v->preview_w>=16u && v->preview_w<=96u &&
                      v->preview_h>=16u && v->preview_h<=96u);
+    if (v) {
+        if (v->fixed && (phase == PBF_LOADING || phase == PBF_READING || phase == PBF_ANALYZE)) {
+            memset(r, 0, 600u * 380u * 4u);
+            return;
+        }
+        if (v->fixed && phase == PBF_SAVING) {
+            insp_fill_rect(r, 0, 0, 600, 380, 12, 12, 12, 255);
+            pb_text(r, -1, 180, "正在保存");
+            return;
+        }
+        const Z8FaceVault *vault = (const Z8FaceVault *)(uintptr_t)
+            __atomic_load_n(&z8_face_vault_ctrl()->vault_ptr_va, __ATOMIC_ACQUIRE);
+        if (z8_p0_pb_draw_confirm(r, phase, err, v->person, v->target, v->pose, v->fixed,
+                                  v->auto_supp, v->auto_core_cnt,
+                                  has_preview ? v->preview : (const uint16_t *)0,
+                                  v->preview_w, v->preview_h, vault)) {
+            return;
+        }
+    }
     if (phase==PBF_SELECT || phase==PBF_CONFIRM || move) {
         const Z8PbfBox *boxes=move?&v->rect:v->boxes;
         unsigned count=move?1u:v->count,selected=move?0u:v->sel;
@@ -511,7 +532,12 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
                 int x=b.x+(b.w-side)/2,y=b.y+(b.h-side)/2;
                 pb_photo(r,im,(Z8PbfBox){x,y,side,side},(Z8PbfBox){22,67,256,256});
             }
-            pb_text(r,312,108,"保存此人脸");
+            char target[]="VIP 1";
+            if(v->target && v->target<=8u) {
+                target[4]+=(char)(v->target-1u);
+                pb_text(r,312,68,target);
+            }
+            pb_text(r,312,108,v->target?"补充此人脸样本":"保存此人脸");
             insp_fill_rect(r,300,160,288,42,251,214,36,255);
             insp_draw_text(r,312,171,586,"OK      保存",0,0,0,0);
             pb_text(r,312,221,"MENU  取消");
@@ -527,16 +553,22 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
         } else {
 bad:
             switch(err){
+                case PBF_SOURCE: status="高清照片不可用";break;
                 case PBF_NOFACE: status="未检测到人脸";break;
+                case PBF_MULTI_FACE: status="检测到多人 · 请单人重拍";break;
                 case PBF_Q_BLUR: status="画面偏模糊    请选清晰照片";break;
-                case PBF_Q_POSE: status="角度偏大    请选择正面照";break;
+                case PBF_Q_POSE: status="角度偏大    请换照片";break;
                 case PBF_Q_EYE: status="未看清眼睛    请换清晰照片";break;
                 case PBF_Q_LM: status="人脸特征定位失败    请重选";break;
                 case PBF_Q_VERIFY: status="未确认有效人脸    请重选";break;
                 case PBF_Q_SMALL: status="人脸偏小    请放大选区";break;
                 case PBF_Q_CROP: status="选框偏离人脸    请重选";break;
-                case PBF_QUALITY: status="请选择清晰的正面照";break;
+                case PBF_QUALITY: status="请选择清晰照片";break;
                 case PBF_DUP:status="检测到重复人脸";break;
+                case PBF_DUP_CONFLICT:status="双模型不匹配 · 请重拍";break;
+                case PBF_WRONG_VIP:status="未确认同一人";break;
+                case PBF_NO_SLOT:status="样本已满";break;
+                case PBF_UNTRUSTED:status="请重新注册人脸";break;
                 case PBF_FULL:status="人物已满";break;
                 case PBF_MODEL:status="模型未加载";break;
                 case PBF_SAVE:status="保存失败    请检查存储卡";break;
@@ -705,9 +737,14 @@ int z8_face_insp_compose_scene_img(uint32_t status,
     (void)status;
     if (!out_scene_data || !out_scene_cap || !out_scene_bytes) return 0;
     volatile Z8FaceVaultCtrl *c = z8_face_vault_ctrl();
-    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_FACE_VAULT_CTRL_MAGIC ||
-        __atomic_load_n(&c->insp_active, __ATOMIC_ACQUIRE) == 0u) {
+    int grid_on = z8_p0_grid_is_active();
+    int insp_on = (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) == Z8_FACE_VAULT_CTRL_MAGIC &&
+                   __atomic_load_n(&c->insp_active, __ATOMIC_ACQUIRE) != 0u) ? 1 : 0;
+    if (!grid_on && !insp_on) {
         return 0;
+    }
+    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_FACE_VAULT_CTRL_MAGIC) {
+        c = z8_face_vault_ctrl_ensure_init();
     }
 
     const uint32_t need = (uint32_t)sizeof(Z8InspSceneImage) + Z8_FACE_INSP_BYTES;
@@ -744,11 +781,19 @@ int z8_face_insp_compose_scene_img(uint32_t status,
         1u /* FX_SCENE_RGBA8 */, (uint32_t)sizeof(Z8InspSceneImage), 0u
     };
     memcpy(buf, &im, sizeof(im));
-    z8_face_insp_render_rgba(vault, &pinfo, pslot,
-                             c->insp_sel_sample & 7u,
-                             c->insp_del_armed,
-                             c->insp_del_err,
-                             buf + sizeof(im));
+    if (grid_on) {
+        uint64_t t = 0ULL, f = 0ULL;
+        __asm__ volatile("mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=r"(t), "=r"(f));
+        uint64_t now_us = f ? (t / f) * UINT64_C(1000000) + ((t % f) * UINT64_C(1000000)) / f : 0ULL;
+        /* P0: Reuse exact ZFV1.insp_heap_buf_va (912,024 B) canvas — 0 B extra heap! */
+        z8_p0_grid_render_into_buf(vault, now_us, buf + sizeof(im));
+    } else {
+        z8_face_insp_render_rgba(vault, &pinfo, pslot,
+                                 c->insp_sel_sample & 7u,
+                                 c->insp_del_armed,
+                                 c->insp_del_err,
+                                 buf + sizeof(im));
+    }
 
     *out_scene_data  = buf;
     *out_scene_cap   = need;
@@ -759,7 +804,10 @@ int z8_face_insp_compose_scene_img(uint32_t status,
 void z8_face_insp_release_heap_buf(void) {
     volatile Z8FaceVaultCtrl *c = z8_face_vault_ctrl();
     if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_FACE_VAULT_CTRL_MAGIC) return;
-    if (__atomic_load_n(&c->insp_active, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&c->insp_active, __ATOMIC_ACQUIRE) != 0u ||
+        z8_p0_grid_is_active() ||
+        z8_p0_direct_is_active() ||
+        z8_p0_guide_is_active()) return;
     uint64_t va = __atomic_load_n(&c->insp_heap_buf_va, __ATOMIC_ACQUIRE);
     if (va != 0ULL) {
         __atomic_store_n(&c->insp_heap_buf_va, 0ULL, __ATOMIC_RELEASE);
@@ -772,4 +820,527 @@ int z8_face_insp_compose_scene_img(uint32_t status, uint8_t **d, uint32_t *c, ui
     return 0;
 }
 void z8_face_insp_release_heap_buf(void) {}
+#endif
+
+/* ============================================================================
+ * 5. r5 Canon-Style Dimmed Outer Scrim Guide & Full-Screen Dark Confirm Dialog
+ *    STRICTLY placed in .face_ux.text.p0dir / .face_ux.rodata.p0dir (5,056 B free!)
+ *    -> 0 B added to tight .face_ux_grid (664 B free)!
+ * ============================================================================ */
+
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(V71R7_HOST_TEST) && \
+    !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST) && \
+    !defined(P0_UX_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
+#pragma clang section text=".fp_f2_menu.text.p0dir" rodata=".rodata.fp_f2.p0dir"
+#endif
+
+static __attribute__((unused)) void p0_pick_full_canvas(uint32_t vw, uint32_t vh, uint32_t *out_w, uint32_t *out_h) {
+    if (vw >= vh) {
+        /* 4:3 EVF (1280x960 -> 544x408) vs 3:2 LCD (720x480 / 1024x682 -> 576x384) */
+        if (vw * 10u <= vh * 14u) { *out_w = 544u; *out_h = 408u; }
+        else                      { *out_w = 576u; *out_h = 384u; }
+    } else {
+        if (vh * 10u <= vw * 14u) { *out_w = 408u; *out_h = 544u; }
+        else                      { *out_w = 384u; *out_h = 576u; }
+    }
+}
+
+static void p0_cfill(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                     int32_t x0, int32_t y0, int32_t w, int32_t h,
+                     uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (w <= 0 || h <= 0) return;
+    int32_t x1 = x0 + w, y1 = y0 + h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int32_t)cw) x1 = (int32_t)cw;
+    if (y1 > (int32_t)ch) y1 = (int32_t)ch;
+    for (int32_t y = y0; y < y1; ++y) {
+        uint8_t *p = rgba + ((uint32_t)y * cw + (uint32_t)x0) * 4u;
+        for (int32_t x = x0; x < x1; ++x) {
+            p[0] = r; p[1] = g; p[2] = b; p[3] = a;
+            p += 4u;
+        }
+    }
+}
+
+static void p0_cstroke(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                       int32_t x0, int32_t y0, int32_t w, int32_t h, int32_t thick,
+                       uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (w <= 0 || h <= 0 || thick <= 0) return;
+    if (thick * 2 > w) thick = w / 2;
+    if (thick * 2 > h) thick = h / 2;
+    if (thick <= 0) thick = 1;
+    p0_cfill(rgba, cw, ch, x0, y0, w, thick, r, g, b, a);
+    p0_cfill(rgba, cw, ch, x0, y0 + h - thick, w, thick, r, g, b, a);
+    p0_cfill(rgba, cw, ch, x0, y0 + thick, thick, h - thick * 2, r, g, b, a);
+    p0_cfill(rgba, cw, ch, x0 + w - thick, y0 + thick, thick, h - thick * 2, r, g, b, a);
+}
+
+static void p0_ctext_center(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                            int32_t cx, int32_t y, int32_t max_w,
+                            const char *s, uint8_t r, uint8_t g, uint8_t b) {
+    if (!s || !*s) return;
+    int32_t tw = (int32_t)z8_font20_measure_utf8(s, 0);
+    int32_t track = (tw > max_w) ? -1 : 0;
+    if (track < 0) tw = (int32_t)z8_font20_measure_utf8(s, track);
+    int32_t x = cx - (tw / 2);
+    if (x < 6) x = 6;
+    z8_font20_draw_utf8_buf(rgba, cw, ch, x, y, (int32_t)cw - 6, s, track, r, g, b);
+}
+
+static P0_UX_AIEXT_SEC void p0_cblit_rgb565(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                            const uint16_t *src, uint32_t sw, uint32_t sh,
+                            int32_t dst_x, int32_t dst_y, int32_t dw, int32_t dh) {
+    if (!src || sw < 2u || sh < 2u || dw <= 0 || dh <= 0) return;
+    int32_t dx = ((int32_t)sw * 65536) / dw;
+    int32_t dy = ((int32_t)sh * 65536) / dh;
+    int32_t max_x_q8 = ((int32_t)sw - 1) * 256;
+    int32_t max_y_q8 = ((int32_t)sh - 1) * 256;
+    int32_t sy = (dy >> 1) - 32768;
+    for (int32_t j = 0; j < dh; ++j, sy += dy) {
+        int32_t py = dst_y + j;
+        if (py < 0 || py >= (int32_t)ch) continue;
+        int32_t sy_q8 = sy >> 8;
+        if (sy_q8 < 0) sy_q8 = 0;
+        if (sy_q8 > max_y_q8) sy_q8 = max_y_q8;
+        int32_t y0 = sy_q8 >> 8, fy = sy_q8 & 255;
+        int32_t y1 = (y0 + 1 < (int32_t)sh) ? (y0 + 1) : y0;
+        int32_t wy0 = 256 - fy;
+        const uint16_t *row0 = src + (uint32_t)y0 * sw;
+        const uint16_t *row1 = src + (uint32_t)y1 * sw;
+        int32_t sx = (dx >> 1) - 32768;
+        for (int32_t i = 0; i < dw; ++i, sx += dx) {
+            int32_t px = dst_x + i;
+            if (px < 0 || px >= (int32_t)cw) continue;
+            int32_t sx_q8 = sx >> 8;
+            if (sx_q8 < 0) sx_q8 = 0;
+            if (sx_q8 > max_x_q8) sx_q8 = max_x_q8;
+            int32_t x0 = sx_q8 >> 8, fx = sx_q8 & 255;
+            int32_t x1 = (x0 + 1 < (int32_t)sw) ? (x0 + 1) : x0;
+            int32_t wx0 = 256 - fx;
+            uint8_t r00, g00, b00, r01, g01, b01, r10, g10, b10, r11, g11, b11;
+            rgb565_to_rgb8(row0[x0], &r00, &g00, &b00);
+            rgb565_to_rgb8(row0[x1], &r01, &g01, &b01);
+            rgb565_to_rgb8(row1[x0], &r10, &g10, &b10);
+            rgb565_to_rgb8(row1[x1], &r11, &g11, &b11);
+            int32_t rt = (int32_t)r00 * wx0 + (int32_t)r01 * fx;
+            int32_t rb = (int32_t)r10 * wx0 + (int32_t)r11 * fx;
+            int32_t gt = (int32_t)g00 * wx0 + (int32_t)g01 * fx;
+            int32_t gb = (int32_t)g10 * wx0 + (int32_t)g11 * fx;
+            int32_t bt = (int32_t)b00 * wx0 + (int32_t)b01 * fx;
+            int32_t bb = (int32_t)b10 * wx0 + (int32_t)b11 * fx;
+            uint8_t *o = rgba + ((uint32_t)py * cw + (uint32_t)px) * 4u;
+            o[0] = (uint8_t)((rt * wy0 + rb * fy + 32768) >> 16);
+            o[1] = (uint8_t)((gt * wy0 + gb * fy + 32768) >> 16);
+            o[2] = (uint8_t)((bt * wy0 + bb * fy + 32768) >> 16);
+            o[3] = 255u;
+        }
+    }
+}
+
+static void p0_dir_str_cat(char *dst, uint32_t cap, uint32_t *len, const char *src) {
+    if (!dst || !len || !src) return;
+    while (*src && *len + 1u < cap) dst[(*len)++] = *src++;
+    dst[*len] = '\0';
+}
+
+static P0_UX_AIEXT_SEC const char *p0_dir_err_text(uint32_t err) {
+    switch (err) {
+        case PBF_NOFACE:       return P0_F20_ERR_NOFACE;
+        case PBF_MULTI_FACE:   return P0_F20_ERR_MULTI;
+        case PBF_Q_SMALL:      return P0_F20_DIR_ERR_SMALL;
+        case PBF_Q_CROP:       return P0_F20_ERR_CROP;
+        case PBF_Q_BLUR:       return P0_F20_DIR_ERR_BLUR;
+        case PBF_Q_POSE:       return P0_F20_DIR_ERR_POSE;
+        case PBF_Q_EYE:        return P0_F20_ERR_EYE;
+        case PBF_Q_LM:         return P0_F20_ERR_LM;
+        case PBF_Q_VERIFY:     return P0_F20_ERR_VERIFY;
+        case PBF_DUP:          return P0_F20_DIR_ERR_DUP;
+        case PBF_DUP_CONFLICT: return P0_F20_ERR_CONFLICT;
+        case PBF_FULL:         return P0_F20_ERR_FULL;
+        case PBF_WRONG_VIP:    return P0_F20_ERR_WRONG_VIP;
+        case PBF_NO_SLOT:      return P0_F20_ERR_NO_SLOT;
+        case PBF_UNTRUSTED:    return P0_F20_ERR_UNTRUSTED;
+        case PBF_SAVE:         return P0_F20_DIR_ERR_SAVE;
+        default:               return P0_F20_DIR_ERR_GENERIC;
+    }
+}
+
+static P0_UX_AIEXT_SEC void p0_dir_draw_btn(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                            int32_t x, int32_t y, int32_t bw, int32_t bh,
+                            const char *label, int focused) {
+    uint8_t ink = focused ? 0 : 236;
+    p0_cfill(rgba,cw,ch,x,y,bw,bh,focused?251:38,focused?214:38,focused?36:38,255);
+    p0_ctext_center(rgba,cw,ch,x+bw/2,y+(bh-20)/2,bw-12,label,ink,ink,ink);
+}
+
+/* Canon-style Dimmed Outer Scrim + Bright Single Center Box */
+P0_UX_P0_SEC void z8_p0_guide_render_rgba(uint8_t *rgba, uint32_t cw, uint32_t ch,
+                                           uint32_t cue, uint32_t target_1based) {
+    if (!rgba || cw < 128u || ch < 128u) return;
+
+    /* 1. 58% dark outer matte veil RGBA(0, 0, 0, 148) across full viewport */
+    p0_cfill(rgba, cw, ch, 0, 0, (int32_t)cw, (int32_t)ch, 0u, 0u, 0u, 148u);
+
+    /* 2. 100% transparent center 50% short-edge square RGBA(0, 0, 0, 0) */
+    uint32_t side = ((cw < ch ? cw : ch) / 2u) & ~1u;
+    int32_t bx = (int32_t)((cw - side) / 2u);
+    int32_t by = (int32_t)((ch - side) / 2u);
+    int32_t iside = (int32_t)side;
+    p0_cfill(rgba, cw, ch, bx, by, iside, iside, 0u, 0u, 0u, 0u);
+
+    /* 3. Outer 1 px dark halo + 2 px crisp border + 4 px corner L-brackets (White -> Emerald Green) */
+    int ready = cue == P0_READY;
+    uint8_t fr = ready ? 40u  : 255u;
+    uint8_t fg = ready ? 236u : 255u;
+    uint8_t fb = ready ? 112u : 255u;
+    p0_cstroke(rgba, cw, ch, bx - 1, by - 1, iside + 2, iside + 2, 1, 0u, 0u, 0u, 220u);
+    p0_cstroke(rgba, cw, ch, bx, by, iside, iside, 2, fr, fg, fb, 255u);
+
+    int32_t arm = iside / 6;
+    if (arm < 16) arm = 16;
+    const int32_t bt = 4;
+    /* Top-left */
+    p0_cfill(rgba, cw, ch, bx, by, arm, bt, fr, fg, fb, 255u);
+    p0_cfill(rgba, cw, ch, bx, by, bt, arm, fr, fg, fb, 255u);
+    /* Top-right */
+    p0_cfill(rgba, cw, ch, bx + iside - arm, by, arm, bt, fr, fg, fb, 255u);
+    p0_cfill(rgba, cw, ch, bx + iside - bt, by, bt, arm, fr, fg, fb, 255u);
+    /* Bottom-left */
+    p0_cfill(rgba, cw, ch, bx, by + iside - bt, arm, bt, fr, fg, fb, 255u);
+    p0_cfill(rgba, cw, ch, bx, by + iside - arm, bt, arm, fr, fg, fb, 255u);
+    /* Bottom-right */
+    p0_cfill(rgba, cw, ch, bx + iside - arm, by + iside - bt, arm, bt, fr, fg, fb, 255u);
+    p0_cfill(rgba, cw, ch, bx + iside - bt, by + iside - arm, bt, arm, fr, fg, fb, 255u);
+
+    /* 4. Top compact header pill */
+    char hdr[48];
+    uint32_t hlen = 0u;
+    hdr[0] = '\0';
+    if (target_1based >= 1u && target_1based <= 8u) {
+        char dig[4] = { ' ', 'P', (char)('0' + target_1based), '\0' };
+        p0_dir_str_cat(hdr, sizeof(hdr), &hlen, P0_F20_ACT_ADD_SAMPLE);
+        p0_dir_str_cat(hdr, sizeof(hdr), &hlen, dig);
+    } else {
+        p0_dir_str_cat(hdr, sizeof(hdr), &hlen, P0_F20_AIM_TITLE);
+    }
+    int32_t cx = (int32_t)(cw / 2u);
+    int32_t htw = (int32_t)z8_font20_measure_utf8(hdr, 0);
+    int32_t pill_w = htw + 28;
+    if (pill_w > (int32_t)cw - 24) pill_w = (int32_t)cw - 24;
+    int32_t pill_y = (by >= 52) ? ((by - 32) / 2) : 10;
+    p0_cfill(rgba, cw, ch, cx - pill_w / 2, pill_y, pill_w, 30, 14u, 14u, 16u, 204u);
+    p0_ctext_center(rgba, cw, ch, cx, pill_y + 5, pill_w - 10, hdr, 255u, 255u, 255u);
+
+    /* 5. Bottom primary hint + MENU cancel cue */
+    const char *hint = ready ? P0_F20_GUIDE_HINT_READY :
+        cue==P0_MULTI ? P0_F20_AIM_MULTI : cue==P0_SMALL ? P0_F20_AIM_SMALL :
+        cue==P0_LARGE ? P0_F20_AIM_LARGE : cue==P0_STEADY ? P0_F20_AIM_HOLD : P0_F20_GUIDE_HINT_AIM;
+    int32_t hint_y = by + iside + 18;
+    if (hint_y > (int32_t)ch - 56) hint_y = (int32_t)ch - 56;
+    int32_t hw=(int32_t)z8_font20_measure_utf8(hint,0)/2+14;
+    p0_cfill(rgba,cw,ch,cx-hw,hint_y-5,2*hw,30,0,0,0,200);
+    if (cue==P0_MULTI) p0_cfill(rgba,cw,ch,cx-hw,hint_y-5,4,30,251,214,36,255);
+    p0_ctext_center(rgba,cw,ch,cx,hint_y,(int32_t)cw-20,hint,fr,fg,fb);
+    p0_key_strip(rgba,cw,ch,(int32_t)ch-27,P0_F20_GUIDE_FOOTER);
+}
+
+/* R6 full-screen confirmation (all 5 phases + From-Album unified) */
+P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
+                                                    uint32_t           cw,
+                                                    uint32_t           ch,
+                                                    uint32_t           phase,
+                                                    uint32_t           err,
+                                                    uint32_t           person_1based,
+                                                    uint32_t           flags,
+                                                    uint32_t           focus_btn,
+                                                    const uint16_t    *portrait,
+                                                    uint16_t           pw,
+                                                    uint16_t           ph,
+                                                    const Z8FaceVault *vault) {
+    if (!rgba || cw < 128u || ch < 128u) return;
+
+    p0_cfill(rgba,cw,ch,0,0,cw,ch,0,0,0,255);
+    p0_cfill(rgba,cw,ch,0,ch-42,cw,42,43,43,43,255);
+    int supplement=(flags & Z8_P0_DIR_FLAG_AUTO_SUPP) || ((flags>>4u)&15u);
+    if (phase==Z8_P0_DIR_CONFIRM || phase==Z8_P0_DIR_ERROR) {
+        p0_cfill(rgba,cw,ch,0,0,cw,44,43,43,43,255);
+        z8_font20_draw_utf8_buf(rgba,cw,ch,14,12,cw-8,
+            supplement ? P0_F20_ACT_ADD_SAMPLE : P0_F20_AIM_TITLE,0,255,255,255);
+    }
+    int32_t cx = (int32_t)(cw / 2u);
+    int32_t top_pad = (ch > 420u) ? ((int32_t)(ch - 384u) / 2) : 0;
+    int32_t foot_y = (int32_t)ch - 34;
+    int32_t btn_y = top_pad + 264;
+    if (btn_y + 52 > foot_y) btn_y = foot_y - 54;
+    const int32_t bw = cw>=410 ? 188 : 164, bh = 44, gap = 6;
+    int32_t lbx = cx - (gap / 2) - bw;
+    int32_t rbx = cx + (gap / 2);
+
+    int has_port = (portrait && pw >= 16u && pw <= 160u && ph >= 16u && ph <= 160u) ? 1 : 0;
+    int from_album = ((flags & Z8_P0_DIR_FLAG_FROM_ALBUM) != 0u) ? 1 : 0;
+    uint32_t pnum = (person_1based >= 1u && person_1based <= 8u) ? person_1based : 1u;
+
+    if (phase == (uint32_t)Z8_P0_DIR_EXTRACTING) {
+        int32_t card_w = ((int32_t)cw >= 360) ? 312 : ((int32_t)cw - 32);
+        int32_t card_y = top_pad + 114;
+        p0_cfill(rgba, cw, ch, cx - card_w / 2, card_y, card_w, 132, 23u, 24u, 28u, 255u);
+        p0_cstroke(rgba, cw, ch, cx - card_w / 2, card_y, card_w, 132, 1, 64u, 68u, 78u, 255u);
+        p0_ctext_center(rgba, cw, ch, cx, card_y + 42, card_w - 20,
+                        P0_F20_DIR_EXTRACTING, 255u, 255u, 255u);
+        /* 3 subtle Nikon amber progress pips */
+        p0_cfill(rgba, cw, ch, cx - 22, card_y + 84, 8, 8, 247u, 215u, 35u, 255u);
+        p0_cfill(rgba, cw, ch, cx - 4,  card_y + 84, 8, 8, 168u, 150u, 52u, 255u);
+        p0_cfill(rgba, cw, ch, cx + 14, card_y + 84, 8, 8, 88u,  93u,  104u, 255u);
+        p0_ctext_center(rgba, cw, ch, cx, foot_y, (int32_t)cw - 20,
+                        P0_F20_GUIDE_FOOTER, 142u, 149u, 162u);
+        return;
+    }
+
+    if (phase == (uint32_t)Z8_P0_DIR_CONFIRM) {
+        int auto_supp = ((flags & Z8_P0_DIR_FLAG_AUTO_SUPP) != 0u) ? 1 : 0;
+        uint32_t target = (flags >> 4u) & 0xFu;
+        int is_supp = (auto_supp || (target >= 1u && target <= 8u)) ? 1 : 0;
+
+        if (!is_supp) {
+            /* New person registration confirm: clean centered 160x160 portrait */
+            p0_ctext_center(rgba,cw,ch,cx,top_pad+229,cw-24,P0_F20_CFM_NEW_SUB,255,255,255);
+            const int32_t ps = 160;
+            int32_t px = cx - ps / 2, py = top_pad + 56;
+            p0_cfill(rgba, cw, ch, px, py, ps, ps, 24u, 25u, 30u, 255u);
+            if (has_port) {
+                p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
+            }
+            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 88u, 93u, 104u, 255u);
+        } else {
+            /* Auto-Supplement or Explicit Supplement: side-by-side 2x 128x128 portraits */
+            p0_ctext_center(rgba,cw,ch,cx,top_pad+229,cw-24,
+                            auto_supp ? P0_F20_CFM_AUTO_TITLE : P0_F20_CFM_AUTO_HINT,255,255,255);
+            const int32_t p2 = 128, pgap = 36;
+            int32_t lx = cx - pgap / 2 - p2;
+            int32_t rx = cx + pgap / 2;
+            int32_t py = top_pad + 56;
+
+            /* Left: existing Z8FaceVault Slot 0 anchor */
+            p0_cfill(rgba, cw, ch, lx, py, p2, p2, 24u, 25u, 30u, 255u);
+            const uint16_t *base_px = (const uint16_t *)0;
+            if (vault && vault->hdr.magic == Z8_FACE_VAULT_MAGIC &&
+                vault->entries[pnum - 1u][0].meta.valid) {
+                base_px = vault->entries[pnum - 1u][0].rgb565;
+            }
+            if (base_px) {
+                p0_cblit_rgb565(rgba, cw, ch, base_px, Z8_FACE_THUMB_W, Z8_FACE_THUMB_H,
+                                lx, py, p2, p2);
+            } else {
+                p0_ctext_center(rgba, cw, ch, lx + p2 / 2, py + 54, p2 - 8,
+                                P0_F20_NO_PHOTO, 168u, 174u, 184u);
+            }
+            p0_cstroke(rgba, cw, ch, lx - 2, py - 2, p2 + 4, p2 + 4, 2, 88u, 93u, 104u, 255u);
+
+            char lcap[24];
+            uint32_t ll = 0u;
+            char ptag[4] = { 'P', (char)('0' + pnum), ' ', '\0' };
+            lcap[0] = '\0';
+            p0_dir_str_cat(lcap, sizeof(lcap), &ll, ptag);
+            p0_dir_str_cat(lcap, sizeof(lcap), &ll, P0_F20_DIR_CAP_BASE);
+            p0_ctext_center(rgba, cw, ch, lx + p2 / 2, py + p2 + 8, p2 + 24,
+                            lcap, 168u, 174u, 184u);
+
+            /* Center arrow */
+            p0_ctext_center(rgba, cw, ch, cx, py + 52, pgap, "▶", 255u, 255u, 255u);
+
+            /* Right: new captured portrait */
+            p0_cfill(rgba, cw, ch, rx, py, p2, p2, 24u, 25u, 30u, 255u);
+            if (has_port) {
+                p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, rx, py, p2, p2);
+            }
+            p0_cstroke(rgba, cw, ch, rx - 2, py - 2, p2 + 4, p2 + 4, 2, 247u, 215u, 35u, 255u);
+            p0_ctext_center(rgba, cw, ch, rx + p2 / 2, py + p2 + 8, p2 + 24,
+                            P0_F20_DIR_CAP_NEW, 247u, 215u, 35u);
+        }
+
+        int foc_r = (focus_btn != 0u) ? 1 : 0;
+        p0_dir_draw_btn(rgba, cw, ch, lbx, btn_y, bw, bh,
+                        from_album ? P0_F20_GUIDE_FOOTER : P0_F20_DIR_BTN_CANCEL,
+                        from_album ? 0 : !foc_r);
+        p0_dir_draw_btn(rgba, cw, ch, rbx, btn_y, bw, bh,
+                        is_supp ? P0_F20_ACT_ADD_SAMPLE : P0_F20_DIR_TITLE_NEW,
+                        from_album ? 1 : foc_r);
+        p0_key_strip(rgba,cw,ch,foot_y,from_album ? P0_F20_DIR_FOOTER_ALBUM : P0_F20_DIR_FOOTER_CFM);
+        return;
+    }
+
+    if (phase == (uint32_t)Z8_P0_DIR_SAVING) {
+        if (has_port) {
+            const int32_t ps = 128;
+            int32_t px = cx - ps / 2, py = top_pad + 76;
+            p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
+            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 88u, 93u, 104u, 255u);
+            p0_ctext_center(rgba, cw, ch, cx, py + ps + 28, (int32_t)cw - 24,
+                            P0_F20_DIR_SAVING, 255u, 255u, 255u);
+        } else {
+            p0_ctext_center(rgba, cw, ch, cx, top_pad + 172, (int32_t)cw - 24,
+                            P0_F20_DIR_SAVING, 255u, 255u, 255u);
+        }
+        return;
+    }
+
+    if (phase == (uint32_t)Z8_P0_DIR_DONE) {
+        p0_ctext_center(rgba, cw, ch, cx, top_pad + 24, (int32_t)cw - 24,
+                        P0_F20_CFM_SAVED, 40u, 236u, 112u);
+        if (has_port) {
+            const int32_t ps = 160;
+            int32_t px = cx - ps / 2, py = top_pad + 72;
+            p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
+            p0_cstroke(rgba, cw, ch, px - 2, py - 2, ps + 4, ps + 4, 2, 247u, 215u, 35u, 255u);
+        }
+        char sub[32];
+        uint32_t sl = 0u;
+        char dig[2] = { (char)('0' + pnum), '\0' };
+        sub[0] = '\0';
+        p0_dir_str_cat(sub, sizeof(sub), &sl, P0_F20_DIR_SAVED_TO);
+        p0_dir_str_cat(sub, sizeof(sub), &sl, dig);
+        p0_ctext_center(rgba, cw, ch, cx, has_port ? (top_pad + 258) : (top_pad + 172),
+                        (int32_t)cw - 24, sub, 255u, 255u, 255u);
+        p0_ctext_center(rgba, cw, ch, cx, foot_y, (int32_t)cw - 20,
+                        P0_F20_DIR_OK_CLOSE, 142u, 149u, 162u);
+        return;
+    }
+
+    /* Z8_P0_DIR_ERROR: High-contrast dark error card + [ 关闭 ] [ 重拍 ] */
+    /* Non-fatal capture failure. The album has no retake action. */
+    for (int k=0;k<24;++k) {
+        int dx=k*3/5;
+        p0_cfill(rgba,cw,ch,cx-dx-1,top_pad+78+k,2*dx+3,1,251,214,36,255);
+    }
+    p0_cfill(rgba,cw,ch,cx-1,top_pad+85,3,9,0,0,0,255);
+    p0_cfill(rgba,cw,ch,cx-1,top_pad+96,3,3,0,0,0,255);
+    p0_ctext_center(rgba,cw,ch,cx,top_pad+127,cw-24,p0_dir_err_text(err),255,255,255);
+    if (!from_album && err==PBF_NOFACE)
+        p0_ctext_center(rgba,cw,ch,cx,top_pad+170,cw-24,P0_F20_RETRY,204,204,204);
+
+    if (from_album) {
+        p0_dir_draw_btn(rgba, cw, ch, cx - bw / 2, btn_y, bw, bh, P0_F20_DIR_OK_CLOSE, 1);
+    } else {
+        int foc_r = (focus_btn != 0u) ? 1 : 0;
+        p0_dir_draw_btn(rgba, cw, ch, lbx, btn_y, bw, bh, P0_F20_DIR_BTN_CLOSE, !foc_r);
+        p0_dir_draw_btn(rgba, cw, ch, rbx, btn_y, bw, bh, P0_F20_DIR_BTN_RESHOOT, foc_r);
+        p0_key_strip(rgba,cw,ch,foot_y,"◀▶ 选择   OK 确定   MENU 关闭");
+    }
+}
+
+#if defined(__aarch64__) && !defined(V71R7_HOST_TEST) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST)
+static uint8_t *p0_ensure_shared_canvas(uint32_t *cap_out) {
+    volatile Z8FaceVaultCtrl *c = z8_face_vault_ctrl();
+    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_FACE_VAULT_CTRL_MAGIC) {
+        c = z8_face_vault_ctrl_ensure_init();
+    }
+    const uint32_t need = (uint32_t)sizeof(Z8InspSceneImage) + Z8_FACE_INSP_BYTES; /* 912,024 B */
+    uintptr_t buf_va = (uintptr_t)__atomic_load_n(&c->insp_heap_buf_va, __ATOMIC_ACQUIRE);
+    if (buf_va == 0u) {
+        void *p = ((void *(*)(uint32_t, uint32_t))(uintptr_t)UINT64_C(0x40D2C408))(need, 0u);
+        if (!p) return (uint8_t *)0;
+        buf_va = (uintptr_t)p;
+        __atomic_store_n(&c->insp_heap_buf_va, (uint64_t)buf_va, __ATOMIC_RELEASE);
+    }
+    if (cap_out) *cap_out = need;
+    return (uint8_t *)buf_va;
+}
+
+P0_UX_DIR_SEC int z8_p0_guide_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                                uint8_t **data_out, uint32_t *cap_out,
+                                                uint32_t *bytes_out) {
+    if (!data_out || !cap_out || !bytes_out || !vw || !vh) return 0;
+    uint32_t cap = 0u;
+    uint8_t *buf = p0_ensure_shared_canvas(&cap);
+    if (!buf) return 0;
+
+    uint32_t cw = 576u, ch = 384u;
+    p0_pick_full_canvas(vw, vh, &cw, &ch);
+    uint32_t img_bytes = cw * ch * 4u;
+    if ((uint32_t)sizeof(Z8InspSceneImage) + img_bytes > cap) return 0;
+
+    Z8InspSceneImage im = {
+        cw, ch, cw * 4u, 1u /* FX_SCENE_RGBA8 */, (uint32_t)sizeof(Z8InspSceneImage), 0u
+    };
+    memcpy(buf, &im, sizeof(im));
+    z8_p0_guide_render_rgba(buf + sizeof(im), cw, ch, status & 15u, (status >> 4u) & 0xFu);
+
+    *data_out  = buf;
+    *cap_out   = cap;
+    *bytes_out = (uint32_t)sizeof(im) + img_bytes;
+    return 1;
+}
+
+P0_UX_AIEXT_SEC int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                                         uint8_t **data_out, uint32_t *cap_out,
+                                                         uint32_t *bytes_out) {
+    (void)status;
+    if (!data_out || !cap_out || !bytes_out || !vw || !vh) return 0;
+    if (!z8_p0_direct_is_active()) return 0;
+    uint32_t cap = 0u;
+    uint8_t *buf = p0_ensure_shared_canvas(&cap);
+    if (!buf) return 0;
+
+    uint32_t cw = 576u, ch = 384u;
+    p0_pick_full_canvas(vw, vh, &cw, &ch);
+    uint32_t img_bytes = cw * ch * 4u;
+    if ((uint32_t)sizeof(Z8InspSceneImage) + img_bytes > cap) return 0;
+
+    const volatile Z8FaceP0GridState *gv = z8_p0_grid_view();
+    uint32_t phase  = __atomic_load_n(&gv->dir_c2.direct_phase, __ATOMIC_ACQUIRE);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    uint32_t err    = gv->dir_c2.direct_err;
+    uint32_t person = gv->dir_c2.person_1based;
+    uint32_t flags  = gv->dir_c2.flags;
+    uint64_t pva    = __atomic_load_n(&gv->dir_c2.portrait_va, __ATOMIC_ACQUIRE);
+    uint16_t pw     = gv->dir_c2.portrait_w;
+    uint16_t ph     = gv->dir_c2.portrait_h;
+    uint32_t fbtn   = (__atomic_load_n(&gv->dir_c0.magic, __ATOMIC_ACQUIRE) == Z8_P0_DIRECT_MAGIC)
+                    ? (__atomic_load_n(&gv->dir_c0.focus_btn, __ATOMIC_ACQUIRE) & 1u) : 1u;
+
+    const uint16_t *portrait = (const uint16_t *)(uintptr_t)pva;
+    if (!portrait) {
+        const volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
+        if (__atomic_load_n(&sh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
+            sh->version == Z8_ENROLL_SHARED_VERSION) {
+            const Z8Pbf *p = (const Z8Pbf *)(uintptr_t)__atomic_load_n(&sh->pbf, __ATOMIC_ACQUIRE);
+            if (p && __atomic_load_n(&p->preview_valid, __ATOMIC_ACQUIRE) &&
+                p->preview_w >= 16u && p->preview_h >= 16u) {
+                portrait = p->preview_rgb565;
+                pw = p->preview_w;
+                ph = p->preview_h;
+            }
+        }
+    }
+
+    const volatile Z8FaceVaultCtrl *vc = z8_face_vault_ctrl();
+    const Z8FaceVault *vault = (__atomic_load_n(&vc->magic, __ATOMIC_ACQUIRE) == Z8_FACE_VAULT_CTRL_MAGIC)
+                             ? (const Z8FaceVault *)(uintptr_t)__atomic_load_n(&vc->vault_ptr_va, __ATOMIC_ACQUIRE)
+                             : (const Z8FaceVault *)0;
+
+    Z8InspSceneImage im = {
+        cw, ch, cw * 4u, 1u /* FX_SCENE_RGBA8 */, (uint32_t)sizeof(Z8InspSceneImage), 0u
+    };
+    memcpy(buf, &im, sizeof(im));
+    z8_p0_direct_confirm_render_rgba(buf + sizeof(im), cw, ch,
+                                     phase, err, person, flags, fbtn,
+                                     portrait, pw, ph, vault);
+
+    *data_out  = buf;
+    *cap_out   = cap;
+    *bytes_out = (uint32_t)sizeof(im) + img_bytes;
+    return 1;
+}
+#else
+P0_UX_DIR_SEC int z8_p0_guide_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                                uint8_t **d, uint32_t *c, uint32_t *b) {
+    (void)status; (void)vw; (void)vh; (void)d; (void)c; (void)b;
+    return 0;
+}
+P0_UX_AIEXT_SEC int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
+                                                         uint8_t **d, uint32_t *c, uint32_t *b) {
+    (void)status; (void)vw; (void)vh; (void)d; (void)c; (void)b;
+    return 0;
+}
 #endif

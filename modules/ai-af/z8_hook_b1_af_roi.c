@@ -19,6 +19,7 @@
 
 #include "z8_af_b1_abi.h"
 #include "z8_subject_policy_v2_abi.h"
+#include "z8_ai_res_guard.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_AF_B1_HOST_TEST)
 #define B1_R117_AUX_SECTION  __attribute__((section(".hil_ctrl.r117"), noinline))
@@ -26,12 +27,14 @@
 #define B1_R118_CORE_SECTION __attribute__((section(".v71r7_lut_core.text.r118"), noinline))
 #define B1_R118_FS_SECTION   __attribute__((section(".filmsim.r118"), noinline))
 #define B1_R124_HIL_SECTION  __attribute__((section(".af_r113.r116.r124"), noinline))
+#define B1_R137_FV_SECTION   __attribute__((section(".face_vault.r137"), noinline))
 #else
 #define B1_R117_AUX_SECTION  __attribute__((noinline))
 #define B1_R117_LUT_SECTION  __attribute__((noinline))
 #define B1_R118_CORE_SECTION __attribute__((noinline))
 #define B1_R118_FS_SECTION   __attribute__((noinline))
 #define B1_R124_HIL_SECTION  __attribute__((noinline))
+#define B1_R137_FV_SECTION   __attribute__((noinline))
 #endif
 
 /* r124 runtime toggle in Z8AfB1State.flags (+0x10): bit 3 = 0 (default ON) enforces
@@ -136,6 +139,16 @@ static inline uint64_t b1_now_us(void) {
 }
 static inline void b1_dmb_ish(void)   { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 static inline void b1_dmb_ishst(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
+static inline volatile Z8AiHubState *b1_ai_hub(void) {
+    return (volatile Z8AiHubState *)g_b1_host_env.ai_hub;
+}
+#if !defined(Z8_B1_TEST_PRE_OVERRIDE) && !defined(Z8_SILICON_EXACT_REPLAY)
+static inline const volatile z8_subject_policy_state_t *b1_pol_state_ro(void) { return NULL; }
+static inline const volatile z8_faceprio_state_t       *b1_fp_state_ro(void)  { return NULL; }
+static inline const volatile void                      *b1_a0_state_ro(void)  { return NULL; }
+static inline const volatile void                      *b1_dv_mbox_ro(void)   { return NULL; }
+static inline const volatile void                      *b1_quar_gen_ro(void)  { return NULL; }
+#endif
 
 #else /* Bare-metal Nikon Z8 EL1 */
 
@@ -151,6 +164,9 @@ static inline Z8AfB1State *b1_state(void) {
     const volatile uint32_t *anc = (const volatile uint32_t *)(uintptr_t)(Z8_SUBJ_POLICY_STATE_VA + 0x120ULL);
     uint64_t a = ((uint64_t)anc[1] << 32) | (uint64_t)anc[0];
     return b1_valid_dram_ptr(a) ? (Z8AfB1State *)(uintptr_t)a : (Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
+}
+static inline volatile Z8AiHubState *b1_ai_hub(void) {
+    return (volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA;
 }
 static inline const z8_subject_db_t *b1_subject_db(void) {
     uint64_t p = *(const volatile uint64_t *)(uintptr_t)Z8_DRAM_SUBJECT_DB_PTR;
@@ -946,11 +962,7 @@ static __attribute__((noinline)) void b1_probe_box_cells(
 /* r137. Only contract a measured, stationary eye when the remaining
  * window has two supporting depth cells and no other valid depth.
  * Never shift its centre or enlarge a small detection. */
-#if defined(__aarch64__) && !defined(Z8_AF_B1_HOST_TEST) && !defined(V71R7_HOST_TEST)
-static __attribute__((noinline,section(".face_vault.r137"))) int
-#else
-static int
-#endif
+static B1_R137_FV_SECTION int
 b1_eye_window_r137(const z8_pdaf_depth_grid_t *grid, z8_af_subject_part_t *p,
                    int32_t fw, int32_t fh, int32_t prior, int32_t floor_px) {
     if (p->detect_status != 1u || p->w <= floor_px || p->h <= floor_px ||
@@ -3911,6 +3923,23 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     b1_dmb_ish();
                     if (s1 == __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE)) {
                         ok = 1; break;
+                    }
+                }
+                /* Stage 4: reject stale Wave 2 mailbox if Loader is quiescing or SLOT3_EPOCH moved */
+                if (ok) {
+                    volatile Z8AiHubState *w2_hub = b1_ai_hub();
+                    if (w2_hub && __atomic_load_n(&w2_hub->magic, __ATOMIC_ACQUIRE) == Z8_AI_HUB_MAGIC) {
+                        volatile Z8AiResGuardState *w2_rg = z8_ai_rg_state();
+                        uint32_t w2_lq = __atomic_load_n(
+                            &w2_hub->router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_SEQ_CST);
+                        uint32_t w2_cur_ep = __atomic_load_n(
+                            &w2_hub->router_reserved[Z8_AI_ROUTER_RES_SLOT3_EPOCH], __ATOMIC_SEQ_CST);
+                        uint32_t w2_pub_ep = __atomic_load_n(&w2_rg->wave2_pub_epoch, __ATOMIC_ACQUIRE);
+                        if (w2_lq != 0u || (w2_cur_ep != 0u && w2_pub_ep != w2_cur_ep)) {
+                            uint32_t sd = __atomic_load_n(&w2_rg->stale_result_dropped, __ATOMIC_RELAXED);
+                            __atomic_store_n(&w2_rg->stale_result_dropped, sd + 1u, __ATOMIC_RELAXED);
+                            ok = 0;
+                        }
                     }
                 }
                 const z8_subject_db_t *w2_db = b1_subject_db();

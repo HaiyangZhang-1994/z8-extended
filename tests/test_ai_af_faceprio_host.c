@@ -255,6 +255,88 @@ static void test_registration_panels(void) {
     }
 }
 
+static void test_persistent_fp_hud_and_60x60_badge(void) {
+    static z8_faceprio_state_t fp;
+    memset(&fp, 0, sizeof(fp));
+    memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
+    memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+    z8_nf_host_ctrl.magic        = Z8_NF_CTRL_MAGIC;
+    z8_nf_host_ctrl.enabled_mask = Z8_NF_MOD_ALL;
+    z8_ai_ui_ensure_init();
+
+    fp.magic = Z8_FACEPRIO_STATE_MAGIC;
+    fp.mode  = Z8_FP_MODE_OFF;
+    z8_ai_host_fp_state    = &fp;
+    z8_sq_host_movie_mode  = 0u;
+    z8_sq_host_liveview_ok = 1u;
+    z8_sq_host_imenu_open  = 0u;
+    z8_ai_host_now_us      = UINT64_C(1000000);
+
+    /* 1. Mode OFF + no toast -> HUD hidden */
+    assert(z8_ai_hud_status() == 0u);
+
+    /* 2. Mode REID -> HUD stays persistently ON even hours later in both Photo & Video LV */
+    fp.mode = Z8_FP_MODE_REID;
+    assert(z8_ai_hud_status() == (UINT32_C(0x40000000) | Z8_AI_HUD_FP_ON));
+    z8_ai_host_now_us += UINT64_C(3600000000); /* +1 hour */
+    assert(z8_ai_hud_status() == (UINT32_C(0x40000000) | Z8_AI_HUD_FP_ON));
+    z8_sq_host_movie_mode = 1u; /* Video LiveView also keeps persistent ON badge when S&Q is OFF */
+    assert(z8_ai_hud_status() == (UINT32_C(0x40000000) | Z8_AI_HUD_FP_ON));
+
+    /* 3. i-Menu open, leaving LiveView, or SAFE.FLAG hides the badge immediately */
+    z8_sq_host_imenu_open = 1u;
+    assert(z8_ai_hud_status() == 0u);
+    z8_sq_host_imenu_open = 0u;
+    z8_sq_host_liveview_ok = 0u;
+    assert(z8_ai_hud_status() == 0u);
+    z8_sq_host_liveview_ok = 1u;
+    z8_nf_host_ctrl.safe_bypass = 1u;
+    assert(z8_ai_hud_status() == 0u);
+    z8_nf_host_ctrl.safe_bypass = 0u;
+    z8_sq_host_movie_mode = 0u;
+
+    /* 4. Transient OFF toast shows for 1.8 s then cleanly expires */
+    fp.mode = Z8_FP_MODE_OFF;
+    z8_ai_ui_host_state.hotkey_toast_code     = Z8_AI_HUD_FP_OFF;
+    z8_ai_ui_host_state.hotkey_toast_until_us = z8_ai_host_now_us + Z8_FP_TOAST_DURATION_US;
+    assert(z8_ai_hud_status() == (UINT32_C(0x40000000) | Z8_AI_HUD_FP_OFF));
+    z8_ai_host_now_us += Z8_FP_TOAST_DURATION_US;
+    assert(z8_ai_hud_status() == 0u);
+    assert(z8_ai_ui_host_state.hotkey_toast_code == Z8_AI_HUD_NONE);
+
+    /* 5. Obsolete ENROLL_SAVED toast is never displayed */
+    z8_ai_ui_host_state.hotkey_toast_code     = Z8_AI_HUD_ENROLL_SAVED | (2u << 8u);
+    z8_ai_ui_host_state.hotkey_toast_until_us = z8_ai_host_now_us + Z8_FP_TOAST_DURATION_US;
+    assert(z8_ai_hud_status() == 0u);
+    assert(z8_ai_ui_host_state.hotkey_toast_code == Z8_AI_HUD_NONE);
+
+    /* 6. 60x60 RGBA8 render bounds + palette validation under ASan */
+    uint8_t buf[Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE * 4u + 16u];
+    memset(buf, 0xA5, sizeof(buf));
+    z8_ai_hud_compose_rgba(UINT32_C(0x40000000) | Z8_AI_HUD_FP_ON, 0u, buf);
+    for (unsigned j = 0u; j < 16u; ++j) assert(buf[Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE * 4u + j] == 0xA5u);
+    unsigned yellow_on = 0u, white_on = 0u, halo_on = 0u;
+    for (unsigned i = 0u; i < Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE; ++i) {
+        const uint8_t *p = buf + i * 4u;
+        if (p[3] > 200u && p[0] > 230u && p[1] > 190u && p[2] < 80u) yellow_on++;
+        else if (p[3] > 200u && p[0] > 240u && p[1] > 240u && p[2] > 240u) white_on++;
+        else if (p[3] > 100u && p[0] < 30u && p[1] < 30u && p[2] < 30u) halo_on++;
+    }
+    assert(yellow_on > 200u && white_on > 100u && halo_on > 150u);
+
+    memset(buf, 0xA5, sizeof(buf));
+    z8_ai_hud_compose_rgba(UINT32_C(0x40000000) | Z8_AI_HUD_FP_OFF, 0u, buf);
+    for (unsigned j = 0u; j < 16u; ++j) assert(buf[Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE * 4u + j] == 0xA5u);
+    unsigned yellow_off = 0u, grey_off = 0u;
+    for (unsigned i = 0u; i < Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE; ++i) {
+        const uint8_t *p = buf + i * 4u;
+        if (p[3] > 200u && p[0] > 230u && p[1] > 190u && p[2] < 80u) yellow_off++;
+        else if (p[3] > 200u && p[0] > 160u && p[1] > 160u && p[2] > 160u) grey_off++;
+    }
+    assert(yellow_off == 0u && grey_off > 300u);
+    z8_ai_host_fp_state = NULL;
+}
+
 int main(void) {
     test_supplement_pages();
     test_registration_panels();
@@ -263,6 +345,7 @@ int main(void) {
     test_cfg_codecs_and_af_styles();
     test_coord_mapper_and_dual_anchor();
     test_gallery_v2_dual_backend_and_conflict();
-    printf("test_ai_af_faceprio_host: ALL 3 SUITES PASSED (0 ASan/UBSan issues)\n");
+    test_persistent_fp_hud_and_60x60_badge();
+    printf("test_ai_af_faceprio_host: ALL 4 SUITES PASSED (0 ASan/UBSan issues)\n");
     return 0;
 }

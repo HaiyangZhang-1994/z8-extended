@@ -222,7 +222,8 @@ static inline uint8_t z8_ai_enroll_target_flags(uint32_t packed) {
     return (uint8_t)((packed >> 16u) & 0xFFu);
 }
 
-/* LiveView HUD status toast / enrollment pill codes (rendered in live_ui.c) */
+/* LiveView HUD status badge / panel codes (rendered in live_ui.c) */
+#define Z8_AI_HUD_FP_ICON_SIZE     60u                  /* 60x60 RGBA8 Nikon-native Face Priority icon */
 #define Z8_AI_HUD_ENROLL_CARD_BIT  UINT32_C(0x20000000) /* Bit 29: 384x96 Chinese enrollment card */
 #define Z8_AI_HUD_INSPECTOR_BIT    UINT32_C(0x10000000) /* Bit 28: 600x380 Sample Inspector Wall  */
 #define Z8_AI_HUD_NONE             0u

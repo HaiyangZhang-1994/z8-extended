@@ -459,12 +459,13 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     int is_dir=(status&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000);
     _Static_assert(ICON32_SHOOT_MAX_PIXELS>=4096u,"guide backing");
     int is_insp=is_ai&&((status&UINT32_C(0x10000000))!=0u);
+    int is_ai_badge=is_ai&&!guide&&!is_dir&&!is_insp&&!is_enr;
     Icon32Asset asset=icon32_shoot_select(target[0],target[1],target[2]);
     uint32_t vw=u->display.viewport[2]-u->display.viewport[0];
     uint32_t vh=u->display.viewport[3]-u->display.viewport[1];
     uint32_t sq_rot=is_sq?z8_sq_osd_pose_rot(vw,vh):0u;
     int sq_vert=(sq_rot==1u||sq_rot==2u);
-    const uint32_t w=sq_vert?asset.h:asset.w,h=sq_vert?asset.w:asset.h;
+    const uint32_t w=is_ai_badge?60u:(sq_vert?asset.h:asset.w),h=is_ai_badge?60u:(sq_vert?asset.w:asset.h);
     Icon32Rect b;
     if(is_sq) {
         if(sq_vert) {
@@ -486,8 +487,8 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
         /* Top-center 384x96 authentic Nikon Z8 Chinese multi-angle enrollment card */
         b=icon32_rect(vw,vh,720u,480u,168u,10u,384u,96u);
     } else if(is_ai) {
-        /* Brief feedback inside the image, clear of the top and bottom rails. */
-        b=icon32_face_toast(vw,vh,asset.dw,asset.dh);
+        /* Persistent 60x60 Face Priority indicator clear of native rails across LCD/EVF/Portrait. */
+        b=icon32_face_badge(vw,vh);
     } else {
         b=icon32_shoot_rect(vw,vh,asset.x,asset.y,asset.dw,asset.dh,ICON32_SHOOT_CENTER_X,asset.ink_mid2,asset.w);
     }
@@ -605,14 +606,24 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         } else if(!(status&LIVE_REQUESTED)){hide(u);return;}
     } else {
         status=z8_sq_osd_status();
-        if(!status){hide(u);return;}
-        is_sq=1u;
+        if(status) {
+            is_sq=1u;
+        } else if(ai_st) {
+            status=ai_st;
+            is_ai=1u;
+        } else {
+            hide(u);return;
+        }
     }
     struct live_runtime *rt=atomic_load_explicit(&u->engine,memory_order_acquire);
     uint64_t t=0,f=0;__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(t),"=r"(f));t=f?t/f*1000000u+(t%f)*1000000u/f:0;
-    /* AI enrollment card & 600x380 Inspector Wall are strictly dirty-seq / event driven;
-     * skipping the 400ms Live-badge keepalive prevents unnecessary OpenVG uploads & GUI_LOCK contention! */
-    uint32_t every=is_ai?0u:(rt?rt->stream.tune.icon_refresh_ms:0u);
+    /* Large AI panels (384x96 card, 600x380 grid/inspector, full-screen guide/confirm) are
+     * strictly event-driven; the compact 60x60 Face Priority badge keeps the 400ms keepalive
+     * just like LIVE/S&Q so shutter/AF native redraws never clear it permanently. */
+    int is_ai_panel=is_ai&&(((status&UINT32_C(0x30000000))!=0u)||
+                            ((status&~UINT32_C(0xFF))==UINT32_C(0x48000000))||
+                            ((status&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000)));
+    uint32_t every=is_ai_panel?0u:(rt?rt->stream.tune.icon_refresh_ms:0u);
     uint32_t busy=(is_sq||is_ai)?0u:(status&LIVE_BUSY);
     if(busy&&(u->display_status==UINT32_MAX||!(u->display_status&LIVE_BUSY)))
         u->icon_busy_start=t;

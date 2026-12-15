@@ -83,9 +83,31 @@ static inline Icon32Rect icon32_face_panel(uint32_t vw,uint32_t vh) {
     if(unit>vh/24u)unit=vh/24u;
     return (Icon32Rect){(vw-30u*unit)/2u,(vh-19u*unit)/2u,30u*unit,19u*unit};
 }
-static inline Icon32Rect icon32_face_toast(uint32_t vw,uint32_t vh,uint32_t w,uint32_t h) {
-    Icon32Rect b=icon32_rect(vw,vh,720u,480u,0u,350u,w,h);
-    b.x=(vw-b.w)/2u;
-    return b;
+/* Persistent 60 x 60 Face Priority indicator matched to native Nikon icon size.
+ * - Portrait (480 x 720 ref): x=48, y=94 — level with WB/PicCtrl/ADL, below REC,
+ *   clear of pillarbox bars, clock, and bottom touch controls (1:1 60x60 on 682x1024 / 960x1280).
+ * - EVF 4:3 (1280 x 960): x=136, y=68 in 720 x 480 ref — aligned directly under [S],
+ *   clear of both Photo (y<=60) and Video 16:9 (y<=120) top bars and LIVE (y>=237) (1:1 60x60).
+ * - Landscape LCD/HDMI (720 x 480 ref): x=118, y=96 — aligned directly under [S] and
+ *   level with LIVE / 2160 / FX, clear of left column (0..68), LIVE (0..105), clock (x>=180),
+ *   center horizon circle (x>=195), and headphone indicator (y>=175) (1:1 60x60 on 1024x682 / 1920x1080). */
+static inline Icon32Rect icon32_face_badge(uint32_t vw,uint32_t vh) {
+    if(!vw||!vh)return (Icon32Rect){0};
+    if(vh>vw) {
+        uint32_t side=vw*43u/480u;
+        if(side>60u)side=60u;
+        if(!side)side=1u;
+        return icon32_rect(vw,vh,480u,720u,48u,94u,side,side);
+    }
+    if(vw*3u==vh*4u&&vw>=960u) {
+        uint32_t side=vh*32u/480u;
+        if(side>60u)side=60u;
+        if(!side)side=1u;
+        return icon32_rect(vw,vh,720u,480u,136u,68u,side,side);
+    }
+    uint32_t side=vh*43u/480u;
+    if(side>60u)side=60u;
+    if(!side)side=1u;
+    return icon32_rect(vw,vh,720u,480u,118u,96u,side,side);
 }
 #endif

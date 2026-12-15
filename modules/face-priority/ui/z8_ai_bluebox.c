@@ -160,7 +160,7 @@ static inline int ai_in_any_lv(void) {
     void *pg = ((void *(*)(void))(uintptr_t)UINT64_C(0x403DBDB4))();
     if (ai_valid_ram_ptr((uintptr_t)pg, 0x60u)) {
         uint32_t pid = (*(const volatile uint32_t *)pg) >> 16u;
-        if (pid == 0x5D8u || pid == 0x5D5u || pid == 0x297u) return 0;
+        if (pid == 0x5D8u || pid == 0x61Fu || pid == 0x5D5u || pid == 0x297u) return 0;
     }
     uintptr_t v = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032280C8);
     if (!ai_valid_ram_ptr(v, 0x100u)) return 0;
@@ -2687,8 +2687,14 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
                 }
                 __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_SAVE_FACEPRIO, __ATOMIC_RELEASE);
                 __atomic_fetch_add(&u->fp_hotkey_toggles, 1u, __ATOMIC_RELAXED);
-                u->hotkey_toast_code     = (nxt == Z8_FP_MODE_REID) ? Z8_AI_HUD_FP_ON : Z8_AI_HUD_FP_OFF;
-                u->hotkey_toast_until_us = now + Z8_FP_TOAST_DURATION_US;
+                if (nxt == Z8_FP_MODE_REID) {
+                    /* Persistent ON indicator takes over immediately; cancel any prior OFF toast. */
+                    u->hotkey_toast_until_us = 0u;
+                    __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_NONE, __ATOMIC_RELEASE);
+                } else {
+                    u->hotkey_toast_until_us = now + Z8_FP_TOAST_DURATION_US;
+                    __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_FP_OFF, __ATOMIC_RELEASE);
+                }
             }
         }
         u->hotkey_state = 0u;
@@ -2696,13 +2702,16 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
 }
 
 /* ============================================================================
- * 5. Photo LiveView Compact 144x64 RGBA8 HUD Pill Compositor (Zero ROM Assets)
+ * 5. LiveView 60x60 Nikon-Native Face Priority HUD Badge (Zero ROM Assets)
  * ============================================================================ */
 
 /* Encodes HUD status into non-zero u32 with bit 30 set (0x40000000, disjoint from S&Q 0x80000000).
- * Bit 29 (0x20000000) selects the 384x96 Chinese Nikon enrollment card; 0 selects 110x44 pill! */
+ * Bit 29 (0x20000000) selects the 384x96 Chinese Nikon enrollment card;
+ * Bit 28 (0x10000000) selects the 600x380 Grid/Inspector;
+ * 0x48xxxxxx / 0x4Cxxxxxx select full-viewport Guide / Direct Confirm;
+ * otherwise selects the compact 60x60 Face Priority ON/OFF badge! */
 ENROLL_WIRE_SECTION uint32_t z8_ai_hud_status(void) {
-    if (z8_nf_is_safe_bypass()) return 0u;
+    if (z8_nf_is_safe_bypass() || !z8_nf_mod_enabled(Z8_NF_MOD_FACEPRIO)) return 0u;
     if (z8_p0_direct_is_active()) {
         return z8_p0_direct_hud_status();
     }
@@ -2733,18 +2742,6 @@ ENROLL_WIRE_SECTION uint32_t z8_ai_hud_status(void) {
             return UINT32_C(0x40000000) | Z8_AI_HUD_ENROLL_CARD_BIT |
                    (af_h << 27u) | (mix << 8u) | (code & 0xFFu);
         }
-        uint32_t pslot = (u->enroll_target_person >= 0)
-                       ? (uint32_t)(u->enroll_target_person + 1)
-                       : (u->person_count + 1u);
-        if (pslot > 9u) pslot = 9u;
-        uint32_t ang = u->enroll_angles_done & 7u;
-        uint32_t err = u->enroll_last_err & 7u;
-        if (code == Z8_AI_HUD_ENROLL_DUP && u->enroll_dup_person >= 0) {
-            pslot = (uint32_t)(u->enroll_dup_person + 1);
-            if (pslot > 9u) pslot = 9u;
-        }
-        return UINT32_C(0x40000000) | (code & 0xFFu) | ((pslot & 0xFu) << 8u) |
-               ((ang & 0xFu) << 12u) | ((err & 0xFu) << 16u);
     }
 
     const volatile Z8EnrollSharedBlock *guide = z8_enroll_shared_state();
@@ -2755,185 +2752,109 @@ ENROLL_WIRE_SECTION uint32_t z8_ai_hud_status(void) {
         uint32_t tgt   = PBF_GET(guide->photo_target) & 0xFu;
         return UINT32_C(0x48000000) | (tgt << 4u) | cue;
     }
+
+    /* Brief OFF confirmation icon (1.8 s after toggling ON -> OFF via f2 hotkey) */
     uint32_t tc = __atomic_load_n(&u->hotkey_toast_code, __ATOMIC_ACQUIRE);
     if (tc != Z8_AI_HUD_NONE) {
-        if (u->hotkey_toast_until_us != 0u && now < u->hotkey_toast_until_us) {
-            return UINT32_C(0x40000000) | (tc & 0xFFFFu);
+        if (tc == Z8_AI_HUD_FP_OFF && u->hotkey_toast_until_us != 0u && now < u->hotkey_toast_until_us) {
+            return ai_in_any_lv() ? (UINT32_C(0x40000000) | Z8_AI_HUD_FP_OFF) : 0u;
         }
         __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_NONE, __ATOMIC_RELEASE);
+    }
+
+    /* Persistent Face Priority active badge: stay lit across Photo & Video LiveView
+     * for as long as Registered Face Priority (Z8_FP_MODE_REID) remains ON. */
+    const volatile z8_faceprio_state_t *fp = ai_fp_state();
+    if (fp &&
+        __atomic_load_n(&fp->magic, __ATOMIC_ACQUIRE) == Z8_FACEPRIO_STATE_MAGIC &&
+        __atomic_load_n(&fp->mode, __ATOMIC_ACQUIRE) == Z8_FP_MODE_REID &&
+        ai_in_any_lv()) {
+        return UINT32_C(0x40000000) | Z8_AI_HUD_FP_ON;
     }
     return 0u;
 }
 
 /* ============================================================================
- * 5b. Pillar 4: Nikon-Native Monochrome/Amber 110x44 Transparent HUD Icon
- *     Placed in .face_ux.text.hud / .face_ux.rodata.hud (0 B in .ai_core!)
+ * 5b. Pillar 4: Nikon-Native Monochrome/Amber 60x60 Transparent HUD Icon
+ *     Placed in .face_ux.text.hud (0 B in .ai_core, 0 bitmap font tables!)
  * ============================================================================ */
 
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(V71R7_HOST_TEST)
 #define HUD_UX_TEXT   __attribute__((section(".face_ux.text.hud"), minsize, noinline))
-#define HUD_UX_RODATA __attribute__((section(".face_ux.rodata.hud")))
 #else
 #define HUD_UX_TEXT
-#define HUD_UX_RODATA
 #endif
-
-static HUD_UX_TEXT uint32_t hud_glyph_col(char ch, uint32_t col) {
-    static const struct { char c; uint8_t b[5]; } k_font[] HUD_UX_RODATA = {
-        { ' ', { 0x00,0x00,0x00,0x00,0x00 } }, { '0', { 0x3E,0x51,0x49,0x45,0x3E } },
-        { '1', { 0x00,0x42,0x7F,0x40,0x00 } }, { '2', { 0x42,0x61,0x51,0x49,0x46 } },
-        { '3', { 0x21,0x41,0x45,0x4B,0x31 } }, { '4', { 0x18,0x14,0x12,0x7F,0x10 } },
-        { '5', { 0x27,0x45,0x45,0x45,0x39 } }, { '6', { 0x3C,0x4A,0x49,0x49,0x30 } },
-        { '7', { 0x01,0x71,0x09,0x05,0x03 } }, { '8', { 0x36,0x49,0x49,0x49,0x36 } },
-        { '9', { 0x06,0x49,0x49,0x29,0x1E } }, { 'E', { 0x7F,0x49,0x49,0x49,0x41 } },
-        { 'F', { 0x7F,0x09,0x09,0x09,0x01 } }, { 'G', { 0x3E,0x41,0x49,0x49,0x7A } },
-        { 'I', { 0x00,0x41,0x7F,0x41,0x00 } }, { 'N', { 0x7F,0x04,0x08,0x10,0x7F } },
-        { 'O', { 0x3E,0x41,0x41,0x41,0x3E } }, { 'P', { 0x7F,0x09,0x09,0x09,0x06 } },
-        { 'R', { 0x7F,0x09,0x19,0x29,0x46 } }, { 'V', { 0x1F,0x20,0x40,0x20,0x1F } },
-    };
-    if (col >= 5u) return 0u;
-    for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_font) / sizeof(k_font[0])); ++i) {
-        if (k_font[i].c == ch) return k_font[i].b[col];
-    }
-    return 0u;
-}
 
 static inline int32_t hud_abs32(int32_t v) { return (v < 0) ? -v : v; }
 
-/* Subpixel (4x4 supersampled, 440x176 grid) Nikon vector mark evaluator:
- * returns 0=transparent, 1=bracket/silhouette, 2=corner star, 3=pill solid, 4=pill hollow bg */
-static HUD_UX_TEXT uint32_t hud_eval_subpx(int32_t qx, int32_t qy, int is_off, int show_star) {
-    /* 1. Left mark: AF corner brackets + portrait silhouette (x=12..41, y=6..37 -> qx=48..167, qy=24..151) */
-    if (qx >= 44 && qx <= 172 && qy >= 20 && qy <= 156) {
-        if (is_off) {
-            /* Crisp diagonal slash (12,8)->(40,36) with clean knockout halo around slash */
-            if (qx >= 48 && qx <= 162 && qy >= 30 && qy <= 146) {
-                int32_t d = hud_abs32((qx - 48) - (qy - 32));
-                if (d <= 5) return 1u; /* 2.5 px diagonal slash */
-                if (d <= 11) return 0u; /* clean 1.5 px gap separating slash from icon */
-            }
+/* Subpixel (4x4 supersampled, 240x240 -> scaled to mark space) Nikon vector mark evaluator:
+ * returns 0=transparent, 1=white/grey bracket or slashed silhouette, 2=amber star/silhouette */
+static HUD_UX_TEXT uint32_t hud_eval_subpx(int32_t qx, int32_t qy, int is_off) {
+    /* Map 240x240 subpixel canvas (center 120) symmetrically onto mark box
+     * [44..172] x [20..156] (center 110, 88; span ~136 -> ~196 subpx = 49 px ink + halo). */
+    int32_t dx_c = qx - 120;
+    int32_t dy_c = qy - 120;
+    int32_t mx = 110 + ((dx_c >= 0) ? ((dx_c * 34 + 24) / 49) : -((-dx_c * 34 + 24) / 49));
+    int32_t my =  88 + ((dy_c >= 0) ? ((dy_c * 34 + 24) / 49) : -((-dy_c * 34 + 24) / 49));
+
+    if (mx < 44 || mx > 172 || my < 20 || my > 156) return 0u;
+
+    if (is_off) {
+        /* Crisp diagonal slash with clean knockout halo separating slash from icon */
+        if (mx >= 48 && mx <= 162 && my >= 30 && my <= 146) {
+            int32_t d = hud_abs32((mx - 48) - (my - 32));
+            if (d <= 6) return 1u;
+            if (d <= 12) return 0u;
         }
-        /* Top-right priority star, with a knockout around the adjacent rail. */
-        if (show_star) {
-            int32_t dx = hud_abs32(qx - 151), dy = qy - 20;
-            if (dy <= 42 && ((dy < 16 && dx <= (dy + 1) / 2) ||
-                (dy >= 16 && dy < 27 && dx <= 21 - (dy - 16)) ||
-                (dy >= 27 && dx <= 10 + (dy - 27) / 4 && dx >= dy - 33))) return 2u;
-        }
-        /* AF corner brackets: outer box [48..168) x [24..152), 2px stroke (8q), 8px arms (32q) */
-        if (qx >= 48 && qx < 168 && qy >= 24 && qy < 152) {
-            int32_t dx = qx - 48, dy = qy - 24;
-            int in_br_gap = (show_star && dx >= 84 && dy < 42);
-            if (!in_br_gap) {
-                int near_h = (dy < 8 || dy >= 120) && (dx < 32 || dx >= 88);
-                int near_v = (dx < 8 || dx >= 112) && (dy < 32 || dy >= 96);
-                if (near_h || near_v) return 1u;
-            }
-        }
-        /* Minimalist head circle: center (26.5, 16.0) -> (106, 64), r = 4.8px (19q) */
-        int32_t hdx = qx - 106, hdy = qy - 64;
-        if (hdx * hdx + hdy * hdy <= 19 * 19) return 1u;
-        /* Shoulders dome: center (26.5, 34.5) -> (106, 138), r = 10.5px (42q), y in [23.0..33.5] */
-        if (qy >= 92 && qy <= 134 && qx >= 66 && qx <= 146) {
-            int32_t bdx = qx - 106, bdy = qy - 138;
-            if (bdx * bdx + bdy * bdy <= 42 * 42) return 1u;
+    } else {
+        /* Top-right priority star with knockout around adjacent corner rail */
+        int32_t sx = hud_abs32(mx - 151), sy = my - 20;
+        if (sy <= 42 && ((sy < 16 && sx <= (sy + 1) / 2) ||
+            (sy >= 16 && sy < 27 && sx <= 21 - (sy - 16)) ||
+            (sy >= 27 && sx <= 10 + (sy - 27) / 4 && sx >= sy - 33))) return 2u;
+    }
+
+    /* AF corner brackets: outer box [48..168) x [24..152) */
+    if (mx >= 48 && mx < 168 && my >= 24 && my < 152) {
+        int32_t bx = mx - 48, by = my - 24;
+        int in_br_gap = (!is_off && bx >= 84 && by < 42);
+        if (!in_br_gap) {
+            int near_h = (by < 9 || by >= 119) && (bx < 34 || bx >= 86);
+            int near_v = (bx < 9 || bx >= 111) && (by < 34 || by >= 94);
+            if (near_h || near_v) return 1u;
         }
     }
-    /* 2. Right Nikon inverted rounded pill: x=50..97 (200..392), y=11..32 (44..132), r=4px (16q) */
-    if (qx >= 200 && qx < 392 && qy >= 44 && qy < 132) {
-        int32_t rx = hud_abs32(qx - 296) - 80;
-        int32_t ry = hud_abs32(qy - 88) - 28;
-        int32_t px = (rx > 0) ? rx : 0;
-        int32_t py = (ry > 0) ? ry : 0;
-        if (px * px + py * py <= 256) {
-            if (is_off) {
-                /* Hollow 2 px outline pill with subtle translucent dark interior */
-                int32_t irx = hud_abs32(qx - 296) - 76;
-                int32_t iry = hud_abs32(qy - 88) - 24;
-                int32_t ipx = (irx > 0) ? irx : 0;
-                int32_t ipy = (iry > 0) ? iry : 0;
-                if (ipx * ipx + ipy * ipy <= 144) return 4u;
-            }
-            return 3u;
-        }
+
+    /* Minimalist head circle: center (106, 64), r = 19q */
+    int32_t hdx = mx - 106, hdy = my - 64;
+    if (hdx * hdx + hdy * hdy <= 19 * 19) return is_off ? 1u : 2u;
+
+    /* Shoulders dome: center (106, 138), r = 42q, y in [92..134] */
+    if (my >= 92 && my <= 134 && mx >= 66 && mx <= 146) {
+        int32_t bdx = mx - 106, bdy = my - 138;
+        if (bdx * bdx + bdy * bdy <= 42 * 42) return is_off ? 1u : 2u;
     }
     return 0u;
-}
-
-static HUD_UX_TEXT void hud_stamp_char2x(uint8_t *rgba, uint32_t w, uint32_t h,
-                                         uint32_t x0, uint32_t y0, char ch,
-                                         uint8_t r, uint8_t g, uint8_t b) {
-    for (uint32_t col = 0u; col < 5u; ++col) {
-        uint32_t bits = hud_glyph_col(ch, col);
-        for (uint32_t row = 0u; row < 7u; ++row) {
-            if ((bits & (1u << row)) == 0u) continue;
-            for (uint32_t dy = 0u; dy < 2u; ++dy) {
-                uint32_t py = y0 + row * 2u + dy;
-                if (py >= h) continue;
-                for (uint32_t dx = 0u; dx < 2u; ++dx) {
-                    uint32_t px = x0 + col * 2u + dx;
-                    if (px >= w) continue;
-                    uint8_t *p = rgba + (py * w + px) * 4u;
-                    p[0] = r; p[1] = g; p[2] = b; p[3] = 255u;
-                }
-            }
-        }
-    }
-}
-
-static HUD_UX_TEXT void hud_stamp_check(uint8_t *rgba, uint32_t w, uint32_t h,
-                                        uint32_t x0, uint32_t y0,
-                                        uint8_t r, uint8_t g, uint8_t b) {
-    /* Crisp 11x9 bold checkmark for P<n>✓ */
-    static const uint16_t k_chk[9] HUD_UX_RODATA = {
-        0x003u, /* .........## */
-        0x007u, /* ........### */
-        0x00Eu, /* .......###. */
-        0x61Cu, /* ##....###.. */
-        0x738u, /* ###..###... */
-        0x3F0u, /* .######.... */
-        0x1E0u, /* ..####..... */
-        0x0C0u, /* ...##...... */
-        0x000u
-    };
-    for (uint32_t row = 0u; row < 9u; ++row) {
-        uint16_t m = k_chk[row];
-        for (uint32_t col = 0u; col < 11u; ++col) {
-            if ((m & (1u << (10u - col))) == 0u) continue;
-            uint32_t px = x0 + col, py = y0 + row;
-            if (px >= w || py >= h) continue;
-            uint8_t *p = rgba + (py * w + px) * 4u;
-            p[0] = r; p[1] = g; p[2] = b; p[3] = 255u;
-        }
-    }
 }
 
 HUD_UX_TEXT void z8_ai_hud_compose_rgba(uint32_t hud_status, uint32_t rot_mode, uint8_t *rgba_out) {
     (void)rot_mode;
     if (!rgba_out) return;
-    const uint32_t W = 110u, H = 44u;
+    const uint32_t W = Z8_AI_HUD_FP_ICON_SIZE;
+    const uint32_t H = Z8_AI_HUD_FP_ICON_SIZE;
     memset(rgba_out, 0, W * H * 4u);
 
-    uint32_t code  = hud_status & 0xFFu;
-    uint32_t pslot = (hud_status >> 8u) & 0xFu;
-    if (pslot < 1u || pslot > 8u) pslot = 1u;
+    uint32_t code = hud_status & 0xFFu;
+    int is_off = (code == Z8_AI_HUD_FP_OFF) ? 1 : 0;
 
-    int is_off   = (code == Z8_AI_HUD_FP_OFF) ? 1 : 0;
-    int is_saved = (code == Z8_AI_HUD_ENROLL_SAVED) ? 1 : 0;
-    int is_err   = (code == Z8_AI_HUD_ENROLL_ERR) ? 1 : 0;
-    int compact = is_off || code == Z8_AI_HUD_FP_ON;
-    int show_star = (!is_off && !is_err) ? 1 : 0;
+    /* Exact Nikon Z8 native OSD palette: white brackets + amber portrait/star when ON,
+     * monochrome cool grey with diagonal slash when OFF. */
+    uint8_t mr = is_off ? 184u : 255u;
+    uint8_t mg = is_off ? 188u : 255u;
+    uint8_t mb = is_off ? 196u : 255u;
 
-    /* Exact Nikon Z8 native OSD palette */
-    uint8_t mr = is_saved ? 247u : is_off ? 184u : 255u;
-    uint8_t mg = is_saved ? 215u : is_off ? 188u : 255u;
-    uint8_t mb = is_saved ? 35u  : is_off ? 196u : 255u;
-    uint8_t pr = is_err ? 232u : is_off ? 184u : 247u;
-    uint8_t pg = is_err ? 72u  : is_off ? 188u : 215u;
-    uint8_t pb = is_err ? 72u  : is_off ? 196u : 35u;
-
-    /* Pass 1: 4x4 supersampled AA foreground + 605 B ink coverage bitmask for 2 px black halo */
-    uint8_t ink_mask[(110u * 44u + 7u) / 8u];
+    /* Pass 1: 4x4 supersampled AA foreground + 450 B ink bitmask for outer halo */
+    uint8_t ink_mask[(Z8_AI_HUD_FP_ICON_SIZE * Z8_AI_HUD_FP_ICON_SIZE + 7u) / 8u];
     memset(ink_mask, 0, sizeof(ink_mask));
 
     for (uint32_t y = 0u; y < H; ++y) {
@@ -2943,17 +2864,11 @@ HUD_UX_TEXT void z8_ai_hud_compose_rgba(uint32_t hud_status, uint32_t rot_mode, 
                 int32_t qy = (int32_t)(y * 4u + sy);
                 for (uint32_t sx = 0u; sx < 4u; ++sx) {
                     int32_t qx = (int32_t)(x * 4u + sx);
-                    if (compact) qx -= 108;
-                    if (compact && qx >= 200) continue;
-                    uint32_t t = hud_eval_subpx(qx, qy, is_off, show_star);
-                    if (compact && !is_off && t == 1u && qx >= 64 && qx < 148 &&
-                        qy >= 40 && qy <= 136) t = 2u;
+                    uint32_t t = hud_eval_subpx(qx, qy, is_off);
                     if (t == 0u) continue;
                     hits++;
-                    if (t == 1u)      { sr += mr; sg += mg; sb += mb; sa += 255u; }
-                    else if (t == 2u) { sr += 247u; sg += 215u; sb += 35u; sa += 255u; }
-                    else if (t == 3u) { sr += pr; sg += pg; sb += pb; sa += 255u; }
-                    else              { sa += 150u; } /* hollow dark fill */
+                    if (t == 1u) { sr += mr; sg += mg; sb += mb; sa += 255u; }
+                    else         { sr += 247u; sg += 215u; sb += 35u; sa += 255u; }
                 }
             }
             if (hits > 0u) {
@@ -2968,43 +2883,28 @@ HUD_UX_TEXT void z8_ai_hud_compose_rgba(uint32_t hud_status, uint32_t rot_mode, 
         }
     }
 
-    /* Pass 2: Knocked-out bold Nikon lettering inside the 48x22 rounded pill (x=50..97, y=11..32) */
-    uint8_t tr = is_err ? 255u : is_off ? 184u : 0u;
-    uint8_t tg = is_err ? 255u : is_off ? 188u : 0u;
-    uint8_t tb = is_err ? 255u : is_off ? 196u : 0u;
-    if (is_saved) {
-        hud_stamp_char2x(rgba_out, W, H, 54u, 15u, 'P', tr, tg, tb);
-        hud_stamp_char2x(rgba_out, W, H, 66u, 15u, (char)('0' + pslot), tr, tg, tb);
-        hud_stamp_check(rgba_out, W, H, 80u, 18u, tr, tg, tb);
-    } else if (!compact) {
-        const char *txt = is_err ? "ERR" : "REG";
-        hud_stamp_char2x(rgba_out, W, H, 57u, 15u, txt[0], tr, tg, tb);
-        hud_stamp_char2x(rgba_out, W, H, 69u, 15u, txt[1], tr, tg, tb);
-        hud_stamp_char2x(rgba_out, W, H, 81u, 15u, txt[2], tr, tg, tb);
-    }
-
-    /* Pass 3: Crisp 2 px pure-black outer halo RGBA(0,0,0,225) composited BEHIND AA edges */
+    /* Pass 2: Crisp 2.5 px pure-black outer halo composited BEHIND AA edges */
     for (int32_t y = 0; y < (int32_t)H; ++y) {
         for (int32_t x = 0; x < (int32_t)W; ++x) {
             uint8_t *o = rgba_out + ((uint32_t)y * W + (uint32_t)x) * 4u;
             if (o[3] == 255u) continue;
             uint32_t best_d2 = 99u;
-            for (int32_t dy = -2; dy <= 2; ++dy) {
+            for (int32_t dy = -3; dy <= 3; ++dy) {
                 int32_t ny = y + dy;
                 if (ny < 0 || ny >= (int32_t)H) continue;
-                for (int32_t dx = -2; dx <= 2; ++dx) {
+                for (int32_t dx = -3; dx <= 3; ++dx) {
                     int32_t nx = x + dx;
                     if (nx < 0 || nx >= (int32_t)W) continue;
                     uint32_t d2 = (uint32_t)(dx * dx + dy * dy);
-                    if (d2 > 5u || d2 >= best_d2) continue;
+                    if (d2 > 7u || d2 >= best_d2) continue;
                     uint32_t ni = (uint32_t)ny * W + (uint32_t)nx;
                     if ((ink_mask[ni >> 3u] & (1u << (ni & 7u))) != 0u) {
                         best_d2 = d2;
                     }
                 }
             }
-            if (best_d2 <= 5u) {
-                uint32_t ha = (best_d2 <= 2u) ? 225u : (best_d2 <= 4u) ? 185u : 115u;
+            if (best_d2 <= 7u) {
+                uint32_t ha = (best_d2 <= 4u) ? 230u : 155u;
                 uint32_t fa = o[3];
                 uint32_t out_a = fa + ((ha * (255u - fa) + 127u) / 255u);
                 if (out_a > 0u) {

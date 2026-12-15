@@ -2363,6 +2363,8 @@ void ext_cfg_apply_faceprio(uint32_t mode, uint32_t blue_box_on, uint32_t sensit
     __atomic_store_n(&ui->fp_sensitivity, sensitivity, __ATOMIC_RELEASE);
     __atomic_store_n(&ui->fp_multi_vip_policy, multi_vip_policy, __ATOMIC_RELEASE);
     __atomic_store_n(&ui->fp_hotkey_btn, hotkey_btn, __ATOMIC_RELEASE);
+    ui->hotkey_toast_until_us = 0u;
+    __atomic_store_n(&ui->hotkey_toast_code, Z8_AI_HUD_NONE, __ATOMIC_RELEASE);
     if (mode != Z8_FP_MODE_REID || bb == 0u) {
         __atomic_store_n(&ui->fp_active_vip_blue, 0u, __ATOMIC_RELEASE);
     }

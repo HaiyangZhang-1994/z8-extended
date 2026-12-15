@@ -1240,13 +1240,6 @@ P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char o
     if (phase == (uint32_t)Z8_P0_DIR_DONE) {
         if ((has_btn && op == (uint32_t)Z8_P0_DIR_OP_CANCEL) ||
             (now_us >= p->started && (now_us - p->started) >= UINT64_C(1200000))) {
-            volatile Z8AiUiState *u = z8_ai_ui_state();
-            if (P0_LDAR(u->magic) == Z8_AI_UI_STATE_MAGIC) {
-                uint32_t ps = (gv->dir_c2.person_1based >= 1u && gv->dir_c2.person_1based <= 8u)
-                            ? gv->dir_c2.person_1based : 1u;
-                u->hotkey_toast_until_us = now_us + Z8_FP_TOAST_DURATION_US;
-                P0_STLR(u->hotkey_toast_code, Z8_AI_HUD_ENROLL_SAVED | (ps << 8u));
-            }
             dir_c2_finish_idle(gv, sh, dc, p, 0);
         }
         return 1;

@@ -384,7 +384,18 @@ static void ui_scrollbar(PhotoMenuCtx *ctx, void *page) {
 #ifndef V71R7_HOST_TEST
 extern void ext_menu_cancel_bounce(void *page);
 extern void ext_menu_relayout_end_bar(void *page);
+extern int  ext_menu_touch_busy(void);
 #endif
+
+static int ui_touch_busy(PhotoMenuCtx *ctx) {
+#ifdef V71R7_HOST_TEST
+    return (ctx && ctx->plat && ctx->plat->touch_busy)
+        ? ctx->plat->touch_busy(ctx->plat->user) : 0;
+#else
+    (void)ctx;
+    return ext_menu_touch_busy();
+#endif
+}
 
 static void ui_bounce_cancel(PhotoMenuCtx *ctx, void *page) {
 #ifdef V71R7_HOST_TEST
@@ -966,6 +977,10 @@ void photo_lut_timer(void) {
     if (!lease_current(ctx) || !ui->active || !ui->timer_epoch || ui->timer_epoch != ui->epoch) return;
     if (ui_current_page(ctx) != ui->page || !same_lut_page(ui->page)) {
         release_ui(ctx);
+        return;
+    }
+    if (ui_touch_busy(ctx)) {
+        maybe_timer(ctx);
         return;
     }
     (void)photo_lut_refresh(ui->page);

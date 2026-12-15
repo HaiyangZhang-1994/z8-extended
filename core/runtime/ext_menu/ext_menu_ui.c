@@ -671,6 +671,18 @@ void ext_menu_cancel_bounce(void *page) {
     if (page) ROM_BOUNCE_CANCEL(page, 0u);
 }
 
+int ext_menu_touch_busy(void) {
+    /* True while Nikon's native list touch drag (0xA032B5020), flick inertia
+     * (0xA032B507C), overscroll bounce (0xA032B5078), or ROM_REDRAW suppress
+     * gates (0xA032BBDF0 / 0xA032BBDF4) are active. Defer timer redraws until
+     * idle so we never mutate scroll/layout mid-swipe or lose a repaint. */
+    return (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa032b5020) != 0u) ||
+           (*(const volatile uint8_t  *)(uintptr_t)UINT64_C(0xa032b507c) != 0u) ||
+           (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa032b5078) != 0u) ||
+           (*(const volatile uint8_t  *)(uintptr_t)UINT64_C(0xa032bbdf0) != 0u) ||
+           (*(const volatile uint8_t  *)(uintptr_t)UINT64_C(0xa032bbdf4) != 0u);
+}
+
 void ext_menu_relayout_end_bar(void *page) {
     if (!page) return;
     /* Stock 0x403AED8C hides 0x4BA3 (vis=0, dirty=0) on non-scrollable views and
@@ -1268,12 +1280,22 @@ void ext_menu_timer(void) {
         release_ui(u);
         return;
     }
+    if (ext_menu_touch_busy()) {
+        maybe_timer(u);
+        return;
+    }
     int first_post_entry = (u->bound == 1u);
-    if (first_post_entry) u->bound = 2u;
+    if (first_post_entry) {
+        u->bound = 2u;
+        int16_t cur_rect[4] = { 0, 0, 0, 0 };
+        ROM_VIEW_RECT(ROM_VIEW_ID(2u), cur_rect);
+        if (cur_rect[1] != 0 || abs_row(u->page) != 0u) first_post_entry = 0;
+    }
     render_view(u, u->page, first_post_entry, 0);
 }
 
 static void leave_subview(ExtUiCtx *u) {
+    if (u->bound == 1u) u->bound = 2u;
     u->reset_armed = 0u;
     u->reset_done = 0u;
     u->face_del_armed = 0u;
@@ -1347,15 +1369,16 @@ int ext_menu_activate(void *action_arg) {
     uint32_t row = abs_row(u->page);
     if (row >= u->row_count) return 0;
 
+    int first_post_entry = (u->bound == 1u);
+    if (first_post_entry) u->bound = 2u;
+
     ExtSnapshot s;
     ext_cfg_snapshot(&s);
 
     if (s.safe_bypass && u->view == VIEW_ROOT) {
         if (row == 1u && s.bypass_reason != Z8_NF_BYPASS_SAFE_FLAG) {
             ext_cfg_request_action(Z8_NF_ACT_INIT_DIR);
-            int first_post_entry = (u->bound == 1u);
-    if (first_post_entry) u->bound = 2u;
-    render_view(u, u->page, first_post_entry, 0);
+            render_view(u, u->page, first_post_entry, 0);
         } else if (row == 2u) {
             u->root_row = (uint16_t)ld_u16(u->page + 0x32u);
             u->root_scroll = (uint16_t)ld_u16(u->page + 0x58u);
@@ -1389,8 +1412,6 @@ int ext_menu_activate(void *action_arg) {
             render_view(u, u->page, 1, 0);
         } else if (row == 4u) {
             ext_cfg_apply_portrait(s.portrait_on ? 0u : 1u);
-            int first_post_entry = (u->bound == 1u);
-            if (first_post_entry) u->bound = 2u;
             render_view(u, u->page, first_post_entry, 0);
         } else if (row == 9u) {
             a->target = EXT_PARENT_PAGE;
@@ -1688,8 +1709,6 @@ int ext_menu_activate(void *action_arg) {
         break;
     }
 
-    int first_post_entry = (u->bound == 1u);
-    if (first_post_entry) u->bound = 2u;
     render_view(u, u->page, first_post_entry, 0);
     return 0;
 }

@@ -718,6 +718,7 @@ typedef struct {
     uint32_t   end_bar_layout_calls;
     uint32_t   last_end_bar_layout_seq;
     int16_t    last_end_bar_y0;
+    int        touch_busy;
 } MockEnv;
 
 static void vfs_reset(MockEnv *e) {
@@ -1097,6 +1098,7 @@ static void m_end_bar_layout(void *u, void *page) {
         e->last_end_bar_y0 = 0;
     }
 }
+static int m_touch_busy(void *u) { return ((MockEnv *)u)->touch_busy; }
 static void m_set_rect(void *u, void *widget, const int16_t *b) {
     (void)u;
     memcpy(((MockWidget *)widget)->rect, b, 8u);
@@ -1177,6 +1179,7 @@ static PhotoMenuPlatOps make_plat(MockEnv *e) {
         .bounce_cancel = m_bounce_cancel,
         .widget_attr = m_widget_attr,
         .end_bar_layout = m_end_bar_layout,
+        .touch_busy = m_touch_busy,
         .set_rect = m_set_rect,
         .view_id = m_view_id,
         .view_set = m_view_set,
@@ -1313,11 +1316,25 @@ static void test_suite2_catalog_and_pagination(void) {
     assert(env.end_bar_widget.dynamic == 1u && env.end_bar_widget.dirty == 1u);
     assert(env.last_end_bar_y0 >= (int16_t)(22 * 58));
 
-    /* Navigate Next -> Page 2 (served from 512-entry folder cache!) */
+    /* Navigate Next -> Page 2 while touch drag/bounce is busy: timer must defer
+     * layout & repaint until touch_busy clears, then apply immediately on next tick! */
     set_page_row(&env, PHOTO_ROW_NEXT, 0u);
     assert(photo_lut_activate(&act) == 0);
     pump_slices(5);
-    assert(photo_lut_refresh(env.page_buf) == 0);
+    int repaints_before_busy = env.repaint_count;
+    uint32_t end_bars_before_busy = env.end_bar_layout_calls;
+    env.touch_busy = 1;
+    env.timer_running = 0; /* simulate timer expiration delivering photo_lut_timer() */
+    photo_lut_timer();
+    assert(env.repaint_count == repaints_before_busy);
+    assert(env.end_bar_layout_calls == end_bars_before_busy);
+    assert(env.timer_running == 1 && env.timer_cb == photo_lut_timer);
+    /* Once gesture finishes, next timer tick applies the deferred Page 2 layout! */
+    env.touch_busy = 0;
+    env.timer_running = 0;
+    photo_lut_timer();
+    assert(env.repaint_count == repaints_before_busy + 1);
+    assert(env.end_bar_layout_calls == end_bars_before_busy + 1u);
     assert(photo_lut_page(&snap) && snap.count == 20u && snap.previous == 1u && snap.next == 1u);
     assert(!strcmp(snap.names[0], "film_20.cube"));
 

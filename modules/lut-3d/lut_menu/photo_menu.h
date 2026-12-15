@@ -293,6 +293,7 @@ typedef struct {
     void     (*bounce_cancel)(void *user, void *page, uint32_t flag);
     void     (*widget_attr)(void *user, void *node, uint32_t type, uint32_t val);
     void     (*end_bar_layout)(void *user, void *page);
+    int      (*touch_busy)(void *user);
     void     (*set_rect)(void *user, void *widget, const int16_t *bounds);
     uint32_t (*view_id)(void *user, uint32_t group);
     void     (*view_set)(void *user, uint32_t id, const int16_t *rect);

@@ -502,6 +502,10 @@ void sq_video_menu_timer(void) {
         sq_vm_release(u);
         return;
     }
+    if (ext_menu_touch_busy()) {
+        sq_vm_maybe_timer(u);
+        return;
+    }
     int first_post = (u->bound == 1u);
     if (first_post) u->bound = 2u;
     sq_vm_render(u, u->page, first_post, first_post);

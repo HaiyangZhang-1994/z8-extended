@@ -185,6 +185,7 @@ void ext_menu_timer(void);
  * ROM_SCROLLBAR so 0x4BA3 tracks the new bottom margin (or hides on short lists). */
 void ext_menu_cancel_bounce(void *page);
 void ext_menu_relayout_end_bar(void *page);
+int  ext_menu_touch_busy(void);
 
 int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
                                const uint16_t **text_out, uint32_t *bytes_out);

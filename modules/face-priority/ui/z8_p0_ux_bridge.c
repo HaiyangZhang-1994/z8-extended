@@ -1329,10 +1329,7 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
     uint32_t has_eyes = 0u, nsh = 0u, orient = 1u;
     int32_t elx = 0, ely = 0, erx = 0, ery = 0;
     Z8PbfBox latched_box = { 0, 0, 0, 0 };
-    /* HLG uses a half-size center crop. Rotate the shutter latch on its
-     * original 540 grid first, then scale boxes and eye points together. */
-    int half = tier == 3u && p->view.image.w == 270u && p->view.image.h == 270u;
-    if (ok > 0 && (half || (p->view.image.w == 540u && p->view.image.h == 540u)) &&
+    if (ok > 0 && p->view.image.w == 540u && p->view.image.h == 540u &&
         P0_LDAR(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC) {
         uint32_t l_req = 0u, l_meta = 0u, l_fxy = 0u, l_fwh = 0u, l_lxy = 0u, l_rxy = 0u;
         int got_snap = 0;
@@ -1371,7 +1368,6 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
             if (bx + bw > 540) bw = 540 - bx;
             if (by + bh > 540) bh = 540 - by;
             if (bw >= 72 && bh >= 72) {
-                if (half) { bx /= 2; by /= 2; bw /= 2; bh /= 2; }
                 latched_box = (Z8PbfBox){ bx, by, bw, bh };
                 has_eyes = (l_meta & Z8_P0_NPU_LATCH_HAS_EYES) ? 1u : 0u;
                 if (has_eyes) {
@@ -1390,12 +1386,11 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
                         has_eyes = 0u;
                     }
                 }
-                if (half) { elx /= 2; ely /= 2; erx /= 2; ery /= 2; }
                 /* 1. Outer Multi-Face Intrusion Guard: reject any 2nd large face outside latched person */
                 int32_t pad_x = bw / 4, pad_y = bh / 4;
                 for (int k = 0; k < n && k < 8; ++k) {
                     Z8PbfBox db = p->view.boxes[k];
-                    if (db.w < (half ? 54 : 108) || db.h < (half ? 54 : 108)) continue;
+                    if (db.w < 108 || db.h < 108) continue;
                     int32_t dcx = db.x + db.w / 2, dcy = db.y + db.h / 2;
                     if (dcx >= bx - pad_x && dcx <= bx + bw + pad_x &&
                         dcy >= by - pad_y && dcy <= by + bh + pad_y) continue;

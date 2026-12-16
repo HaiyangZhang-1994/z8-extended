@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
+# HEVC media tests require ffmpeg on PATH. The firmware uses the native decoder.
 # Pass native Z8 .HIF, HLG/SDR .NEF or .JPG paths to exercise actual media.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

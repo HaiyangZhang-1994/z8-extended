@@ -3059,7 +3059,7 @@ extern int z8_pbf_interrupted(void);
 #endif
 #define PFR_MAX (384u*1024u)
 enum {
-    PFR_STREAM_THUMB      = 3u, /* Z8 HIF / HLG NEF only */
+    PFR_STREAM_PREFIX     = 4u, /* MPF main scan cut short during transfer */
     PFR_STREAM_OVERVIEW   = 0u, /* 640x424 MPF[1] / NEF MakerNote preview (in-RAM) */
     PFR_STREAM_SCREENNAIL = 1u, /* 1620x1080 MPF[2] 0x40010002 / NEF SubIFD[2] (streamed) */
     PFR_STREAM_PRIMARY    = 2u  /* 45 MP MPF[0] / NEF SubIFD[0] / non-MPF primary (streamed) */
@@ -3109,6 +3109,32 @@ static PBF_LU int pfr_main(PfrFile *f,uint32_t off,uint32_t len){
 static inline uint32_t pfr_be(const uint8_t *p){return ((uint32_t)p[0]<<8)|p[1];}
 static inline uint32_t pfr_le(const uint8_t *p){return ((uint32_t)p[1]<<8)|p[0];}
 static inline uint32_t pfr_le32(const uint8_t *p){return pfr_le(p)|(pfr_le(p+2)<<16);}
+/* A PTP copy can end inside the main scan when HDF grows a JPEG after
+ * the camera cached its old size. Only publish rectangles for which every
+ * required MCU decoded. No fabricated EOI, grey padding or partial rows. */
+static __attribute__((noinline)) int pfr_prefix_crop(PfrFile *f,uint32_t w,uint32_t h,
+    uint32_t o,uint32_t *left,uint32_t *top,uint32_t *sw,uint32_t *sh,uint32_t *step){
+    if(w!=8256||h!=5504)return 0;
+    if(f->center_50){
+        /* Keep the true optical center. This narrower crop cannot reuse
+         * the shutter latch projected on a 540-pixel screen nail. */
+        *left=(w-640)/2;*top=(h-640)/2;*sw=*sh=320;*step=2;
+        return 1;
+    }
+    /* The upper 3024 complete lines map to a 588 x 216 overview. */
+    *left=12;*top=0;*sw=588;*sh=216;*step=14;
+    if(!f->vw)return 1;
+    uint32_t x=f->rect.x,y=f->rect.y,l=f->rect.w;
+    if(f->vw!=(o>=6?216u:588u)||f->vh!=(o>=6?588u:216u))return 0;
+    if(o==3||o==6)x=f->vw-x-l;
+    if(o==3||o==8)y=f->vh-y-l;
+    if(o>=6){uint32_t t=x;x=y;y=t;}
+    if(l>216||x>588-l||y>216-l)return 0;
+    *left+=x*14;*top=y*14;
+    unsigned scale=(l*14+479)/480;
+    *step=scale;*sw=*sh=(l*14/scale)&~1u;
+    return *sw>=16;
+}
 static PBF_FV int pfr_decode(pfr_LpJpeg *j,PfrFile *f,uint32_t n,
     uint8_t *out,uint32_t cap,Z8PbfImage *im,uint32_t orient){
     const uint8_t *p=f->buf;
@@ -3125,9 +3151,7 @@ static PBF_FV int pfr_decode(pfr_LpJpeg *j,PfrFile *f,uint32_t n,
             if(len!=17||(flags&64)||s[0]!=8||s[5]!=3||s[6]!=1||s[7]!=0x21||s[8]!=0||
                s[9]!=2||s[10]!=0x11||s[11]!=1||s[12]!=3||s[13]!=0x11||s[14]!=1)return 0;
             w=pfr_be(s+3);h=pfr_be(s+1);
-            if(f->stream_mode==PFR_STREAM_THUMB){
-                if(w!=160||h!=120)return 0;
-            }else if(w>8256||h>5504||w<240||h<160||((w|h)&1)||(!f->main&&(w>640||h>480)))return 0;
+            if(w>8256||h>5504||w<240||h<160||((w|h)&1)||(!f->main&&(w>640||h>480)))return 0;
             flags|=64;
         }else if(tag==0xdb){
             while(s<e){
@@ -3157,7 +3181,9 @@ static PBF_FV int pfr_decode(pfr_LpJpeg *j,PfrFile *f,uint32_t n,
     int32_t pred[3]={0};
     j->p=p;j->end=end;j->bits=j->invalid=0;j->acc=0;
     uint32_t left=0,top=0,sw=w,sh=h,step=1;
-    if(f->main){
+    if(f->stream_mode==PFR_STREAM_PREFIX){
+        if(!pfr_prefix_crop(f,w,h,orient,&left,&top,&sw,&sh,&step))return 0;
+    }else if(f->main){
         uint32_t cap_side=f->max_side?f->max_side:480u;
         if(f->center_50){
             if(f->stream_mode==PFR_STREAM_SCREENNAIL && (w<960u||h<640u))return 0;
@@ -3309,6 +3335,15 @@ static PBF_FV int pfr_jpg(PfrFile *f,uint32_t *orient){
             const uint8_t *e=b+8+start;
             uint32_t main_len=pfr_le32(e+4),size1=pfr_le32(e+20),rel1=pfr_le32(e+24);
             uint32_t off1=pos+8+rel1;
+            if(main_len>f->size&&main_len<=67108864u&&f->size>=main_len/2u&&
+               rel1<=67108864u&&off1>=main_len&&off1-main_len<512u&&
+               !pfr_le32(e+8)&&pfr_le32(e+16)==0x40010001u&&
+               pfr_le32(e+32)==0x40010002u&&size1&&size1<=PFR_MAX){
+                if(f->stream_mode==PFR_STREAM_SCREENNAIL)return 0;
+                f->stream_mode=PFR_STREAM_PREFIX;
+                f->main=f->size;
+                return pfr_chunk(f,0);
+            }
             if(rel1>f->size || main_len<pos+2+len || off1<main_len || pfr_le32(e+8)!=0 ||
                pfr_le32(e+16)!=0x40010001u || !size1 || off1>f->size || size1>f->size-off1)break;
             if(f->stream_mode==PFR_STREAM_SCREENNAIL){
@@ -3363,7 +3398,7 @@ static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int tr
     if(out_tier)*out_tier=0u;
     if(out_orient)*out_orient=1u;
     if(type!=1){
-        int rc=pfr_hlg_preview(j,f,type,dst,cap,view,out_tier,out_orient);
+        int rc=pfr_hlg_preview(f,type,dst,cap,view,out_tier,out_orient);
         if(rc>=0)return rc;
     }
     uint32_t orientation=0u;
@@ -3385,7 +3420,7 @@ static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int tr
     int n=(type==1)?pfr_jpg(f,&orientation):pfr_nef(f,&orientation);
     if(n>0&&(orientation==1u||orientation==3u||orientation==6u||orientation==8u)&&
        pfr_decode(j,f,(uint32_t)n,dst,cap,view,orientation)){
-        if(out_tier)*out_tier=2u;
+        if(out_tier)*out_tier=f->stream_mode==PFR_STREAM_PREFIX?4u:2u;
         if(out_orient)*out_orient=(uint8_t)orientation;
         return 1;
     }
@@ -3462,7 +3497,7 @@ static PBF_FV int pfr_read_image(uint32_t id,uint8_t *dst,uint32_t cap,Z8PbfImag
                 if(rd>0 && (orientation==1||orientation==3||orientation==6||orientation==8))
                     n=pfr_decode(j,&f,(uint32_t)rd,dst,cap,&view,orientation);
                 if(!n&&type==2&&!pfr_stop(&f))
-                    n=pfr_hlg_preview(j,&f,type,dst,cap,&view,&tier,0)>0;
+                    n=pfr_hlg_preview(&f,type,dst,cap,&view,&tier,0)>0;
             }
         }
         if(pfr_close(f.fd))n=0;

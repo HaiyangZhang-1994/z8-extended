@@ -155,7 +155,9 @@ open "out/macos/Z8 Extended Packager.app"
 
 ## HLG and HEIF face registration
 
-Both shoot-to-register and album selection can read the 160×120 JPEG thumbnail in native Z8 `.HIF` and HLG `.NEF` files. This path does not decode the high-resolution HEVC preview. Fill the guide with one front-facing subject. Small or distant faces may fail the sharpness check. Use JPEG or SDR NEF for more detail.
+Shoot-to-register and album selection use the stock still HEVC decoder for the 1620×1080 preview in native Z8 `.HIF` and HLG `.NEF` files. Direct registration takes a 540×540 center crop. Album selection shows a 540×360 overview and resamples the selection from the HD preview. Only the checked Z8 10-bit preview profiles are accepted. A failed decode never falls back to the 160×120 thumbnail.
+
+Some graded JPEGs transferred over PTP can lose the trailing previews when the copy is truncated. For recognized 8256×5504 MPF files, registration can read a fully decodable upper region or center crop from the primary scan. Missing pixels cannot be restored. Copy the original from the card for the complete frame.
 
 ## Memory Card Layout
 

@@ -1,28 +1,59 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Native Z8 HIF and HLG NEF store HEVC screen nails. Use the independent
- * 4:2:2 JPEG thumbnail without taking ownership of the movie decoder.
- * All offsets are relative to the open file, never a guessed sibling.
- */
+ * Nikon Z8 C3.11 still HEVC screen nail. Never submit a primary grid,
+ * an arbitrary file header or a JPEG thumbnail to the still decoder. */
 #if defined(__aarch64__) && !defined(PFR_TEST)
 #define PFR_HLG __attribute__((section(".hil_ctrl.pfr"),noinline,minsize))
 #else
 #define PFR_HLG
 #endif
 
+typedef struct {
+    uint32_t off,bytes,orient;
+    uint8_t headers[78]; /* Annex B VPS/SPS/PPS for the 1620 x 1080 item */
+} PfrNail;
+
 static inline uint32_t pfr_be32(const uint8_t *p){
     return (pfr_be(p)<<16)|pfr_be(p+2);
 }
 
-/* Z8 heix profile: meta immediately follows ftyp, iinf v0, infe v2,
- * iloc v1, one absolute 32-bit extent per JPEG/Exif item. */
-static PFR_HLG int pfr_hif(PfrFile *f,uint32_t *orientation){
+/* Match the Nikon screen nail property pair, distinct from the 320-wide
+ * thumbnail and primary tiles. Each array carries a single parameter set. */
+static PFR_HLG int pfr_hvcc(const uint8_t *b,uint32_t size,PfrNail *s){
+    if(size<16||memcmp(b+8,"ipco",4))return 0;
+    uint32_t end=pfr_be32(b+4);
+    if(end<8||end>size-4)return 0;
+    end+=4;
+    for(uint32_t i=12;i+8<=end;){
+        uint32_t n=pfr_be32(b+i);
+        if(n<8||n>end-i)return 0;
+        if(n==112&&end-i>=132&&!memcmp(b+i+4,"hvcC",4)&&
+           pfr_be32(b+i+112)==20&&!memcmp(b+i+116,"ispe",4)&&
+           pfr_be32(b+i+124)==1620&&pfr_be32(b+i+128)==1080){
+            if(b[i+8]!=1||(b[i+29]&3)!=3||b[i+30]!=3)return 0;
+            unsigned src=i+31,dst=0;
+            for(unsigned k=0;k<3;k++){
+                unsigned len=k==0?22:k==1?36:8;
+                if((b[src]&63)!=32+k||pfr_be(b+src+1)!=1||pfr_be(b+src+3)!=len)return 0;
+                s->headers[dst+3]=1;
+                memcpy(s->headers+dst+4,b+src+5,len);
+                dst+=len+4;src+=len+5;
+            }
+            return 1;
+        }
+        i+=n;
+    }
+    return 0;
+}
+
+/* heix, meta v0, iinf v0, infe v2, iloc v1. Reject non-file extents. */
+static PFR_HLG int pfr_hif(PfrFile *f,PfrNail *s){
     uint8_t *b=f->buf;
     if(!pfr_get(f,0,4096)||memcmp(b+4,"ftypheix",8))return 0;
     uint32_t m=pfr_be32(b);
     if(m<16||m>4084||memcmp(b+m+4,"meta",4)||b[m+8])return 0;
     uint32_t size=pfr_be32(b+m);
     if(size<12||size>4096-m)return 0;
-    uint32_t end=m+size,loc=0,exif=0,jpeg=0;
+    uint32_t end=m+size,loc=0,exif=0,hd=0,config=0;
     for(uint32_t pos=m+12;pos<end;){
         if(end-pos<8)return 0;
         uint32_t len=pfr_be32(b+pos);
@@ -35,7 +66,7 @@ static PFR_HLG int pfr_hif(PfrFile *f,uint32_t *orientation){
                 uint32_t n=pfr_be32(b+at);
                 if(n<20||n>pos+len-at||memcmp(b+at+4,"infe",4)||b[at+8]!=2)return 0;
                 uint32_t id=pfr_be(b+at+12);
-                if(!memcmp(b+at+16,"jpeg",4)){if(jpeg)return 0;jpeg=id;}
+                if(id==0x2001&&!memcmp(b+at+16,"hvc1",4)){if(hd)return 0;hd=id;}
                 if(!memcmp(b+at+16,"Exif",4)){if(exif)return 0;exif=id;}
                 at+=n;
             }
@@ -43,96 +74,192 @@ static PFR_HLG int pfr_hif(PfrFile *f,uint32_t *orientation){
             if(loc||len<16||b[pos+8]!=1||pfr_be(b+pos+12)!=0x4400||
                len!=16u+16u*pfr_be(b+pos+14))return 0;
             loc=pos+16;
+        }else if(!memcmp(b+pos+4,"iprp",4)){
+            if(config||!pfr_hvcc(b+pos+4,len-4,s))return 0;
+            config=1;
         }
         pos+=len;
     }
-    if(!loc||!exif||!jpeg||exif==jpeg)return 0;
-    uint32_t off=0,n=0,tiff=0;
+    if(!config||!loc||!exif||!hd||exif==hd)return 0;
+    uint32_t tiff=0;
     for(unsigned count=pfr_be(b+loc-2);count;--count,loc+=16){
         uint32_t id=pfr_be(b+loc);
-        if(id!=jpeg&&id!=exif)continue;
+        if(id!=hd&&id!=exif)continue;
         uint32_t p=pfr_be32(b+loc+8),sz=pfr_be32(b+loc+12);
         if(pfr_be32(b+loc+2)||pfr_be(b+loc+6)!=1||p<end||p>f->size||sz>f->size-p)return 0;
-        if(id==jpeg){if(off)return 0;off=p;n=sz;}
+        if(id==hd){if(s->off)return 0;s->off=p;s->bytes=sz;}
         else {if(tiff||sz<2048)return 0;tiff=p;}
     }
-    if(!off||!tiff||!pfr_get(f,tiff,2048)||pfr_be32(b)!=6||
+    if(!s->off||!tiff||!pfr_get(f,tiff,2048)||pfr_be32(b)!=6||
        memcmp(b+4,"Exif\0\0",6)||!pfr_tiff(b+10))return 0;
-    *orientation=pfr_tag(b+18,2030,0x112,3);
-    return n<=65536&&pfr_get(f,off,n)?(int)n:0;
+    s->orient=pfr_tag(b+18,2030,0x112,3);
+    return 1;
 }
 
-/* Only divert a NEF when the screen nail is Nikon-compressed, not JPEG.
- * Return -1 for ordinary NEF so its original two-tier reader owns decoding. */
-static PFR_HLG int pfr_hlg_nef(PfrFile *f,uint32_t *orientation){
+static PFR_HLG int pfr_hlg_nef(PfrFile *f,PfrNail *s){
     uint8_t *b=f->buf;
     if(!pfr_get(f,0,2048)||!pfr_tiff(b))return -1;
     uint32_t list=pfr_tag(b+8,2040,0x14a,4);
-    uint32_t off=pfr_tag(b+8,2040,0x201,4),n=pfr_tag(b+8,2040,0x202,4);
-    *orientation=pfr_tag(b+8,2040,0x112,3);
+    s->orient=pfr_tag(b+8,2040,0x112,3);
     if(list<8||!pfr_get(f,list,24))return -1;
     uint32_t sub=pfr_le32(b+8);
     if(sub<list+24||!pfr_get(f,sub,2048)||pfr_tag(b,2048,0x103,3)!=34713)return -1;
-    return off>=8&&n<=65536&&pfr_get(f,off,n)?(int)n:0;
+    if(pfr_tag(b,2048,0x100,4)!=1620||pfr_tag(b,2048,0x101,4)!=1080)return 0;
+    s->off=pfr_tag(b,2048,0x111,4);
+    s->bytes=pfr_tag(b,2048,0x117,4);
+    return s->off>sub&&s->off<f->size&&s->bytes<=f->size-s->off;
 }
 
-/* Pixel-centred bilinear sampling in the already oriented thumbnail.
- * Use the original JPEG decoder's NV12 range and preserve chroma pairs. */
-static PFR_HLG void pfr_scale_plane(uint8_t *dst,const uint8_t *src,unsigned stride,
-        unsigned left,unsigned top,unsigned w,unsigned h,unsigned dw,unsigned dh,unsigned channels){
-    for(unsigned y=0;y<dh;++y){
-        unsigned fy=(2*y+1)*h*128/dh;
-        fy=fy>128?fy-128:0;
-        unsigned iy=fy>>8;
-        const uint8_t *a=src+(top+iy)*stride+left*channels;
-        const uint8_t *b=iy+1<h?a+stride:a;
-        fy&=255;
-        for(unsigned x=0;x<dw;++x){
-            unsigned fx=(2*x+1)*w*128/dw;
-            fx=fx>128?fx-128:0;
-            unsigned ix=fx>>8;
-            unsigned i=ix*channels,j=ix+1<w?i+channels:i;
-            fx&=255;
-            for(unsigned c=0;c<channels;++c){
-                unsigned u=a[i+c]*(256-fx)+a[j+c]*fx;
-                unsigned v=b[i+c]*(256-fx)+b[j+c]*fx;
-                *dst++=(uint8_t)((u*(256-fy)+v*fy+32768)>>16);
+enum { PFR_STRIDE=2176, PFR_PLANE=PFR_STRIDE*1088, PFR_OUTPUT=PFR_PLANE*3/2 };
+typedef struct {
+    uint32_t format,packing;
+    uint16_t stride,uv_stride,padded_w,padded_h,w,h,x,y;
+    uint64_t luma,chroma;
+} PfrSurface;
+typedef struct { uint64_t data; uint32_t size,pad; } PfrStream;
+typedef struct {
+    uint32_t timeout,priority;
+    uint64_t reserved[9];
+    PfrStream *stream;
+    uint64_t options;
+    PfrSurface *surface;
+    uint32_t status,pad;
+} PfrDecode;
+_Static_assert(sizeof(PfrSurface)==40 && offsetof(PfrDecode,stream)==0x50 &&
+               offsetof(PfrDecode,surface)==0x60 && sizeof(PfrDecode)==112,"HEVC ABI");
+
+#ifdef PFR_TEST
+extern int pfr_test_hevc(PfrDecode *);
+#else
+static PFR_HLG void pfr_dma_sync(uint8_t *p,uint32_t bytes,int after){
+    /* The caller owns every cache line of both aligned allocations. */
+    for(uint32_t i=0;i<bytes;i+=64){
+        if(after)__asm__ volatile("dc ivac, %0"::"r"(p+i):"memory");
+        else __asm__ volatile("dc civac, %0"::"r"(p+i):"memory");
+    }
+    __asm__ volatile("dsb sy":::"memory");
+}
+#endif
+
+static PFR_HLG int pfr_native_hevc(uint8_t *mem,uint32_t ring,uint32_t bytes){
+    uintptr_t dma=(uintptr_t)mem;
+#ifndef PFR_TEST
+    if(dma>=UINT64_C(0xc00000000))dma-=UINT64_C(0x400000000);
+    if(dma<UINT64_C(0x800000000)||dma>UINT64_C(0xa40000000)-ring-PFR_OUTPUT)return 0;
+#endif
+    /* Same synchronous, mutex-protected service as playback 0x407c3498,
+     * with private request storage instead of the playback global. */
+    PfrStream stream={dma,bytes,0};
+    PfrSurface surface={.format=2,.packing=1,.w=1620,.h=1080,.luma=dma+ring};
+    PfrDecode req={.timeout=1000,.priority=20,.stream=&stream,.surface=&surface};
+#ifdef PFR_TEST
+    int rc=pfr_test_hevc(&req);
+#else
+    pfr_dma_sync(mem,ring+PFR_OUTPUT,0);
+    int rc=PFR_ROM(0x40c972c8,int(*)(PfrDecode *))(&req);
+    pfr_dma_sync(mem+ring,PFR_OUTPUT,1);
+#endif
+    return !rc&&!req.status&&surface.format==2&&surface.packing==1&&
+        surface.stride==PFR_STRIDE&&surface.uv_stride==PFR_STRIDE&&
+        surface.w==1620&&surface.h==1080&&!surface.x&&!surface.y&&
+        surface.luma==dma+ring&&surface.chroma==dma+ring+PFR_PLANE;
+}
+
+static inline unsigned pfr_sample10(const uint8_t *p,unsigned x){
+    uint32_t group;
+    memcpy(&group,p+(x/3)*4,4);
+    return (group>>(10*(x%3)))&1023;
+}
+
+/* Work directly on the packed 10-bit 4:2:0 surface. Emit limited-range NV12
+ * using the same upright coordinates as the JPEG screen nail. */
+static PFR_HLG int pfr_nail_crop(PfrFile *f,const uint8_t *src,uint32_t o,
+                                  uint8_t *dst,uint32_t cap,Z8PbfImage *view){
+    unsigned x=0,y=0,w=1620,h=1080,step=3;
+    if(f->center_50){x=540;y=270;w=h=540;step=1;}
+    else if(f->vw){
+        if(f->vw!=(o>=6?360u:540u)||f->vh!=(o>=6?540u:360u))return 0;
+        x=f->rect.x;y=f->rect.y;w=f->rect.w;
+        if(w<8||w>360||x>f->vw-w||y>f->vh-w)return 0;
+        if(o==3||o==6)x=f->vw-x-w;
+        if(o==3||o==8)y=f->vh-y-w;
+        if(o>=6){unsigned t=x;x=y;y=t;}
+        x=(x*3)&~1u;y=(y*3)&~1u;w=h=w*3;step=(w+479)/480;
+    }
+    w=(w/step)&~1u;h=(h/step)&~1u;
+    unsigned ow=o>=6?h:w,oh=o>=6?w:h;
+    if(cap<w*h*3/2)return 0;
+    for(unsigned v=0;v<h;v++){
+        if(!(v&63)&&pfr_stop(f))return 0;
+        unsigned sy=y+v*step;
+        const uint8_t *row=src+sy*PFR_STRIDE,*uv=src+PFR_PLANE+(sy/2)*PFR_STRIDE;
+        for(unsigned u=0;u<w;u++){
+            unsigned sx=x+u*step;
+            unsigned ox=o==6?h-1-v:o==8?v:o==3?w-1-u:u;
+            unsigned oy=o==6?u:o==8?w-1-u:o==3?h-1-v:v;
+            dst[oy*ow+ox]=(uint8_t)(16+(219*pfr_sample10(row,sx)+511)/1023);
+            if(!((u|v)&1)){
+                uint8_t *d=dst+w*h+(oy/2)*ow+(ox&~1u);
+                for(unsigned c=0;c<2;c++)d[c]=(uint8_t)(16+(224*pfr_sample10(uv,sx+c)+511)/1023);
             }
         }
     }
+    *view=(Z8PbfImage){dst,dst+w*h,ow,oh,ow};
+    return 1;
 }
 
-static PFR_HLG int pfr_hlg_preview(pfr_LpJpeg *j,PfrFile *f,int type,uint8_t *dst,
-        uint32_t cap,Z8PbfImage *view,uint8_t *tier,uint8_t *orient){
-    uint32_t o=0;
-    int n=type==3?pfr_hif(f,&o):pfr_hlg_nef(f,&o);
-    if(n<=0)return n;
-    if(o!=1&&o!=3&&o!=6&&o!=8)return 0;
-    Z8PbfImage src;
-    /* Tail of the existing 384 KiB buffer, disjoint from the <=64 KiB JPEG. */
-    uint8_t *tmp=f->buf+PFR_MAX-28800;
-    f->stream_mode=PFR_STREAM_THUMB;
-    f->main=0;
-    if(!pfr_decode(j,f,(uint32_t)n,tmp,28800,&src,o))return 0;
-    /* Z8 FX thumbnails have seven rows of letterboxing at each end. */
-    unsigned x=o>=6?7:0,y=o>=6?0:7,w=o>=6?106:160,h=o>=6?160:106;
-    unsigned dw=w*4,dh=h*4;
-    if(f->center_50){
-        x+=(w-54)/2;y+=(h-54)/2;w=h=54;
-        dw=dh=270;
-    }else if(f->vw){
-        if(f->vw!=dw||f->vh!=dh||f->rect.w<8)return 0;
-        x+=(unsigned)f->rect.x/4;y+=(unsigned)f->rect.y/4;
-        w=h=(unsigned)f->rect.w/4;
-        if(w<16)return 0; /* Do not magnify a few pixels into a face. */
-        dw=dh=256;
+static PFR_HLG int pfr_hlg_preview(PfrFile *f,int type,uint8_t *dst,uint32_t cap,
+        Z8PbfImage *view,uint8_t *tier,uint8_t *orient){
+    PfrNail s={0};
+    int found=type==3?pfr_hif(f,&s):pfr_hlg_nef(f,&s);
+    if(found<=0)return found;
+    if(s.orient!=1&&s.orient!=3&&s.orient!=6&&s.orient!=8)return 0;
+    if(s.bytes<128||s.bytes>2097152-4096-78||pfr_stop(f))return 0;
+    unsigned prefix=type==3?sizeof(s.headers):0,bytes=prefix+s.bytes;
+    /* 0x40c97798 rounds the supplied length plus 4096 up to a power of two. */
+    unsigned ring=4096;
+    while(ring<bytes+4096)ring*=2;
+    void *raw=pfr_alloc(ring+PFR_OUTPUT+63,0);
+    if(!raw)return 0;
+    uint8_t *mem=(uint8_t *)(((uintptr_t)raw+63)&~(uintptr_t)63);
+    int ok=0;
+    if(prefix)memcpy(mem,s.headers,prefix);
+    for(unsigned at=0;at<s.bytes;){
+        unsigned len=s.bytes-at;
+        if(len>PFR_MAX)len=PFR_MAX;
+        if(!pfr_get(f,s.off+at,len))goto done;
+        memcpy(mem+prefix+at,f->buf,len);
+        at+=len;
     }
-    if(w<2||h<2||x+w>src.w||y+h>src.h||cap<dw*dh*3/2||pfr_stop(f))return 0;
-    pfr_scale_plane(dst,src.y,src.stride,x,y,w,h,dw,dh,1);
-    pfr_scale_plane(dst+dw*dh,src.uv,src.stride,x/2,y/2,w/2,h/2,dw/2,dh/2,2);
-    *view=(Z8PbfImage){dst,dst+dw*dh,dw,dh,dw};
-    if(tier)*tier=3;
-    if(orient)*orient=(uint8_t)o;
-    return 1;
+    if(prefix){
+        if(pfr_be32(mem+prefix)!=s.bytes-4)goto done;
+        mem[prefix]=mem[prefix+1]=mem[prefix+2]=0;mem[prefix+3]=1;
+    }
+    /* Pin the tested Nikon 1620x1080 HLG and SDR parameter sets before
+     * DMA. A larger coded picture must never reach this fixed-size surface. */
+    static const uint8_t profile[78]={
+        0,0,0,1,0x40,1,0x0c,1,0xff,0xff,2,0x20,0,0,3,0,0xb0,0x10,0,0,3,0,0,0x78,0x70,0x24,
+        0,0,0,1,0x42,1,1,2,0x20,0,0,3,0,0xb0,0x10,0,0,3,0,0,0x78,0xa0,3,0x30,0x80,0x11,
+        7,0x3c,0xad,0xde,0xec,0x84,0x83,0xd8,0x9b,0x84,0x89,4,0x80,0x40,
+        0,0,0,1,0x44,1,0xc0,0x10,0x91,0x81,0xd8,0xc8
+    };
+    uint32_t vui=pfr_be32(mem+61);
+    if(memcmp(mem,profile,61)||memcmp(mem+65,profile+65,13)||
+       (vui!=0x84890480u&&vui!=0x80868300u)||
+       pfr_be32(mem+78)!=1||pfr_be(mem+82)!=0x2601)goto done;
+    for(unsigned k=84;k+2<bytes;k++)
+        if(!mem[k]&&!mem[k+1]&&mem[k+2]==1)goto done;
+    /* The hardware consumes a power-of-two input ring. Clear the tail and
+     * output padding so a short hardware write cannot expose recycled data. */
+    memset(mem+bytes,0,ring+PFR_OUTPUT-bytes);
+    if(!pfr_stop(f)&&pfr_native_hevc(mem,ring,bytes)&&!pfr_stop(f))
+        ok=pfr_nail_crop(f,mem+ring,s.orient,dst,cap,view);
+    if(ok){
+        if(tier)*tier=3;
+        if(orient)*orient=(uint8_t)s.orient;
+    }
+done:
+    pfr_free(raw);
+    return ok;
 }
 #undef PFR_HLG

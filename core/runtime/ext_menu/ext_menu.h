@@ -39,6 +39,7 @@
 #define EXT_TITLE_TEXT_ID      0x1F50u
 #define EXT_HELP_TEXT_ID       0x1F51u
 #define EXT_EMPTY_TEXT_ID      0x1F52u
+#define EXT_ROW_HELP_ID        0x1F53u
 #define EXT_LAST_TEXT_ID       0x1F5Fu
 
 #define EXT_LANG_JA            0u
@@ -274,6 +275,7 @@ typedef struct {
     Z8AiPersonSummary fp_persons[Z8_ENROLL_MAX_UI_PERSONS];
 
     /* AI AF Optimization (SubjectPolicy v2 + Hook B1 + Wave 2) */
+    uint32_t af_follow_subject;
     uint32_t af_master_on;
     uint32_t af_preset;
     uint32_t af_pol_feat_mask;
@@ -304,6 +306,7 @@ void ext_cfg_apply_face_voice_mode(uint32_t voice_mode);
 void ext_cfg_apply_face_auto_learn(uint32_t auto_learn_on);
 void ext_cfg_apply_face_trigger_mode(uint32_t trigger_mode);
 void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
+void ext_cfg_follow_subject(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
 void ext_cfg_apply_c64_limit(uint32_t limit);

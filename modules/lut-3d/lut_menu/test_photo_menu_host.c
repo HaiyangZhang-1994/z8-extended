@@ -1747,14 +1747,15 @@ static void test_suite5_ro_tables(void) {
         assert(!overlaps_vp);
         assert(!overlaps_green);
     }
-    for (unsigned i = 0; i < 8u; ++i) {
+    assert(v71r7_lut_child_layout[8][14] == 0x8eu);
+    for (unsigned i = 0; i < 9u; ++i) {
         assert(v71r7_lut_child_layout[i][14] != 0u);
-        for (unsigned j = i + 1u; j < 8u; ++j) {
+        for (unsigned j = i + 1u; j < 9u; ++j) {
             assert(v71r7_lut_child_layout[i][14] != v71r7_lut_child_layout[j][14]);
         }
     }
     for (unsigned w = 0; w < 17u; ++w) {
-        assert(v71r7_lut_child_layout[8][w] == 0u);
+        assert(v71r7_lut_child_layout[9][w] == 0u);
     }
     assert(v71r7_lut_child_vector[0] == photo_lut_entry);
     assert(v71r7_lut_child_vector[1] == photo_lut_exit);
@@ -1766,6 +1767,7 @@ static void test_suite5_ro_tables(void) {
         uint32_t expect_txt = (i == 0u) ? 0x1F47u :
                               (i == 21u) ? 0x1F48u :
                               (i == 22u) ? 0x1F49u : 0x1F4Au;
+        assert(v71r7_lut_child_rows[i].words[1] != 0xffffu);
         assert(v71r7_lut_child_rows[i].words[0] == expect_txt);
         assert(v71r7_lut_child_rows[i].words[6] == PHOTO_LUT_ROW + i);
         assert(v71r7_lut_child_events[i] == &v71r7_lut_child_event_table[0]);

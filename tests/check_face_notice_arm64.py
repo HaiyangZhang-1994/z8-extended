@@ -44,13 +44,18 @@ def check(build):
 
     # Keep the real dispatch and page construction, stub out camera I/O and list painting.
     calls = []
+    linked = False
 
     def stub(uc, addr, size, name):
+        if name == 'ext_cfg_snapshot':
+            snapshot = uc.reg_read(UC_ARM64_REG_X0)
+            uc.mem_write(snapshot, bytes(816))
+            put(snapshot+772, 'I', int(linked))
         calls.append((name, uc.reg_read(UC_ARM64_REG_X0), uc.reg_read(UC_ARM64_REG_X0+1)))
         uc.reg_write(UC_ARM64_REG_X0, 1)
         uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_LR))
 
-    for name in ('ext_cfg_snapshot', 'render_view', 'widgets_lease', 'release_ui',
+    for name in ('ext_cfg_snapshot', 'ext_cfg_apply_af_opt', 'render_view', 'widgets_lease', 'release_ui',
                  'z8_fp_photo_session', 'exit_lv', 'exit_playback', 'play_allowed'):
         addr = dict(exit_lv=0x403b1c1c, exit_playback=0x403b1bb0,
                     play_allowed=0x403ac964).get(name, symbols.get(name))
@@ -67,6 +72,39 @@ def check(build):
         put(tables+8*group, 'Q', 0xa00000000+group*0x100000)
         assert call(lookup, group, 0x105d5) == read(tables+8*group, 8)+96*0x5d5
     assert call(lookup, 7, 1) == 0
+    # Native help eligibility and localized text lookup on scrolled AF rows.
+    desc = symbols['v71nf_ext_child_desc']
+    layout, rows = read(desc+8, 8), read(desc+16, 8)
+    assert read(layout+4*68+56) == 0x8e and read(layout+4*68) == 0x3d2
+    cpu.hook_add(UC_HOOK_CODE, lambda uc, a, n, _: (
+        uc.reg_write(UC_ARM64_REG_X0, 0), uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_LR))),
+        begin=0x4038d658, end=0x4038d658)
+    put(ctx+28, 'I', 10)
+    put(ctx+76, 'I', 8)
+    for index, phrase in ((2, '主体识别'), (3, '追焦场景'), (4, '追焦风格'), (5, '遮挡')):
+        put(page+50, 'H', 1)
+        put(page+88, 'H', index-1)
+        saved = bytes(cpu.mem_read(page, 96))
+        row = rows+44*index
+        assert call(0x403b41a8, page, read(row+24)) == 1
+        call(0x4032e130, 8, read(row+4), action+32, action+40)
+        assert phrase in cpu.mem_read(read(action+32, 8), read(action+40)).decode('utf-16le')
+        assert saved == bytes(cpu.mem_read(page, 96))
+    # Direction pad, OK and both touch activation paths must enforce the lock.
+    put(ctx+36, 'I', 2)
+    for linked in (True, False):
+        for index in (3, 4):
+            put(page+88, 'H', index-1)
+            for event in (0x286, 0x28b, 0x29f, 0x2ae):
+                calls.clear()
+                put(action, 'QII', page, event, 0x68c)
+                call(symbols['ext_menu_activate'], action)
+                writes = [c for c in calls if c[0] == 'ext_cfg_apply_af_opt']
+                assert len(writes) == int(index == 4 or not linked), (linked, index, event, calls)
+    print('Scrolled AF help, locked scene and independent style passed')
+    put(page+88, 'H', 0)
+    put(ctx+28, 'I', 12)
+    put(ctx+76, 'I', 3)
     put(switch, 'I', 1)
     for event in (0x286, 0x28b, 0x29f, 0x2ae):
         calls.clear()

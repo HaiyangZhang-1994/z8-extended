@@ -220,6 +220,25 @@ echo "[6/9] Host ASan+UBSan: modules/ai-af + modules/face-priority + core/runtim
   -I"$ROOT/modules/face-priority/integration" \
   -I"$ROOT/modules/face-priority/reid_engine" \
   -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_ext_help_host.c" -o "$TMPDIR_TESTS/test_ext_help_host"
+"$TMPDIR_TESTS/test_ext_help_host"
+
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/face-priority" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/integration" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
   "$ROOT/tests/test_ai_af_faceprio_host.c" \
   "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
   "$ROOT/modules/face-priority/ui/z8_ai_bluebox.c" \

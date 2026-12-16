@@ -30,16 +30,16 @@
     "v71r7_photo_parent_lut_event_prog": 2976,
     "v71r7_lut_child_desc": 80,
     "v71r7_lut_child_vector": 40,
-    "v71r7_lut_child_layout": 476,
+    "v71r7_lut_child_layout": 680,
     "v71r7_lut_child_rows": 1012,
     "v71r7_lut_child_events": 184,
     "v71r7_lut_child_event_table": 480,
-    "total_ro_table_bytes": 7824
+    "total_ro_table_bytes": 8028
   },
   "generated_c": {
     "path": "modules/lut-3d/lut_menu/photo_menu_ro_tables.c",
-    "bytes": 31497,
-    "sha256": "f59cc953a7c820a1b575d9e64ed20765a6a0ed7b02393783a7e36e203854334a"
+    "bytes": 32192,
+    "sha256": "3ad2177d0a59d935dcf7486ea592506ff6351620fd57431a6b859fedf723450e"
   },
   "ram_init_patch_spec": {
     "count": 2,
@@ -91,23 +91,23 @@
       "font2_zh_cn_glyphs": 927,
       "font13_ja_glyphs": 829,
       "font18_ascii_glyphs": 105,
-      "cjk_ext_1_glyphs": 1894,
-      "cjk_ext_1_sha256": "efca043d12ef6055a2d38308d71fa1d682b61efa1d7351d456bef89dfb9da36a",
-      "cjk_ext_2_glyphs": 1709,
-      "cjk_ext_2_sha256": "d3f624c68612ef1a8d2f20a20ec214ca0f1a511014fca73792461e6c9d7aa77a",
-      "zh_cn_union_glyphs": 4200,
-      "zh_tw_union_glyphs": 4392,
+      "cjk_ext_1_glyphs": 2023,
+      "cjk_ext_1_sha256": "8f02301260349254bb1eff89fd9da03af58ac48086456c437099b913e517a912",
+      "cjk_ext_2_glyphs": 1840,
+      "cjk_ext_2_sha256": "99da709df28df94ee0060665e31c08dbd508f94d3dde4ab38d17274c054bd25f",
+      "zh_cn_union_glyphs": 4460,
+      "zh_tw_union_glyphs": 4652,
       "ja_stock_union_glyphs": 846
     },
     "zh_cn": {
-      "used_chars": 141,
+      "used_chars": 139,
       "distinct_non_ascii": 105,
       "missing_count": 0,
       "missing": [],
       "coverage_percent": 100.0
     },
     "zh_tw": {
-      "used_chars": 142,
+      "used_chars": 140,
       "distinct_non_ascii": 106,
       "missing_count": 0,
       "missing": [],

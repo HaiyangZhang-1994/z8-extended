@@ -47,7 +47,9 @@ _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
 #define ROM_BIND_TEXT         FN(0x4031e178, int (*)(void *, uint32_t, uint32_t))
 #define ROM_LANGUAGE          FN(0x4032db54, uint32_t (*)(void))
 #define ROM_TEXT_FONT         FN(0x4032e19c, uint32_t (*)(uint32_t, uint32_t))
+#define ROM_HELP_LAYOUT       FN(0x403b0c90, void (*)(void *))
 #define ROM_ROW_COUNT         FN(0x403afed4, uint32_t (*)(void *))
+#define ROM_ITEM_GRAY         FN(0x403b1a5c, void (*)(void *, uint32_t, uint32_t))
 #define ROM_ROW_DISABLE       FN(0x403b1ed0, void (*)(void *, uint32_t, uint32_t))
 #define ROM_ROW_FOCUS         FN(0x403aff78, void (*)(void *, uint32_t, uint32_t))
 #define ROM_ROW_DRAW          UINT64_C(0x4031f060)
@@ -113,10 +115,10 @@ typedef struct {
 #define LABEL4(en_s, sc_s, tc_s, ja_s) { W(en_s), W(sc_s), W(tc_s), W(ja_s) }
 
 static const ExtLabel4 k_title       = LABEL4("Z8 Extensions", "Z8 扩展设置", "Z8 擴展設定", "Z8 拡張設定");
-static const ExtLabel4 k_help        = LABEL4("Configure Live Photo, Film Sim, 3D LUT, C64 and Portrait Video.",
-                                              "设置实况照片、胶片模拟、3D LUT、C64 滤镜槽与竖屏录像。",
-                                              "設定實況照片、膠片模擬、3D LUT、C64 濾鏡槽與直拍錄影。",
-                                              "ライブフォト、フィルム、3D LUT、C64、縦動画を設定します。");
+static const ExtLabel4 k_help        = LABEL4("Set up photo, movie and AF extensions. Select an item and tap ? for help.",
+                                              "设置照片、视频和对焦扩展。选中项目后点问号查看说明。",
+                                              "設定照片、影片和對焦擴展。選擇項目後按 ? 查看說明。",
+                                              "撮影と AF の拡張設定です。項目を選び ? で説明を表示します。");
 static const ExtLabel4 k_empty       = LABEL4("", "", "", "");
 
 /* Common values & labels */
@@ -269,7 +271,7 @@ static const ExtLabel4 k_fpd_delcfm  = LABEL4("Tap OK again to Delete!", "再按
 
 /* Keep the existing action IDs independent of display order.
  * Both drawing and activation use this table. Zero is Back. */
-static const uint8_t af_main_rows[] = {0, 1, 2, 8, 4, 5, 10};
+static const uint8_t af_main_rows[] = {0, 1, 11, 2, 8, 4, 5, 10};
 static const uint8_t af_more_rows[] = {0, 3, 6, 7, 9};
 static uint32_t af_row(uint32_t view, uint32_t row) {
     if (view == VIEW_AF_MORE)
@@ -286,6 +288,7 @@ static const ExtLabel4 k_af_strategy[4] = {
     LABEL4("Hybrid", "融合", "融合", "MIX")
 };
 static const ExtLabel4 k_af_master   = LABEL4("AI AF Enhancement", "策略开关", "策略開關", "AI AF 強化");
+static const ExtLabel4 k_af_follow   = LABEL4("Follow Subject Detection", "跟随主体识别", "跟隨主體識別", "被写体検出に連動");
 static const ExtLabel4 k_af_preset   = LABEL4("Scene Preset", "场景预设", "場景預設", "シーン設定");
 static const ExtLabel4 k_af_p_bird   = LABEL4("Bird & Wildlife", "飞鸟生态", "飛鳥生態", "鳥・動物");
 static const ExtLabel4 k_af_p_port   = LABEL4("Portrait & Event", "人像活动", "人像活動", "人物・イベント");
@@ -344,6 +347,32 @@ static const ExtLabel4 k_sq_short[Z8_SQ_MODE_COUNT] = {
     LABEL4("Fast 30x", "快 30x",  "快 30x",  "30x"),
 };
 
+static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
+    if (s->safe_bypass && view == VIEW_ROOT) return 4u;
+    switch (view) {
+    case VIEW_ROOT:        return 10u;
+    case VIEW_LIVE:        return 7u;
+    case VIEW_FILMSIM:     return 13u;
+    case VIEW_LUT:         return 8u;
+    case VIEW_C64:         return 6u;
+    case VIEW_SQ:          return 7u;
+    case VIEW_FACEPRIO:    return 10u;
+    case VIEW_FACE_LIST: {
+        uint32_t n = s->fp_person_count;
+        if (n > Z8_ENROLL_MAX_UI_PERSONS) n = Z8_ENROLL_MAX_UI_PERSONS;
+        return (n == 0u) ? 2u : (1u + n);
+    }
+    case VIEW_FACE_DETAIL: return 9u;
+    case VIEW_PHOTO_SOURCE: return 3u;
+    case VIEW_AF_OPT:      return sizeof(af_main_rows);
+    case VIEW_AF_MORE:     return sizeof(af_more_rows);
+    case VIEW_DIAG:        return 6u;
+    default:               return 1u;
+    }
+}
+
+#include "ext_help.h"
+
 static const uint16_t *pick4(const ExtLabel4 *l, uint32_t lang) {
     if (lang == EXT_LANG_ZH_CN) return l->sc;
     if (lang == EXT_LANG_ZH_TW) return l->tc;
@@ -354,15 +383,29 @@ static const uint16_t *pick4(const ExtLabel4 *l, uint32_t lang) {
 /* ============================================================================
  * 2. Public Text Resolution (called from live_ui_menu_text for 0x1F50..0x1F5F)
  * ============================================================================ */
+#ifndef V71R7_HOST_TEST
+static const ExtLabel4 *current_help(void);
+#endif
 int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
                                const uint16_t **text_out, uint32_t *bytes_out) {
     if (!text_out || !bytes_out) return 0;
     const ExtLabel4 *lbl = NULL;
     if (text_id == EXT_TITLE_TEXT_ID) lbl = &k_title;
+#ifndef V71R7_HOST_TEST
+    else if (text_id == EXT_ROW_HELP_ID) lbl = current_help();
+#endif
     else if (text_id == EXT_HELP_TEXT_ID) lbl = &k_help;
     else if (text_id >= FACE_NOTICE_TEXT && text_id <= FACE_NOTICE_TEXT + 2u)
         lbl = &notice_text[text_id - FACE_NOTICE_TEXT];
-    else if (text_id >= EXT_EMPTY_TEXT_ID && text_id <= EXT_LAST_TEXT_ID) lbl = &k_empty;
+    else if (text_id >= 0x1f54u && text_id <= 0x1f5au) {
+        static const uint8_t extra[] = {H_normal, H_slow, H_fast, H_back, H_lut_off, H_prev, H_next};
+        uint32_t id = extra[text_id - 0x1f54u];
+#ifndef V71R7_HOST_TEST
+        if (text_id <= 0x1f55u && !z8_sq_is_enabled())
+            id = text_id == 0x1f54u ? H_speed : H_back;
+#endif
+        lbl = &help_labels[id];
+    } else if (text_id >= EXT_EMPTY_TEXT_ID && text_id <= EXT_LAST_TEXT_ID) lbl = &k_empty;
     else if (text_id >= Z8_SQ_IMENU_TEXT_BASE && text_id <= Z8_SQ_IMENU_TEXT_LAST)
         lbl = &k_sq_imenu_banner[text_id - Z8_SQ_IMENU_TEXT_BASE];
     else
@@ -410,6 +453,7 @@ typedef struct {
     ExtTextLease saved_text[EXT_CHILD_ROWS + 1u];
     uint8_t  saved_fonts[2][16];
     uint8_t  saved_disabled[EXT_CHILD_ROWS];
+    uint8_t  saved_gray[EXT_CHILD_ROWS];
     uint32_t resume_source;
     FxNativePage notice;
     ExtMenuDescriptor desc;
@@ -417,6 +461,7 @@ typedef struct {
     ExtMenuRow button;
     ExtMenuEventEntry handlers[15];
     const ExtMenuEventEntry *events;
+    uint32_t help_safe, help_empty;
 } ExtUiCtx;
 
 /* Exact Nikon Z8 C3.11 action request ABI (0x403DB910 -> 0x40508DA0 -> 0x40508E04). */
@@ -537,6 +582,17 @@ static uint32_t abs_row(const uint8_t *page) {
     return ld_u16(page + 0x32u) + ld_u16(page + 0x58u);
 }
 
+/* The stock help overlay resolves the selected row on demand. No synthetic
+ * button events, second navigation stack or writes to the selected option. */
+__attribute__((section(".menu_render"), noinline))
+static const ExtLabel4 *current_help(void) {
+    ExtUiCtx *u = ui_ctx_get(0);
+    if (!u || !u->active || !same_ext_page(u->page)) return &k_help;
+    uint32_t row = abs_row(u->page);
+    if (row >= u->row_count) return &k_help;
+    return help_for_row(u->view, row, u->help_safe, u->help_empty);
+}
+
 static void *font_rec_ptr(uint32_t font) {
     return (void *)(uintptr_t)(UINT64_C(0xa032bf0c8) + 16u * font);
 }
@@ -577,6 +633,9 @@ static void widgets_lease(ExtUiCtx *u, int save) {
         if (save) memcpy(u->saved_fonts[i], rec, sizeof(u->saved_fonts[i]));
         else memcpy(rec, u->saved_fonts[i], sizeof(u->saved_fonts[i]));
     }
+    void *gray = (void *)(uintptr_t)(UINT64_C(0xa032acac8) + EXT_ROW_BASE_ITEM - 0x2921u);
+    if (save) memcpy(u->saved_gray, gray, EXT_CHILD_ROWS);
+    else memcpy(gray, u->saved_gray, EXT_CHILD_ROWS);
     void *fl = dis_flags_ptr();
     if (fl) {
         if (save) memcpy(u->saved_disabled, fl, EXT_CHILD_ROWS);
@@ -643,30 +702,6 @@ static void bind_wide_slot(void *node, uint32_t slot_idx, uint32_t lang, const u
 /* ============================================================================
  * 5. Layout, Rendering & View Row Builders
  * ============================================================================ */
-static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
-    if (s->safe_bypass && view == VIEW_ROOT) return 4u;
-    switch (view) {
-    case VIEW_ROOT:        return 10u;
-    case VIEW_LIVE:        return 7u;
-    case VIEW_FILMSIM:     return 13u;
-    case VIEW_LUT:         return 8u;
-    case VIEW_C64:         return 6u;
-    case VIEW_SQ:          return 7u;
-    case VIEW_FACEPRIO:    return 10u;
-    case VIEW_FACE_LIST: {
-        uint32_t n = s->fp_person_count;
-        if (n > Z8_ENROLL_MAX_UI_PERSONS) n = Z8_ENROLL_MAX_UI_PERSONS;
-        return (n == 0u) ? 2u : (1u + n);
-    }
-    case VIEW_FACE_DETAIL: return 9u;
-    case VIEW_PHOTO_SOURCE: return 3u;
-    case VIEW_AF_OPT:      return sizeof(af_main_rows);
-    case VIEW_AF_MORE:     return sizeof(af_more_rows);
-    case VIEW_DIAG:        return 6u;
-    default:               return 1u;
-    }
-}
-
 void ext_menu_cancel_bounce(void *page) {
     if (page) ROM_BOUNCE_CANCEL(page, 0u);
 }
@@ -1093,6 +1128,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         row = af_row(u->view, row);
         if (row == 10u) wb_cat_w(b, pick4(&k_af_more, lang));
         else if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else if (row == 11u) wb_kv_lbl(b, &k_af_follow, s->af_follow_subject ? &k_on : &k_off, lang);
         else if (row == 1u) wb_kv_lbl(b, &k_af_master, s->af_master_on ? &k_on : &k_off, lang);
         else if (row == 2u) {
             const ExtLabel4 *pl = (s->af_preset == Z8_AF_PRESET_PORTRAIT) ? &k_af_p_port :
@@ -1100,6 +1136,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
                                   (s->af_preset == Z8_AF_PRESET_VEHICLE)  ? &k_af_p_veh :
                                   (s->af_preset == Z8_AF_PRESET_CUSTOM)   ? &k_af_p_cust : &k_af_p_bird;
             wb_kv_lbl(b, &k_af_preset, pl, lang);
+            if (s->af_follow_subject) wb_cat_a(b, " A");
         } else if (row == 3u) {
             wb_kv_lbl(b, &k_af_sticky, (s->af_pol_feat_mask & Z8_POL_FEAT_STICKY) ? &k_on : &k_off, lang);
         } else if (row == 4u) {
@@ -1171,10 +1208,13 @@ static void maybe_timer(ExtUiCtx *u) {
     }
 }
 
+__attribute__((section(".menu_render")))
 static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_root) {
     ExtSnapshot snap;
     ext_cfg_snapshot(&snap);
     uint32_t lang = ROM_LANGUAGE();
+    u->help_safe = !snap.safe_bypass ? 0u : (snap.bypass_reason == Z8_NF_BYPASS_SAFE_FLAG ? 2u : 1u);
+    u->help_empty = !snap.fp_person_count;
     uint32_t cnt = view_row_count(u->view, &snap);
 
     /* Do not dirty the native touch-scroll backing surface on unrelated AF counters.
@@ -1204,6 +1244,8 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
             format_row(u, &snap, i, lang, &wb);
             void *node = ROM_FIND_WIDGET(EXT_ROW_BASE_ITEM + i, page + 0x18u);
             bind_wide_slot(node, i, lang, wb.buf);
+            ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i,
+                          u->view == VIEW_AF_OPT && af_row(u->view, i) == 2u && snap.af_follow_subject);
         }
         /* Focus after binding the actual text, including the native row cursor. */
         if ((u->view == VIEW_FACE_LIST || u->view == VIEW_PHOTO_SOURCE) && relayout && cnt > 1u) {
@@ -1220,6 +1262,7 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
             ROM_DYNAMIC(st, 1u);
             bind_wide_slot(st, EXT_STATUS_SLT, lang, pick4(sl, lang));
         }
+        ROM_HELP_LAYOUT(page);
         if (!u->bound) u->bound = 1u;
         u->language = lang;
         u->last_hash = h;
@@ -1648,10 +1691,13 @@ int ext_menu_activate(void *action_arg) {
             render_view(u, u->page, 1, 0);
             return 0;
         }
-        if (row == 1u) {
+        if (row == 11u) {
+            ext_cfg_follow_subject(!s.af_follow_subject);
+        } else if (row == 1u) {
             ext_cfg_apply_af_opt(s.af_master_on ? 0u : 1u, s.af_preset,
                                  s.af_pol_feat_mask, s.af_b1_feat_mask, s.af_wave2_on);
         } else if (row == 2u) {
+            if (s.af_follow_subject) return 0;
             uint32_t np = (s.af_preset + 1u) % Z8_AF_PRESET_COUNT;
             uint32_t pfm = s.af_pol_feat_mask, bfm = s.af_b1_feat_mask;
             uint8_t  w2  = (uint8_t)s.af_wave2_on;

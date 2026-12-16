@@ -358,10 +358,13 @@ def build_lut_child_layout(main_bytes: bytes) -> List[List[int]]:
     back = select.copy()
     back[14] = 0x1404
     status[0], status[14] = 0x1F4A, 0x1405
-    status[6:10] = [350 | (8 << 16), 714 | (48 << 16)] * 2
+    status[6:10] = [350 | (8 << 16), 645 | (48 << 16)] * 2
     status[10:14] = [56, 56, 39, 39]
+    help_icon = list(unpack("17I", read_main(main_bytes, 0x43D595C8 + 2 * 68, 68)))
+    require(help_icon[0] == 0x3D2 and help_icon[14] == 0x8E, "Setup help icon changed")
+    help_icon[6:10] = [665 | (8 << 16), 705 | (48 << 16)] * 2
     zero_term = [0] * 17
-    return [r0, top_strip, right_strip, title, footer, select, back, status, zero_term]
+    return [r0, top_strip, right_strip, title, footer, select, back, status, help_icon, zero_term]
 
 
 def build_lut_child_rows(main_bytes: bytes) -> List[List[int]]:
@@ -371,6 +374,8 @@ def build_lut_child_rows(main_bytes: bytes) -> List[List[int]]:
     for idx in range(LUT_CHILD_COUNT):
         row = tpl.copy()
         row[0] = {0: 0x1F47, 21: 0x1F48, 22: 0x1F49}.get(idx, 0x1F4A)
+        row[1] = {0: 0x1F58, 21: 0x1F59, 22: 0x1F5A}.get(idx, LUT_HELP_TEXT)
+        row[2] = LUT_TITLE_TEXT
         row[4] |= 65
         row[6] = LUT_ROW_BASE_ITEM + idx
         rows.append(row)
@@ -550,7 +555,7 @@ def generate_c_source(main_bytes: bytes) -> Tuple[str, Dict]:
     lines.append("")
 
     lines.append("/* Child Page 0x5D6 header/border/footer/status widget layout (9 x 68 B = 612 B) */")
-    lines.append("const uint32_t v71r7_lut_child_layout[9][17] = {")
+    lines.append("const uint32_t v71r7_lut_child_layout[10][17] = {")
     for r in lut_layout_rows:
         lines.append("    { " + ", ".join(f"0x{w:08x}u" for w in r) + " },")
     lines.append("};")
@@ -609,7 +614,7 @@ def generate_c_source(main_bytes: bytes) -> Tuple[str, Dict]:
         "v71r7_photo_parent_lut_event_prog": 93 * EVENT_BYTES,
         "v71r7_lut_child_desc": 80,
         "v71r7_lut_child_vector": 5 * 8,
-        "v71r7_lut_child_layout": 9 * 17 * 4,
+        "v71r7_lut_child_layout": 10 * 17 * 4,
         "v71r7_lut_child_rows": LUT_CHILD_COUNT * ROW_BYTES,
         "v71r7_lut_child_events": LUT_CHILD_COUNT * 8,
         "v71r7_lut_child_event_table": 15 * EVENT_BYTES,
@@ -646,7 +651,7 @@ def generate(stage0_path: Path, ui_c_path: Path, cjk1_path: Path, cjk2_path: Pat
         "preimages": preimages,
         "table_sizes_bytes": table_sizes,
         "generated_c": {
-            "path": str(out_c),
+            "path": "modules/lut-3d/lut_menu/" + out_c.name,
             "bytes": len(c_source.encode("utf-8")),
             "sha256": sha256_hex(c_source.encode("utf-8")),
         },

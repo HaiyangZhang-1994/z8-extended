@@ -318,12 +318,15 @@ def build_sq_child_layout(main_bytes: bytes) -> List[List[int]]:
     back_icon = res(2)
     status = res(1)
     title[0] = SQ_TITLE_TEXT
-    title[6:10] = [82 | (8 << 16), 440 | (48 << 16)] * 2
+    title[6:10] = [82 | (8 << 16), 390 | (48 << 16)] * 2
     title[14] = 0x1400
     status[0] = SQ_EMPTY_TEXT
-    status[6:10] = [446 | (8 << 16), 644 | (48 << 16)] * 2
+    status[6:10] = [394 | (8 << 16), 580 | (48 << 16)] * 2
     status[14] = 0x1405
-    return [r0, title, back_icon, status, [0] * 17, [0] * 17, [0] * 17]
+    help_icon = list(unpack("17I", read_main(main_bytes, 0x43D595C8 + 2 * 68, 68)))
+    require(help_icon[0] == 0x3D2 and help_icon[14] == 0x8E, "Setup help icon changed")
+    help_icon[6:10] = [597 | (8 << 16), 637 | (48 << 16)] * 2
+    return [r0, title, back_icon, status, help_icon, [0] * 17, [0] * 17]
 
 
 def build_sq_child_rows(main_bytes: bytes) -> List[List[int]]:
@@ -333,6 +336,8 @@ def build_sq_child_rows(main_bytes: bytes) -> List[List[int]]:
     for idx in range(SQ_CHILD_COUNT):
         r = tpl.copy()
         r[0] = SQ_EMPTY_TEXT
+        r[1] = 0x1F54 if idx == 0 else 0x1F55 if idx <= 5 else 0x1F56 if idx < 12 else 0x1F57
+        r[2] = SQ_TITLE_TEXT
         r[4] |= 65
         r[6] = SQ_CHILD_ROW_BASE + idx
         r[7] = 0x00020002
@@ -515,8 +520,8 @@ def generate_c(main_bytes: bytes) -> str:
     g1_rows = [list(unpack("11I", g1_rows_raw, i * ROW_BYTES)) for i in range(G1_PICK_ORIG_COUNT)]
     g1_row39 = list(g1_rows[G1_PICK_DIS_ROW])  # Clone clean leaf picker row style (0xd000d)
     g1_row39[0] = SQ_TITLE_TEXT
-    g1_row39[1] = 0xFFFF
-    g1_row39[2] = 0xFFFF
+    g1_row39[1] = SQ_HELP_TEXT
+    g1_row39[2] = SQ_TITLE_TEXT
     g1_row39[5] = SQ_MENU_ICON_BMP
     g1_row39[6] = G1_PICK_SQ_ITEM
     g1_rows.append(g1_row39)

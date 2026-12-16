@@ -55,7 +55,7 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 | **`modules/face-priority`** | Required | **VIP Face Priority Re-ID & Native UX (`C 4.71`)**: P0 Re-ID FSM (1–3 frame sliding similarity average, switching hysteresis, crossing conflict pause & shadow preservation, decoupled identity tracking, fast small-face cold-lock), dual-model `FACENP_V3_PCS16` + `A1A` verification, Plane 3 sky-blue VIP focus box, photo-only registration (**Take a photo** / **Choose from photos**), **full-screen 2×4 Avatar Grid** (yellow focus, `#1` star, single `+` tile, `OK` promotes, `DISP` manages), dimmed-scrim white→green guide with live cues, **fast 1620×1080 zero-playback direct confirm & dual-avatar append**, and **Native Photo `f2` Custom Controls** (`Pages 0x1D1`/`0x221` Row 119). |
 | **`modules/filmsim-hdf`** | Required | **FilmSim & Optical HDF (`C 4.71`)**: 3-Style Optical HDF (`Standard` / `Black Mist` / `White Mist`) + 18-level twisted-torus Film Grain (**built-in clean-room procedural generator works out of the box with zero external files**; optional custom `ZF_GRAIN.BIN` card override supported), **HDA1 async background grading** (burst-safe bounded pool, playback-deferred DCF commit), **HIF10 10-bit HEIF XM6 DSP** acceleration, **Auto Image Review** scaled preview, and **RAW (`.NEF`) preview** support. |
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, Photo Shooting Menu Row 47 (`Page 0x5D6`), 528 KiB L2-resident live preview, still JPEG grading (`0-diff` `.NEF`). Disable via `--disable lut-3d` / `--profile core-no-lut` to free 128 KiB ROM and guarantee 60 fps EVF/AF-C stability while keeping Optical HDF + Zf Grain. |
-| **`modules/ai-af`** | Required | **AI AF Optimization (`C 4.71`)**: RG45 lock-free cross-core resource guard & Core 2 Slot 35/36 quarantine, streamlined **7+5 AF menu** (`Strategy Switch` + 4 tracking styles isolated from face registration), Hook B1 eye-lead + `37×25` PDAF depth shrink, CVT1 per-mode CV thresholds, Route B NeuPro-S hot-loader, BirdNP v2 + FaceNP v3 (`pcs <= 16`). |
+| **`modules/ai-af`** | Required | **AI AF Optimization (`C 4.71`)**: RG45 lock-free cross-core resource guard & Core 2 Slot 35/36 quarantine, streamlined **8+5 AF menu** (`Strategy Switch` + 4 tracking styles isolated from face registration), Hook B1 eye-lead + `37×25` PDAF depth shrink, CVT1 per-mode CV thresholds, Route B NeuPro-S hot-loader, BirdNP v2 + FaceNP v3 (`pcs <= 16`). |
 | **`modules/sq-video`** | Required | **Dual-Pipeline Slow & Quick (`S&Q`)**: Pipeline A (H.265/H.264/Proxy) + Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW), dual VPS+SPS VUI + `NCTG` Tag `0x0016`/`0x0017` rewrite, slow-motion playback sanitizer, Video Menu Row 45 (`Page 0x551`), `g2` Row 94, `g1` Video `i`-Menu Row 39. |
 | **`modules/live-photo`** | Required | **Continuous Live Photo**: 12 Mbps HEVC ring buffer (`DCIM/100LIVE_` direct Apple iOS/macOS Live Photo import), `PAIRQ.BIN/.BAK` crash-safe resume, AF-S `EV_C0` real-exposure HUD gate, `REC`-button in-camera playback bridge. |
 | **`modules/c64-slots`** | Required | **64 Custom Picture Control Slots**: `[FC]C-10..C-64` with dual-card persistence, `i`-Menu summary, and `Fn` + dial rapid cycling. |
@@ -64,6 +64,14 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 | **`compat/nfp`** | **Optional (External)** | Non-fork external relocator for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`): Open-Gate 8.3K/4.1K 3:2 N-RAW, S-Log3/Log3G10, SDR HEIF (+ in-camera HEIF retouch & movie badges), 4:3/2.39:1/65:24 crops (+ Uncropped RAW FX, HLG develop, live overlay, shoot marks, retouch trim, C120 trim), Pixel Shift merge, C15/C30 RAW Pre-Capture. |
 
 ---
+
+## AF scene linking and menu help
+
+In **Z8 Extensions → AF Strategy**, **Follow Subject Detection** defaults to Off. With linking on, People selects Portrait & Event, Animal or Birds selects Bird & Wildlife, and Vehicle or Airplanes selects Motorsport & Air. Auto and Off use your manual scene. The camera reads the current photo or movie setting.
+
+The scene stays visible in gray with an A. Turn linking off to restore and edit your manual settings. AF style and the master switch remain independent. Changes to individual tracking options while linked last until you change subject mode or turn linking off.
+
+Highlight an item and tap **?** for its explanation. The screenshots below show the earlier menu layout.
 
 ## Visual Overview
 

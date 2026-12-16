@@ -57,6 +57,7 @@ EXT_PARENT_ITEM = 0x2DE8
 EXT_TITLE_TEXT = 0x1F50
 EXT_HELP_TEXT = 0x1F51
 EXT_EMPTY_TEXT = 0x1F52
+EXT_ROW_HELP = 0x1F53
 EXT_PAGE = 0x5D5
 EXT_STATE = 0xA02917CA0                              # Page 0x5D5 (96 B zero in stock/Stage 0)
 EXT_STATE_FILE = INIT_FILE + (EXT_STATE - INIT_RAM)  # 0x4C22CA0
@@ -227,7 +228,7 @@ def build_child_layout(main_bytes: bytes) -> List[List[int]]:
     #   r0: header bar (76, 0, 720, 56) -> preserves Nikon left category sidebar x=0..75!
     #   title: (82, 8, 324, 48)
     #   back_icon: stock Nikon touch back arrow (653, 4, 717, 52), id=0x6
-    #   status: (330, 8, 644, 48), id=0x1405 ("纯净模式 (A卡)") -> 9 px gap before back_icon
+    #   status: (330, 8, 580, 48), id=0x1405, followed by the native help icon
     #   No full-width bottom bar covering x=0..75 and no empty placeholder glyphs.
     r0 = res(0)
     title = res(1)
@@ -237,9 +238,12 @@ def build_child_layout(main_bytes: bytes) -> List[List[int]]:
     title[6:10] = [82 | (8 << 16), 324 | (48 << 16)] * 2
     title[14] = 0x1400
     status[0] = EXT_EMPTY_TEXT
-    status[6:10] = [330 | (8 << 16), 644 | (48 << 16)] * 2
+    status[6:10] = [330 | (8 << 16), 580 | (48 << 16)] * 2
     status[14] = 0x1405
-    return [r0, title, back_icon, status, [0] * 17, [0] * 17, [0] * 17]
+    help_icon = list(unpack("17I", read_main(main_bytes, SETUP_ORIG_LAYOUT + 2 * 68, 68)))
+    require(help_icon[0] == 0x3D2 and help_icon[14] == 0x8E, "Setup help icon changed")
+    help_icon[6:10] = [597 | (8 << 16), 637 | (48 << 16)] * 2
+    return [r0, title, back_icon, status, help_icon, [0] * 17, [0] * 17]
 
 
 def build_child_rows(main_bytes: bytes) -> List[List[int]]:
@@ -249,6 +253,8 @@ def build_child_rows(main_bytes: bytes) -> List[List[int]]:
     for idx in range(EXT_CHILD_COUNT):
         r = tpl.copy()
         r[0] = EXT_EMPTY_TEXT
+        r[1] = EXT_ROW_HELP
+        r[2] = EXT_TITLE_TEXT
         r[4] |= 65
         r[6] = EXT_ROW_BASE_ITEM + idx
         # Use stock Setup subpage (Page 0x29c) Style 0x02 (632x56, text pos=(6,8) size=602x40)
@@ -439,7 +445,10 @@ def generate_c(main_bytes: bytes) -> str:
 def generate(stage0: Path, ui_c: Path, cjk1: Path, cjk2: Path, out_c: Path, out_json: Path) -> Dict:
     mb = stage0.read_bytes()
     pre = verify_preimages(mb)
-    glyphs = audit_stage3_cjk_glyphs(mb, ui_c.read_text(encoding="utf-8"), cjk1, cjk2)
+    source = ui_c.read_text(encoding="utf-8")
+    help_rows = ui_c.with_name("ext_help.inc").read_text(encoding="utf-8")
+    source += "\n" + re.sub(r"HELP\(\w+, ", "LABEL4(", help_rows)
+    glyphs = audit_stage3_cjk_glyphs(mb, source, cjk1, cjk2)
     c_src = generate_c(mb)
     out_c.write_text(c_src, encoding="utf-8")
     receipt = {

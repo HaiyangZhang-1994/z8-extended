@@ -456,6 +456,7 @@ static void sq_vm_render(SqVideoUiCtx *u, uint8_t *page, int relayout, int initi
             ROM_DYNAMIC(st_w, 1u);
             sq_bind_wide(st_w, SQ_STATUS_SLT, lang, sq_pick4(sl, lang));
         }
+        FN(0x403b0c90, void (*)(void *))(page);
         if (!u->bound) u->bound = 1u;
         u->language = lang;
         u->last_hash = h;

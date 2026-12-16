@@ -20,6 +20,7 @@
 #include "p0_ui_labels.h"
 #include "fp_f2_ui.h"
 #include "ext_menu.h"
+#include "af_follow.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -71,7 +72,38 @@ static void test_cfg_codecs_and_af_styles(void) {
 
     ExtAfOptCfg af;
     ext_af_cfg_default(&af);
+    assert(!af.follow_subject && sizeof(af) == 64 && offsetof(ExtAfOptCfg, follow_subject) == 28);
+    assert(ext_af_cfg_valid(&af));
+    af.follow_subject = 1;
+    assert(!ext_af_cfg_valid(&af));
     ext_af_cfg_finalize(&af, 7u);
+    assert(af.follow_subject == 1);
+    const uint8_t expected[] = {4,4,1,0,3,0,3,4};
+    for (uint32_t style = 0; style < 4; ++style) {
+        uint32_t mask = (style << Z8_AF_STRATEGY_SHIFT) | Z8_AF_DEPTH_VETO | 7u;
+        uint32_t manual = af_pack(1, Z8_AF_PRESET_CUSTOM, 0x95, mask, 0);
+        assert(af_pol(manual) == 0x95 && af_b1(manual) == mask && !af_wave(manual));
+        for (uint32_t mode = 0; mode < sizeof(expected); ++mode) {
+            assert(af_resolve(manual, mode) == manual);
+            uint32_t active = af_resolve(manual | AF_LINK, mode);
+            assert(af_scene(active) == expected[mode] && (active & 1));
+            assert((af_b1(active) >> Z8_AF_STRATEGY_SHIFT) == style);
+            if (expected[mode] == 4) assert(active == (manual | AF_LINK));
+            else {
+                uint32_t pol, b1;
+                uint8_t wave;
+                z8_af_preset_params(expected[mode], NULL, &pol, &b1, &wave);
+                assert(pol == af_pol(active) && wave == af_wave(active));
+                assert((af_b1(active) & ~Z8_AF_STRATEGY_MASK) == b1);
+            }
+            uint64_t edit = af_edit(manual | AF_LINK, mode, active ^ (1u << 5));
+            assert(af_resolve(edit, mode) == (active ^ (1u << 5)));
+            assert(af_resolve(edit, mode ^ 1) == af_resolve(manual | AF_LINK, mode ^ 1));
+            assert(((uint32_t)edit & ~AF_LINK) == manual);
+            edit = af_edit(edit, mode, active ^ (1u << 30));
+            assert(((uint32_t)edit & ~AF_LINK) == (manual ^ (1u << 30)));
+        }
+    }
     assert(ext_af_cfg_valid(&af) == 1);
     assert(af.magic == EXT_AFOPT_CFG_MAGIC);
     af.b1_feat_mask ^= 1u;

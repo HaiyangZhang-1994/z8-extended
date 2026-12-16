@@ -251,6 +251,9 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         CORE2,
         r / 'core/runtime/ext_menu/ext_cfg.c',
         r / 'core/runtime/ext_menu/ext_menu_ui.c',
+        r / 'core/runtime/ext_menu/ext_help.h',
+        r / 'core/runtime/ext_menu/ext_help.inc',
+        r / 'core/runtime/ext_menu/af_follow.h',
         r / 'core/runtime/ext_menu/ext_menu_ro_tables.c',
         r / 'core/runtime/ext_menu/gen_ext_menu_tables.py',
         r / 'core/layer0/layer0_provider.c',
@@ -1397,6 +1400,7 @@ SECTIONS {{
     *(EXCLUDE_FILE(*filmsim_10-z8_hdf_async.c.o) .ai_core.r111*)
     . = ALIGN(16);
     *v71nf_aicore_*.o(.rodata*)
+    *(.menu_help.index)
   }}
   ASSERT(. <= 0x401b0000, "AI core bank 0x401A3000..0x401B0000 exhausted")
 
@@ -1509,6 +1513,7 @@ SECTIONS {{
     *(EXCLUDE_FILE(*v71nf_aicore_z8_faceprio_worker.c.o *filmsim_10-z8_hdf_async.c.o) .face_vault .face_vault.*)
     . = ALIGN(16);
     *v71nf_fv_*.o(.rodata*)
+    *(.menu_help.zh)
   }}
   ASSERT(. <= 0x40a20000, "Face Vault bank exhausted")
 
@@ -1516,6 +1521,7 @@ SECTIONS {{
     *v71nf_aiext_z8_allinone_probe.c.o(.text*)
     *v71nf_aiext_z8_route_b_loader.c.o(.text*)
     *(.hil_ctrl .hil_ctrl.*)
+    *(.menu_render)
     . = ALIGN(16);
     *v71nf_aiext_z8_allinone_probe.c.o(.rodata*)
     *v71nf_aiext_z8_route_b_loader.c.o(.rodata*)
@@ -1583,6 +1589,7 @@ SECTIONS {{
     *filmsim_14-filmsim_runtime.c.o(.af_r113.r116.text.hda_guard)
     *v71nf_enrux_*.o(.rodata*)
     *(.face_ux_font .face_ux_font.*)
+    *(.menu_help.ja)
   }}
   ASSERT(. <= 0x40b20000, "face_ux_font bank 0x40B1B000..0x40B20000 exhausted")
 
@@ -1610,6 +1617,7 @@ SECTIONS {{
     *v71nf_fpf2_*.o(.rodata*)
     *(.rodata.fp_f2*)
     *(.fp_f2_menu.rodata*)
+    *(.menu_help.en)
   }}
   ASSERT(. <= 0x40b70000, "fp_f2_menu bank 0x40B6B000..0x40B70000 exhausted")
 

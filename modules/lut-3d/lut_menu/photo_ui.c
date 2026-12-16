@@ -467,6 +467,7 @@ static void ui_repaint(PhotoMenuCtx *ctx, uint8_t *page) {
     if (ctx && ctx->plat && ctx->plat->redraw) ctx->plat->redraw(ctx->plat->user, 0x403efe74u, 3u, 7u);
 #else
     (void)ctx;
+    FN(0x403b0c90, void (*)(void *))(page);
     ROM_MARK(page + 0x18u, UINT64_C(0x403efe48));
     ROM_REDRAW(UINT64_C(0x403efe74), 3u, 7u);
 #endif

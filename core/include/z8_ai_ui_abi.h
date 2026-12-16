@@ -388,7 +388,8 @@ typedef struct ext_afopt_cfg {
     uint8_t  b1_enabled;       /* +0x13: 0=Off, 1=On */
     uint32_t pol_feat_mask;    /* +0x14: SubjectPolicy v2 feature_mask */
     uint32_t b1_feat_mask;     /* +0x18: Hook B1 feature_mask */
-    uint8_t  reserved[36];     /* +0x1C..+0x3F: zero */
+    uint8_t  follow_subject;   /* +0x1C: legacy zero = manual */
+    uint8_t  reserved[35];     /* +0x1D..+0x3F: zero */
 } ExtAfOptCfg;
 
 _Static_assert(sizeof(ExtAfOptCfg) == EXT_AFOPT_CFG_BYTES, "ExtAfOptCfg must be 64 B");

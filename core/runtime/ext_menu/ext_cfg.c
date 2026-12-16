@@ -39,6 +39,8 @@
 #include "z8_af_b1_abi.h"
 #include "z8_face_geom_v2.h"
 #include "z8_allinone_probe.h"
+#include "af_follow.h"
+_Static_assert(Z8_POL_V2_FEAT_ALL == 255u && Z8_B1_FEAT_ALL == 31u, "update AF packing");
 #if defined(__aarch64__)
 #define ENROLL_WIRE_SECTION __attribute__((section(".enroll_ux.wire"), noinline))
 #else
@@ -358,6 +360,9 @@ typedef struct {
 
     /* AI AF Optimization cached config + dual-slot state */
     ExtAfOptCfg af_cfg;
+    uint64_t af_request;
+    uint32_t af_applied;
+    uint32_t custom_profile, custom_body, custom_head;
     uint32_t af_seq;
     uint8_t  af_slot;
 
@@ -1259,6 +1264,45 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
 /* ============================================================================
  * 5. Dual-Slot Config Load & Save Helpers
  * ============================================================================ */
+static uint32_t af_mode(void) {
+    uint32_t video = *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA;
+    uintptr_t address = video ? Z8_DRAM_VIDEO_SUBJ_DETECT_VA : Z8_DRAM_PHOTO_SUBJ_DETECT_VA;
+    return *(const volatile uint32_t *)address & 15u;
+}
+
+/* Worker only. Preserve the card profile and both crop settings before a
+ * linked scene can replace them. A mode transition never reloads the card. */
+static void af_load_card(ExtCfgCtx *ctx, char drv) {
+    z8_ai_ui_state()->af_cfg_override_active = 0;
+    z8_allinone_cfg_load(drv, read_small_file);
+    volatile Z8AfB1State *b = (volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
+    ctx->custom_profile = ((volatile z8_subject_policy_state_t *)(uintptr_t)Z8_SUBJ_POLICY_STATE_VA)->profile;
+    ctx->custom_body = b->body_shrink_pct;
+    ctx->custom_head = b->head_shrink_pct;
+    ctx->af_applied = 0;
+}
+
+static void af_update(ExtCfgCtx *ctx) {
+    uint64_t req = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
+    if (!req || (req == ctx->af_applied && !(req & AF_LINK))) return;
+    uint32_t mode = af_mode();
+    if ((req >> 32) && ((req >> 52) & 15u) != mode) {
+        if (!__atomic_compare_exchange_n(&ctx->af_request, &req, (uint32_t)req, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+        req = (uint32_t)req;
+    }
+    uint32_t v = af_resolve(req, mode);
+    if (v == ctx->af_applied) return;
+    if (af_scene(v) == Z8_AF_PRESET_CUSTOM && z8_ai_ui_state()->af_cfg_override_active) {
+        volatile Z8AfB1State *b = (volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
+        b->body_shrink_pct = ctx->custom_body;
+        b->head_shrink_pct = ctx->custom_head;
+        ((volatile z8_subject_policy_state_t *)(uintptr_t)Z8_SUBJ_POLICY_STATE_VA)->profile = ctx->custom_profile;
+    }
+    z8_allinone_apply_af_ui(v & 1u, af_scene(v), af_pol(v), af_b1(v), af_wave(v));
+    ctx->af_applied = v;
+}
+
 static void load_all_configs(ExtCfgCtx *ctx, char drv) {
     volatile Z8NfControlState *c = z8_nf_ctrl();
     uint32_t loaded_bits = 0u;
@@ -1521,31 +1565,28 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
             ui->af_master_on = 0u;
         }
 
-        z8_allinone_cfg_load(drv, read_small_file);
+        af_load_card(ctx, drv);
 
         if (found) {
             ctx->af_cfg  = best;
             ctx->af_seq  = best_seq;
             ctx->af_slot = (uint8_t)best_slot;
             loaded_bits |= Z8_NF_SAVE_AFOPT;
-            if (!(ui->af_cfg_override_active && best.preset == Z8_AF_PRESET_CUSTOM)) {
-                z8_allinone_apply_af_ui(best.master_on, best.preset,
-                                        best.pol_feat_mask, best.b1_feat_mask, best.wave2_on);
-            } else {
-                z8_allinone_apply_af_ui(best.master_on, Z8_AF_PRESET_CUSTOM,
-                                        ui->af_pol_feat_mask,
-                                        (ui->af_b1_feat_mask & Z8_B1_FEAT_ALL) |
-                                        (best.b1_feat_mask & Z8_AF_STRATEGY_MASK), best.wave2_on);
-            }
-        } else {
-            ctx->af_cfg.master_on     = (uint8_t)(ui->af_master_on ? 1u : 0u);
-            ctx->af_cfg.preset        = (uint8_t)ui->af_preset;
-            ctx->af_cfg.wave2_on      = (uint8_t)(ui->af_wave2_on ? 1u : 0u);
-            ctx->af_cfg.b1_enabled    = (uint8_t)(ui->af_b1_enabled ? 1u : 0u);
-            ctx->af_cfg.pol_feat_mask = ui->af_pol_feat_mask;
-            ctx->af_cfg.b1_feat_mask  = ui->af_b1_feat_mask;
-            ext_af_cfg_finalize(&ctx->af_cfg, 0u);
         }
+        if (ui->af_cfg_override_active && (!found || best.preset == Z8_AF_PRESET_CUSTOM)) {
+            best.pol_feat_mask = ui->af_pol_feat_mask;
+            best.b1_feat_mask = (ui->af_b1_feat_mask & Z8_B1_FEAT_ALL) |
+                                (best.b1_feat_mask & (Z8_AF_STRATEGY_MASK | Z8_AF_DEPTH_VETO));
+            if (!found) {
+                best.master_on = ui->af_master_on;
+                best.preset = ui->af_preset;
+                best.wave2_on = ui->af_wave2_on;
+            }
+        }
+        uint32_t v = af_pack(best.master_on, best.preset, best.pol_feat_mask,
+                             best.b1_feat_mask, best.wave2_on);
+        __atomic_store_n(&ctx->af_request, v | (best.follow_subject ? AF_LINK : 0u), __ATOMIC_RELEASE);
+        af_update(ctx);
     }
 
     __atomic_store_n(&c->boot_cfg_loaded, loaded_bits, __ATOMIC_RELEASE);
@@ -1612,7 +1653,8 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_face_voice_mode(Z8_VOICE_MODE_VOICE);
         ext_cfg_apply_face_auto_learn(0u);
         ext_cfg_apply_face_trigger_mode(Z8_ENROLL_TRIG_MANUAL);
-        ext_cfg_apply_af_opt(0u, Z8_AF_PRESET_BIRD, Z8_POL_V2_FEAT_ALL, Z8_B1_FEAT_ALL, 1u);
+        __atomic_store_n(&ctx->af_request, af_pack(0, Z8_AF_PRESET_BIRD, Z8_POL_V2_FEAT_ALL,
+                                                   Z8_B1_FEAT_ALL, 1), __ATOMIC_RELEASE);
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
         dirty |= Z8_NF_SAVE_LIVEPHOTO | Z8_NF_SAVE_FILMSIM | Z8_NF_SAVE_LUT |
@@ -1835,15 +1877,19 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
     }
 
     if (dirty & Z8_NF_SAVE_AFOPT) {
-        const volatile Z8AiUiState *ui = z8_ai_ui_state();
-        if (__atomic_load_n(&ui->magic, __ATOMIC_ACQUIRE) == Z8_AI_UI_STATE_MAGIC) {
-            ctx->af_cfg.master_on     = (uint8_t)(ui->af_master_on ? 1u : 0u);
-            ctx->af_cfg.preset        = (uint8_t)ui->af_preset;
-            ctx->af_cfg.wave2_on      = (uint8_t)(ui->af_wave2_on ? 1u : 0u);
-            ctx->af_cfg.b1_enabled    = (uint8_t)(ui->af_b1_enabled ? 1u : 0u);
-            ctx->af_cfg.pol_feat_mask = ui->af_pol_feat_mask;
-            ctx->af_cfg.b1_feat_mask  = ui->af_b1_feat_mask;
+        uint32_t v = (uint32_t)__atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
+        ctx->af_cfg.master_on = v & 1u;
+        ctx->af_cfg.follow_subject = !!(v & AF_LINK);
+        ctx->af_cfg.preset = af_scene(v);
+        ctx->af_cfg.wave2_on = af_wave(v);
+        ctx->af_cfg.pol_feat_mask = af_pol(v);
+        ctx->af_cfg.b1_feat_mask = af_b1(v);
+        ctx->af_cfg.b1_enabled = (v & 1u) && (af_b1(v) & Z8_B1_FEAT_ALL);
+        if ((v & 1u) && !(ctx->af_applied & 1u)) {
+            __atomic_store_n(&z8_ai_ui_state()->af_master_on, 1u, __ATOMIC_RELEASE);
+            af_load_card(ctx, drv);
         }
+        af_update(ctx);
         uint32_t ns = ctx->af_slot ^ 1u;
         ctx->af_seq++;
         ext_af_cfg_finalize(&ctx->af_cfg, ctx->af_seq);
@@ -1853,12 +1899,6 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
             __atomic_fetch_add(&c->cfg_saves_ok, 1u, __ATOMIC_RELAXED);
         } else {
             __atomic_fetch_add(&c->cfg_saves_err, 1u, __ATOMIC_RELAXED);
-        }
-        if (ctx->af_cfg.master_on != 0u) {
-            z8_allinone_cfg_load(drv, read_small_file);
-            z8_allinone_apply_af_ui(ctx->af_cfg.master_on, ctx->af_cfg.preset,
-                                    ctx->af_cfg.pol_feat_mask, ctx->af_cfg.b1_feat_mask,
-                                    ctx->af_cfg.wave2_on);
         }
     }
 
@@ -2044,6 +2084,8 @@ void v71nf_ext_cfg_worker_step(void) {
 
     if (z8_nf_is_safe_bypass()) return;
 
+    af_update(ctx);
+
     /* Keep gallery menu edits responsive even before CPU1 worker spawns */
     (void)z8_faceprio_process_gal_ops();
 
@@ -2201,6 +2243,18 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
         out->af_pol_feat_mask     = Z8_POL_V2_FEAT_ALL;
         out->af_b1_feat_mask      = Z8_B1_FEAT_ALL;
         out->af_wave2_on          = 1u;
+    }
+
+    ExtCfgCtx *af = cfg_ctx_get(0);
+    uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
+    if (request) {
+        uint32_t v = af_resolve(request, af_mode());
+        out->af_follow_subject = !!(v & AF_LINK);
+        out->af_master_on = v & 1u;
+        out->af_preset = af_scene(v);
+        out->af_pol_feat_mask = af_pol(v);
+        out->af_b1_feat_mask = af_b1(v);
+        out->af_wave2_on = af_wave(v);
     }
 
     const volatile z8_subject_policy_state_t *pol =
@@ -2471,17 +2525,21 @@ void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot) {
 
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on) {
-    z8_allinone_apply_af_ui(master_on, preset, pol_feat_mask, b1_feat_mask, wave2_on);
     ExtCfgCtx *ctx = cfg_ctx_get(0);
-    if (ctx) {
-        const volatile Z8AiUiState *ui = z8_ai_ui_state();
-        ctx->af_cfg.master_on     = (uint8_t)(ui->af_master_on ? 1u : 0u);
-        ctx->af_cfg.preset        = (uint8_t)ui->af_preset;
-        ctx->af_cfg.wave2_on      = (uint8_t)(ui->af_wave2_on ? 1u : 0u);
-        ctx->af_cfg.b1_enabled    = (uint8_t)(ui->af_b1_enabled ? 1u : 0u);
-        ctx->af_cfg.pol_feat_mask = ui->af_pol_feat_mask;
-        ctx->af_cfg.b1_feat_mask  = ui->af_b1_feat_mask;
-    }
+    if (!ctx) return;
+    uint64_t old = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
+    uint32_t v = af_pack(master_on, preset, pol_feat_mask, b1_feat_mask, wave2_on);
+    uint64_t next = af_edit(old, af_mode(), v);
+    __atomic_store_n(&ctx->af_request, next, __ATOMIC_RELEASE);
+    if ((uint32_t)next != (uint32_t)old) ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
+}
+
+void ext_cfg_follow_subject(uint32_t on) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx) return;
+    uint32_t manual = (uint32_t)__atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
+    if (!manual) return;
+    __atomic_store_n(&ctx->af_request, (manual & ~AF_LINK) | (on ? AF_LINK : 0u), __ATOMIC_RELEASE);
     ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 

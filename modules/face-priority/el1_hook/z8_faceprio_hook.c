@@ -2381,7 +2381,10 @@ FP_R123_HIL_SECTION uint64_t z8_faceprio_a0_wrap_c(
     a0->handled_valid &= ~3u;
 
     volatile z8_faceprio_state_t *st = fp_state();
-    if (!st || msg_id != Z8_MSG_CV_REQ_SUBJECT_SELECT || !sl) {
+    /* Let native selection resolve custom-area membership before A1 checks
+     * whether the chosen subject is a registered face. No preselection. */
+    if (!st || msg_id != Z8_MSG_CV_REQ_SUBJECT_SELECT || !sl ||
+        z8_setdb_af_area_is_custom(fp_read_photo_af_area_setdb())) {
         return ((z8_ss_cb_fn_t)fn_ptr)(msg_id, sl);
     }
 
@@ -2884,6 +2887,13 @@ FP_R121_HIL_SECTION static int fp_a1_target_in_user_af_area(
 ) {
     uint32_t setdb_area = fp_read_photo_af_area_setdb();
     if (!z8_setdb_af_area_is_bounded(setdb_area)) return 1;
+    if (z8_setdb_af_area_is_custom(setdb_area)) {
+        /* Report a matched native VIP without promoting another group. */
+        return ctx && ctx->selection_list && target_idx >= 0 &&
+               target_idx < ctx->selection_list->count &&
+               ctx->selection_list->entries[target_idx].action_mode != 0u &&
+               ctx->selection_list->entries[target_idx].selection_rank == Z8_RANK_PRIMARY;
+    }
     if (z8_setdb_af_area_is_point_only(setdb_area)) return 0;
 
     z8_rect16_t r;

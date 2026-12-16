@@ -277,6 +277,22 @@ echo "[7/9] Host ASan+UBSan: Native Photo f2 Face Priority UI (Pages 0x1D1 & 0x2
   -o "$TMPDIR_TESTS/test_fp_f2_host"
 "$TMPDIR_TESTS/test_fp_f2_host"
 
+echo "Host ASan+UBSan: C1/C2 native primary and AF packets"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/el1_hook" \
+  -I"$ROOT/modules/face-priority/ui" \
+  -DZ8_AF_B1_HOST_TEST=1 -DZ8_SILICON_EXACT_REPLAY=1 \
+  -DZ8_SUBJ_POLICY_HOST_TEST=1 \
+  "$ROOT/modules/ai-af/z8_subject_policy_v2.c" \
+  "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c" \
+  "$ROOT/tests/test_custom_wide.c" -o "$TMPDIR_TESTS/test_custom_wide"
+"$TMPDIR_TESTS/test_custom_wide"
+
 echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + A0/A1/B1 Integration"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
   -DZ8_FACEPRIO_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 \

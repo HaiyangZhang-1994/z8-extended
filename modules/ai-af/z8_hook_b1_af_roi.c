@@ -3030,7 +3030,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
     Z8AfB1State *st, z8_af_subject_packet_t *pkt,
     int32_t fw, int32_t fh, int is_dup_frame,
     int *io_has_pri, int32_t *io_pre_slot, uint8_t *io_b1_flags,
-    int vip_only_mode
+    int vip_only_mode, int native_only
 ) {
     const z8_subject_db_t *db = b1_subject_db();
     volatile z8_nf_ctrl_view_t *ctrl = b1_nf_ctrl();
@@ -3059,6 +3059,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
             st->reserved[4]          = (ep16 << 8) | (1u << 24);
         }
     }
+    if (native_only) return 0; /* Preserve the epoch reset above. */
     int fp_on = ((st->flags & Z8_B1_FLAG_STANDALONE_NO_NF) != 0u) ||
                 (ctrl_valid && __atomic_load_n(&ctrl->safe_bypass, __ATOMIC_ACQUIRE) == 0u &&
                  (__atomic_load_n(&ctrl->enabled_mask, __ATOMIC_ACQUIRE) & Z8_NF_MOD_FACEPRIO) != 0u);
@@ -3537,7 +3538,7 @@ B1_R117_AUX_SECTION static void b1_vip_passthrough_only(
         *io_b1_flags |= Z8_AFT1_FFLAG_SHADOW_ONLY;
         return;
     }
-    if (b1_baremetal_pre_override(st, pkt, fw, fh, 0, io_has_pri, io_pre_slot, io_b1_flags, 1)) {
+    if (b1_baremetal_pre_override(st, pkt, fw, fh, 0, io_has_pri, io_pre_slot, io_b1_flags, 1, 0)) {
         *io_final_slot = *io_pre_slot;
         const z8_subject_part_t *vp = (*io_has_pri && *io_pre_slot >= 0 &&
                                        pkt->entries[0].group_id < (int32_t)Z8_MAX_GROUPS)
@@ -3620,6 +3621,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     int is_dup_frame = (pkt->frame_id != 0u && pkt->frame_id == st->last_frame_id);
     st->last_frame_id = pkt->frame_id;
 
+    /* In a custom area the primary is chosen by Nikon. Never substitute a
+     * full-frame DB, Direct Vision or coast target for that decision. */
+    int custom = z8_setdb_af_area_is_custom(b1_read_photo_af_area_setdb());
+    if (custom) vip_passthrough = 0;
     int shadow = (!eff_en || (flg & Z8_B1_FLAG_SHADOW_ONLY) || manual_yield);
     if (shadow && eff_en && !manual_yield) st->shadow_only_calls++;
 
@@ -3634,6 +3639,13 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     uint8_t b1_flags = shadow ? Z8_AFT1_FFLAG_SHADOW_ONLY : 0u;
     int has_pri_hdr = (pkt->entry_count > 0u && pkt->entries[0].priority_inv == 0u);
     int32_t pre_slot = has_pri_hdr ? b1_pick_active_slot(&pkt->entries[0]) : -1;
+
+    if (custom && pre_slot < 0) {
+        st->coast_cache.valid = 0u;
+        st->coast_cache.group_id = -1;
+        st->coast_start_us = 0u;
+        st->reserved[7] &= ~1u;
+    }
 
     z8_af_subject_part_t pre_snap;
     const z8_af_subject_part_t *pre_ptr = NULL;
@@ -3668,7 +3680,8 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     int synth_turn_promo = 0;
     if (!shadow) {
 #if !defined(Z8_AF_B1_HOST_TEST) || defined(Z8_B1_TEST_PRE_OVERRIDE) || defined(Z8_SILICON_EXACT_REPLAY)
-        int pre_ovr_rc = b1_baremetal_pre_override(st, pkt, fw, fh, is_dup_frame, &has_pri_hdr, &pre_slot, &b1_flags, 0);
+        int pre_ovr_rc = b1_baremetal_pre_override(st, pkt, fw, fh, is_dup_frame,
+                                                       &has_pri_hdr, &pre_slot, &b1_flags, 0, custom);
         if (pre_ovr_rc) {
             synth_turn_promo = (pre_ovr_rc == 2 || pre_ovr_rc == 3);
             final_slot = pre_slot;
@@ -3947,7 +3960,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 int32_t w2_age = ok ? (int32_t)(ref_fid - mb.frame_id) : 1000;
                 if (ok && mb.group_id == e0->group_id && w2_age >= -2 && w2_age <= 12) {
                     if (mb.flags & Z8_B1_W2_FLAG_TWIG_VETO) {
-                        if (pre_slot != 2 && pre_slot != 3 &&
+                        /* A twig vote may reject a bird head behind branches.
+                         * Never erase the native animal in the user's custom box. */
+                        if (!(custom && e0->subject_type == 2u) &&
+                            pre_slot != 2 && pre_slot != 3 &&
                             (mb.twig_score_q15 == 0 || mb.twig_score_q15 >= 20000)) {
                             e0->priority_inv = 2u; b1_clear_all_parts(e0);
                             st->wave2_twig_vetoes++; b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;

@@ -266,12 +266,18 @@ _Static_assert(offsetof(z8_fp_face_telem_t, slots) == 0x40u, "z8_fp_face_telem_t
 #define Z8_SETDB_AF_AREA_WIDE_C2       13u  /* PTP 0x801F (Custom Wide C2; def Q12 658x1540)*/
 #define Z8_SETDB_AF_AREA_UNSET         0xFFFFFFFFu /* Video mode or legacy host test        */
 
+/* C1/C2 dimensions are user-defined. SS+0x1bc0 may be empty or retained
+ * from 3D. Only native selection can attest to membership in these areas. */
+static inline __attribute__((always_inline)) int z8_setdb_af_area_is_custom(uint32_t m) {
+    return m == Z8_SETDB_AF_AREA_WIDE_C1 || m == Z8_SETDB_AF_AREA_WIDE_C2;
+}
+
 static inline __attribute__((always_inline)) int z8_setdb_af_area_is_valid(uint32_t m) {
-    return (m <= 6u || m == Z8_SETDB_AF_AREA_WIDE_C1 || m == Z8_SETDB_AF_AREA_WIDE_C2) ? 1 : 0;
+    return m <= 6u || z8_setdb_af_area_is_custom(m);
 }
 
 static inline __attribute__((always_inline)) int z8_setdb_af_area_is_bounded(uint32_t m) {
-    return (m <= 5u || m == Z8_SETDB_AF_AREA_WIDE_C1 || m == Z8_SETDB_AF_AREA_WIDE_C2) ? 1 : 0;
+    return m <= 5u || z8_setdb_af_area_is_custom(m);
 }
 
 static inline __attribute__((always_inline)) int z8_setdb_af_area_is_point_only(uint32_t m) {
@@ -308,8 +314,7 @@ static inline __attribute__((always_inline)) void z8_setdb_af_area_box_q12(
     else if (setdb_mode == Z8_SETDB_AF_AREA_WIDE_S || setdb_mode == Z8_SETDB_AF_AREA_DYNAMIC) { w = 400; h = 674; }
     else if (setdb_mode == Z8_SETDB_AF_AREA_WIDE_L)   { w = 1172; h = 1106; }
     else if (setdb_mode == Z8_SETDB_AF_AREA_3D)       { w =  256; h =  320; }
-    else if (setdb_mode == Z8_SETDB_AF_AREA_WIDE_C1)  { w = 1686; h =  674; }
-    else if (setdb_mode == Z8_SETDB_AF_AREA_WIDE_C2)  { w =  658; h = 1540; }
+    else if (z8_setdb_af_area_is_custom(setdb_mode)) { w = 0; h = 0; }
     *out_cx = cx; *out_cy = cy; *out_w = w; *out_h = h;
 }
 
@@ -317,6 +322,7 @@ static inline __attribute__((always_inline)) int z8_af_box_overlaps_q12(
     int32_t cx_q12, int32_t cy_q12, int32_t w_q12, int32_t h_q12,
     int32_t af_cx,  int32_t af_cy,  int32_t af_w,  int32_t af_h
 ) {
+    if (af_w <= 0 || af_h <= 0) return 0;
     int32_t rx = (af_w >> 1) + (w_q12 >> 1) + 96;
     int32_t ry = (af_h >> 1) + (h_q12 >> 1) + 96;
     return (z8_af_iabs32(cx_q12 - af_cx) <= rx &&

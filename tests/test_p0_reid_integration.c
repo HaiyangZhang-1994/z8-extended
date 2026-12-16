@@ -22,12 +22,13 @@
 extern void z8_b1_test_set_pre_override_ptrs(const void *, const void *, const void *, const void *);
 
 /* Start with a bystander packet in both VIP-only and full AF modes. */
+static uint32_t photo_area = Z8_SETDB_AF_AREA_AUTO;
+
 static int32_t af_packet_primary(const z8_fp_dv_mbox_t *dv, uint32_t command) {
     Z8AfB1State state = { .enabled = !!(g_hw.nf_ctrl.enabled_mask & Z8_NF_MOD_AF_B1) };
-    uint32_t area = Z8_SETDB_AF_AREA_AUTO;
     z8_af_b1_host_env_t env = {
         .nf_ctrl = &g_hw.nf_ctrl, .b1_state = &state, .subject_db = &g_hw.subject_db,
-        .ss_switch_cmd = &command, .photo_af_area_mode = &area
+        .ss_switch_cmd = &command, .photo_af_area_mode = &photo_area
     };
     z8_af_b1_set_host_env(&env);
     z8_b1_test_set_pre_override_ptrs(&g_hw.fp_state, &g_hw.a0_state, dv, NULL);
@@ -172,8 +173,7 @@ static void init_hook_rig(hook_rig_t *r) {
 
     z8_fp_host_env_t henv;
     memset(&henv, 0, sizeof(henv));
-    static const uint32_t auto_area = Z8_SETDB_AF_AREA_AUTO;
-    henv.photo_af_area_mode = &auto_area;
+    henv.photo_af_area_mode = &photo_area;
     henv.nf_ctrl                  = &g_hw.nf_ctrl;
     henv.fp_state                 = &g_hw.fp_state;
     henv.ss_manual_switch_active  = &r->man_act;
@@ -303,6 +303,21 @@ static void test_p0_abi_and_end_to_end(int manual_case) {
     assert(rig.p0_mbox.out.active_person == 0);
     assert(g_hw.fp_state.reid_out.matched_gid == 1);
     assert((g_hw.fp_state.reserved[Z8_FP_RES_MATCHED_PRIO_RANK] & Z8_FP_MR_FLAG_P0_CONFIRMED) != 0u);
+
+    if (z8_setdb_af_area_is_custom(photo_area)) {
+        /* A registered face elsewhere must not steal a custom-area subject. */
+        for (int selected = 0; selected <= 1; ++selected) {
+            rig.sel_gid = selected;
+            run_hook_a0_frame(&rig, 0, 90, 1, 290);
+            assert(rig.cb_seen_cmd == Z8_SW_CMD_AUTO_KEEP);
+            assert(rig.committed_gid == selected);
+            assert(z8_ai_ui_state()->fp_active_vip_blue == (uint32_t)selected);
+            assert(af_packet_primary(NULL, Z8_SW_CMD_AUTO_KEEP) == 0);
+        }
+        hw463_free_all();
+        puts("[PASS] Custom wide keeps the native subject and marks only the selected VIP");
+        return;
+    }
 
     /* SINGLE CV frame call to Hook A0 + A0b -> MUST switch ss_direct_target_gid=1 immediately (0 lag!) */
     rig.sel_gid = 0; /* Nikon initially on bystander gid=0 */
@@ -751,6 +766,11 @@ static void test_dv_cut(void) {
 int main(void) {
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
     test_dv_cut();
+    photo_area = Z8_SETDB_AF_AREA_WIDE_C1;
+    test_p0_abi_and_end_to_end(0);
+    photo_area = Z8_SETDB_AF_AREA_WIDE_C2;
+    test_p0_abi_and_end_to_end(0);
+    photo_area = Z8_SETDB_AF_AREA_AUTO;
     test_p0_abi_and_end_to_end(1);
     test_p0_abi_and_end_to_end(0);
     test_module_a_conflict_pause_hardening();

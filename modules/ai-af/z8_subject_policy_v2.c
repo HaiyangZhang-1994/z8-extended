@@ -1448,11 +1448,12 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
     uint32_t feat = st->feature_mask;
     int use_real_af = ((feat & Z8_POL_V2_FEAT_USER_AF_CTR) != 0u);
     uint32_t setdb_area = pol_read_photo_af_area_setdb();
-    int strict_user_box = (use_real_af && z8_setdb_af_area_is_bounded(setdb_area)) ? 1 : 0;
+    const int custom = z8_setdb_af_area_is_custom(setdb_area);
+    int strict_user_box = custom || (use_real_af && z8_setdb_af_area_is_bounded(setdb_area));
     int32_t af_cx_q12 = 2048, af_cy_q12 = 2048, af_w_q12 = 0, af_h_q12 = 0;
     pol_read_user_af_rect_q12(use_real_af, setdb_area, &af_cx_q12, &af_cy_q12, &af_w_q12, &af_h_q12);
     int has_bounded_af = strict_user_box
-                         ? ((af_w_q12 > 0 && af_h_q12 > 0) ? 1 : 0)
+                         ? (custom || (af_w_q12 > 0 && af_h_q12 > 0))
                          : ((use_real_af &&
                              ((af_w_q12 > 0 && af_w_q12 <= 1250 && af_h_q12 > 0 && af_h_q12 <= 1250) ||
                               pol_oct_dist(af_cx_q12 - 2048, af_cy_q12 - 2048) >= 240)) ? 1 : 0);
@@ -1465,6 +1466,11 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
                           (v2_pre->active_depth_bin < 0 || v2_pre->active_depth_bin < 16))));
     int can_recover_db = (ctx->db != NULL && ctx->db->group_count > 0u &&
                           (vip_gid >= 0 || active_db_ok));
+    if (custom && n_entries == 0) {
+        pol_reset_tracking_state(st);
+        st->bypass_empty++;
+        return Z8_L2T_PFLAG_POL_ENABLED;
+    }
     if (n_entries == 0 && !can_recover_db && st->coast_active == 0u && st->active_gid < 0) {
         st->bypass_empty++;
         return Z8_L2T_PFLAG_POL_ENABLED;
@@ -1612,7 +1618,7 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
 
     /* Recover active VIP or established foreground subject from SubjectDb when Stock's top-3 cap omits it */
     int32_t want_db_gid = (vip_gid >= 0) ? vip_gid : (active_db_ok ? st->active_gid : -1);
-    if (allow_synth_sl && want_db_gid >= 0 && ctx->db != NULL) {
+    if (!custom && allow_synth_sl && want_db_gid >= 0 && ctx->db != NULL) {
         int present_in_sl = 0;
         for (int32_t i = 0; i < n_entries; ++i) {
             if (sl->entries[i].action_mode != 0u && sl->entries[i].group_id == want_db_gid) {
@@ -1659,6 +1665,12 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
     }
 
     st->last_orig_primary_gid = (old_pri_sl >= 0) ? sl->entries[old_pri_sl].group_id : -1;
+    if (custom && (stock_pri_ci < 0 || cands[stock_pri_ci].all_expired ||
+                   cands[stock_pri_ci].family == Z8_POL_FAM_OTHER)) {
+        /* A candidate alone does not prove that it is in the custom area. */
+        pol_reset_tracking_state(st);
+        return Z8_L2T_PFLAG_POL_ENABLED;
+    }
     if (n_cands == 0) {
         int occl_empty_ok = (!has_bounded_af) && ((v2->reserved[0] & POL_R0_OCCL_FG_BIT) != 0u);
         int32_t ref_empty_db = v2->active_depth_bin;
@@ -1916,7 +1928,16 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
                       (!strict_user_box ||
                        (!z8_setdb_af_area_is_point_only(setdb_area) &&
                         pol_cand_allowed_in_strict_box(vip_ci, &cands[vip_ci], stock_pri_ci, &fc))));
-    if (vip_box_ok) {
+    if (custom) {
+        /* Never suppress a new native PRIMARY as a pre-occlusion decoy.
+         * Keep same-subject part stabilization and the usual cache protocol. */
+        chosen_ci = stock_pri_ci;
+        if (st->active_gid != cands[chosen_ci].gid) pol_reset_tracking_state(st);
+        st->active_gid = cands[chosen_ci].gid;
+        st->coast_active = st->coast_frames = 0u;
+        st->pending_gid = -1;
+        st->pending_streak = 0u;
+    } else if (vip_box_ok) {
         /* VIP Re-ID Coexistence + Unified 4D Kinematic & Blink Stabilization */
         chosen_ci          = vip_ci;
         st->active_gid     = cands[vip_ci].gid;

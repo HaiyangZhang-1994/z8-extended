@@ -284,9 +284,13 @@ def build_plan(source, layout=Layout()):
         mov x0,x21; b #0x410a85cc;
         impossible: brk #0x321;
         old: cmp w19,#40; b #0x410a8564;''',0x300)
+    # Match the native release at 410a93f0. The card reader reserves one
+    # shared curve until it is consumed. Release under the caller's lock
+    # after copying, otherwise the next read at 410ac714 returns NULL.
     emit('cache_update',decode_asm(L,'w0','custom','old','update')+f'''
         custom: {cache_asm(L)} stp x19,x30,[sp,#-16]!; mov x19,x10;
         mov x0,x19; mov w2,#0x242; bl #0x4127a900;
+        bl #0x410adc4c;
         {c('x10',0xA04705390)} ldr w8,[x10]; add w8,w8,#1; str w8,[x10]; str w8,[x19,#0x244];
         {c('x9',0xA047027D0)} ldr x10,[x9,#0x120]; cmp x10,x19; b.ne movie;
         str w8,[x9,#0x128]; movie: {c('x9',0xA04702928)}

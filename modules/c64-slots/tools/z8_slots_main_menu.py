@@ -323,6 +323,23 @@ def build_main_menu_plan(source, layout=Layout(), *, core_plan=None, extend_copy
         instruction(0x405FF7AC, f'mov w8,#{copy_count_old}', f'b #{copy_valid}')
         emit(copy_valid, f'''mov w8,#{copy_count_old}; {_constant('x9', copy_pairs_old)} cmp x22,x9; b.ne back;
             {_constant('x22', copy_pairs_new)} mov w8,#{COUNT}; back: b #0x405ff7b0;''', 0x80)
+        # Card source (mode 8), both empty destination and overwrite.
+        # The native helper silently skips a failed curve read. Retry the
+        # read once, then use the corresponding native failure exit before
+        # the main writer can register a slot with a missing or stale curve.
+        for site, target, resume, error in (
+            (0x405E82CC, MAIN_CODE+0x2300, 0x405E8300, 0x405E82D4),
+            (0x405E8910, MAIN_CODE+0x2400, 0x405E893C, 0x405E88C0),
+        ):
+            instruction(site, 'bl #0x403f9bdc', f'b #{target}')
+            emit(target, decode_asm(L,'w1','extended','native','dest')+f'''
+                native: bl #0x403f9bdc; b #{resume};
+                extended: bl #0x410db068; cbnz x0,write;
+                bl #0x40600a30; bl #0x410db068; cbnz x0,write;
+                b #{error};
+                write: mov x1,x0; mov w0,w19; bl #0x410d81f0;
+                tbnz w0,#0,ok; b #{error};
+                ok: b #{resume};''', 0x100)
         copy_page = dict(draw_hook=copy_draw, validity_hook=copy_valid,definition=copy_definition, rows=copy_rows_new, events=copy_events_new,
                          pairs=copy_pairs_new, old_pairs=copy_pairs_old, count=COUNT,
                          getter=0x40601708, extensions=copy_extensions)

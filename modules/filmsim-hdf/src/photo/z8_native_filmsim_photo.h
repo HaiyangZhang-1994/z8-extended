@@ -25,6 +25,7 @@
 #define Z8_NFSP_REVIEW_DESC_OFFSET         0x18u
 #define Z8_NFSP_REVIEW_Y_ADDR_OFFSET       0x40u
 #define Z8_NFSP_REVIEW_UV_ADDR_OFFSET      0x60u
+#define Z8_NFSP_FLAG_REVIEW_PRIO           UINT8_C(0x80)
 
 enum z8_nfsp_phase {
     Z8_NFSP_IDLE = 0,
@@ -168,6 +169,8 @@ int      z8_nfsp_engine_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
                               void *local_descriptor);
 void     z8_nfsp_engine_end(struct z8_native_filmsim_photo *p, uint64_t result);
 int      z8_nfsp_review_should_wait(struct z8_native_filmsim_photo *p, uint64_t outer);
+void     z8_nfsp_review_mark_priority(struct z8_native_filmsim_photo *p, uint64_t outer);
+int      z8_nfsp_has_review_priority(const struct z8_native_filmsim_photo *p);
 int      z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
                               const void *original_params, void *local_params);
 void     z8_nfsp_review_end(struct z8_native_filmsim_photo *p);

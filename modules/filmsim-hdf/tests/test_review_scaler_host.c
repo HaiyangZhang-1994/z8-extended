@@ -886,6 +886,49 @@ static void test_review_commits_against_soft_cancel(void)
     printf("[PASS] Test 7: Auto Review latches committed=1 protecting subsequent HW encode from soft cancel\n");
 }
 
+/* ============================================================================
+ * TEST 8 (Fix #2): 512 MiB XM6 IOMMU Window Boundary (0x08A0000000) Alignment
+ * Tests 3 split positions across 0x08A0000000 so NO plane ever straddles a 512 MiB window!
+ * ============================================================================ */
+static void test_arena_alloc_no_512m_window_straddle(void)
+{
+    const uint64_t split_dmas[3] = {
+        UINT64_C(0x089FFFF800), /* splits 2 KiB before 0x08A0000000 (right inside plane 0 Y!) */
+        UINT64_C(0x089FFFF000), /* splits 4 KiB before 0x08A0000000 (between plane 0 Y & UV!) */
+        UINT64_C(0x089FFFE000)  /* splits 8 KiB before 0x08A0000000 (mid-arena across planes!) */
+    };
+    for (int c = 0; c < 3; ++c) {
+        MockCam m;
+        mock_cam_init(&m);
+        m.next_dma = split_dmas[c];
+        struct z8_nfsp_ops ops;
+        make_ops(&m, &ops);
+
+        struct z8_native_filmsim_photo p;
+        z8_nfsp_init(&p, &ops);
+
+        Z8FilmSimConfig cfg;
+        make_hdf_cfg(&cfg);
+        drive_shot_to_ready(&p, &m, &cfg, (uint32_t)(100 + c));
+        assert(p.phase == Z8_NFSP_READY && p.count > 0u);
+        for (uint32_t j = 0u; j < p.count; ++j) {
+            const struct z8_nfsp_plane *pl = &p.planes[j];
+            assert(pl->y_dma && pl->y_bytes);
+            assert((pl->y_dma >> 29) == ((pl->y_dma + pl->y_bytes - 1u) >> 29));
+            if (pl->uv_dma && pl->uv_bytes) {
+                assert((pl->uv_dma >> 29) == ((pl->uv_dma + pl->uv_bytes - 1u) >> 29));
+            }
+        }
+        uint64_t g = z8_nfsp_cleanup_begin(&p, m.outer_va);
+        assert(g != 0u && z8_nfsp_cleanup_poll(&p, g) == 1);
+        z8_nfsp_cleanup_end(&p, g);
+        assert(p.phase == Z8_NFSP_IDLE && p.block_count == 0u);
+        assert(m.release_count == m.alloc_count);
+        mock_cam_destroy(&m);
+    }
+    printf("[PASS] Test 8: arena_alloc 512 MiB XM6 IOMMU window straddle avoidance (3 split positions)\n");
+}
+
 int main(void)
 {
     test_review_swap_both_scalers();
@@ -895,6 +938,7 @@ int main(void)
     test_multithreaded_race_stress();
     test_grain_only_y_only_review_swap();
     test_review_commits_against_soft_cancel();
-    printf("ALL 7 AUTO IMAGE REVIEW HOST TESTS PASSED!\n");
+    test_arena_alloc_no_512m_window_straddle();
+    printf("ALL 8 AUTO IMAGE REVIEW + 512M WINDOW HOST TESTS PASSED!\n");
     return 0;
 }

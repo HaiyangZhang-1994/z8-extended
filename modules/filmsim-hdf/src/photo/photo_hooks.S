@@ -21,6 +21,12 @@ z8_np_original_cleanup:
     str x22,[sp,#-0x30]!
     ldr x16,=0x40ea44d4
     br x16
+.global z8_np_original_review_func
+.type z8_np_original_review_func,%function
+z8_np_original_review_func:
+    stp x28,x27,[sp,#-0x60]!
+    ldr x16,=0x40eade1c
+    br x16
 
 .global z8_np_wait64_stub
 .type z8_np_wait64_stub,%function

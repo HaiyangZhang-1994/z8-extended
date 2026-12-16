@@ -271,7 +271,10 @@ static __attribute__((section(".r463_ext.hdf"),noinline,minsize)) int live_real_
 #define filmsim_runtime_playback_enter()  ((void)0)
 #define filmsim_runtime_playback_exit()   ((void)0)
 #define filmsim_runtime_async_is_busy()   (0)
+#define filmsim_hda_path_pending(p)       (0)
 #define filmsim_async_notify_dcf_closed(p, s, e, g) ((void)(p), (void)(s), (void)(e), (void)(g))
+#else
+extern int filmsim_hda_path_pending(const char *path);
 #endif
 
 __attribute__((section(".r463_ext.hdf"),noinline,minsize))
@@ -1295,8 +1298,9 @@ uint32_t live_event_wrap(uint32_t event,void *payload) {
  /* V71.7-r18: Accept dual-card duplicate file_id (Slot A + Slot B) instead of dropping
   * 0x04180002 when count > 1, eliminating the 1.50 s fallback penalty on dual-card shots! */
  for(unsigned i=0;i<cap;i++)if(tab[i].open && tab[i].file_id==id && tab[i].card_epoch==epoch){
-  if(!tab[i].success){tab[i].success_us=ts;tab[i].success=1;}
-  if(tab[i].closed && tab[i].size) live_async_jpg_collect(&tab[i],notes,&n_notes,4u);
+  int newly_ok=!tab[i].success;
+  if(newly_ok){tab[i].success_us=ts;tab[i].success=1;}
+  if(newly_ok && tab[i].closed && tab[i].size) live_async_jpg_collect(&tab[i],notes,&n_notes,4u);
   count++;
  }
  if(!count && !cont_enabled(r))r->ticket_drops++;
@@ -1312,7 +1316,7 @@ void live_closed_notify(uintptr_t descriptor) {
  unsigned cap=0u;struct live_ticket *tab=ticket_table(r,&cap);uint32_t epoch=LOAD(&r->card_epoch);
  uint64_t tclose=now_us();
  struct live_async_jpg_note notes[4];unsigned n_notes=0u;
- for(unsigned i=0;i<cap;i++)if(tab[i].open && tab[i].descriptor==descriptor && tab[i].card_epoch==epoch){
+ for(unsigned i=0;i<cap;i++)if(tab[i].open && !tab[i].closed && tab[i].descriptor==descriptor && tab[i].card_epoch==epoch){
   tab[i].closed=1;
   if(!tab[i].success && !tab[i].success_us)tab[i].success_us=tclose;
   if(tab[i].size) live_async_jpg_collect(&tab[i],notes,&n_notes,4u);
@@ -1423,7 +1427,7 @@ static LIVE_EXT_SEC int pj_skip_live_slot(void *ctx,const char *dst_jpg){
  return 0;
 }
 static LIVE_EXT_SEC void live_pair_journal_rt_step(struct live_runtime *r){
- if(live_journal_recover_cancel(r) || live_bg_copy_active())return;
+ if(live_journal_recover_cancel(r) || live_bg_copy_active() || filmsim_hda_path_pending(0))return;
  struct live_pair_journal_rt *pj=live_pair_journal_rt_get(r,1);
  if(!pj)return;
  uint64_t tn=now_us();
@@ -1564,6 +1568,13 @@ static LIVE_EXT_SEC void live_pair_q_step(struct live_runtime *r){
  for(unsigned i=0;i<LIVE_PAIR_Q_SLOTS;i++){
   struct live_pair_slot *s=&pq->slots[i];
   if(LOAD(&s->state)!=1u)continue;
+  if(s->src_size && filmsim_hda_path_pending(s->src_jpg)){
+   /* Barrier: wait for HDA1 (RAM fast-path or Flag overflow queue) to finish grading
+    * & replacing DSC_xxxx.JPG before copying into 100LIVE_/, and keep deadline fresh. */
+   if(s->epoch==cur_epoch && tn+UINT64_C(15000000)>s->deadline_us)
+    s->deadline_us=tn+UINT64_C(15000000);
+   continue;
+  }
   if(s->epoch!=cur_epoch || tn>s->deadline_us){STORE(&s->state,0u);pq->timeouts++;continue;}
   if(!s->src_size){if(!unmatched || s->seq<unmatched->seq)unmatched=s;}
   else if(!best || s->seq<best->seq)best=s;
@@ -1591,7 +1602,7 @@ static LIVE_EXT_SEC void live_pair_q_step(struct live_runtime *r){
   }
   ticket_unlock(r);
  }
- if(!best || live_pair_q_cancel(r))return;
+ if(!best || live_pair_q_cancel(r) || filmsim_hda_path_pending(best->src_jpg))return;
  twin_lock(r);
  void *work=LOAD(&r->stream.work);
  uint8_t *fb=cs?LOAD(&cs->mux_io):LOAD(&r->stream.frozen_bytes);

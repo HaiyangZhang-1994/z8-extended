@@ -55,5 +55,6 @@ int z8_fs_plat_alloc_class24_xm6(uint32_t requested, struct z8_nfsp_allocation *
 int      z8_fs_plat_alloc_class24_reserved(uint32_t requested, uint32_t min_reserve_bytes,
                                            struct z8_nfsp_allocation *out);
 uint32_t z8_fs_plat_class24_free_chunks(uint32_t chunk_bytes);
+uint8_t *z8_fs_plat_cpu_alias(uint64_t dma, uint32_t bytes);
 
 #endif /* Z8_NATIVE_PHOTO_PLATFORM_H */

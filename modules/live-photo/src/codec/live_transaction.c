@@ -202,6 +202,13 @@ static LIVE_HEIF_SEC int copy_file_raw(
  uint64_t patch_toff=0u;size_t patch_tlen=0u;
  if(f->open_read(f->opaque,src,&in))goto done;
  tx_fd tin={f,in,0,1};
+ /* Refresh live file size from the opened descriptor so async HDA1 HDF/Grain
+  * re-encodes (which grow or shrink DSC_xxxx.JPG) never truncate or hit EOF! */
+ if(f->file_size){
+  uint64_t actual_sz=0u;
+  if(f->file_size(f->opaque,in,&actual_sz)==0 && actual_sz>=4u)
+   src_size=actual_sz;
+ }
  size_t n=src_size<io_cap?(size_t)src_size:io_cap;
  if(tx_readat(&tin,0,io,n))goto done;
  if(uuid){

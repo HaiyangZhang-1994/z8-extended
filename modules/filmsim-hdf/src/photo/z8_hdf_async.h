@@ -57,8 +57,9 @@
 /* Pool & Queue Sizing (verified against Z8 C3.11 Class 0x24 = 1,627.36 MiB = 149 x 0xAEC000) */
 #define Z8_HDF_POOL_SLOTS             3u
 #define Z8_HDF_QUEUE_CAP              8u
+#define Z8_HDF_DEFER_CAP              32u
 #define Z8_HDF_TRACK_SLOTS            8u
-#define Z8_HDF_DCF_RING_CAP           32u
+#define Z8_HDF_DCF_RING_CAP           64u
 #define Z8_HDF_PATH_MAX               48u
 
 /* Each slot holds worst-case 45.7MP Z8 NV16 (8256x5504 Y + UV = 90,882,048 B)
@@ -108,27 +109,57 @@ enum z8_hda_job_state {
     Z8_HDA_JOB_GRADING           = 3u, /* Actively running XM6 Core 0 or ARM NEON */
     Z8_HDA_JOB_GRADED_WAIT_DCF   = 4u, /* Graded; waiting for stock DCF .JPG close & !playback */
     Z8_HDA_JOB_COMMITTING        = 5u, /* Running HW JPEG 0x40e82090 + atomic EXIF/MPF commit */
-    Z8_HDA_JOB_DONE              = 6u
+    Z8_HDA_JOB_DONE              = 6u,
+    Z8_HDA_JOB_GRADED_WAIT_META  = 7u, /* Graded early via review_priority; waiting for Job 1 meta */
+    Z8_HDA_JOB_REVIEW_PINNED     = 8u  /* Commit finished while Auto Review scaler holds review_pin */
 };
+
+/* Overflow burst Flag Queue lifecycle states (0 B Class 0x24 RAM while queued!) */
+enum z8_hda_defer_state {
+    Z8_HDA_DEFER_EMPTY           = 0u,
+    Z8_HDA_DEFER_WAIT_META       = 1u, /* Flagged at thumbnail; waiting for Job 1 engine params */
+    Z8_HDA_DEFER_READY           = 2u, /* Flagged with stock_digest + caps; awaiting free slot & DCF */
+    Z8_HDA_DEFER_RUNNING         = 3u  /* Actively decoding via z8_jdec -> grading -> committing */
+};
+
+/* 1-slot high-priority Auto Image Review post-develop state (FUN_40eade18 output *(ctx+0x6560)) */
+enum z8_hda_rev_state {
+    Z8_HDA_REV_IDLE              = 0u,
+    Z8_HDA_REV_PENDING           = 1u,
+    Z8_HDA_REV_RUNNING           = 2u,
+    Z8_HDA_REV_DONE              = 3u
+};
+
+typedef struct {
+    uint32_t state;              /* enum z8_hda_rev_state */
+    uint32_t result;             /* 1 = graded OK, 0 = skipped/failed */
+    uint32_t want_hdf;
+    uint32_t want_grain;
+    uint64_t shot_id;
+    Z8FilmSimConfig cfg;
+    struct z8_photo_descriptor desc;
+} Z8HdfReviewFastReq;
 
 /* Error codes recorded in telemetry */
 enum z8_hda_err {
-    Z8_HDA_ERR_NONE          = 0u,
-    Z8_HDA_ERR_POOL_OOM      = 1u,
-    Z8_HDA_ERR_BACKPRESSURE  = 2u,
-    Z8_HDA_ERR_SNAPSHOT      = 3u,
-    Z8_HDA_ERR_COPY          = 4u,
-    Z8_HDA_ERR_NO_JPEG       = 5u,
-    Z8_HDA_ERR_GRADE_FAIL    = 6u,
-    Z8_HDA_ERR_XM6_HUNG      = 7u,
-    Z8_HDA_ERR_HW_JPEG       = 8u,
-    Z8_HDA_ERR_DCF_TIMEOUT   = 9u,
-    Z8_HDA_ERR_SPLICE        = 10u,
-    Z8_HDA_ERR_FILE_IO       = 11u,
-    Z8_HDA_ERR_RENAME        = 12u,
-    Z8_HDA_ERR_SUSPENDED     = 13u,
-    Z8_HDA_ERR_RECOVERY      = 14u,
-    Z8_HDA_ERR_IDENTITY      = 15u
+    Z8_HDA_ERR_NONE              = 0u,
+    Z8_HDA_ERR_POOL_OOM          = 1u,
+    Z8_HDA_ERR_BACKPRESSURE      = 2u,
+    Z8_HDA_ERR_SNAPSHOT          = 3u,
+    Z8_HDA_ERR_COPY              = 4u,
+    Z8_HDA_ERR_NO_JPEG           = 5u,
+    Z8_HDA_ERR_GRADE_FAIL        = 6u,
+    Z8_HDA_ERR_XM6_HUNG          = 7u,
+    Z8_HDA_ERR_HW_JPEG           = 8u,
+    Z8_HDA_ERR_DCF_TIMEOUT       = 9u,
+    Z8_HDA_ERR_SPLICE            = 10u,
+    Z8_HDA_ERR_FILE_IO           = 11u,
+    Z8_HDA_ERR_RENAME            = 12u,
+    Z8_HDA_ERR_SUSPENDED         = 13u,
+    Z8_HDA_ERR_RECOVERY          = 14u,
+    Z8_HDA_ERR_IDENTITY          = 15u,
+    Z8_HDA_ERR_IDENTITY_RETRY    = 16u,
+    Z8_HDA_ERR_HW_JDEC           = 17u
 };
 
 /* Read-only DRAM telemetry block @ 0xA1171F400 ('HDA1', exact 256 B).
@@ -185,7 +216,15 @@ typedef struct {
 
     uint64_t pool_slot_dma[4];       /* +0xB0..+0xCF: Class 0x24 DMA base per slot */
     uint32_t slot_states[4];         /* +0xD0..+0xDF: live enum z8_hda_slot_state per slot */
-    uint32_t reserved[8];            /* +0xE0..+0xFF: zero-padded to exact 256 B */
+    /* +0xE0..+0xFF: Burst Flag Queue, Auto Review Priority & Candidate-Retry telemetry (exact 256 B ABI!) */
+    uint32_t deferred_depth;         /* +0xE0: active flagged overflow burst jobs awaiting decode/grade */
+    uint32_t deferred_enqueued;      /* +0xE4: total overflow burst shots saved in Flag Queue (0 drops) */
+    uint32_t deferred_completed;     /* +0xE8: total Flag Queue shots decoded (z8_jdec) & committed */
+    uint32_t hw_jdec_errors;         /* +0xEC: HW JPEG decode (0x40c9bb44) errors */
+    uint32_t review_prio_hits;       /* +0xF0: Auto Image Review priority boosts matched to HDA1 */
+    uint32_t review_swaps_ok;        /* +0xF4: Auto Image Review scaler swaps served from graded HDA1 */
+    uint32_t identity_retries;       /* +0xF8: DCF candidate mismatches cleanly recovered via retry */
+    uint32_t deferred_peak;          /* +0xFC: high-water Flag Queue depth */
 } Z8HdfAsyncTelem;
 
 _Static_assert(sizeof(Z8HdfAsyncTelem) == 256u, "Z8HdfAsyncTelem must be 256 B");
@@ -217,6 +256,7 @@ typedef struct {
 typedef struct {
     uint32_t present;
     uint64_t orig_desc_va;
+    uint8_t  orig_descriptor[Z8_PHOTO_DESCRIPTOR_BYTES]; /* untouched stock 40B desc for Auto Review match */
     uint8_t  descriptor[Z8_PHOTO_DESCRIPTOR_BYTES];
     struct z8_photo_descriptor source;
     uint8_t *y_cpu;
@@ -256,6 +296,10 @@ typedef struct {
     uint32_t cleanup_seen;
     uint32_t stages_applied;
     uint32_t used_xm6;
+    uint32_t graded_done;       /* 1 once XM6/NEON grading finished on main_plane/thumb_plane */
+    uint32_t review_priority;   /* 1 when Auto Image Review requested this shot (preempts queue) */
+    uint32_t review_pin;        /* >0 while 0x40e85c54 scaler is reading main_plane DMA */
+    uint32_t abandoned;         /* 1 if cleanup saw no Job 1 while review_pin was active */
     Z8FilmSimConfig cfg;
     Z8HdfSlotPlane main_plane;
     Z8HdfSlotPlane thumb_plane;
@@ -275,9 +319,43 @@ typedef struct {
     uint32_t playback_deferred_counted;
     uint32_t dcf_bound;
     uint32_t dcf_ticket_gen;
+    uint32_t dcf_try_after_gen; /* monotonic lower bound advanced on Z8_HDA_ERR_IDENTITY_RETRY */
+    uint32_t dcf_idx;           /* bound index inside dcf_ring[] for safe un-consume on retry */
     uint64_t dcf_orig_size;
     char     dcf_path[Z8_HDF_PATH_MAX];
 } Z8HdfAsyncJob;
+
+/* Compact overflow burst Flag Queue job (0 B Class 0x24 RAM while waiting for a free slot!).
+ * Decoded back to NV16 via native mutex-protected EXPEED 7 z8_jdec (0x40c9bb44) once a slot frees. */
+typedef struct {
+    uint32_t state;             /* enum z8_hda_defer_state */
+    uint32_t shot_seq;
+    uint64_t outer;
+    uint64_t enqueue_us;
+    uint32_t card_epoch;
+    uint32_t ticket_floor;
+    uint32_t dcf_try_after_gen;
+    uint32_t dcf_idx;
+    uint32_t want_lut;
+    uint32_t want_hdf;
+    uint32_t want_grain;
+    uint32_t review_priority;
+    uint32_t cleanup_seen;
+    Z8FilmSimConfig cfg;
+    Z8HdfSlotPlane thumb_meta;
+    Z8HdfSlotPlane preview_meta;
+    Z8HdfSlotPlane small_meta;
+    Z8HdfHwJpegCapture main_jpeg_cap;
+    Z8HdfHwJpegCapture thumb_jpeg_cap;
+    Z8HdfHwJpegCapture preview_jpeg_cap;
+    Z8HdfHwJpegCapture small_jpeg_cap;
+    uint32_t stock_bytes;
+    uint64_t stock_digest;
+    uint32_t dcf_bound;
+    uint32_t dcf_ticket_gen;
+    uint64_t dcf_orig_size;
+    char     dcf_path[Z8_HDF_PATH_MAX];
+} Z8HdfDeferredJob;
 
 /* Lightweight in-flight stock PhotoDevelop tracker (resize -> thumbnail -> engine -> cleanup) */
 typedef struct {
@@ -304,6 +382,7 @@ typedef struct {
     uint32_t thumb_result;
     uint32_t main_engine_seen;  /* prevents double-counting if stock retries Job 1 */
     uint32_t job_idx;           /* bound queue[] index or 0xFFFFFFFFu */
+    uint32_t defer_idx;         /* bound defer[] Flag Queue index or 0xFFFFFFFFu */
     Z8FilmSimConfig cfg;
     struct z8_photo_snapshot before_border;
 } Z8HdfTrackSlot;
@@ -355,6 +434,17 @@ typedef struct {
                            const uint8_t desc40[Z8_PHOTO_DESCRIPTOR_BYTES],
                            uint64_t out_dma, uint8_t *out_cpu, uint32_t out_cap,
                            uint32_t *out_bytes);
+    /* Hardware JPEG decode (native 0x40c9bb44(engine, req152), mutex-protected with encode/PB).
+     * Decodes baseline 4:2:2 JPEG at in_dma[0..in_bytes) into NV16 desc40.y_dma/uv_dma.
+     * Returns 1 on success (optionally writing decoded *out_w, *out_h), 0 on error. */
+    int  (*hw_jpeg_decode)(void *ctx, uint32_t engine_id,
+                           uint64_t in_dma, uint32_t in_bytes,
+                           const uint8_t desc40[Z8_PHOTO_DESCRIPTOR_BYTES],
+                           uint32_t *out_w, uint32_t *out_h);
+    /* Fast Auto Image Review post-develop XM6 Core 0 grader for FUN_40eade18 output
+     * descriptor *(ctx + 0x6560) (supports NV16, NV12, and 10-bit HIF10).
+     * Returns 1 if graded on XM6, 0 if skipped/failed. */
+    int  (*grade_review_fast)(void *ctx, const Z8HdfReviewFastReq *req);
     /* Native FAT file ops (0x402dd4f8/6c8/78c/558/8e8/9fc/a4c) */
     Z8HdfFileOps file_ops;
     /* Optional telemetry sink override (NULL -> Z8_HDA_TELEM_VA on bare-metal, no-op on host) */
@@ -395,6 +485,11 @@ typedef struct z8_hdf_async_engine {
     uint32_t q_tail;
     uint32_t q_count;
 
+    /* Zero-RAM overflow burst Flag Queue + reusable staging job descriptor */
+    Z8HdfDeferredJob defer[Z8_HDF_DEFER_CAP];
+    uint32_t defer_count;
+    Z8HdfAsyncJob defer_work_job;
+
     /* Stock PhotoDevelop tracker */
     Z8HdfTrackSlot track[Z8_HDF_TRACK_SLOTS];
 
@@ -407,7 +502,8 @@ typedef struct z8_hdf_async_engine {
     Z8HdfAsyncTelem telem_shadow;
     uint64_t last_yield_us;
     uint32_t lut_cache_gen;
-    uint32_t pad0;
+    uint32_t review_scaler_swap_seq; /* bumped whenever 0x40eae0e4/0x40eae7bc swaps to graded plane */
+    Z8HdfReviewFastReq review_fast;
 } Z8HdfAsyncEngine;
 
 /* Lifecycle & configuration */
@@ -448,6 +544,30 @@ void z8_hdf_async_notify_dcf_closed(Z8HdfAsyncEngine *eng, const char *path,
  * respects Playback priority, encodes HW JPEG & commits atomically to DCF .JPG.
  * Returns 1 if work was performed, 0 if idle or deferred for Playback. */
 int  z8_hdf_async_worker_step(Z8HdfAsyncEngine *eng);
+
+/* Auto Image Review priority preemption & safe graded NV16 swap for HDA1 */
+int  z8_hdf_async_review_request(Z8HdfAsyncEngine *eng, uint64_t outer);
+int  z8_hdf_async_review_should_wait(Z8HdfAsyncEngine *eng, uint64_t outer);
+int  z8_hdf_async_review_begin(Z8HdfAsyncEngine *eng, uint64_t outer,
+                               const void *original_params, void *local_params,
+                               uint32_t *job_idx_out);
+void z8_hdf_async_review_end(Z8HdfAsyncEngine *eng, uint32_t job_idx);
+
+/* Auto Image Review post-develop fallback (FUN_40eade18 RAW quick-develop branch) */
+uint32_t z8_hdf_async_review_swap_seq(const Z8HdfAsyncEngine *eng);
+void     z8_hdf_async_review_note_scaler_swap(Z8HdfAsyncEngine *eng);
+int      z8_hdf_async_review_post_grade(Z8HdfAsyncEngine *eng, uint64_t ctx,
+                                        const Z8FilmSimConfig *cfg,
+                                        int want_hdf, int want_grain);
+int      z8_hdf_async_review_fast_step(Z8HdfAsyncEngine *eng);
+
+/* Non-blocking Live Photo PAIRQ barrier: returns 1 if path (or any job if path==NULL)
+ * still has an active/queued/flagged HDA1 replacement pending. */
+int  z8_hdf_async_path_pending(Z8HdfAsyncEngine *eng, const char *path);
+
+/* Pure-scalar JPEG SOF0 header parser (returns 1 on baseline 8-bit 4:2:2/4:2:0, 0 otherwise). */
+int  z8_hdf_parse_sof0(const uint8_t *jpg, size_t len,
+                       uint32_t *w_out, uint32_t *h_out, uint32_t *fmt_out);
 
 /* Copy consistent telemetry snapshot (cached, thread-safe) */
 void z8_hdf_async_get_telem(Z8HdfAsyncEngine *eng, Z8HdfAsyncTelem *out);

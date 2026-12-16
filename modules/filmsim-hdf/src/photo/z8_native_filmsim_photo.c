@@ -746,57 +746,103 @@ static int plan_group(struct z8_native_filmsim_photo *p)
     return p->count > 0u && p->count <= Z8_FILMSIM_MAX_PLANES;
 }
 
+/* Returns extra padding bytes needed so [dma + pad, dma + pad + n) never straddles a
+ * CEVA-XM6 Core 0 IOMMU window boundary (512 MiB in 0x084..0x08B, 256 MiB in 0x0A0..0x0A1). */
+static inline uint64_t nfsp_win_straddle_pad(uint64_t dma, uint32_t n)
+{
+    if (!n || dma > UINT64_MAX - (uint64_t)n) {
+        return 0u;
+    }
+    uint64_t end = dma + (uint64_t)n - 1u;
+    if (dma >= UINT64_C(0x0840000000) && dma < UINT64_C(0x08C0000000)) {
+        if ((dma >> 29) != (end >> 29)) {
+            uint64_t next = (dma + UINT64_C(0x20000000)) & ~UINT64_C(0x1FFFFFFF);
+            return next - dma;
+        }
+    } else if (dma >= UINT64_C(0x0A00000000) && dma < UINT64_C(0x0A20000000)) {
+        if ((dma >> 28) != (end >> 28)) {
+            uint64_t next = (dma + UINT64_C(0x10000000)) & ~UINT64_C(0x0FFFFFFF);
+            return next - dma;
+        }
+    }
+    return 0u;
+}
+
 static uint8_t *arena_alloc(struct z8_native_filmsim_photo *p,
                             uint32_t n, uint32_t requested, uint64_t *dma_out)
 {
-    for (uint32_t i = 0u; i < p->block_count; ++i) {
-        struct z8_nfsp_allocation *b = &p->blocks[i];
-        uint64_t at = ((uint64_t)b->used + 511u) & ~UINT64_C(511);
-        if (at <= b->actual && n <= b->actual - at) {
-            b->used = (uint32_t)at + n;
-            *dma_out = b->dma + at;
-            return b->cpu + at;
+    for (unsigned attempt = 0u; attempt < 2u; ++attempt) {
+        for (uint32_t i = 0u; i < p->block_count; ++i) {
+            struct z8_nfsp_allocation *b = &p->blocks[i];
+            uint64_t at = ((uint64_t)b->used + 511u) & ~UINT64_C(511);
+            if (at > b->actual) {
+                continue;
+            }
+            uint64_t pad = nfsp_win_straddle_pad(b->dma + at, n);
+            if (pad > b->actual - at) {
+                continue;
+            }
+            at += pad;
+            if (at <= b->actual && n <= b->actual - at) {
+                b->used = (uint32_t)at + n;
+                *dma_out = b->dma + at;
+                return b->cpu + at;
+            }
         }
-    }
-    if (p->block_count == Z8_NFSP_MAX_BLOCKS || cancelled_cb(p)) {
-        return 0;
-    }
-    struct z8_nfsp_allocation *b = &p->blocks[p->block_count];
-    memset(b, 0, sizeof(*b));
-    if (!p->ops.allocate(p->ops.context, requested, b)) {
-        return 0;
-    }
-    ++p->block_count;
-    if (cancelled_cb(p)) {
-        return 0;
-    }
-    if (!b->handle || !b->cpu || !b->dma ||
-        (b->dma & 511u) != 0u || ((uintptr_t)b->cpu & 511u) != 0u ||
-        b->actual < n ||
-        b->dma > UINT64_MAX - b->actual ||
-        (uintptr_t)b->cpu > UINTPTR_MAX - b->actual) {
-        return 0;
-    }
-    /* Strict disjointness against all native input planes and prior private blocks */
-    for (uint32_t i = 0u; i < p->count; ++i) {
-        const struct z8_nfsp_plane *q = &p->planes[i];
-        if ((b->dma < q->source.y_address + q->y_bytes && q->source.y_address < b->dma + b->actual) ||
-            (b->dma < q->source.uv_address + q->uv_bytes && q->source.uv_address < b->dma + b->actual)) {
+        if (p->block_count == Z8_NFSP_MAX_BLOCKS || cancelled_cb(p)) {
             return 0;
         }
-    }
-    for (uint32_t i = 0u; i + 1u < p->block_count; ++i) {
-        const struct z8_nfsp_allocation *q = &p->blocks[i];
-        if (b->dma < q->dma + q->actual && q->dma < b->dma + b->actual) {
+        uint32_t req = (attempt == 0u && requested >= n) ? requested : n;
+        struct z8_nfsp_allocation *b = &p->blocks[p->block_count];
+        memset(b, 0, sizeof(*b));
+        if (!p->ops.allocate(p->ops.context, req, b)) {
             return 0;
         }
+        ++p->block_count;
+        if (cancelled_cb(p)) {
+            return 0;
+        }
+        if (!b->handle || !b->cpu || !b->dma ||
+            (b->dma & 511u) != 0u || ((uintptr_t)b->cpu & 511u) != 0u ||
+            b->actual < n ||
+            b->dma > UINT64_MAX - b->actual ||
+            (uintptr_t)b->cpu > UINTPTR_MAX - b->actual) {
+            return 0;
+        }
+        /* Strict disjointness against all native input planes and prior private blocks */
+        for (uint32_t i = 0u; i < p->count; ++i) {
+            const struct z8_nfsp_plane *q = &p->planes[i];
+            if ((b->dma < q->source.y_address + q->y_bytes && q->source.y_address < b->dma + b->actual) ||
+                (b->dma < q->source.uv_address + q->uv_bytes && q->source.uv_address < b->dma + b->actual)) {
+                return 0;
+            }
+        }
+        for (uint32_t i = 0u; i + 1u < p->block_count; ++i) {
+            const struct z8_nfsp_allocation *q = &p->blocks[i];
+            if (b->dma < q->dma + q->actual && q->dma < b->dma + b->actual) {
+                return 0;
+            }
+        }
+        /* V71.5: Skip redundant pre-copy dc civac on freshly allocated Class 0x24 block:
+         * copy_rows overwrites every destination plane before any DMA reader observes it,
+         * and lines below explicitly dc civac every written plane + workspace before READY. */
+        uint64_t pad = nfsp_win_straddle_pad(b->dma, n);
+        if (pad == 0u) {
+            b->used = n;
+            *dma_out = b->dma;
+            return b->cpu;
+        }
+        if (pad <= b->actual && n <= b->actual - pad) {
+            b->used = (uint32_t)pad + n;
+            *dma_out = b->dma + pad;
+            return b->cpu + pad;
+        }
+        /* Rare case: 512 MiB window boundary split b right through the middle so neither
+         * side holds n bytes. Keep b pinned across the boundary (used=0 so smaller planes
+         * pack into [0, pad) & [pad, actual)) and allocate one clean non-straddling block
+         * of exact size n on attempt==1! */
     }
-    /* V71.5: Skip redundant pre-copy dc civac on freshly allocated Class 0x24 block:
-     * copy_rows overwrites every destination plane before any DMA reader observes it,
-     * and lines below explicitly dc civac every written plane + workspace before READY. */
-    b->used = n;
-    *dma_out = b->dma;
-    return b->cpu;
+    return 0;
 }
 
 static int copy_rows(struct z8_native_filmsim_photo *p, uint8_t *dest,
@@ -959,7 +1005,7 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
 
     uint32_t main_idx = p->role_plane[Z8_PHOTO_MAIN];
     int main_is_hif10 = z8_photo_is_hif10(&p->planes[main_idx].source);
-    p->hif_flags = main_is_hif10 ? 1u : 0u;
+    p->hif_flags = (uint8_t)((p->hif_flags & Z8_NFSP_FLAG_REVIEW_PRIO) | (main_is_hif10 ? 1u : 0u));
     if (main_is_hif10 && !want_hdf && !want_grain) {
         /* 8-bit .cube LUT alone cannot run on 10-bit packed HIF: fail-safe bypass cleanly */
         abort_reason = Z8_NFSP_FORMAT;
@@ -2291,6 +2337,28 @@ int z8_nfsp_review_should_wait(struct z8_native_filmsim_photo *p, uint64_t outer
                 (s == Z8_NFSP_PENDING || s == Z8_NFSP_COPY || s == Z8_NFSP_PROCESS));
     unlock_shot(p);
     return wait;
+}
+
+void z8_nfsp_review_mark_priority(struct z8_native_filmsim_photo *p, uint64_t outer)
+{
+    if (!p || !outer) {
+        return;
+    }
+    lock_shot(p);
+    uint32_t s = phase_load(p);
+    if (p->outer == outer && !p->retire && !nfsp_cancel_blocks_engine(p) &&
+        s != Z8_NFSP_IDLE && s != Z8_NFSP_BYPASS && s != Z8_NFSP_RETIRING) {
+        p->hif_flags = (uint8_t)(p->hif_flags | Z8_NFSP_FLAG_REVIEW_PRIO);
+    }
+    unlock_shot(p);
+}
+
+int z8_nfsp_has_review_priority(const struct z8_native_filmsim_photo *p)
+{
+    if (!p) {
+        return 0;
+    }
+    return (__atomic_load_n(&p->hif_flags, __ATOMIC_ACQUIRE) & Z8_NFSP_FLAG_REVIEW_PRIO) != 0u;
 }
 
 int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,

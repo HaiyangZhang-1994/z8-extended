@@ -47,11 +47,28 @@ static int      g_yield_calls = 0;
 static int      g_yield_last_blocked = -1;
 static uint64_t g_yield_at_elapsed_us = 0u;
 static uint64_t g_wait_start_clock_us = 0u;
+static int      g_photo_cfg_active = 0;
+static Z8FilmSimConfig g_photo_cfg;
+static int      g_nfsp_begin_calls = 0;
+static int      g_nfsp_begin_ret = 0;
+static int      g_s0_free_at_tick = 0;
+static int      g_hook_yield_ticks = 0;
+static Z8HdfAsyncEngine *g_mock_hda = 0;
+static uint32_t g_mock_swap_seq = 0u;
+static int      g_mock_orig_review_ret = 0;
+static int      g_mock_orig_review_bumps_swap = 0;
+static int      g_mock_post_grade_calls = 0;
+static int      g_mock_post_grade_last_hdf = -1;
+static int      g_mock_post_grade_last_grain = -1;
 
 static void hook_mock_yield(void *ctx)
 {
     (void)ctx;
     g_hook_clock_us += 10000ULL; /* 10 ms per mock yield tick */
+    ++g_hook_yield_ticks;
+    if (g_s0_free_at_tick > 0 && g_hook_yield_ticks >= g_s0_free_at_tick && g_hook_slots[0]) {
+        __atomic_store_n(&g_hook_slots[0]->phase, Z8_NFSP_IDLE, __ATOMIC_RELEASE);
+    }
     if (g_review_wait_ticks > 0) {
         --g_review_wait_ticks;
     }
@@ -59,6 +76,8 @@ static void hook_mock_yield(void *ctx)
         --g_poll_ticks_until_ready;
     }
 }
+
+struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void) { return g_mock_hda; }
 
 uint64_t filmsim_host_review_scaler(void *params)
 {
@@ -70,17 +89,37 @@ uint64_t filmsim_host_review_scaler(void *params)
 uint64_t z8_np_original_resize(uint64_t x) { return x; }
 uint64_t z8_np_original_thumbnail(uint64_t x) { (void)x; return 0u; }
 uint64_t z8_np_original_cleanup(uint64_t x) { return x; }
+uint64_t z8_np_original_review_func(uint64_t x)
+{
+    (void)x;
+    if (g_mock_orig_review_bumps_swap) {
+        ++g_mock_swap_seq;
+    }
+    return (uint64_t)g_mock_orig_review_ret;
+}
 void live_exposure_confirm_notify(void) {}
 uint64_t filmsim_host_jpeg_engine(uint64_t e, void *p) { (void)e; (void)p; return 1u; }
-int filmsim_runtime_photo_config(Z8FilmSimConfig *o, uint32_t *s) { (void)o; (void)s; return 0; }
+int filmsim_runtime_photo_config(Z8FilmSimConfig *o, uint32_t *s)
+{
+    if (!g_photo_cfg_active) {
+        return 0;
+    }
+    if (o) *o = g_photo_cfg;
+    if (s) *s = 7u;
+    return 1;
+}
 struct z8_native_filmsim_photo *filmsim_runtime_photo_slot(unsigned idx)
 { return idx < 2u ? g_hook_slots[idx] : 0; }
 uint64_t filmsim_runtime_time_us(void) { return g_hook_clock_us; }
 uint32_t filmsim_play_sequence(void) { return g_hook_play_seq; }
-int z8_filmsim_cfg_needs_hdf(const Z8FilmSimConfig *c) { (void)c; return 0; }
-int z8_filmsim_cfg_needs_grain(const Z8FilmSimConfig *c) { (void)c; return 0; }
+int z8_filmsim_cfg_needs_hdf(const Z8FilmSimConfig *c) { return c && c->hdf_level > 0u; }
+int z8_filmsim_cfg_needs_grain(const Z8FilmSimConfig *c) { return c && c->zf_intensity > 0u; }
 int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t ctx, const Z8FilmSimConfig *c, uint32_t s)
-{ (void)p; (void)ctx; (void)c; (void)s; return 0; }
+{
+    (void)p; (void)ctx; (void)c; (void)s;
+    ++g_nfsp_begin_calls;
+    return g_nfsp_begin_ret;
+}
 void z8_nfsp_cancel(struct z8_native_filmsim_photo *p) { (void)p; }
 int z8_nfsp_poll_generation(struct z8_native_filmsim_photo *p, uint64_t g)
 { (void)p; (void)g; return g_poll_ticks_until_ready <= 0; }
@@ -124,6 +163,7 @@ int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t o, const vo
     return 0;
 }
 void z8_nfsp_review_end(struct z8_native_filmsim_photo *p) { (void)p; ++g_review_end_calls; }
+void z8_nfsp_review_mark_priority(struct z8_native_filmsim_photo *p, uint64_t o) { (void)p; (void)o; }
 const void *z8_nfsp_hevc_begin(struct z8_native_filmsim_photo *p, uint64_t o, const void *pa, int a)
 { (void)p; (void)o; (void)pa; (void)a; return 0; }
 int z8_nfsp_hevc_end(struct z8_native_filmsim_photo *p, uint64_t o, uint64_t ok)
@@ -140,6 +180,22 @@ void z8_hdf_async_on_thumbnail_resize(Z8HdfAsyncEngine *e, uint64_t o, uint64_t 
 { (void)e; (void)o; (void)r; }
 void z8_hdf_async_on_engine_capture(Z8HdfAsyncEngine *e, uint64_t o, uint32_t eng, const void *p, uint32_t sl)
 { (void)e; (void)o; (void)eng; (void)p; (void)sl; }
+int z8_hdf_async_review_request(Z8HdfAsyncEngine *e, uint64_t o) { (void)e; (void)o; return 0; }
+int z8_hdf_async_review_should_wait(Z8HdfAsyncEngine *e, uint64_t o) { (void)e; (void)o; return 0; }
+int z8_hdf_async_review_begin(Z8HdfAsyncEngine *e, uint64_t o, const void *op, void *lp, uint32_t *ji)
+{ (void)e; (void)o; (void)op; (void)lp; if (ji) *ji = UINT32_C(0xFFFFFFFF); return 0; }
+void z8_hdf_async_review_end(Z8HdfAsyncEngine *e, uint32_t ji) { (void)e; (void)ji; }
+uint32_t z8_hdf_async_review_swap_seq(const Z8HdfAsyncEngine *e) { (void)e; return g_mock_swap_seq; }
+void z8_hdf_async_review_note_scaler_swap(Z8HdfAsyncEngine *e) { (void)e; ++g_mock_swap_seq; }
+int z8_hdf_async_review_post_grade(Z8HdfAsyncEngine *e, uint64_t c, const Z8FilmSimConfig *cfg,
+                                   int h, int g)
+{
+    (void)e; (void)c; (void)cfg;
+    ++g_mock_post_grade_calls;
+    g_mock_post_grade_last_hdf = h;
+    g_mock_post_grade_last_grain = g;
+    return 1;
+}
 
 /* ---- Controllable Film Grain EXIF mock ---- */
 static int     g_grain_active = 0;
@@ -541,12 +597,128 @@ static void test_review_scaler_bounded_wait_and_burst_deadline(void)
     printf("PASS: test_review_scaler_bounded_wait_and_burst_deadline\n");
 }
 
+extern uint64_t z8_np_hook_resize(uint64_t ctx);
+extern uint64_t z8_np_hook_review_func(uint64_t ctx);
+
+static int mock_ram_read(void *opaque, uint64_t addr, void *dst, size_t n)
+{
+    (void)opaque;
+    if (!addr || !dst || !n) return 0;
+    memcpy(dst, (const void *)(uintptr_t)addr, n);
+    return 1;
+}
+
+static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
+{
+    struct z8_native_filmsim_photo s0, s1;
+    memset(&s0, 0, sizeof(s0));
+    memset(&s1, 0, sizeof(s1));
+    s0.ops.yield = hook_mock_yield;
+    s1.ops.yield = hook_mock_yield;
+    s0.ops.read = mock_ram_read;
+    s1.ops.read = mock_ram_read;
+    g_hook_slots[0] = &s0;
+    g_hook_slots[1] = &s1;
+
+    /* Build mock ctx -> outer -> metadata (HIF10: container=1, quality=3) */
+    uint8_t ctx_buf[0x40], outer_buf[0x800], meta_buf[0x320];
+    memset(ctx_buf, 0, sizeof(ctx_buf));
+    memset(outer_buf, 0, sizeof(outer_buf));
+    memset(meta_buf, 0, sizeof(meta_buf));
+    uint64_t p_outer = (uint64_t)(uintptr_t)outer_buf;
+    uint64_t p_meta  = (uint64_t)(uintptr_t)meta_buf;
+    uint32_t q_hif = 3u, cont_hif = 1u;
+    memcpy(ctx_buf + 0x18u, &p_outer, 8u);
+    memcpy(outer_buf + 0x790u, &p_meta, 8u);
+    memcpy(meta_buf + 0x294u, &q_hif, 4u);
+    memcpy(meta_buf + 0x2fcu, &cont_hif, 4u);
+
+    memset(&g_photo_cfg, 0, sizeof(g_photo_cfg));
+    g_photo_cfg.hdf_level = 3u;
+    g_photo_cfg.zf_intensity = 6u;
+    g_photo_cfg.raw_apply = Z8_RAW_APPLY_HDF_ONLY;
+    g_photo_cfg_active = 1;
+    g_mock_hda = 0;
+
+    /* Fix #3a: s0=READY, s1=PROCESS -> z8_np_hook_resize waits until s0 frees at tick 5 (50 ms)! */
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_PROCESS;
+    s0.photos_bypassed = 0u;
+    g_hook_clock_us = 1000000ULL;
+    g_hook_play_seq = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 5;
+    g_nfsp_begin_calls = 0;
+    g_nfsp_begin_ret = 1;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && s0.photos_bypassed == 0u && g_hook_yield_ticks == 5);
+
+    /* Fix #3b: Non-draining slots (COLLECT + QUARANTINE) break in 0 ms (deadlock-free)! */
+    s0.phase = Z8_NFSP_COLLECT;
+    s1.phase = Z8_NFSP_QUARANTINE;
+    s0.photos_bypassed = 0u;
+    g_hook_yield_ticks = 0;
+    g_s0_free_at_tick = 0;
+    g_nfsp_begin_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && s0.photos_bypassed == 1u && g_hook_yield_ticks == 0);
+
+    /* Fix #3c: Playback press breaks in 0 ms even when s0=READY, s1=PROCESS! */
+    s0.phase = Z8_NFSP_READY;
+    s1.phase = Z8_NFSP_PROCESS;
+    s0.photos_bypassed = 0u;
+    g_hook_play_seq = 9u;
+    g_hook_yield_ticks = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(s0.photos_bypassed == 1u && g_hook_yield_ticks == 0);
+    g_hook_play_seq = 0u;
+
+    /* Fix #4a: FUN_40eade18 RAW quick-develop (no 0x40eae0e4 swap) -> triggers review_post_grade! */
+    Z8HdfAsyncEngine mock_eng;
+    memset(&mock_eng, 0, sizeof(mock_eng));
+    mock_eng.ops.read_ram = mock_ram_read;
+    g_mock_hda = &mock_eng;
+    g_mock_swap_seq = 10u;
+    g_mock_orig_review_ret = 0;
+    g_mock_orig_review_bumps_swap = 0;
+    g_mock_post_grade_calls = 0;
+    assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
+    assert(g_mock_post_grade_calls == 1 && g_mock_post_grade_last_hdf == 1 && g_mock_post_grade_last_grain == 1);
+
+    /* Fix #4b: 0x40eae0e4 already swapped -> ZERO double-grading! */
+    g_mock_orig_review_bumps_swap = 1;
+    g_mock_post_grade_calls = 0;
+    assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
+    assert(g_mock_post_grade_calls == 0);
+    g_mock_orig_review_bumps_swap = 0;
+
+    /* Fix #4c: RAW-only (quality=1, container=0) respects raw_apply (HDF_ONLY -> hdf=1, grain=0; OFF -> skip)! */
+    uint32_t q_raw = 1u, cont_8 = 0u;
+    memcpy(meta_buf + 0x294u, &q_raw, 4u);
+    memcpy(meta_buf + 0x2fcu, &cont_8, 4u);
+    g_mock_post_grade_calls = 0;
+    assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
+    assert(g_mock_post_grade_calls == 1 && g_mock_post_grade_last_hdf == 1 && g_mock_post_grade_last_grain == 0);
+
+    g_photo_cfg.raw_apply = Z8_RAW_APPLY_OFF;
+    g_mock_post_grade_calls = 0;
+    assert(z8_np_hook_review_func((uint64_t)(uintptr_t)ctx_buf) == 0u);
+    assert(g_mock_post_grade_calls == 0);
+
+    g_photo_cfg_active = 0;
+    g_mock_hda = 0;
+    g_hook_slots[0] = 0;
+    g_hook_slots[1] = 0;
+    printf("PASS: test_fix3_begin_nfsp_wait_and_fix4_review_func\n");
+}
+
 int main(void)
 {
     test_all_18_grain_combos_and_tag_list_sizes();
     test_dormant_and_guards();
     test_boundary_positions_and_midflight_toggle();
     test_review_scaler_bounded_wait_and_burst_deadline();
+    test_fix3_begin_nfsp_wait_and_fix4_review_func();
     printf("ALL MAKERNOTE 0x006B + PHOTO HOOKS HOST TESTS PASSED!\n");
     return 0;
 }

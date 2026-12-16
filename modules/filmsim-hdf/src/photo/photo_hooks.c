@@ -89,6 +89,7 @@ static inline void z8_np_sleep_1ms(struct z8_native_filmsim_photo *p)
 extern uint64_t z8_np_original_resize(uint64_t);
 extern uint64_t z8_np_original_thumbnail(uint64_t);
 extern uint64_t z8_np_original_cleanup(uint64_t);
+extern uint64_t z8_np_original_review_func(uint64_t);
 extern void live_exposure_confirm_notify(void);
 
 Z8_NP_COLD_SECT
@@ -123,6 +124,18 @@ static int z8_np_probe_meta(const struct z8_native_filmsim_photo *s0,
 }
 
 Z8_NP_COLD_SECT
+static int z8_np_slot_self_draining(const struct z8_native_filmsim_photo *p)
+{
+    if (!p) {
+        return 0;
+    }
+    uint32_t ph = __atomic_load_n(&p->phase, __ATOMIC_ACQUIRE);
+    return ph == Z8_NFSP_PENDING || ph == Z8_NFSP_COPY ||
+           ph == Z8_NFSP_PROCESS || ph == Z8_NFSP_READY ||
+           ph == Z8_NFSP_BYPASS  || ph == Z8_NFSP_RETIRING;
+}
+
+Z8_NP_COLD_SECT
 static void z8_np_begin_nfsp(struct z8_native_filmsim_photo *s0,
                              struct z8_native_filmsim_photo *s1,
                              uint64_t ctx, const Z8FilmSimConfig *cfg, uint32_t seq)
@@ -130,25 +143,53 @@ static void z8_np_begin_nfsp(struct z8_native_filmsim_photo *s0,
     struct z8_native_filmsim_photo *chosen = 0;
     int begun = 0;
     int tried_s0 = 0;
-    if (s0 && __atomic_load_n(&s0->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_IDLE) {
-        tried_s0 = 1;
-        begun = z8_nfsp_begin(s0, ctx, cfg, seq);
-        if (begun) {
-            chosen = s0;
+    int tried_s1 = 0;
+    uint64_t t0 = filmsim_runtime_time_us();
+    /* Bounded deadlock-free wait (<= 1500 ms) for HIF10 / RAW+JPEG NFSP bursts:
+     * only wait while at least one slot is actively self-draining on CPU2 or Lane 6-8
+     * (never spin on COLLECT/QUARANTINE), breaking in <= 1 ms on Playback or disable. */
+    for (unsigned wait_i = 0u; wait_i <= 1500u; ++wait_i) {
+        if (s0 && __atomic_load_n(&s0->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_IDLE) {
+            tried_s0 = 1;
+            begun = z8_nfsp_begin(s0, ctx, cfg, seq);
+            if (begun) {
+                chosen = s0;
+                break;
+            }
         }
-    }
-    if (!begun && s1 && __atomic_load_n(&s1->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_IDLE) {
-        begun = z8_nfsp_begin(s1, ctx, cfg, seq);
-        if (begun) {
-            chosen = s1;
+        if (!begun && s1 && __atomic_load_n(&s1->phase, __ATOMIC_ACQUIRE) == Z8_NFSP_IDLE) {
+            tried_s1 = 1;
+            begun = z8_nfsp_begin(s1, ctx, cfg, seq);
+            if (begun) {
+                chosen = s1;
+                break;
+            }
         }
+        if (tried_s0 || tried_s1) {
+            break;
+        }
+        if (wait_i >= 1500u || filmsim_play_sequence() != 0u) {
+            break;
+        }
+        if (!z8_np_slot_self_draining(s0) && !z8_np_slot_self_draining(s1)) {
+            break;
+        }
+        Z8FilmSimConfig check;
+        if (!filmsim_runtime_photo_config(&check, 0)) {
+            break;
+        }
+        uint64_t now = filmsim_runtime_time_us();
+        if (t0 && now >= t0 && (now - t0) >= UINT64_C(1500000)) {
+            break;
+        }
+        Z8_NP_SLEEP_1MS(s0 ? s0 : s1);
     }
     if (begun && chosen) {
         Z8FilmSimConfig check;
         if (!filmsim_runtime_photo_config(&check, 0)) {
             z8_nfsp_cancel(chosen);
         }
-    } else if (!tried_s0 && s0) {
+    } else if (!tried_s0 && !tried_s1 && s0) {
         __atomic_fetch_add(&s0->photos_bypassed, 1u, __ATOMIC_RELAXED);
     }
 }
@@ -439,17 +480,30 @@ uint64_t z8_np_hook_engine(uint64_t engine, void *params, uint64_t outer)
 Z8_NP_COLD_SECT
 static __attribute__((noinline))
 void z8_np_review_wait(struct z8_native_filmsim_photo *s0,
-                       struct z8_native_filmsim_photo *s1, uint64_t outer)
+                       struct z8_native_filmsim_photo *s1,
+                       Z8HdfAsyncEngine *eng, uint64_t outer)
 {
-    if ((!s0 || !z8_nfsp_review_should_wait(s0, outer)) &&
-        (!s1 || !z8_nfsp_review_should_wait(s1, outer))) {
+    if (s0) {
+        z8_nfsp_review_mark_priority(s0, outer);
+    }
+    if (s1) {
+        z8_nfsp_review_mark_priority(s1, outer);
+    }
+    if (eng) {
+        (void)z8_hdf_async_review_request(eng, outer);
+    }
+    int n0 = s0 ? z8_nfsp_review_should_wait(s0, outer) : 0;
+    int n1 = s1 ? z8_nfsp_review_should_wait(s1, outer) : 0;
+    int nh = eng ? z8_hdf_async_review_should_wait(eng, outer) : 0;
+    if (!n0 && !n1 && !nh) {
         return;
     }
     uint64_t t0 = filmsim_runtime_time_us();
     for (unsigned w = 0u; w < 800u; ++w) {
         int w0 = s0 ? z8_nfsp_review_should_wait(s0, outer) : 0;
         int w1 = s1 ? z8_nfsp_review_should_wait(s1, outer) : 0;
-        if (!w0 && !w1) {
+        int wh = eng ? z8_hdf_async_review_should_wait(eng, outer) : 0;
+        if (!w0 && !w1 && !wh) {
             break;
         }
         if (filmsim_play_sequence() != 0u) {
@@ -459,7 +513,13 @@ void z8_np_review_wait(struct z8_native_filmsim_photo *s0,
         if (t0 && now >= t0 && (now - t0) >= UINT64_C(800000)) {
             break;
         }
-        Z8_NP_SLEEP_1MS(w0 ? s0 : s1);
+        if (w0 || w1) {
+            Z8_NP_SLEEP_1MS(w0 ? s0 : s1);
+        } else if (eng && eng->ops.sleep_ms) {
+            eng->ops.sleep_ms(eng->ops.ctx, 1u);
+        } else {
+            Z8_NP_SLEEP_1MS(s0);
+        }
     }
 }
 
@@ -467,11 +527,14 @@ uint64_t z8_np_hook_review_scaler(void *params, uint64_t outer)
 {
     struct z8_native_filmsim_photo *s0 = filmsim_runtime_photo_slot(0u);
     struct z8_native_filmsim_photo *s1 = filmsim_runtime_photo_slot(1u);
+    Z8HdfAsyncEngine *eng = filmsim_runtime_async_hdf();
     /* Bounded deadlock-free wait (<= 800 ms) ONLY while CPU2 photo_worker owns this
-     * exact shot in PENDING/COPY/PROCESS (z8_nfsp_review_should_wait() returns 0 in
-     * CLAIM/COLLECT/PREPARE so a same-thread call before thumbnail hook cannot deadlock). */
-    z8_np_review_wait(s0, s1, outer);
+     * exact shot in NFSP (PENDING/COPY/PROCESS) or HDA1 (RAM slot grading), prioritizing
+     * the reviewed shot ahead of all queued burst work! */
+    z8_np_review_wait(s0, s1, eng, outer);
     struct z8_native_filmsim_photo *owner = 0;
+    uint32_t hda_jidx = UINT32_C(0xFFFFFFFF);
+    int hda_swapped = 0;
     _Alignas(16) uint8_t local[Z8_NFSP_REVIEW_PARAMS_BYTES];
     int swapped = z8_nfsp_review_begin(s0, outer, params, local);
     if (swapped) {
@@ -482,10 +545,57 @@ uint64_t z8_np_hook_review_scaler(void *params, uint64_t outer)
             owner = s1;
         }
     }
-    uint64_t result = Z8_NP_CALL_REVIEW_SCALER(swapped ? local : params);
-    if (swapped && owner) {
-        z8_nfsp_review_end(owner);
+    if (!swapped && eng) {
+        hda_swapped = z8_hdf_async_review_begin(eng, outer, params, local, &hda_jidx);
+        swapped = hda_swapped;
     }
+    if (swapped && eng) {
+        z8_hdf_async_review_note_scaler_swap(eng);
+    }
+    uint64_t result = Z8_NP_CALL_REVIEW_SCALER(swapped ? local : params);
+    if (owner) {
+        z8_nfsp_review_end(owner);
+    } else if (hda_swapped && eng) {
+        z8_hdf_async_review_end(eng, hda_jidx);
+    }
+    return result;
+}
+
+/* Wraps FUN_40eade18 (Auto Image Review producer): when stock takes the [x22+0x28]==0
+ * RAW quick-develop branch (bypassing 0x40eae0e4 scaler2) or scaler2 fell back ungraded,
+ * grades the ~1.5 MP review output descriptor *(ctx + 0x6560) on CPU2/XM6 (~15 ms) before
+ * display, skipping whenever 0x40eae0e4 already swapped (zero double-grading!). */
+uint64_t z8_np_hook_review_func(uint64_t ctx)
+{
+    Z8HdfAsyncEngine *eng = filmsim_runtime_async_hdf();
+    uint32_t sw_before = eng ? z8_hdf_async_review_swap_seq(eng) : 0u;
+    uint64_t result = z8_np_original_review_func(ctx);
+    if (result != 0u || !eng || filmsim_play_sequence() != 0u) {
+        return result;
+    }
+    if (z8_hdf_async_review_swap_seq(eng) != sw_before) {
+        return result;
+    }
+    Z8FilmSimConfig cfg;
+    if (!filmsim_runtime_photo_config(&cfg, 0)) {
+        return result;
+    }
+    int want_hdf = z8_filmsim_cfg_needs_hdf(&cfg);
+    int want_grain = z8_filmsim_cfg_needs_grain(&cfg);
+    if (!want_hdf && !want_grain) {
+        return result;
+    }
+    struct z8_native_filmsim_photo *s0 = filmsim_runtime_photo_slot(0u);
+    uint32_t quality = 3u, container = 0u;
+    if (z8_np_probe_meta(s0, eng, ctx, &quality, &container) &&
+        quality == 1u && container != 1u) {
+        want_hdf   = want_hdf && (cfg.raw_apply >= Z8_RAW_APPLY_HDF_ONLY);
+        want_grain = want_grain && (cfg.raw_apply == Z8_RAW_APPLY_HDF_GRAIN);
+        if (!want_hdf && !want_grain) {
+            return result;
+        }
+    }
+    (void)z8_hdf_async_review_post_grade(eng, ctx, &cfg, want_hdf, want_grain);
     return result;
 }
 

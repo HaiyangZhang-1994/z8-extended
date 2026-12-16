@@ -98,6 +98,11 @@ static uint8_t *cpu_alias(uint64_t dma, uint32_t bytes)
     return (uint8_t *)(uintptr_t)a;
 }
 
+uint8_t *z8_fs_plat_cpu_alias(uint64_t dma, uint32_t bytes)
+{
+    return cpu_alias(dma, bytes);
+}
+
 int z8_fs_plat_clean_dcache(uint8_t *p, uint32_t bytes)
 {
     if (!p || !bytes) {
@@ -402,6 +407,12 @@ uint32_t z8_fs_plat_class24_free_chunks(uint32_t chunk_bytes)
 {
     (void)chunk_bytes;
     return 0u;
+}
+uint8_t *z8_fs_plat_cpu_alias(uint64_t dma, uint32_t bytes)
+{
+    (void)dma;
+    (void)bytes;
+    return 0;
 }
 uint64_t z8_fs_plat_time_us(void) { return 0u; }
 void z8_nfsp_v66_ops(struct z8_nfsp_ops *ops)

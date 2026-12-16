@@ -43,6 +43,7 @@ struct z8_hdf_async_engine *filmsim_runtime_async_hdf(void);
 void filmsim_runtime_playback_enter(void);
 void filmsim_runtime_playback_exit(void);
 int  filmsim_runtime_async_is_busy(void);
+int  filmsim_hda_path_pending(const char *path);
 int  filmsim_runtime_still_lut_active(void);
 void filmsim_async_notify_dcf_closed(const char *path, uint64_t size,
                                      uint32_t card_epoch, uint32_t ticket_gen);

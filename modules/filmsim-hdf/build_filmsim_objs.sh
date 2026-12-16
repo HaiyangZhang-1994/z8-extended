@@ -84,6 +84,7 @@ NEON_UNITS=(
   "07:zf_grain/z8_zf_grain_kernels.c"
 )
 
+pids=()
 for entry in "${SCALAR_UNITS[@]}"; do
   idx="${entry%%:*}"
   rel="${entry#*:}"
@@ -92,14 +93,24 @@ for entry in "${SCALAR_UNITS[@]}"; do
   if [[ "$idx" == "14" || "$idx" == "20" ]]; then
     extra=(-mllvm -inline-threshold=0)
   fi
-  "$CC" "${SCALAR_FLAGS[@]}" ${extra[@]+"${extra[@]}"} -c "$SRC/$rel" -o "$OUT/filmsim_${idx}-${base}.o"
+  "$CC" "${SCALAR_FLAGS[@]}" ${extra[@]+"${extra[@]}"} -c "$SRC/$rel" -o "$OUT/filmsim_${idx}-${base}.o" &
+  pids+=($!)
 done
 
 for entry in "${NEON_UNITS[@]}"; do
   idx="${entry%%:*}"
   rel="${entry#*:}"
   base="$(basename "$rel")"
-  "$CC" "${COMMON_FLAGS[@]}" -mcpu=cortex-a53 -moutline -c "$SRC/$rel" -o "$OUT/filmsim_${idx}-${base}.o"
+  "$CC" "${COMMON_FLAGS[@]}" -mcpu=cortex-a53 -moutline -c "$SRC/$rel" -o "$OUT/filmsim_${idx}-${base}.o" &
+  pids+=($!)
 done
+
+fail=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || fail=1
+done
+if [[ "$fail" -ne 0 ]]; then
+  exit 1
+fi
 
 echo "Built 16 FilmSim/HDF EL1 objects in $OUT (14 scalar + 2 selective-NEON)"

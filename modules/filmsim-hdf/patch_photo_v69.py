@@ -40,6 +40,7 @@ SITES = [
     (0x40eb02dc, "6d47ff97", "z8_np_engine19_stub",        True,  "thumbnail JPEG private local descriptor"),
     (0x40eae7bc, "265dff97", "z8_np_review_scaler1_stub",  True,  "Auto Image Review Priority-1 scaler (FUN_40eae640)"),
     (0x40eae0e4, "dc5eff97", "z8_np_review_scaler2_stub",  True,  "Auto Image Review Priority-1 scaler (FUN_40eade18)"),
+    (0x40eade18, "fc6fbaa9", "z8_np_hook_review_func",     False, "Auto Image Review post-develop HDF/Grain (FUN_40eade18)"),
     # Issue #3 HIF (10-bit 4:2:0 HEIF/HLG) HEVC Still Encoder callsites (4 async pairs + 1 sync)
     (0x40eaf0b0, "474bff97", "z8_np_hevc19_start_stub",    True,  "HIF Main HEVC async start (0x40e81dcc)"),
     (0x40eaf0f4, "214bff97", "z8_np_hevc19_finish_stub",   True,  "HIF Main HEVC async finish (0x40e81d78)"),

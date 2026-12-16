@@ -89,12 +89,23 @@ typedef struct {
     _Atomic uint32_t xm6_force_hung_once;
     _Atomic uint32_t rename_fail_once;
     _Atomic uint32_t fail_preview_hw_jpeg;
+    _Atomic uint32_t hw_encode_calls;
+    _Atomic uint32_t hw_decode_calls;
+    _Atomic uint32_t grade_order[64];
+    _Atomic uint32_t grade_order_n;
     _Atomic uint32_t committed_order[64];
     _Atomic uint32_t committed_order_n;
 
     /* Telemetry DRAM sink simulation */
     Z8HdfAsyncTelem telem_mem;
     Z8HdfAsyncEngine *eng;
+
+    /* Auto Image Review fast post-develop mock (Fix #4) */
+    _Atomic uint32_t rev_fast_calls;
+    _Atomic uint32_t rev_fast_delay_ms;
+    _Atomic uint32_t rev_fast_started;
+    _Atomic uint32_t rev_fast_last_fmt;
+    _Atomic uint32_t rev_fast_last_layout;
 } TestEnv;
 
 static uint64_t host_time_us(void *ctx)
@@ -592,6 +603,7 @@ static int host_hw_jpeg_encode(void *ctx, uint32_t engine_id,
 {
     TestEnv *e = (TestEnv *)ctx;
     (void)engine_id; (void)out_dma;
+    atomic_fetch_add(&e->hw_encode_calls, 1u);
     assert(cap && cap->valid);
     struct z8_photo_descriptor d;
     assert(z8_photo_decode(desc40, Z8_PHOTO_DESCRIPTOR_BYTES, &d));
@@ -624,6 +636,10 @@ static int host_grade_job(void *ctx, Z8HdfAsyncJob *job,
 {
     (void)lut_cache; (void)lut_cache_bytes; (void)assets;
     TestEnv *e = (TestEnv *)ctx;
+    uint32_t gi = atomic_fetch_add(&e->grade_order_n, 1u);
+    if (gi < 64u) {
+        atomic_store(&e->grade_order[gi], job->shot_seq);
+    }
     atomic_fetch_add(&e->xm6_started_count, 1u);
     atomic_store(&e->xm6_in_flight, 1u);
 
@@ -1371,22 +1387,30 @@ static void run_3mpf_shot_and_check(TestEnv *e, uint32_t shot_id, const Z8FilmSi
 {
     MockStockShot s;
     init_mock_stock_shot(e, &s, shot_id);
-    /* Attach Z8_PHOTO_PREVIEW (outer+0x690 -> res_prev, 64x48) & Z8_PHOTO_SMALL (res_thumb+0x20, 48x32) */
+    /* Exercise BOTH real Z8 SDR JPEG layout (Z8_PHOTO_MEDIUM at res_thumb+0x48, flag +0x19,
+     * outer+0x690 == NULL on odd shot_id) AND Z8_PHOTO_PREVIEW fallback (outer+0x690 on even)! */
     uint8_t res_prev[0x100], blk_prev[0x20];
     memset(res_prev, 0, sizeof(res_prev));
     memset(blk_prev, 0, sizeof(blk_prev));
-    write_u64(blk_prev, 0, TEST_STOCK_DMA);
-    write_u32(blk_prev, 8, s.stock_buf_len);
-    write_u64(res_prev, 0x08, (uint64_t)(uintptr_t)blk_prev);
-    res_prev[0x28] = 1u;
-    uint8_t *d_prev = res_prev + 0x30u;
+    uint8_t *d_prev = 0;
+    if ((shot_id & 1u) != 0u) {
+        s.res_thumb[0x19] = 1u;
+        d_prev = s.res_thumb + 0x48u;
+        write_u64(s.outer_mem, 0x690, 0u);
+    } else {
+        write_u64(blk_prev, 0, TEST_STOCK_DMA);
+        write_u32(blk_prev, 8, s.stock_buf_len);
+        write_u64(res_prev, 0x08, (uint64_t)(uintptr_t)blk_prev);
+        res_prev[0x28] = 1u;
+        d_prev = res_prev + 0x30u;
+        write_u64(s.outer_mem, 0x690, (uint64_t)(uintptr_t)res_prev);
+    }
     write_u32(d_prev, 0, 1u); write_u32(d_prev, 4, 0u);
     write_u16(d_prev, 8, 64u); write_u16(d_prev, 10, 64u);
     write_u16(d_prev, 12, 64u); write_u16(d_prev, 14, 48u);
     write_u16(d_prev, 16, 64u); write_u16(d_prev, 18, 48u);
     write_u64(d_prev, 24, TEST_STOCK_DMA + 0u);
     write_u64(d_prev, 32, TEST_STOCK_DMA + 16384u);
-    write_u64(s.outer_mem, 0x690, (uint64_t)(uintptr_t)res_prev);
 
     uint8_t *d_small = s.res_thumb + 0x20u;
     s.res_thumb[0x18] = 1u;
@@ -1502,6 +1526,576 @@ static void test_z8_3mpf_preview_reencode_and_fallback(void)
     cleanup_env(&e);
 }
 
+/* ---- Scenario 6: Z8_HDA_ERR_IDENTITY_RETRY (0 wasted encode) + RAW+JPEG Ticket Gap ---- */
+static void test_identity_retry_and_raw_jpg_ticket_gap(void)
+{
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+    uint32_t ep = atomic_load(&e.card_epoch);
+
+    /* Shot 1: bypassed/dormant shot writes DSC_0001.JPG at ticket_gen=10 BEFORE Shot 2 closes! */
+    atomic_store(&e.ticket_gen, 8u);
+    MockStockShot s2, s3;
+    init_mock_stock_shot(&e, &s2, 2u);
+    init_mock_stock_shot(&e, &s3, 3u);
+
+    /* Capture Shot 2 at ticket_floor=8 */
+    e.stock_cur_cpu = s2.stock_buf; e.stock_cur_len = s2.stock_buf_len;
+    uint64_t ctx2 = (uint64_t)(uintptr_t)s2.ctx_mem, out2 = (uint64_t)(uintptr_t)s2.outer_mem;
+    z8_hdf_async_on_resize(&eng, ctx2, &cfg, 2u, 0, 1, 0);
+    z8_hdf_async_on_wait(&eng, out2, 0x80000u, 1u);
+    z8_hdf_async_on_wait(&eng, out2, 0x40000u, 1u);
+    z8_hdf_async_on_wait(&eng, out2, 0x200000u, 1u);
+    z8_hdf_async_on_wait(&eng, out2, 0x40u, 1u);
+    z8_hdf_async_on_thumbnail_resize(&eng, out2, 1u);
+    assert(z8_hdf_async_on_thumbnail(&eng, ctx2) == 1);
+
+    /* Intervening .NEF bumps ticket_gen to 9, then Shot 3 starts on_resize (must NOT clamp Shot 2!) */
+    atomic_store(&e.ticket_gen, 9u);
+    e.stock_cur_cpu = s3.stock_buf; e.stock_cur_len = s3.stock_buf_len;
+    uint64_t ctx3 = (uint64_t)(uintptr_t)s3.ctx_mem, out3 = (uint64_t)(uintptr_t)s3.outer_mem;
+    z8_hdf_async_on_resize(&eng, ctx3, &cfg, 3u, 0, 1, 0);
+    z8_hdf_async_on_wait(&eng, out3, 0x80000u, 1u);
+    z8_hdf_async_on_wait(&eng, out3, 0x40000u, 1u);
+    z8_hdf_async_on_wait(&eng, out3, 0x200000u, 1u);
+    z8_hdf_async_on_wait(&eng, out3, 0x40u, 1u);
+    z8_hdf_async_on_thumbnail_resize(&eng, out3, 1u);
+    assert(z8_hdf_async_on_thumbnail(&eng, ctx3) == 1);
+
+    /* Complete Job 1 engine capture for Shot 2 and Shot 3 */
+    uint8_t p2[0x50], p3[0x50], pt2[0x50], pt3[0x50];
+    memset(p2, 0, sizeof(p2)); memset(p3, 0, sizeof(p3));
+    memset(pt2, 0, sizeof(pt2)); memset(pt3, 0, sizeof(pt3));
+    write_u64(p2, 0x08, (uint64_t)(uintptr_t)(s2.res_main + 0x30u));
+    wr32_le(p2 + 0x24u, 2u);
+    uint64_t od2[3] = {0u, TEST_STOCK_DMA + 49152u,
+        build_mock_hw_jpeg(s2.stock_buf + 49152u, 512u, 2u, 0u, s2.orig_y_mean, 120u)};
+    write_u64(p2, 0x10, (uint64_t)(uintptr_t)od2); wr32_le(p2 + 0x18u, 512u);
+    write_u64(pt2, 0x08, (uint64_t)(uintptr_t)(s2.res_thumb + 0x70u)); wr32_le(pt2 + 0x24u, 2u);
+    e.stock_cur_cpu = s2.stock_buf; e.stock_cur_len = s2.stock_buf_len;
+    z8_hdf_async_on_engine_capture(&eng, out2, 0u, p2, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_engine_capture(&eng, out2, 1u, pt2, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_cleanup(&eng, out2);
+
+    write_u64(p3, 0x08, (uint64_t)(uintptr_t)(s3.res_main + 0x30u));
+    wr32_le(p3 + 0x24u, 3u);
+    uint64_t od3[3] = {0u, TEST_STOCK_DMA + 49152u,
+        build_mock_hw_jpeg(s3.stock_buf + 49152u, 512u, 3u, 0u, s3.orig_y_mean, 120u)};
+    write_u64(p3, 0x10, (uint64_t)(uintptr_t)od3); wr32_le(p3 + 0x18u, 512u);
+    write_u64(pt3, 0x08, (uint64_t)(uintptr_t)(s3.res_thumb + 0x70u)); wr32_le(pt3 + 0x24u, 3u);
+    e.stock_cur_cpu = s3.stock_buf; e.stock_cur_len = s3.stock_buf_len;
+    z8_hdf_async_on_engine_capture(&eng, out3, 0u, p3, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_engine_capture(&eng, out3, 1u, pt3, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_cleanup(&eng, out3);
+
+    /* Now write DSC_0001 (unrelated dormant shot, gen=10), DSC_0002 (gen=12 after NEF gen=11), DSC_0003 (gen=13) */
+    char j1[Z8_HDF_PATH_MAX], n1[Z8_HDF_PATH_MAX];
+    char j2[Z8_HDF_PATH_MAX], n2[Z8_HDF_PATH_MAX];
+    char j3[Z8_HDF_PATH_MAX], n3[Z8_HDF_PATH_MAX];
+    size_t sz1 = write_stock_nikon_pair(&e, 1u, 111u, j1, n1);
+    size_t sz2 = write_stock_nikon_pair(&e, 2u, s2.orig_y_mean, j2, n2);
+    size_t sz3 = write_stock_nikon_pair(&e, 3u, s3.orig_y_mean, j3, n3);
+    z8_hdf_async_notify_dcf_closed(&eng, j1, (uint64_t)sz1, ep, 10u);
+    z8_hdf_async_notify_dcf_closed(&eng, j2, (uint64_t)sz2, ep, 12u);
+    z8_hdf_async_notify_dcf_closed(&eng, j3, (uint64_t)sz3, ep, 13u);
+
+    /* Drive worker synchronously until idle */
+    for (int step = 0; step < 32 && z8_hdf_async_is_busy(&eng); ++step) {
+        (void)z8_hdf_async_worker_step(&eng);
+    }
+    assert(!z8_hdf_async_is_busy(&eng));
+    Z8HdfAsyncTelem t;
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.committed_total == 2u && t.commit_errors == 0u && t.dcf_timeouts == 0u);
+    assert(t.identity_retries >= 1u && "Shot 2 MUST recover via Z8_HDA_ERR_IDENTITY_RETRY!");
+    /* Exact 4 HW JPEG encodes total (2 main + 2 thumb); ZERO wasted encode on DSC_0001 mismatch! */
+    assert(atomic_load(&e.hw_encode_calls) == 4u);
+
+    JpgVerify v1 = verify_nikon_pair(&e, 1u);
+    JpgVerify v2 = verify_nikon_pair(&e, 2u);
+    JpgVerify v3 = verify_nikon_pair(&e, 3u);
+    assert(v1.valid && v1.has_hdf == 0 && "Unrelated DSC_0001 MUST stay pristine!");
+    assert(v2.valid && v2.has_hdf == 1 && v2.exif_shot_id == 2u && v2.scan_shot_id == 2u);
+    assert(v3.valid && v3.has_hdf == 1 && v3.exif_shot_id == 3u && v3.scan_shot_id == 3u);
+
+    destroy_mock_stock_shot(&e, &s2);
+    destroy_mock_stock_shot(&e, &s3);
+    assert(z8_hdf_async_hard_suspend(&eng, 1000u) == 0u);
+    assert(e.c24_used == 0u && e.c24_allocs == e.c24_frees);
+    printf("[PASS] Identity Retry (0 wasted encodes, retries=%u) + RAW+JPEG Ticket Gap\n",
+           t.identity_retries);
+    cleanup_env(&e);
+}
+
+/* ---- Scenario 7: HDA1 Auto Image Review Priority Preemption + MAIN/PREVIEW Match + review_pin ---- */
+static void test_hda_auto_review_priority_and_pin_race(void)
+{
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+    uint32_t ep = atomic_load(&e.card_epoch);
+
+    MockStockShot s1, s2, s3;
+    init_mock_stock_shot(&e, &s1, 1u);
+    init_mock_stock_shot(&e, &s2, 2u);
+    init_mock_stock_shot(&e, &s3, 3u);
+
+    /* Attach Z8_PHOTO_PREVIEW (64x48) to s3 so we test BOTH MAIN (stripes=1) and PREVIEW (stripes=0)! */
+    uint8_t res_prev3[0x100], blk_prev3[0x20];
+    memset(res_prev3, 0, sizeof(res_prev3));
+    memset(blk_prev3, 0, sizeof(blk_prev3));
+    write_u64(blk_prev3, 0, TEST_STOCK_DMA);
+    write_u32(blk_prev3, 8, s3.stock_buf_len);
+    write_u64(res_prev3, 0x08, (uint64_t)(uintptr_t)blk_prev3);
+    res_prev3[0x28] = 1u;
+    uint8_t *d_prev3 = res_prev3 + 0x30u;
+    write_u32(d_prev3, 0, 1u); write_u32(d_prev3, 4, 0u);
+    write_u16(d_prev3, 8, 64u); write_u16(d_prev3, 10, 64u);
+    write_u16(d_prev3, 12, 64u); write_u16(d_prev3, 14, 48u);
+    write_u16(d_prev3, 16, 64u); write_u16(d_prev3, 18, 48u);
+    write_u64(d_prev3, 24, TEST_STOCK_DMA + 0u);
+    write_u64(d_prev3, 32, TEST_STOCK_DMA + 16384u);
+    write_u64(s3.outer_mem, 0x690, (uint64_t)(uintptr_t)res_prev3);
+
+    MockStockShot *arr[3] = { &s1, &s2, &s3 };
+    for (int k = 0; k < 3; ++k) {
+        MockStockShot *s = arr[k];
+        e.stock_cur_cpu = s->stock_buf; e.stock_cur_len = s->stock_buf_len;
+        uint64_t cv = (uint64_t)(uintptr_t)s->ctx_mem, ov = (uint64_t)(uintptr_t)s->outer_mem;
+        z8_hdf_async_on_resize(&eng, cv, &cfg, (uint32_t)(k + 1), 0, 1, 0);
+        z8_hdf_async_on_wait(&eng, ov, 0x80000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x40000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x200000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x40u, 1u);
+        z8_hdf_async_on_thumbnail_resize(&eng, ov, 1u);
+        assert(z8_hdf_async_on_thumbnail(&eng, cv) == 1);
+    }
+
+    /* Shots 1 & 2 already have Job 1 captured (QUEUED), while Shot 3 is STILL in WAIT_META! */
+    for (int k = 0; k < 2; ++k) {
+        MockStockShot *s = arr[k];
+        e.stock_cur_cpu = s->stock_buf; e.stock_cur_len = s->stock_buf_len;
+        uint8_t pm[0x50]; memset(pm, 0, sizeof(pm));
+        write_u64(pm, 0x08, (uint64_t)(uintptr_t)(s->res_main + 0x30u));
+        wr32_le(pm + 0x24u, (uint32_t)(k + 1));
+        uint64_t od[3] = {0u, TEST_STOCK_DMA + 49152u,
+            build_mock_hw_jpeg(s->stock_buf + 49152u, 512u, (uint32_t)(k + 1), 0u, s->orig_y_mean, 120u)};
+        write_u64(pm, 0x10, (uint64_t)(uintptr_t)od); wr32_le(pm + 0x18u, 512u);
+        z8_hdf_async_on_engine_capture(&eng, (uint64_t)(uintptr_t)s->outer_mem, 0u, pm, Z8_NFSP_SLOT_DEFAULT);
+        z8_hdf_async_on_cleanup(&eng, (uint64_t)(uintptr_t)s->outer_mem);
+    }
+
+    /* Auto Image Review requests Shot 3 while Shot 3 is still WAIT_META and Shots 1 & 2 are QUEUED! */
+    uint64_t ov3 = (uint64_t)(uintptr_t)s3.outer_mem;
+    assert(z8_hdf_async_review_request(&eng, ov3) == 1);
+    assert(z8_hdf_async_review_should_wait(&eng, ov3) == 1);
+
+    /* Single worker step MUST preempt Shot 1 & Shot 2 and grade Shot 3 FIRST from WAIT_META! */
+    assert(z8_hdf_async_worker_step(&eng) == 1);
+    assert(atomic_load(&e.grade_order_n) == 1u && atomic_load(&e.grade_order[0]) == 3u);
+    assert(z8_hdf_async_review_should_wait(&eng, ov3) == 0);
+
+    /* Test FUN_40eae640 (MAIN, stripes=1) AND FUN_40eade18 (PREVIEW, stripes=0) review_begin! */
+    uint8_t orig_main[Z8_NFSP_REVIEW_PARAMS_BYTES], local_main[Z8_NFSP_REVIEW_PARAMS_BYTES];
+    memset(orig_main, 0, sizeof(orig_main));
+    wr32_le(orig_main + Z8_NFSP_REVIEW_STRIPE_COUNT_OFFSET, 1u);
+    memcpy(orig_main + Z8_NFSP_REVIEW_DESC_OFFSET, s3.res_main + 0x30u, Z8_PHOTO_DESCRIPTOR_BYTES);
+    write_u64(orig_main, Z8_NFSP_REVIEW_Y_ADDR_OFFSET, TEST_STOCK_DMA + 0u);
+    write_u64(orig_main, Z8_NFSP_REVIEW_UV_ADDR_OFFSET, TEST_STOCK_DMA + 16384u);
+    uint32_t jidx_m = UINT32_C(0xFFFFFFFF);
+    assert(z8_hdf_async_review_begin(&eng, ov3, orig_main, local_main, &jidx_m) == 1);
+    assert(jidx_m < Z8_HDF_QUEUE_CAP);
+    assert(memcmp(local_main + Z8_NFSP_REVIEW_DESC_OFFSET, eng.queue[jidx_m].main_plane.descriptor, 40u) == 0);
+    uint64_t swapped_y = 0u; memcpy(&swapped_y, local_main + Z8_NFSP_REVIEW_Y_ADDR_OFFSET, 8u);
+    assert(swapped_y == eng.queue[jidx_m].main_plane.y_dma);
+
+    uint8_t orig_prev[Z8_NFSP_REVIEW_PARAMS_BYTES], local_prev[Z8_NFSP_REVIEW_PARAMS_BYTES];
+    memset(orig_prev, 0, sizeof(orig_prev));
+    memcpy(orig_prev + Z8_NFSP_REVIEW_DESC_OFFSET, d_prev3, Z8_PHOTO_DESCRIPTOR_BYTES);
+    uint32_t jidx_p = UINT32_C(0xFFFFFFFF);
+    assert(z8_hdf_async_review_begin(&eng, ov3, orig_prev, local_prev, &jidx_p) == 1);
+    assert(jidx_p == jidx_m);
+    assert(memcmp(local_prev + Z8_NFSP_REVIEW_DESC_OFFSET, eng.queue[jidx_p].main_plane.descriptor, 40u) == 0);
+
+    /* While review_pin == 2, deliver Job 1 + DCF for all 3 shots and let worker COMMIT Shot 3! */
+    e.stock_cur_cpu = s3.stock_buf; e.stock_cur_len = s3.stock_buf_len;
+    uint8_t pm3[0x50]; memset(pm3, 0, sizeof(pm3));
+    write_u64(pm3, 0x08, (uint64_t)(uintptr_t)(s3.res_main + 0x30u));
+    wr32_le(pm3 + 0x24u, 3u);
+    uint64_t od3[3] = {0u, TEST_STOCK_DMA + 49152u,
+        build_mock_hw_jpeg(s3.stock_buf + 49152u, 512u, 3u, 0u, s3.orig_y_mean, 120u)};
+    write_u64(pm3, 0x10, (uint64_t)(uintptr_t)od3); wr32_le(pm3 + 0x18u, 512u);
+    z8_hdf_async_on_engine_capture(&eng, ov3, 0u, pm3, Z8_NFSP_SLOT_DEFAULT);
+    z8_hdf_async_on_cleanup(&eng, ov3);
+
+    for (uint32_t sid = 1u; sid <= 3u; ++sid) {
+        char jz[Z8_HDF_PATH_MAX], nz[Z8_HDF_PATH_MAX];
+        size_t fsz = write_stock_nikon_pair(&e, sid, arr[sid - 1u]->orig_y_mean, jz, nz);
+        uint32_t g = atomic_fetch_add(&e.ticket_gen, 1u) + 1u;
+        z8_hdf_async_notify_dcf_closed(&eng, jz, (uint64_t)fsz, ep, g);
+    }
+    for (int step = 0; step < 24; ++step) {
+        if (!z8_hdf_async_worker_step(&eng)) break;
+    }
+    /* All 3 committed, yet Shot 3's RAM slot MUST remain pinned (REVIEW_PINNED, 0 UAF)! */
+    Z8HdfAsyncTelem t;
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.committed_total == 3u && t.review_prio_hits == 1u && t.review_swaps_ok == 2u);
+    assert(eng.queue[jidx_m].state == Z8_HDA_JOB_REVIEW_PINNED);
+    assert(t.pool_slots_active == 1u && "Pinned review slot MUST stay live until review_end()!");
+
+    /* Release both review pins -> slot immediately reclaimed cleanly! */
+    z8_hdf_async_review_end(&eng, jidx_m);
+    assert(eng.queue[jidx_m].state == Z8_HDA_JOB_REVIEW_PINNED);
+    z8_hdf_async_review_end(&eng, jidx_p);
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.pool_slots_active == 0u && t.queue_depth == 0u);
+
+    for (int k = 0; k < 3; ++k) destroy_mock_stock_shot(&e, arr[k]);
+    assert(z8_hdf_async_hard_suspend(&eng, 1000u) == 0u);
+    assert(e.c24_used == 0u && e.c24_allocs == e.c24_frees);
+    printf("[PASS] HDA1 Auto Review Priority (WAIT_META preempt + MAIN/PREVIEW + review_pin): swaps=%u\n",
+           t.review_swaps_ok);
+    cleanup_env(&e);
+}
+
+/* ---- Scenario 8: 32-Slot Zero-Drop Overflow Burst Flag Queue + SOF0/HW-JDEC + PAIRQ Barrier ---- */
+static size_t build_sof0_mock_jpg(uint8_t *out, size_t cap,
+                                  uint32_t shot_id, uint8_t hdf_tag, uint8_t y_mean,
+                                  uint8_t samp0, size_t extra_pad)
+{
+    /* SOI(2) + DQT(8) + SOF0(19) + SOS(16) + pad + EOI(2) */
+    size_t need = 2u + 8u + 19u + 16u + extra_pad + 2u;
+    assert(need <= cap);
+    size_t p = 0;
+    out[p++] = 0xFF; out[p++] = 0xD8;
+    out[p++] = 0xFF; out[p++] = 0xDB; wr16_be(out + p, 6u); p += 2;
+    out[p++] = 0x00; out[p++] = hdf_tag; out[p++] = y_mean; out[p++] = (uint8_t)(shot_id & 0xFFu);
+    /* Real baseline 8-bit 3-comp SOF0 marker (IMG_W x IMG_H, samp0 = 0x21 4:2:2 or 0x22 4:2:0) */
+    out[p++] = 0xFF; out[p++] = 0xC0; wr16_be(out + p, 17u); p += 2;
+    out[p++] = 8u;
+    wr16_be(out + p, (uint16_t)IMG_H); p += 2;
+    wr16_be(out + p, (uint16_t)IMG_W); p += 2;
+    out[p++] = 3u;
+    out[p++] = 1u; out[p++] = samp0; out[p++] = 0u;
+    out[p++] = 2u; out[p++] = 0x11u; out[p++] = 1u;
+    out[p++] = 3u; out[p++] = 0x11u; out[p++] = 1u;
+    out[p++] = 0xFF; out[p++] = 0xDA; wr16_be(out + p, 14u); p += 2;
+    out[p++] = 'Z'; out[p++] = '8'; out[p++] = 'H'; out[p++] = hdf_tag ? 'G' : 'S';
+    wr32_le(out + p, shot_id); p += 4;
+    out[p++] = hdf_tag; out[p++] = y_mean; out[p++] = 0x11; out[p++] = 0x22;
+    for (size_t i = 0; i < extra_pad; ++i) out[p++] = (uint8_t)((shot_id + i) & 0x7Fu);
+    out[p++] = 0xFF; out[p++] = 0xD9;
+    return p;
+}
+
+static int host_hw_jpeg_decode(void *ctx, uint32_t engine_id,
+                               uint64_t in_dma, uint32_t in_bytes,
+                               const uint8_t desc40[Z8_PHOTO_DESCRIPTOR_BYTES],
+                               uint32_t *out_w, uint32_t *out_h)
+{
+    TestEnv *e = (TestEnv *)ctx;
+    (void)engine_id;
+    atomic_fetch_add(&e->hw_decode_calls, 1u);
+    const uint8_t *jpg = host_dma_to_cpu(e, in_dma, in_bytes);
+    assert(jpg != NULL && in_bytes >= 32u && jpg[0] == 0xFF && jpg[1] == 0xD8);
+    uint32_t w = 0u, h = 0u, fmt = 0u;
+    if (!z8_hdf_parse_sof0(jpg, in_bytes, &w, &h, &fmt)) {
+        return 0;
+    }
+    struct z8_photo_descriptor d;
+    assert(z8_photo_decode(desc40, Z8_PHOTO_DESCRIPTOR_BYTES, &d));
+    assert(d.format == fmt && d.width == w && d.height == h);
+    uint8_t *y_dst  = (uint8_t *)host_dma_to_cpu(e, d.y_address, (uint32_t)d.y_stride * d.storage_height);
+    uint8_t *uv_dst = (uint8_t *)host_dma_to_cpu(e, d.uv_address, (uint32_t)d.uv_stride * d.storage_height);
+    assert(y_dst != NULL && uv_dst != NULL);
+
+    /* Fill synthetic highlight target so real Ricoh HDF creates measurable glow! */
+    for (uint32_t r = 0; r < h; ++r) {
+        memset(y_dst + (size_t)r * d.y_stride, 48, w);
+    }
+    for (uint32_t r = h / 3u; r < (2u * h) / 3u; ++r) {
+        memset(y_dst + (size_t)r * d.y_stride + w / 3u, 250, w / 3u);
+    }
+    uint32_t uv_rows = (fmt == 2u) ? (h >> 1) : h;
+    for (uint32_t r = 0; r < uv_rows; ++r) {
+        memset(uv_dst + (size_t)r * d.uv_stride, 128, w);
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    return 1;
+}
+
+static size_t write_sof0_nikon_jpg(const TestEnv *e, uint32_t shot_id, uint8_t orig_y_mean,
+                                   uint8_t samp0, char jpg_z8[Z8_HDF_PATH_MAX],
+                                   uint8_t stock_main_out[512], size_t *stock_main_len_out)
+{
+    snprintf(jpg_z8, Z8_HDF_PATH_MAX, "A:\\DCIM\\100NCZ_8\\DSC_%04u.JPG", shot_id);
+    uint8_t app1[256];
+    memset(app1, 0, sizeof(app1));
+    memcpy(app1, "Exif\0\0", 6);
+    uint8_t *t = app1 + 6;
+    t[0] = 'I'; t[1] = 'I'; wr16_le(t + 2, 42u); wr32_le(t + 4, 8u);
+    wr16_le(t + 8, 1u);
+    wr16_le(t + 10, 0x010Eu); wr16_le(t + 12, 4u); wr32_le(t + 14, 1u); wr32_le(t + 18, shot_id);
+    wr32_le(t + 22, 26u);
+    wr16_le(t + 26, 2u);
+    wr16_le(t + 28, 0x0201u); wr16_le(t + 30, 4u); wr32_le(t + 32, 1u); wr32_le(t + 36, 64u);
+    wr16_le(t + 40, 0x0202u); wr16_le(t + 42, 4u); wr32_le(t + 44, 1u); wr32_le(t + 48, 96u);
+    wr32_le(t + 52, 0u);
+    assert(build_mock_hw_jpeg(t + 64, 96u, shot_id, 0u, orig_y_mean, 68u) == 96u);
+    size_t app1_len = 6u + 64u + 96u;
+
+    size_t sm_len = build_sof0_mock_jpg(stock_main_out, 512u, shot_id, 0u, orig_y_mean, samp0, 100u);
+    *stock_main_len_out = sm_len;
+
+    uint8_t full[1024];
+    size_t pos = 0;
+    full[pos++] = 0xFF; full[pos++] = 0xD8;
+    full[pos++] = 0xFF; full[pos++] = 0xE1; wr16_be(full + pos, (uint16_t)(app1_len + 2u)); pos += 2;
+    memcpy(full + pos, app1, app1_len); pos += app1_len;
+    memcpy(full + pos, stock_main_out + 2u, sm_len - 2u); pos += (sm_len - 2u);
+
+    char jpg_host[512];
+    map_card_path(e, jpg_z8, jpg_host);
+    int jfd = open(jpg_host, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(jfd >= 0);
+    assert(write(jfd, full, pos) == (ssize_t)pos);
+    close(jfd);
+    return pos;
+}
+
+static void test_overflow_burst_flag_queue_and_pairq_barrier(void)
+{
+    /* Quick unit check of z8_hdf_parse_sof0 on 4:2:2, 4:2:0, and malformed input */
+    uint8_t j422[256], j420[256];
+    size_t n422 = build_sof0_mock_jpg(j422, sizeof(j422), 1u, 0u, 80u, 0x21u, 16u);
+    size_t n420 = build_sof0_mock_jpg(j420, sizeof(j420), 2u, 0u, 80u, 0x22u, 16u);
+    uint32_t pw = 0u, ph = 0u, pf = 0u;
+    assert(z8_hdf_parse_sof0(j422, n422, &pw, &ph, &pf) == 1 && pw == IMG_W && ph == IMG_H && pf == 1u);
+    assert(z8_hdf_parse_sof0(j420, n420, &pw, &ph, &pf) == 1 && pw == IMG_W && ph == IMG_H && pf == 2u);
+    assert(z8_hdf_parse_sof0(j422, 8u, &pw, &ph, &pf) == 0);
+
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    /* Wire native HW JPEG decode so 32-slot Flag Queue activates on slot-full burst! */
+    eng.ops.hw_jpeg_decode = host_hw_jpeg_decode;
+    atomic_store(&e.xm6_delay_ms, 12u);
+
+    pthread_t th;
+    assert(pthread_create(&th, NULL, worker_thread_fn, &e) == 0);
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+    uint32_t ep = atomic_load(&e.card_epoch);
+
+    /* Rapid 12-shot burst across 3 RAM slots -> Shots 1..3 RAM, Shots 4..12 Flag Queue (4:2:2 & 4:2:0)! */
+    const uint32_t N = 12u;
+    for (uint32_t sid = 1u; sid <= N; ++sid) {
+        MockStockShot s;
+        init_mock_stock_shot(&e, &s, sid);
+        uint64_t cv = (uint64_t)(uintptr_t)s.ctx_mem, ov = (uint64_t)(uintptr_t)s.outer_mem;
+        z8_hdf_async_on_resize(&eng, cv, &cfg, sid, 0, 1, 0);
+        z8_hdf_async_on_wait(&eng, ov, 0x80000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x40000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x200000u, 1u);
+        z8_hdf_async_on_wait(&eng, ov, 0x40u, 1u);
+        z8_hdf_async_on_thumbnail_resize(&eng, ov, 1u);
+        /* EVERY SINGLE SHOT MUST RETURN 1 (0 drops!) */
+        assert(z8_hdf_async_on_thumbnail(&eng, cv) == 1);
+
+        char jz[Z8_HDF_PATH_MAX];
+        uint8_t sm[512];
+        size_t sm_len = 0u;
+        uint8_t samp0 = (sid & 1u) ? 0x21u : 0x22u; /* Mix 4:2:2 and 4:2:0! */
+        size_t fsz = write_sof0_nikon_jpg(&e, sid, s.orig_y_mean, samp0, jz, sm, &sm_len);
+
+        memcpy(s.stock_buf + 49152u, sm, sm_len);
+        uint8_t pm[0x50], pt[0x50];
+        memset(pm, 0, sizeof(pm)); memset(pt, 0, sizeof(pt));
+        write_u64(pm, 0x08, (uint64_t)(uintptr_t)(s.res_main + 0x30u));
+        wr32_le(pm + 0x24u, sid);
+        uint64_t od[3] = {0u, TEST_STOCK_DMA + 49152u, (uint64_t)sm_len};
+        write_u64(pm, 0x10, (uint64_t)(uintptr_t)od); wr32_le(pm + 0x18u, 512u);
+        write_u64(pt, 0x08, (uint64_t)(uintptr_t)(s.res_thumb + 0x70u)); wr32_le(pt + 0x24u, sid);
+        z8_hdf_async_on_engine_capture(&eng, ov, 0u, pm, Z8_NFSP_SLOT_DEFAULT);
+        z8_hdf_async_on_engine_capture(&eng, ov, 1u, pt, Z8_NFSP_SLOT_DEFAULT);
+        z8_hdf_async_on_cleanup(&eng, ov);
+        destroy_mock_stock_shot(&e, &s);
+
+        uint32_t g = atomic_fetch_add(&e.ticket_gen, 1u) + 1u;
+        z8_hdf_async_notify_dcf_closed(&eng, jz, (uint64_t)fsz, ep, g);
+
+        if (sid == 6u) {
+            /* Mid-burst Playback press + release: deferred jobs MUST pause & resume cleanly! */
+            atomic_store(&e.playback_view, 1);
+            z8_hdf_async_set_playback_priority(&eng, 1u);
+            host_sleep_ms(&e, 15u);
+            atomic_store(&e.playback_view, 0);
+            z8_hdf_async_set_playback_priority(&eng, 0u);
+        }
+    }
+
+    /* Live Photo PAIRQ barrier MUST report DSC_0012 pending while Flag Queue is still draining! */
+    assert(z8_hdf_async_path_pending(&eng, "A:\\DCIM\\100NCZ_8\\DSC_0012.JPG") == 1);
+
+    /* Simulate brief Movie hard_suspend + hard_resume mid-drain: 0-RAM Flag Queue MUST survive! */
+    assert(z8_hdf_async_hard_suspend(&eng, 500u) == 0u);
+    assert(e.c24_used == 0u && "Movie hard_suspend MUST release 100% of Class 0x24 RAM!");
+    z8_hdf_async_hard_resume(&eng);
+
+    wait_until_idle(&e, 6000u);
+    atomic_store(&e.worker_stop, 1);
+    pthread_join(th, NULL);
+
+    /* PAIRQ barrier MUST immediately clear once committed! */
+    assert(z8_hdf_async_path_pending(&eng, "A:\\DCIM\\100NCZ_8\\DSC_0012.JPG") == 0);
+    assert(z8_hdf_async_path_pending(&eng, NULL) == 0);
+
+    Z8HdfAsyncTelem t;
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.backpressure_drops == 0u && "Zero-drop Flag Queue MUST eliminate backpressure drops!");
+    assert(t.deferred_enqueued >= 6u && t.deferred_completed == t.deferred_enqueued);
+    assert(t.committed_total == N && "ALL 12/12 burst shots MUST commit across Playback + Movie switch!");
+    assert(t.hw_jdec_errors == 0u && t.commit_errors == 0u && t.dcf_timeouts == 0u);
+    assert(t.deferred_depth == 0u && t.pool_slots_active == 0u);
+
+    /* Verify ALL 12 shots DSC_0001..DSC_0012 have real graded HDF in BOTH Main and IFD1 Thumb! */
+    for (uint32_t sid = 1u; sid <= N; ++sid) {
+        char jz[Z8_HDF_PATH_MAX], jh[512];
+        snprintf(jz, sizeof(jz), "A:\\DCIM\\100NCZ_8\\DSC_%04u.JPG", sid);
+        map_card_path(&e, jz, jh);
+        uint8_t buf[2048];
+        int fd = open(jh, O_RDONLY);
+        assert(fd >= 0);
+        ssize_t n = read(fd, buf, sizeof(buf));
+        close(fd);
+        assert(n > 180 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[n - 2] == 0xFF && buf[n - 1] == 0xD9);
+        /* APP1 starts at 2, payload length 166 (+2=168), total APP1=170 -> DQT starts at 172 */
+        assert(buf[172] == 0xFF && buf[173] == 0xDB && buf[177] == 1u); /* graded main hdf_tag == 1! */
+        assert(rd32_le(buf + 188) == sid);
+        /* Embedded IFD1 thumbnail at offset 2+4+6+64 = 76 MUST ALSO be graded (downsampled)! */
+        assert(buf[76] == 0xFF && buf[77] == 0xD8 && buf[83] == 1u);
+    }
+
+    assert(z8_hdf_async_hard_suspend(&eng, 1000u) == 0u);
+    assert(e.c24_used == 0u && e.c24_allocs == e.c24_frees);
+    printf("[PASS] Overflow Burst Flag Queue (0 drops, def_enq=%u, def_done=%u, jdec=%u, Movie survived!)\n",
+           t.deferred_enqueued, t.deferred_completed, atomic_load(&e.hw_decode_calls));
+    cleanup_env(&e);
+}
+
+    /* Scenario 9: Auto Image Review post-develop fast path (NV16, NV12, HIF10, cancel & RUNNING barrier) */
+static int host_grade_review_fast(void *ctx, const Z8HdfReviewFastReq *req)
+{
+    TestEnv *e = (TestEnv *)ctx;
+    atomic_store(&e->rev_fast_started, 1u);
+    atomic_store(&e->rev_fast_last_fmt, req->desc.format);
+    atomic_store(&e->rev_fast_last_layout, req->desc.layout);
+    uint32_t dms = atomic_load(&e->rev_fast_delay_ms);
+    if (dms) {
+        host_sleep_ms(e, dms);
+    }
+    atomic_fetch_add(&e->rev_fast_calls, 1u);
+    return 1;
+}
+
+static void *review_fast_worker_thread(void *arg)
+{
+    TestEnv *e = (TestEnv *)arg;
+    while (!atomic_load(&e->worker_stop)) {
+        if (!z8_hdf_async_review_fast_step(e->eng)) {
+            host_sleep_ms(e, 1u);
+        }
+    }
+    return NULL;
+}
+
+static void test_review_fast_post_grade_nv16_nv12_hif10_and_cancel(void)
+{
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    eng.ops.grade_review_fast = host_grade_review_fast;
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+    cfg.zf_intensity = 5u;
+
+    /* Allocate mock ctx (+0x18 outer, +0x6560 desc_va), outer (+0x688 r688), desc (40B) */
+    uint8_t *ctx_buf = calloc(1, 0x6600u);
+    uint8_t *outer_buf = calloc(1, 0x800u);
+    uint8_t desc_buf[Z8_PHOTO_DESCRIPTOR_BYTES];
+    assert(ctx_buf && outer_buf);
+    uint64_t p_outer = (uint64_t)(uintptr_t)outer_buf;
+    uint64_t p_desc  = (uint64_t)(uintptr_t)desc_buf;
+    uint64_t r688    = UINT64_C(0x12345678);
+    memcpy(ctx_buf + 0x18u, &p_outer, 8u);
+    memcpy(ctx_buf + 0x6560u, &p_desc, 8u);
+    memcpy(outer_buf + 0x688u, &r688, 8u);
+
+    pthread_t th;
+    assert(pthread_create(&th, NULL, review_fast_worker_thread, &e) == 0);
+
+    /* 1. NV16 (fmt=1, layout=0), NV12 (fmt=2, layout=0), HIF10 (fmt=2, layout=1) ALL succeed! */
+    const uint32_t cases[3][4] = {
+        { 1u, 0u, 1620u, 1664u }, /* NV16 1620x1080 */
+        { 2u, 0u, 1024u, 1024u }, /* NV12 1024x682  */
+        { 2u, 1u, 1620u, 2176u }  /* HIF10 1620x1080 (min_stride = align64(2160) = 2176) */
+    };
+    for (int i = 0; i < 3; ++i) {
+        memset(desc_buf, 0, sizeof(desc_buf));
+        write_u32(desc_buf, 0, cases[i][0]);
+        write_u32(desc_buf, 4, cases[i][1]);
+        write_u16(desc_buf, 8, (uint16_t)cases[i][3]);
+        write_u16(desc_buf, 10, (uint16_t)cases[i][3]);
+        write_u16(desc_buf, 12, (uint16_t)cases[i][2]);
+        write_u16(desc_buf, 14, 1080u);
+        write_u16(desc_buf, 16, (uint16_t)cases[i][2]);
+        write_u16(desc_buf, 18, 1080u);
+        write_u64(desc_buf, 24, TEST_STOCK_DMA + 0u);
+        write_u64(desc_buf, 32, TEST_STOCK_DMA + 0x400000u);
+        assert(z8_hdf_async_review_post_grade(&eng, (uint64_t)(uintptr_t)ctx_buf, &cfg, 1, 1) == 1);
+        assert(atomic_load(&e.rev_fast_last_fmt) == cases[i][0]);
+        assert(atomic_load(&e.rev_fast_last_layout) == cases[i][1]);
+    }
+    assert(atomic_load(&e.rev_fast_calls) == 3u);
+
+    /* 2. Early-exit guard: r688 == 0 && r690 == 0 MUST skip without grading! */
+    uint64_t zero = 0u;
+    memcpy(outer_buf + 0x688u, &zero, 8u);
+    assert(z8_hdf_async_review_post_grade(&eng, (uint64_t)(uintptr_t)ctx_buf, &cfg, 1, 1) == 0);
+    assert(atomic_load(&e.rev_fast_calls) == 3u);
+    memcpy(outer_buf + 0x688u, &r688, 8u);
+
+    /* 3. Safety invariant: when worker is already RUNNING (30 ms), post_grade MUST wait until DONE! */
+    atomic_store(&e.rev_fast_delay_ms, 30u);
+    atomic_store(&e.rev_fast_started, 0u);
+    assert(z8_hdf_async_review_post_grade(&eng, (uint64_t)(uintptr_t)ctx_buf, &cfg, 1, 0) == 1);
+    assert(atomic_load(&e.rev_fast_calls) == 4u);
+    assert(__atomic_load_n(&eng.review_fast.state, __ATOMIC_ACQUIRE) == Z8_HDA_REV_IDLE);
+
+    /* 4. Stop worker -> Playback active MUST skip in 0 ms, and review_swap_seq monotonic! */
+    atomic_store(&e.worker_stop, 1);
+    pthread_join(th, NULL);
+    atomic_store(&e.playback_view, 1);
+    assert(z8_hdf_async_review_post_grade(&eng, (uint64_t)(uintptr_t)ctx_buf, &cfg, 1, 1) == 0);
+    assert(atomic_load(&e.rev_fast_calls) == 4u);
+    uint32_t s0 = z8_hdf_async_review_swap_seq(&eng);
+    z8_hdf_async_review_note_scaler_swap(&eng);
+    assert(z8_hdf_async_review_swap_seq(&eng) == s0 + 1u);
+
+    Z8HdfAsyncTelem t;
+    z8_hdf_async_get_telem(&eng, &t);
+    assert(t.review_prio_hits == 4u && t.review_swaps_ok == 4u);
+
+    free(ctx_buf);
+    free(outer_buf);
+    printf("[PASS] Review Fast Post-Grade (NV16+NV12+HIF10, early-exit, RUNNING barrier, prio=%u swap=%u)\n",
+           t.review_prio_hits, t.review_swaps_ok);
+    cleanup_env(&e);
+}
+
 int main(void)
 {
     test_burst10_immediate_playback();
@@ -1509,6 +2103,10 @@ int main(void)
     test_burst50_backpressure_and_playback();
     test_isolation_quarantine_rollback_rawonly();
     test_z8_3mpf_preview_reencode_and_fallback();
-    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION + 3-MPF TESTS PASSED!\n");
+    test_identity_retry_and_raw_jpg_ticket_gap();
+    test_hda_auto_review_priority_and_pin_race();
+    test_overflow_burst_flag_queue_and_pairq_barrier();
+    test_review_fast_post_grade_nv16_nv12_hif10_and_cancel();
+    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION + 3-MPF + REVIEW + FLAG QUEUE TESTS PASSED!\n");
     return 0;
 }

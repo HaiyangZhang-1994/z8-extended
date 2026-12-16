@@ -431,13 +431,222 @@ static void test_p0_abi_and_end_to_end(void) {
     printf("[PASS] P0-6: 'P0A0' single-writer telemetry (dedup 2->1, ss_disagree=0, cpu1_lock_commits=%u, reset_ack=%u)\n",
            rig.p0_mbox.telem_reserved[2], rig.p0_a0_telem.reset_ack_seq);
 
+    /* P0-7 (Module B): Sensitivity-linked threshold full sync (Strict <-> Standard <-> Loose <-> Override) */
+    {
+        volatile Z8AiUiState *ui_b = &g_hw.ai_ui;
+        /* Exit P0-5 override first */
+        rig.p0_mbox.cfg_enable_mask = 0u;
+        rig.p0_mbox.cfg_gen++;
+
+        /* 1. Strict mode -> 17695 / 12780 / 15073 */
+        ui_b->fp_sensitivity = Z8_FP_SENS_STRICT;
+        g_hw.fp_state.sim_thresh_q15 = 17695;
+        g_hw.fp_state.margin_q15     = 3277;
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 17695);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 12780);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 15073);
+        assert(ctx->p0_reid.cfg.margin_q15  == 3277);
+
+        /* 2. Switch back to Standard -> zero residual Strict thresholds! */
+        ui_b->fp_sensitivity = Z8_FP_SENS_STANDARD;
+        g_hw.fp_state.sim_thresh_q15 = Z8_FP_DEFAULT_SIM_THRESH_Q15;
+        g_hw.fp_state.margin_q15     = Z8_FP_DEFAULT_MARGIN_Q15;
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->p0_reid.cfg.t_lock_q15  == P0_DEF_T_LOCK_Q15);
+        assert(ctx->p0_reid.cfg.t_track_q15 == P0_DEF_T_TRACK_Q15);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == P0_DEF_T_REACQ_Q15);
+        assert(ctx->p0_reid.cfg.margin_q15  == Z8_FP_DEFAULT_MARGIN_Q15);
+
+        /* 3. Loose mode -> 13107 / 11796 / 13107 (t_reacq clamped <= t_lock) */
+        ui_b->fp_sensitivity = Z8_FP_SENS_LOOSE;
+        g_hw.fp_state.sim_thresh_q15 = 13107;
+        g_hw.fp_state.margin_q15     = 1966;
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 13107);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 11796);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 13107);
+
+        /* 4. External override -> clear override -> cleanly restores active UI sensitivity (Strict) */
+        rig.p0_mbox.cfg.t_lock_q15  = 16200;
+        rig.p0_mbox.cfg.t_track_q15 = 12300;
+        rig.p0_mbox.cfg.t_reacq_q15 = 14800;
+        rig.p0_mbox.cfg_enable_mask = Z8_P0_REID_CFG_EN_OVERRIDE;
+        rig.p0_mbox.cfg_gen++;
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 16200);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 12300);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 14800);
+
+        ui_b->fp_sensitivity = Z8_FP_SENS_STRICT;
+        g_hw.fp_state.sim_thresh_q15 = 17695;
+        rig.p0_mbox.cfg_enable_mask = 0u;
+        rig.p0_mbox.cfg_gen++;
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 2, 30u, 110, 128, 56, 56, 2, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 17695);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 12780);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 15073);
+
+        ui_b->fp_sensitivity = Z8_FP_SENS_STANDARD;
+        g_hw.fp_state.sim_thresh_q15 = Z8_FP_DEFAULT_SIM_THRESH_Q15;
+        g_hw.fp_state.margin_q15     = Z8_FP_DEFAULT_MARGIN_Q15;
+        printf("[PASS] P0-7 (Module B): Strict/Standard/Loose/Override full sync & zero-residual restore\n");
+    }
+
     /* fn_blob is owned by hw463_heap_alloc -> freed cleanly by hw463_free_all() */
     hw463_free_all();
+}
+
+static p0_face_obs_t make_fsm_obs(int32_t gid, uint16_t gen16, int16_t cx, int16_t cy,
+                                  int16_t fused, int16_t fn_sim, int16_t a1a_sim,
+                                  int8_t person, uint8_t has_probe, uint32_t fid, uint64_t ts) {
+    p0_face_obs_t o;
+    memset(&o, 0, sizeof(o));
+    o.gid            = gid;
+    o.gen16          = gen16;
+    o.cv_cx          = cx;
+    o.cv_cy          = cy;
+    o.cv_w           = 48;
+    o.cv_h           = 48;
+    o.lv_w           = 128;
+    o.lv_h           = 128;
+    o.iod_lv_px      = 40;
+    o.fused_sim_q15  = fused;
+    o.second_sim_q15 = P0_REID_SIM_INVALID;
+    o.fn_sim_q15     = fn_sim;
+    o.a1a_sim_q15    = a1a_sim;
+    o.top_person     = person;
+    o.prio_rank      = 0u;
+    o.has_probe      = has_probe;
+    o.a1a_checked    = (a1a_sim > P0_REID_SIM_INVALID) ? 1u : 0u;
+    o.has_5pt_align  = 1u;
+    o.probe_fid      = fid;
+    o.probe_ts_us    = ts;
+    return o;
+}
+
+static void setup_conflict_pause_fsm(p0_reid_fsm_ctx_t *fsm, uint64_t *now_io, uint32_t *fid_io) {
+    p0_reid_fsm_init(fsm, NULL);
+    p0_tick_out_t out;
+    p0_face_obs_t faces[2];
+    /* Lock VIP on gid=1, gen=10 at cx=100 */
+    *now_io += 33000ULL; (*fid_io)++;
+    faces[0] = make_fsm_obs(1, 10u, 100, 128, 26000, 26000, 26000, 0, 1u, *fid_io, *now_io);
+    p0_tick_in_t in = { *now_io, *fid_io, 1024u, 384u, P0_GYRO_STATIC, 1u, {0,0}, faces };
+    p0_reid_fsm_step(fsm, &in, &out);
+    assert(out.state == (uint8_t)P0_STATE_LOCKED && out.active_gid == 1);
+    assert(fsm->active_gen_valid == 1u && fsm->active_gen16 == 10u);
+    /* Force crossing tie -> enters CONFLICT_PAUSE with last_vip_gid=1, active_gen16=10, shadow at cx=100 */
+    for (int k = 0; k < 3 && fsm->state != (uint8_t)P0_STATE_CONFLICT_PAUSE; ++k) {
+        *now_io += 33000ULL; (*fid_io)++;
+        faces[0] = make_fsm_obs(1, 10u, 100, 128, 22000, 22000, 22000, 0, 1u, *fid_io, *now_io);
+        faces[1] = make_fsm_obs(2, 20u, 112, 128, 21800, 21800, 21800, 0, 1u, *fid_io, *now_io);
+        in.now_us = *now_io; in.frame_id = *fid_io; in.face_count = 2u;
+        p0_reid_fsm_step(fsm, &in, &out);
+    }
+    assert(fsm->state == (uint8_t)P0_STATE_CONFLICT_PAUSE);
+    assert(fsm->last_vip_gid == 1 && fsm->active_gen16 == 10u && fsm->shadow.valid == 1u);
+}
+
+static void test_module_a_conflict_pause_hardening(void) {
+    p0_reid_fsm_ctx_t fsm;
+    p0_tick_out_t out;
+    p0_face_obs_t faces[2];
+    uint64_t now = 1000000ULL;
+    uint32_t fid = 100u;
+
+    /* A1: Distant stranger at t_reacq (0.44 < t_lock 0.46) when original VIP vanishes -> MUST NOT lock */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(4, 40u, 320, 128, 14418, 14418, 14418, 0, 1u, fid, now);
+    p0_tick_in_t in = { now, fid, 1024u, 384u, P0_GYRO_STATIC, 1u, {0,0}, faces };
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state != (uint8_t)P0_STATE_LOCKED && out.blue_box_authorized == 0u);
+
+    /* A2: Distant candidate >= t_lock (0.50) requires 2 INDEPENDENT probes (cached reads never advance streak) */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(4, 40u, 320, 128, 16384, 16384, 16384, 0, 1u, fid, now);
+    in.now_us = now; in.frame_id = fid; in.face_count = 1u;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE && fsm.pend_streak == 1u);
+    /* Two cached (has_probe=0) reads must NOT advance pend_streak or lock! */
+    for (int k = 0; k < 2; ++k) {
+        now += 33000ULL; fid++;
+        faces[0] = make_fsm_obs(4, 40u, 320, 128, 16384, 16384, 16384, 0, 0u, fid - 1u, now - 33000ULL);
+        in.now_us = now; in.frame_id = fid;
+        p0_reid_fsm_step(&fsm, &in, &out);
+        assert(out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE && fsm.pend_streak == 1u);
+    }
+    /* Second independent probe -> now allowed to lock */
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(4, 40u, 320, 128, 16384, 16384, 16384, 0, 1u, fid, now);
+    in.now_us = now; in.frame_id = fid;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state == (uint8_t)P0_STATE_LOCKED && out.active_gid == 4 && (out.out_flags & P0_OUT_FLAG_SWAPPED));
+
+    /* A3: Quarantined bystander (high score but weak A1A -> not dual_strong) filtered BEFORE ranking,
+     * so genuine VIP (gid=1, gen=10) at lower score recovers cleanly instead of being blocked by c1! */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    fsm.shadow.bystander_mask     |= (1u << 3u);
+    fsm.shadow.quar_gen16[3]       = 50u;
+    fsm.shadow.quar_valid_mask    |= (1u << 3u);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(3, 50u, 110, 128, 17200, 21000, 12000, 0, 1u, fid, now); /* quarantined, weak A1A */
+    faces[1] = make_fsm_obs(1, 10u, 100, 128, 15200, 15200, 15200, 0, 1u, fid, now); /* genuine VIP */
+    in.now_us = now; in.frame_id = fid; in.face_count = 2u;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state == (uint8_t)P0_STATE_LOCKED && out.active_gid == 1);
+
+    /* A4: GID recycling during CONFLICT_PAUSE (gid=1, gen=10 -> gen=11):
+     * MUST NOT fast-reacquire on 1 probe, and MUST NOT anchor shadow to teleported recycled gid=1! */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    int16_t orig_pred_cx = (int16_t)(((int32_t)fsm.shadow.cx_q2 + 2) >> 2);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(1, 11u, 320, 128, 14500, 14500, 14500, 0, 1u, fid, now);
+    in.now_us = now; in.frame_id = fid; in.face_count = 1u;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state != (uint8_t)P0_STATE_LOCKED);
+    assert((((int32_t)fsm.shadow.cx_q2 + 2) >> 2) < orig_pred_cx + 30); /* shadow not anchored to cx=320 */
+    /* Recycled gid=1 near pred (cx=100) still requires >= 2 independent probes (never 1-frame original restore) */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(1, 11u, 100, 128, 14500, 14500, 14500, 0, 1u, fid, now);
+    in.now_us = now; in.frame_id = fid; in.face_count = 1u;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(out.state == (uint8_t)P0_STATE_CONFLICT_PAUSE && fsm.pend_streak == 1u);
+
+    /* A5: Invalid shadow (post-PAN) forbids position-relaxed t_reacq for new GID (requires t_lock) */
+    setup_conflict_pause_fsm(&fsm, &now, &fid);
+    now += 33000ULL; fid++;
+    faces[0] = make_fsm_obs(5, 60u, 100, 128, 14500, 14500, 14500, 0, 1u, fid, now);
+    in.now_us = now; in.frame_id = fid; in.gyro_state = P0_GYRO_PAN; in.face_count = 1u;
+    p0_reid_fsm_step(&fsm, &in, &out);
+    assert(fsm.shadow.valid == 0u);
+    assert(out.state != (uint8_t)P0_STATE_LOCKED && out.blue_box_authorized == 0u);
+
+    printf("[PASS] P0-8 (Module A): CONFLICT_PAUSE distant/quarantine/gen16-recycle/cached-probe/no-shadow guards\n");
 }
 
 int main(void) {
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
     test_p0_abi_and_end_to_end();
+    test_module_a_conflict_pause_hardening();
     printf("=== ALL PHASE 2A P0 INTEGRATION TESTS PASSED ===\n");
     return 0;
 }

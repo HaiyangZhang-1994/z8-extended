@@ -1034,30 +1034,87 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
 
     /* Phase 6B: CONFLICT_PAUSE (blue-box paused, identity & shadow_coast preserved!) */
     if (ctx->state == (uint8_t)P0_STATE_CONFLICT_PAUSE) {
+        int32_t orig_obs = p0_find_obs_by_gid(in->faces, n, ctx->last_vip_gid);
+        int orig_obs_valid = (orig_obs >= 0 &&
+                              (!ctx->active_gen_valid ||
+                               in->faces[orig_obs].gen16 == ctx->active_gen16)) ? 1 : 0;
         if (is_new_fid && ctx->shadow.valid) {
-            int32_t loi = p0_find_obs_by_gid(in->faces, n, ctx->last_vip_gid);
-            if (loi >= 0) {
-                p0_shadow_anchor(&ctx->shadow, &in->faces[loi], in->faces, n, ctx->cross_peer_mask, 1, 1);
+            if (orig_obs_valid) {
+                p0_shadow_anchor(&ctx->shadow, &in->faces[orig_obs], in->faces, n, ctx->cross_peer_mask, 1, 1);
             } else {
                 p0_shadow_predict_step(&ctx->shadow);
             }
         }
-        if (ctx->shadow.valid) {
-            out->pred_cx = (int16_t)(((int32_t)ctx->shadow.cx_q2 + 2) >> 2);
-            out->pred_cy = (int16_t)(((int32_t)ctx->shadow.cy_q2 + 2) >> 2);
+        int shadow_ok = ctx->shadow.valid ? 1 : 0;
+        int32_t pred_cx = 0, pred_cy = 0;
+        int64_t max_d2 = 0;
+        if (shadow_ok) {
+            pred_cx = ((int32_t)ctx->shadow.cx_q2 + 2) >> 2;
+            pred_cy = ((int32_t)ctx->shadow.cy_q2 + 2) >> 2;
+            int32_t ref_w = p0_max32((int32_t)ctx->shadow.ref_w, 16);
+            int32_t max_dist = (ref_w * (int32_t)cfg->dist_mult_q4 + 8) >> 4;
+            if (max_dist < 16) max_dist = 16;
+            max_d2 = (int64_t)max_dist * (int64_t)max_dist;
+            out->pred_cx = (int16_t)pred_cx;
+            out->pred_cy = (int16_t)pred_cy;
         }
 
         uint64_t pmax_us = (uint64_t)cfg->conflict_pause_max_ms * UINT64_C(1000);
         if (in->now_us < ctx->conflict_start_ts_us || (in->now_us - ctx->conflict_start_ts_us) > pmax_us) {
             p0_drop_to_unlocked(ctx, 1);
         } else {
+            /* Match original VIP by BOTH last_vip_gid AND active_gen16 so a recycled GID
+             * is treated as a fresh candidate instead of the original locked VIP. */
+            int32_t loi_ev = -1;
+            for (uint32_t i = 0u; i < eval_n; ++i) {
+                if (evals[i].gid == ctx->last_vip_gid &&
+                    (!ctx->active_gen_valid || evals[i].gen16 == ctx->active_gen16)) {
+                    loi_ev = (int32_t)i;
+                    break;
+                }
+            }
+            int orig_healthy = (loi_ev >= 0 && !evals[loi_ev].vetoed &&
+                                evals[loi_ev].fresh_n > 0u &&
+                                evals[loi_ev].avg_sim_q15 >= cfg->t_track_q15) ? 1 : 0;
+
+            /* Pre-filter quarantined / out-of-gate candidates BEFORE c1/c2 ranking so an
+             * ineligible bystander can never occupy c1 and block genuine VIP recovery. */
             int32_t c1 = -1, c2 = -1;
+            int c1_is_orig = 0, c1_is_quar = 0, c1_near_pred = 0, c1_recycled = 0;
             for (uint32_t i = 0u; i < eval_n; ++i) {
                 const p0_slot_eval_t *ev = &evals[i];
+                const p0_face_obs_t  *fo = &in->faces[ev->obs_idx];
                 if (ev->vetoed || !ev->margin_ok || ev->size_tier == (uint8_t)P0_TIER_0_DEGENERATE) continue;
-                if (ev->person != ctx->active_person || ev->avg_sim_q15 < cfg->t_reacq_q15) continue;
+                if (ev->person != ctx->active_person) continue;
+
+                int is_orig = ((int32_t)i == loi_ev) ? 1 : 0;
+                int recycled = (!is_orig && ev->gid == ctx->last_vip_gid) ? 1 : 0;
+                int is_quar = (!is_orig && p0_shadow_is_quarantined(&ctx->shadow, ev->gid, ev->gen16)) ? 1 : 0;
+                int dual_strong = p0_dual_strong_ok(cfg, ev);
+                int near_pred = 0;
+                if (shadow_ok) {
+                    int64_t dx = (int64_t)fo->cv_cx - (int64_t)pred_cx;
+                    int64_t dy = (int64_t)fo->cv_cy - (int64_t)pred_cy;
+                    if (dx * dx + dy * dy <= max_d2) near_pred = 1;
+                }
+
+                if (is_orig) {
+                    if (ev->avg_sim_q15 < cfg->t_reacq_q15) continue;
+                } else if (is_quar) {
+                    if (!dual_strong || ev->avg_sim_q15 < cfg->t_lock_q15) continue;
+                } else if (near_pred) {
+                    if (ev->avg_sim_q15 < cfg->t_reacq_q15) continue;
+                } else {
+                    if (ev->avg_sim_q15 < cfg->t_lock_q15) continue;
+                }
+
                 if (c1 < 0 || ev->avg_sim_q15 > evals[c1].avg_sim_q15) {
-                    c2 = c1; c1 = (int32_t)i;
+                    c2 = c1;
+                    c1 = (int32_t)i;
+                    c1_is_orig   = is_orig;
+                    c1_is_quar   = is_quar;
+                    c1_near_pred = near_pred;
+                    c1_recycled  = recycled;
                 } else if (c2 < 0 || ev->avg_sim_q15 > evals[c2].avg_sim_q15) {
                     c2 = (int32_t)i;
                 }
@@ -1068,37 +1125,49 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
                                    ((int32_t)evals[c1].avg_sim_q15 - (int32_t)evals[c2].avg_sim_q15) < (int32_t)cfg->margin_q15 &&
                                    !p0_a1a_separates(cfg, &evals[c1], &evals[c2])) ? 1 : 0;
                 if (!still_ambig && (p0_tier_samples_ok(ctx, &evals[c1]) || p0_dual_strong_ok(cfg, &evals[c1]))) {
-                    int swapped = (evals[c1].gid != ctx->last_vip_gid) ? 1 : 0;
+                    int swapped = c1_is_orig ? 0 : 1;
                     int swap_allowed = 1;
                     if (swapped) {
-                        /* Never let CONFLICT_PAUSE act as a backdoor around cross_window & delta_swap
-                         * while the original VIP GID is still visible and healthy! */
-                        int32_t loi_ev = -1;
-                        for (uint32_t i = 0u; i < eval_n; ++i) {
-                            if (evals[i].gid == ctx->last_vip_gid) { loi_ev = (int32_t)i; break; }
-                        }
-                        if (loi_ev >= 0) {
+                        uint8_t req_sw = 1u;
+                        if (orig_healthy) {
+                            /* Never let CONFLICT_PAUSE act as a backdoor around cross_window & delta_swap
+                             * while the original VIP GID is still visible and healthy! */
                             const p0_slot_eval_t *le = &evals[loi_ev];
-                            int orig_healthy = (!le->vetoed && le->fresh_n > 0u &&
-                                                le->avg_sim_q15 >= cfg->t_track_q15) ? 1 : 0;
-                            if (orig_healthy) {
-                                int32_t diff = (int32_t)evals[c1].avg_sim_q15 - (int32_t)le->avg_sim_q15;
-                                if (!ctx->cross_window_active || diff <= (int32_t)cfg->delta_swap_q15) {
-                                    swap_allowed = 0;
-                                } else {
-                                    /* Require swap_confirm_frames before swapping out of conflict pause */
-                                    if (ctx->pend_gid != evals[c1].gid) {
-                                        ctx->pend_gid    = evals[c1].gid;
-                                        ctx->pend_person = evals[c1].person;
-                                        ctx->pend_streak = 1u;
-                                    } else if (evals[c1].probed_now && ctx->pend_streak < 255u) {
-                                        ctx->pend_streak++;
-                                    }
-                                    uint8_t req_sw = cfg->swap_confirm_frames;
-                                    if (evals[c1].size_tier == (uint8_t)P0_TIER_1_SMALL && req_sw < 2u) req_sw = 2u;
-                                    if (ctx->pend_streak < req_sw) swap_allowed = 0;
-                                }
+                            int32_t diff = (int32_t)evals[c1].avg_sim_q15 - (int32_t)le->avg_sim_q15;
+                            if (!ctx->cross_window_active || diff <= (int32_t)cfg->delta_swap_q15) {
+                                swap_allowed = 0;
+                            } else {
+                                req_sw = cfg->swap_confirm_frames;
+                                if (evals[c1].size_tier == (uint8_t)P0_TIER_1_SMALL && req_sw < 2u) req_sw = 2u;
                             }
+                        } else {
+                            /* Original VIP vanished, unhealthy, or GID-recycled:
+                             *   - Quarantined bystander or distant/no-shadow candidate: >= 2 independent probes
+                             *   - Recycled GID or Tier-1 small face near pred: >= 2 independent probes
+                             *   - Fresh non-quarantined Tier-2 GID near pred: >= 1 independent probe */
+                            if (c1_is_quar) {
+                                req_sw = (cfg->swap_confirm_frames >= 2u) ? cfg->swap_confirm_frames : 2u;
+                            } else if (!c1_near_pred) {
+                                req_sw = (cfg->cold_confirm_frames >= 2u) ? cfg->cold_confirm_frames : 2u;
+                            } else if (c1_recycled || evals[c1].size_tier == (uint8_t)P0_TIER_1_SMALL) {
+                                req_sw = 2u;
+                            } else {
+                                req_sw = 1u;
+                            }
+                        }
+                        if (swap_allowed) {
+                            /* Independent probe confirmation only: cached reads never advance streak! */
+                            if (ctx->pend_gid != evals[c1].gid || ctx->pend_person != evals[c1].person) {
+                                ctx->pend_gid    = evals[c1].gid;
+                                ctx->pend_person = evals[c1].person;
+                                ctx->pend_streak = evals[c1].probed_now ? 1u : 0u;
+                            } else if (evals[c1].probed_now && ctx->pend_streak < 255u) {
+                                ctx->pend_streak++;
+                            }
+                            if (ctx->pend_streak > evals[c1].fresh_n) {
+                                ctx->pend_streak = evals[c1].fresh_n;
+                            }
+                            if (ctx->pend_streak < req_sw) swap_allowed = 0;
                         }
                     }
                     if (swap_allowed) {
@@ -1110,17 +1179,10 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
                     }
                     /* Swap blocked outside crossing window: if original VIP is still visible & healthy
                      * and no longer ambiguous, resume original VIP cleanly! */
-                    if (!ctx->cross_window_active) {
-                        int32_t loi_ev = -1;
-                        for (uint32_t i = 0u; i < eval_n; ++i) {
-                            if (evals[i].gid == ctx->last_vip_gid) { loi_ev = (int32_t)i; break; }
-                        }
-                        if (loi_ev >= 0 && !evals[loi_ev].vetoed &&
-                            evals[loi_ev].avg_sim_q15 >= cfg->t_track_q15) {
-                            ctx->telem_reacqs++;
-                            p0_commit_lock(ctx, &evals[loi_ev], in->faces, n, 1, 1, is_new_fid, P0_OUT_FLAG_REACQUIRED, out);
-                            return;
-                        }
+                    if (!ctx->cross_window_active && orig_healthy) {
+                        ctx->telem_reacqs++;
+                        p0_commit_lock(ctx, &evals[loi_ev], in->faces, n, 1, 1, is_new_fid, P0_OUT_FLAG_REACQUIRED, out);
+                        return;
                     }
                 }
                 out->state               = ctx->state;
@@ -1134,7 +1196,7 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
                 if (ctx->cross_window_active) out->out_flags |= P0_OUT_FLAG_CROSS_WINDOW;
                 return;
             }
-            if (p0_find_obs_by_gid(in->faces, n, ctx->last_vip_gid) < 0 && ctx->shadow.valid) {
+            if (!orig_obs_valid && ctx->shadow.valid) {
                 ctx->state            = (uint8_t)P0_STATE_COASTING;
                 ctx->shadow.coast_age = 1u;
                 out->state            = ctx->state;

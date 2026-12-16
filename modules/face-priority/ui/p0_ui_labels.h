@@ -99,9 +99,12 @@ static const P0Label4 k_p0_err_save        = P0_LABEL4("Save Failed", "保存失
 
 /* Quick Action Bar */
 #define P0_F20_ACT_ADD_SAMPLE      "补充样本"
+#define P0_F20_ACT_REPLACE_SAMPLE  "重拍样本"
 #define P0_F20_ACT_VIEW_SAMPLES    "查看样本"
 #define P0_F20_ACT_PIN_TOP         "移至首位"
 #define P0_F20_ACT_TOGGLE          "开关此人"
+#define P0_F20_ACT_TOGGLE_OFF      "关闭此人"
+#define P0_F20_ACT_TOGGLE_ON       "开关此人 (已关)"
 #define P0_F20_ACT_DELETE          "删除此人"
 #define P0_F20_ACT_DELETE_CFM      "再按 OK 确认删除"
 
@@ -175,8 +178,13 @@ static const P0Label4 k_p0_err_save        = P0_LABEL4("Save Failed", "保存失
 #define P0_F20_DIR_BTN_CONFIRM     "确定"
 #define P0_F20_DIR_BTN_CLOSE       "关闭"
 #define P0_F20_DIR_BTN_RESHOOT     "重拍"
+#define P0_F20_DIR_BTN_FINISH      "完成"
+#define P0_F20_DIR_BTN_NEXT_SHOT   "再拍一张"
+#define P0_F20_DIR_BTN_NEXT_ALBUM  "再选一张"
 #define P0_F20_DIR_FOOTER_CFM      "◀▶ 选择   OK 确定   MENU 取消"
 #define P0_F20_DIR_FOOTER_ALBUM    "OK 确定   MENU 取消"
+#define P0_F20_DIR_FOOTER_BATCH    "◀▶ 选择   OK 确定   MENU 完成"
+#define P0_F20_DIR_FOOTER_ALB_NEXT "OK 再选一张   MENU 完成"
 #define P0_F20_DIR_SAVING          "正在保存"
 #define P0_F20_DIR_SAVED_TO        "已保存至 P"
 #define P0_F20_DIR_OK_CLOSE        "OK 关闭"

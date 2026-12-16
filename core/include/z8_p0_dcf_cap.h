@@ -47,6 +47,7 @@ typedef struct z8_p0_dcf_cap_dcf {
 
 #define Z8_P0_NPU_LATCH_VALID     (1u << 0)
 #define Z8_P0_NPU_LATCH_HAS_EYES  (1u << 1)
+#define Z8_P0_NPU_LATCH_HAS_HEAD  (1u << 2)
 #define Z8_P0_NPU_LATCH_MISS_SH   8u
 #define Z8_P0_NPU_LATCH_MISS_MASK 0xFFu
 #define Z8_P0_NPU_LATCH_GID_SH    16u
@@ -65,7 +66,9 @@ typedef struct z8_p0_dcf_cap_c2 {
     uint32_t npu_leye_xy;      /* +0x28: eye0 x | (y << 16) in 540x540 sensor space */
     uint32_t npu_reye_xy;      /* +0x2C: eye1 x | (y << 16) in 540x540 sensor space */
     uint32_t dec_orient;       /* +0x30: EXIF orientation (1/3/6/8) from last center decode */
-    uint32_t _res[3];          /* +0x34..0x3F -> 64 B (Line 3, single writer = CPU2) */
+    uint32_t npu_head_xy;      /* +0x34: head x | (y << 16) in 540x540 center-50% sensor space */
+    uint32_t npu_head_wh;      /* +0x38: head w | (h << 16) in 540x540 center-50% sensor space */
+    uint32_t _res[1];          /* +0x3C..0x3F -> 64 B (Line 3, single writer = CPU2) */
 } Z8P0DcfCapC2;
 
 typedef struct z8_p0_dcf_cap_mbox {

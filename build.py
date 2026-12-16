@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--skip-fontzh', action='store_true', help='Skip Stage 3 CJK font overlay (English UI only)')
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')
     ap.add_argument('--main-only', action='store_true', help='Emit raw main.main only (skip Z_8_NNNN.bin packaging)')
+    ap.add_argument('--jobs', type=int, default=0, help='Parallel compile workers (0 = auto CPU count)')
+    ap.add_argument('--no-cache', action='store_true', help='Bypass header-aware .o and CJK font build cache')
 
     args = ap.parse_args(argv)
 
@@ -126,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
         with_nfp_repo=args.with_nfp,
         with_nfp_bundle=args.with_nfp_bundle,
         main_only=args.main_only,
+        jobs=args.jobs,
+        no_cache=args.no_cache,
     )
     print(json.dumps(receipt, indent=2))
     return 0

@@ -15,7 +15,9 @@
 #include "z8_face_geom_v2.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_face_vault.h"
+#include "z8_p0_dcf_cap.h"
 #include "z8_p0_ux_bridge.h"
+#include "p0_ui_labels.h"
 #include "fp_f2_ui.h"
 #include "ext_menu.h"
 
@@ -337,9 +339,428 @@ static void test_persistent_fp_hud_and_60x60_badge(void) {
     z8_ai_host_fp_state = NULL;
 }
 
+static void test_face_reg_bugfixes_and_batch(void) {
+    /* 1. Verify all newly added UI strings have 0 missing glyphs in z8_enroll_font20.h */
+    const char *new_labels[] = {
+        P0_F20_ACT_REPLACE_SAMPLE,
+        P0_F20_ACT_TOGGLE_OFF,
+        P0_F20_ACT_TOGGLE_ON,
+        P0_F20_DIR_BTN_FINISH,
+        P0_F20_DIR_BTN_NEXT_SHOT,
+        P0_F20_DIR_BTN_NEXT_ALBUM,
+        P0_F20_DIR_FOOTER_BATCH,
+        P0_F20_DIR_FOOTER_ALB_NEXT
+    };
+    for (unsigned i = 0u; i < sizeof(new_labels) / sizeof(new_labels[0]); ++i) {
+        assert(z8_enroll_hud_count_missing_glyphs(new_labels[i]) == 0u);
+    }
+
+    /* 2. Bug #1: 4/4 full replacement via Inspector succeeds in-place; auto-add without slot rejects */
+    Z8P0WorkerPlanIn pin;
+    P0EnrollPlan plan;
+    memset(&pin, 0, sizeof(pin));
+    pin.target_1based    = 1u;
+    pin.person_count     = 1u;
+    pin.pend_mask        = P0_PEND_MASK_BOTH;
+    pin.facenp_fp        = 0x12345678u;
+    pin.dim_ok           = 1u;
+    pin.vault_ok         = 1u;
+    pin.target_enabled   = 1u;
+    pin.target_trusted   = 1u;
+    pin.template_count   = 8u; /* 4/4 full (4 poses x 2 backends) */
+    pin.used_pose_mask   = 0x0Fu;
+    pin.existing_core_cnt = 4u;
+    pin.dup_slot         = 0;
+    pin.dup_sim_q15      = 24000;
+    assert(z8_p0_worker_eval_plan(&pin, &plan) == PBF_NO_SLOT);
+    for (uint8_t rp = 1u; rp <= 4u; ++rp) {
+        pin.replace_pose_1based = rp;
+        pin.replace_need_slots  = 0u;
+        assert(z8_p0_worker_eval_plan(&pin, &plan) == PBF_OK);
+        assert(plan.decision == (uint32_t)P0_PLAN_CONFIRM_EXPLICIT_SUPP);
+        assert(plan.assigned_vip == 0);
+        assert(plan.pose_slot == (uint8_t)(rp - 1u));
+    }
+    /* Wrong person must STILL fail closed on explicit replacement */
+    pin.dup_slot = -1;
+    assert(z8_p0_worker_eval_plan(&pin, &plan) == PBF_WRONG_VIP);
+
+    /* 4/4 full VIP clicking Add Sample in Actions jumps to Sample Inspector to pick replacement slot */
+    {
+        P0FaceGridState st;
+        P0GridEvent ev;
+        P0GridPersonSlot slots[8];
+        memset(slots, 0, sizeof(slots));
+        slots[0].valid = 1u; slots[0].enabled = 1u; slots[0].core_count = 4u;
+        p0_face_grid_open(&st, 0u);
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 10u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_OK, 1, 20u, &ev));
+        assert(st.mode == P0_GRID_MODE_ACTIONS && st.action_cursor == P0_QACT_ADD_SAMPLE);
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 30u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_OK, 1, 40u, &ev));
+        assert(ev.action == P0_GRID_ACT_OPEN_INSPECTOR && ev.target_slot == 0);
+    }
+
+    /* Inspector -> Source Picker preserves replace_pose_1based into Z8P0GridDispatch */
+    {
+        memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+        z8_ai_ui_host_state.magic = Z8_AI_UI_STATE_MAGIC;
+        z8_ai_ui_host_state.person_count = 1u;
+        z8_ai_ui_host_state.persons[0].valid = 1u;
+        z8_ai_ui_host_state.persons[0].enabled = 1u;
+        z8_ai_ui_host_state.persons[0].angle_count = 4u;
+        z8_p0_grid_open_source_pick_slot(0u, 3u); /* replace core slot 2 */
+        uint8_t raw[0x60];
+        uint32_t dec[8];
+        Z8P0GridDispatch disp;
+        memset(raw, 0, sizeof(raw));
+        memset(dec, 0, sizeof(dec));
+        assert(z8_p0_grid_handle_keys(1, raw, dec, 100u, &disp));
+        raw[0x2Au] = 1u; /* OK */
+        assert(z8_p0_grid_handle_keys(1, raw, dec, 200u, &disp));
+        assert(disp.start_enroll == 1u);
+        assert(disp.ev.target_slot == 0);
+        assert(disp.replace_pose_1based == 3u);
+    }
+
+    /* 3. Bug #2: Selecting disabled VIP #1 avatar opens Actions menu instead of re-enabling it */
+    {
+        P0FaceGridState st;
+        P0GridEvent ev;
+        P0GridPersonSlot slots[8];
+        memset(slots, 0, sizeof(slots));
+        slots[0].valid = 1u; slots[0].enabled = 0u; slots[0].core_count = 1u;
+        p0_face_grid_open(&st, 0u);
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 10u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_OK, 1, 20u, &ev));
+        assert(ev.action == P0_GRID_ACT_NONE); /* MUST NOT re-enable on avatar select! */
+        assert(st.mode == P0_GRID_MODE_ACTIONS);
+        assert(st.action_cursor == P0_QACT_PIN_OR_TOGGLE);
+        /* Pressing MENU cancels cleanly back to grid without enabling */
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 30u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_MENU, 1, 40u, &ev));
+        assert(ev.action == P0_GRID_ACT_NONE && st.mode == P0_GRID_MODE_BROWSE);
+    }
+
+    /* 4. Bug #3: Disabled VIP avatar renders low-saturation muted color, NOT monochrome B&W */
+    {
+        static Z8FaceVault vault;
+        static uint8_t rgba_on[P0_GRID_BYTES], rgba_off[P0_GRID_BYTES];
+        z8_face_vault_init(&vault);
+        vault.entries[0][0].meta.valid = 1u;
+        /* Warm skin/coral color RGB(224, 140, 104) -> RGB565 */
+        uint16_t warm = (uint16_t)(((224u >> 3u) << 11u) | ((140u >> 2u) << 5u) | (104u >> 3u));
+        for (unsigned i = 0u; i < Z8_FACE_THUMB_PIXELS; ++i) vault.entries[0][0].rgb565[i] = warm;
+        P0FaceGridState st;
+        p0_face_grid_open(&st, 0u);
+        P0GridPersonSlot slots[8];
+        memset(slots, 0, sizeof(slots));
+        slots[0].valid = 1u; slots[0].enabled = 1u; slots[0].has_thumb = 1u; slots[0].core_count = 1u;
+        p0_face_grid_render_rgba(&st, &vault, slots, 0u, rgba_on);
+        slots[0].enabled = 0u;
+        p0_face_grid_render_rgba(&st, &vault, slots, 0u, rgba_off);
+        /* Sample center of tile 0 thumbnail: tx=12+19=31, ty=54+5=59 -> center (81, 109) */
+        const uint8_t *pon  = rgba_on  + (109u * P0_GRID_W + 81u) * 4u;
+        const uint8_t *poff = rgba_off + (109u * P0_GRID_W + 81u) * 4u;
+        assert(pon[0] > 210u && pon[0] > pon[2] + 90u);
+        assert(poff[0] < pon[0] - 40u);                    /* visibly dimmed */
+        assert(poff[0] > poff[1] + 10u && poff[1] > poff[2] + 4u); /* preserves muted color (NOT B&W!) */
+        assert((poff[0] - poff[2]) < (pon[0] - pon[2]) / 2u);      /* lower saturation */
+    }
+
+    /* 5. Bug #4 & #5: Album PBF_DONE/PBF_ERROR OK dismiss + 4-sample batch continuation */
+    {
+        static Z8Pbf p;
+        static Z8FaceVault vault;
+        uint32_t media_ep = 1u;
+        memset(&p, 0, sizeof(p));
+        p.media = &media_ep;
+        z8_face_vault_init(&vault);
+        memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+        z8_ai_ui_host_state.magic = Z8_AI_UI_STATE_MAGIC;
+        z8_ai_ui_host_state.fp_gallery_dirty_gen = 10u;
+        z8_ai_ui_host_state.fp_gallery_saved_gen = 10u;
+        memset(&z8_face_vault_host_ctrl, 0, sizeof(z8_face_vault_host_ctrl));
+        z8_face_vault_host_ctrl.magic = Z8_FACE_VAULT_CTRL_MAGIC;
+        z8_face_vault_host_ctrl.vault_loaded = 1u;
+        z8_face_vault_host_ctrl.vault_dirty_gen = 20u;
+        z8_face_vault_host_ctrl.vault_saved_gen = 20u;
+        z8_face_vault_host_ctrl.vault_ptr_va = (uint64_t)(uintptr_t)&vault;
+        memset(&z8_enroll_shared_host_block, 0, sizeof(z8_enroll_shared_host_block));
+        memset(&z8_p0_ux_host_mbox, 0, sizeof(z8_p0_ux_host_mbox));
+        memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+
+        /* Start first-time new VIP album session (target=0, capture=0) -> auto-enables batch_new */
+        assert(z8_fp_photo_session(0u, 0u) == 1);
+        uint32_t req = z8_enroll_shared_host_block.pb_req_seq;
+        z8_enroll_shared_host_block.pb_seen_ms = req;
+        z8_enroll_shared_host_block.pb_stage   = 3u;
+
+        /* Open Photo #1 via PBK_OPEN */
+        p.available = 100u;
+        p.repeat_at = ((uint64_t)media_ep << 32) | 100u;
+        p.event = PBK_OPEN;
+        assert(z8_pbf_advance(&p, 100u, media_ep, 1u, 1000u) == 1);
+        assert(p.view.phase == PBF_LOADING && p.batch_active == 1u && p.target == 0u);
+
+        /* Simulate save completion of sample 1/4 -> PBF_DONE with batch_cont=1 */
+        p.view.phase = PBF_SAVING;
+        p.gen = 10u; p.vgen = 20u; p.person = 1u; p.pose = 0u;
+        vault.entries[0][0].meta.valid = 1u;
+        z8_ai_ui_host_state.gal_save_status = 2u;
+        z8_ai_ui_host_state.fp_gallery_dirty_gen = 11u;
+        z8_ai_ui_host_state.fp_gallery_saved_gen = 11u;
+        z8_face_vault_host_ctrl.vault_dirty_gen = 21u;
+        z8_face_vault_host_ctrl.vault_saved_gen = 21u;
+        p.job = PBJ_REPLY;
+        p.result = 0u;
+        assert(z8_pbf_advance(&p, 100u, media_ep, 1u, 2000u) == 1);
+        assert(p.view.phase == PBF_DONE && p.view.batch_cont == 1u && p.view.auto_core_cnt == 1u);
+        assert(p.batch_req_seq == req && p.batch_target == 1u && p.batch_gen == 11u && p.batch_vgen == 21u);
+
+        /* Pressing OK on PBF_DONE MUST close overlay (-1) while keeping batch armed for Photo #2! */
+        p.armed = PBF_DONE;
+        p.event = PBK_OK;
+        assert(z8_pbf_advance(&p, 100u, media_ep, 1u, 3000u) == -1);
+        assert(p.view.phase == 0u && p.batch_done_req == 0u && p.batch_req_seq == req);
+
+        /* Opening Photo #2 automatically targets VIP #1 with refreshed gen/vgen */
+        p.available = 101u;
+        p.repeat_at = ((uint64_t)media_ep << 32) | 101u;
+        p.event = PBK_OPEN;
+        assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 4000u) == 1);
+        assert(p.target == 1u && p.request_gen == 11u && p.request_vgen == 21u && p.batch_active == 1u);
+
+        /* Pressing OK on PBF_ERROR in album mode MUST also dismiss cleanly (-1) */
+        p.view.phase = PBF_ERROR; p.view.error = PBF_MULTI_FACE;
+        p.armed = PBF_ERROR; p.event = PBK_OK;
+        assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 5000u) == -1);
+        assert(p.view.phase == 0u);
+
+        /* Simulate reaching 4/4 -> batch_cont clears and OK ends the session */
+        p.available = 102u;
+        p.repeat_at = ((uint64_t)media_ep << 32) | 102u;
+        p.event = PBK_OPEN;
+        assert(z8_pbf_advance(&p, 102u, media_ep, 1u, 6000u) == 1);
+        p.view.phase = PBF_SAVING;
+        p.gen = 11u; p.vgen = 21u; p.person = 1u; p.pose = 3u;
+        vault.entries[0][1].meta.valid = 1u;
+        vault.entries[0][2].meta.valid = 1u;
+        vault.entries[0][3].meta.valid = 1u;
+        z8_ai_ui_host_state.fp_gallery_dirty_gen = 12u;
+        z8_ai_ui_host_state.fp_gallery_saved_gen = 12u;
+        z8_face_vault_host_ctrl.vault_dirty_gen = 22u;
+        z8_face_vault_host_ctrl.vault_saved_gen = 22u;
+        p.job = PBJ_REPLY; p.result = 0u;
+        assert(z8_pbf_advance(&p, 102u, media_ep, 1u, 7000u) == 1);
+        assert(p.view.phase == PBF_DONE && p.view.batch_cont == 0u && p.view.auto_core_cnt == 4u);
+        p.armed = PBF_DONE; p.event = PBK_OK;
+        assert(z8_pbf_advance(&p, 102u, media_ep, 1u, 8000u) == -1);
+        assert(p.batch_done_req == req);
+    }
+
+    /* 6. Shoot-Photo Direct Confirm Z8_P0_DIR_DONE batch continuation (OK->CONTINUE, LEFT+OK->CANCEL) */
+    {
+        static Z8Pbf p;
+        static Z8FaceVault vault;
+        uint32_t media_ep = 1u;
+        memset(&p, 0, sizeof(p));
+        p.media = &media_ep;
+        z8_face_vault_init(&vault);
+        vault.entries[0][0].meta.valid = 1u;
+        memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+        z8_ai_ui_host_state.magic = Z8_AI_UI_STATE_MAGIC;
+        z8_ai_ui_host_state.person_count = 1u;
+        z8_ai_ui_host_state.persons[0].valid = 1u;
+        z8_ai_ui_host_state.persons[0].enabled = 1u;
+        memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+        z8_p0_direct_arm_c0(5u);
+        z8_p0_grid_host_state.dir_c2.direct_req_seq = 5u;
+        z8_p0_grid_host_state.dir_c2.person_1based  = 1u;
+        z8_p0_grid_host_state.dir_c2.flags          = (1u << 1u) | Z8_P0_DIR_FLAG_BATCH_CONT;
+        z8_p0_grid_host_state.dir_c2.direct_phase   = Z8_P0_DIR_DONE;
+        uint8_t raw[0x60]; uint32_t dec[8];
+        memset(raw, 0, sizeof(raw)); memset(dec, 0, sizeof(dec));
+        /* First press OK (default focus_btn=1 -> [再拍一张]) emits Z8_P0_DIR_OP_CONTINUE */
+        raw[0x2Au] = 1u;
+        assert(z8_p0_direct_handle_keys(raw, dec) == 1);
+        assert(z8_p0_grid_host_state.dir_c0.btn_op == Z8_P0_DIR_OP_CONTINUE);
+        /* Release, press LEFT -> focus_btn=0 ([完成]), press OK -> Z8_P0_DIR_OP_CANCEL */
+        raw[0x2Au] = 0u;
+        assert(z8_p0_direct_handle_keys(raw, dec) == 1);
+        raw[0x23u] = 1u; /* LEFT */
+        assert(z8_p0_direct_handle_keys(raw, dec) == 1);
+        assert(z8_p0_grid_host_state.dir_c0.focus_btn == 0u);
+        raw[0x23u] = 0u;
+        assert(z8_p0_direct_handle_keys(raw, dec) == 1);
+        raw[0x2Au] = 1u; /* OK */
+        assert(z8_p0_direct_handle_keys(raw, dec) == 1);
+        assert(z8_p0_grid_host_state.dir_c0.btn_op == Z8_P0_DIR_OP_CANCEL);
+        /* Render DONE screen across all 5 canvas sizes (album batch, shoot batch, 4/4 complete) */
+        static uint8_t pixels[720*480*4 + 16];
+        const unsigned sizes[][2] = {{720,480},{480,720},{672,504},{504,672},{600,380}};
+        for (unsigned i = 0u; i < 5u; ++i) {
+            unsigned w = sizes[i][0], h = sizes[i][1], n = w * h * 4u;
+            memset(pixels + n, 0xA5, 16u);
+            z8_p0_direct_confirm_render_rgba(pixels, w, h, Z8_P0_DIR_DONE, 0u, 1u,
+                (1u << 1u) | Z8_P0_DIR_FLAG_BATCH_CONT | (i == 4u ? Z8_P0_DIR_FLAG_FROM_ALBUM : 0u),
+                1u, NULL, 0u, 0u, &vault);
+            for (unsigned j = 0u; j < 16u; ++j) assert(pixels[n + j] == 0xA5u);
+            z8_p0_direct_confirm_render_rgba(pixels, w, h, Z8_P0_DIR_DONE, 0u, 1u,
+                (4u << 1u) | (i == 4u ? Z8_P0_DIR_FLAG_FROM_ALBUM : 0u),
+                1u, NULL, 0u, 0u, &vault);
+            for (unsigned j = 0u; j < 16u; ++j) assert(pixels[n + j] == 0xA5u);
+        }
+        /* Reset host mailboxes so subsequent HUD tests observe clean dormant state */
+        memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+        memset(&z8_p0_ux_host_mbox, 0, sizeof(z8_p0_ux_host_mbox));
+        memset(&z8_enroll_shared_host_block, 0, sizeof(z8_enroll_shared_host_block));
+        memset(&z8_face_vault_host_ctrl, 0, sizeof(z8_face_vault_host_ctrl));
+    }
+}
+
+static void test_module_c_enroll_crop_geom_and_gates(void) {
+    /* C1: Chin-biased NPU FaceInd + valid HeadInd -> HeadInd dual-anchor lifts crop upward cleanly */
+    Z8PbfBox chin_face = { 170, 220, 200, 200 };
+    Z8PbfBox head_box  = { 150, 110, 240, 270 };
+    Z8PbfBox zero_head = { 0, 0, 0, 0 };
+
+    Z8PbfCropGeom cg_raw = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 0, zero_head, 0, 0, 0, 0, 0, 0, 0);
+    Z8PbfCropGeom cg_dual = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 1, head_box, 0, 0, 0, 0, 0, 1, 0);
+    assert(cg_raw.valid == 1u && cg_dual.valid == 1u);
+    assert(cg_raw.side == 300); /* 1.50x of 200 px face box */
+    assert(cg_dual.y0 < cg_raw.y0 - 30); /* substantial forehead recovery */
+    assert(cg_dual.x0 >= 0 && cg_dual.y0 >= 0 && cg_dual.x0 + cg_dual.side <= 540 && cg_dual.y0 + cg_dual.side <= 540);
+
+    /* C2: Missing HeadInd -> -16% upward fallback for NPU latch; album (use_npu_face_bias=0) stays centered.
+     * With 1.50x + (-16%), even a +20% chin-biased face box has 0 top-border clipping! */
+    Z8PbfCropGeom cg_fb = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 0, zero_head, 0, 0, 0, 0, 0, 1, 0);
+    assert(cg_fb.valid == 1u && cg_fb.side == cg_raw.side && cg_fb.side == 300);
+    assert(cg_raw.y0 - cg_fb.y0 == 32); /* exact 16% of 200 = 32 px upward shift */
+    /* True face top when FaceInd is +20% chin-biased: 220 - 40 = 180; cg_fb.y0 = 138 < 180 -> 42 px headroom! */
+    assert(cg_fb.y0 <= 140);
+
+    /* C2b: LAND5 eye-mouth-centered 64x64 sample-wall vault thumbnail box */
+    {
+        /* Off-center face in 96x96 tile: eyes at y=44 (x=39,67), mouth at y=72 (x=44,62) */
+        const int32_t lm_off[10] = {
+            39 * 256, 44 * 256, 67 * 256, 44 * 256,
+            53 * 256, 58 * 256, 44 * 256, 72 * 256, 62 * 256, 72 * 256
+        };
+        int32_t tx0 = 0, ty0 = 0, tx1 = 0, ty1 = 0;
+        z8_p0_thumb_box_from_land5(lm_off, 28u * 256u, 256, &tx0, &ty0, &tx1, &ty1);
+        assert(tx0 >= 0 && ty0 >= 0 && tx1 <= 96 && ty1 <= 96);
+        assert(tx1 - tx0 == ty1 - ty0 && (tx1 - tx0) == 62);
+        /* Box center must track eye-mouth midpoint (53, 58) cleanly */
+        assert(((tx0 + tx1) / 2) == 53 && ((ty0 + ty1) / 2) == 58);
+
+        /* Extreme top-left corner face still clamps cleanly inside [0..96] */
+        const int32_t lm_corner[10] = {
+            8 * 256, 10 * 256, 26 * 256, 10 * 256,
+            17 * 256, 19 * 256, 11 * 256, 28 * 256, 23 * 256, 28 * 256
+        };
+        z8_p0_thumb_box_from_land5(lm_corner, 18u * 256u, 256, &tx0, &ty0, &tx1, &ty1);
+        assert(tx0 == 0 && ty0 == 0 && tx1 <= 96 && ty1 <= 96 && (tx1 - tx0) >= 36);
+    }
+
+    /* C3: Soft eye-line constraint [38%, 45%] nudges high eyes up and low eyes down, capped at side/8 */
+    Z8PbfCropGeom cg_hi_eye = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 0, zero_head, 1,
+                                                       230, cg_raw.y0 + 50, 310, cg_raw.y0 + 50, 0, 0);
+    Z8PbfCropGeom cg_ok_eye = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 0, zero_head, 1,
+                                                       230, cg_raw.y0 + (cg_raw.side * 41) / 100,
+                                                       310, cg_raw.y0 + (cg_raw.side * 41) / 100, 0, 0);
+    Z8PbfCropGeom cg_lo_eye = z8_pbf_compute_crop_geom(540u, 540u, chin_face, 0, zero_head, 1,
+                                                       230, cg_raw.y0 + (cg_raw.side * 65) / 100,
+                                                       310, cg_raw.y0 + (cg_raw.side * 65) / 100, 0, 0);
+    assert(cg_ok_eye.y0 == cg_raw.y0);
+    assert(cg_hi_eye.y0 < cg_raw.y0 && (cg_raw.y0 - cg_hi_eye.y0) <= (cg_raw.side / 8));
+    assert(cg_lo_eye.y0 > cg_raw.y0 && (cg_lo_eye.y0 - cg_raw.y0) <= (cg_raw.side / 8));
+
+    /* C4: 4-border safe window clamp + oversized face shrinkage (0 border-replication smearing!) */
+    const Z8PbfBox edges[5] = {
+        { 180,   0, 200, 200 }, /* top edge */
+        { 180, 340, 200, 200 }, /* bottom edge */
+        {   0, 170, 200, 200 }, /* left edge */
+        { 340, 170, 200, 200 }, /* right edge */
+        {  30,  30, 480, 480 }  /* oversized (4/3 * 480 = 640 > 540) */
+    };
+    for (unsigned k = 0u; k < 5u; ++k) {
+        Z8PbfCropGeom cg = z8_pbf_compute_crop_geom(540u, 540u, edges[k], 0, zero_head, 0, 0, 0, 0, 0, 1, 0);
+        assert(cg.valid == 1u);
+        assert(cg.x0 >= 0 && cg.y0 >= 0);
+        assert(cg.side >= 32 && cg.side <= 540);
+        assert(cg.x0 + cg.side <= 540 && cg.y0 + cg.side <= 540);
+    }
+
+    /* C5: End-to-end z8_p0_direct_on_decoded + HeadInd latch + HD Strict Gate _ex exact sync
+     * Verifies: pb_det_* stays untouched raw FaceInd while crop_geom shifts up & HD Strict Gate passes! */
+    static uint8_t img_y[540u * 540u];
+    static uint8_t img_uv[540u * 270u];
+    static uint8_t port_buf[160u * 160u * 2u];
+    static Z8Pbf   pbf;
+    for (uint32_t y = 0u; y < 540u; ++y) {
+        for (uint32_t x = 0u; x < 540u; ++x) {
+            img_y[y * 540u + x] = (uint8_t)(80u + ((((x >> 1u) + (y >> 1u)) & 1u) ? 70u : 0u));
+        }
+    }
+    memset(img_uv, 128, sizeof(img_uv));
+    memset(&pbf, 0, sizeof(pbf));
+    memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+    memset(&z8_p0_ux_host_mbox, 0, sizeof(z8_p0_ux_host_mbox));
+    memset(&z8_enroll_shared_host_block, 0, sizeof(z8_enroll_shared_host_block));
+    memset(&z8_p0_dcf_cap_host_mbox, 0, sizeof(z8_p0_dcf_cap_host_mbox));
+
+    z8_p0_ux_host_mbox.c0.magic = Z8_P0_UX_MBOX_MAGIC;
+    z8_p0_grid_host_state.dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_EXTRACTING;
+    z8_enroll_shared_host_block.pb_req_seq = 7u;
+    pbf.request_seq = 7u;
+    pbf.view.image = (Z8PbfImage){ img_y, img_uv, 540u, 540u, 540u };
+
+    /* Latch raw chin-biased FaceInd + HeadInd + eyes (orient = 1) */
+    z8_p0_dcf_cap_host_mbox.c0.magic        = Z8_P0_DCF_CAP_MAGIC;
+    z8_p0_dcf_cap_host_mbox.c2.npu_latch_seq  = 2u;
+    z8_p0_dcf_cap_host_mbox.c2.npu_latch_req  = 7u;
+    z8_p0_dcf_cap_host_mbox.c2.npu_latch_meta = Z8_P0_NPU_LATCH_VALID | Z8_P0_NPU_LATCH_HAS_EYES | Z8_P0_NPU_LATCH_HAS_HEAD;
+    z8_p0_dcf_cap_host_mbox.c2.npu_face_xy    = (uint32_t)170u | ((uint32_t)220u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.npu_face_wh    = (uint32_t)200u | ((uint32_t)200u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.npu_head_xy    = (uint32_t)150u | ((uint32_t)110u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.npu_head_wh    = (uint32_t)240u | ((uint32_t)270u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.npu_leye_xy    = (uint32_t)230u | ((uint32_t)255u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.npu_reye_xy    = (uint32_t)310u | ((uint32_t)255u << 16u);
+    z8_p0_dcf_cap_host_mbox.c2.dec_orient     = 1u;
+
+    z8_p0_direct_on_decoded(&pbf, 1, 0, 1u, 12u, port_buf, UINT64_C(2000000));
+    /* Detection box in mailbox must stay untouched original FaceInd (170, 220, 200, 200) */
+    assert(z8_p0_ux_host_mbox.c2.pb_det_x == 170 && z8_p0_ux_host_mbox.c2.pb_det_y == 220);
+    assert(z8_p0_ux_host_mbox.c2.pb_det_w == 200 && z8_p0_ux_host_mbox.c2.pb_det_h == 200);
+    /* Crop geometry must be valid, shifted upward, and strictly inside 540x540 */
+    assert(pbf.crop_geom.valid == 1u);
+    assert(pbf.crop_geom.y0 < cg_raw.y0 - 30);
+    assert(pbf.crop_geom.x0 >= 0 && pbf.crop_geom.y0 >= 0);
+    assert(pbf.crop_geom.x0 + pbf.crop_geom.side <= 540 && pbf.crop_geom.y0 + pbf.crop_geom.side <= 540);
+    /* Build true 5-pt landmarks in 540x540 space, forward-project into pbf.crop_geom 96x96 tile,
+     * and prove z8_p0_worker_strict_hd_gate_ex accepts it via shared crop_geom! */
+    const int32_t lm_540[10] = { 230, 255, 310, 255, 270, 305, 240, 355, 300, 355 };
+    int32_t q_sym[10];
+    for (unsigned k = 0u; k < 5u; ++k) {
+        q_sym[2u * k]      = ((lm_540[2u * k]      - pbf.crop_geom.x0) * 96 * 256) / pbf.crop_geom.side;
+        q_sym[2u * k + 1u] = ((lm_540[2u * k + 1u] - pbf.crop_geom.y0) * 96 * 256) / pbf.crop_geom.side;
+    }
+    P0HdGateDiag dg;
+    uint32_t g_rc = z8_p0_worker_strict_hd_gate_ex(q_sym, 300u, 24u, 18u, 18u, 8u, 1u, &pbf.crop_geom, &dg);
+    assert(g_rc == 0u);
+    /* Reset host mailboxes so subsequent suites start clean */
+    memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+    memset(&z8_p0_ux_host_mbox, 0, sizeof(z8_p0_ux_host_mbox));
+    memset(&z8_enroll_shared_host_block, 0, sizeof(z8_enroll_shared_host_block));
+    memset(&z8_p0_dcf_cap_host_mbox, 0, sizeof(z8_p0_dcf_cap_host_mbox));
+}
+
 int main(void) {
     test_supplement_pages();
     test_registration_panels();
+    test_face_reg_bugfixes_and_batch();
+    test_module_c_enroll_crop_geom_and_gates();
     memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
     memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
     test_cfg_codecs_and_af_styles();

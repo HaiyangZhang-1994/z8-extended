@@ -472,7 +472,8 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
         const Z8FaceVault *vault = (const Z8FaceVault *)(uintptr_t)
             __atomic_load_n(&z8_face_vault_ctrl()->vault_ptr_va, __ATOMIC_ACQUIRE);
         if (z8_p0_pb_draw_confirm(r, phase, err, v->person, v->target, v->pose, v->fixed,
-                                  v->auto_supp, v->auto_core_cnt,
+                                  v->auto_supp,
+                                  (uint8_t)((v->auto_core_cnt & 7u) | (v->batch_cont ? 0x80u : 0u)),
                                   has_preview ? v->preview : (const uint16_t *)0,
                                   v->preview_w, v->preview_h, vault)) {
             return;
@@ -1101,7 +1102,13 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
             if (p2>(int)cw/2-36) p2=(int)cw/2-36;
             int lx=cx-30-p2, rx=cx+30;
             int py=(54+btn_y-p2-40)/2;
-            const uint16_t *base_px=p0_core_thumb(vault,pnum-1u);
+            const uint16_t *base_px = (const uint16_t *)0;
+            uint32_t pose_idx = (flags >> 8u) & 3u;
+            if (vault && vault->hdr.magic == Z8_FACE_VAULT_MAGIC &&
+                pnum >= 1u && pnum <= 8u && vault->entries[pnum - 1u][pose_idx].meta.valid) {
+                base_px = vault->entries[pnum - 1u][pose_idx].rgb565;
+            }
+            if (!base_px) base_px = p0_core_thumb(vault, pnum - 1u);
             p0_cfill(rgba,cw,ch,lx,py,p2,p2,34,34,34,255);
             if(base_px)
                 p0_cblit_rgb565(rgba,cw,ch,base_px,Z8_FACE_THUMB_W,Z8_FACE_THUMB_H,lx,py,p2,p2);
@@ -1149,24 +1156,57 @@ P0_UX_AIEXT_SEC void z8_p0_direct_confirm_render_rgba(uint8_t           *rgba,
     }
 
     if (phase == (uint32_t)Z8_P0_DIR_DONE) {
-        p0_ctext_center(rgba, cw, ch, cx, top_pad + 24, (int32_t)cw - 24,
+        int batch_cont = ((flags & Z8_P0_DIR_FLAG_BATCH_CONT) != 0u) ? 1 : 0;
+        uint32_t core_cnt = (flags >> 1u) & 7u;
+        uint32_t pose_idx = (flags >> 8u) & 3u;
+        const uint16_t *show_port = has_port ? portrait : (const uint16_t *)0;
+        uint16_t spw = has_port ? pw : 0u, sph = has_port ? ph : 0u;
+        if (!show_port && vault && vault->hdr.magic == Z8_FACE_VAULT_MAGIC &&
+            pnum >= 1u && pnum <= 8u) {
+            if (vault->entries[pnum - 1u][pose_idx].meta.valid) {
+                show_port = vault->entries[pnum - 1u][pose_idx].rgb565;
+            } else {
+                show_port = p0_core_thumb(vault, pnum - 1u);
+            }
+            if (show_port) { spw = Z8_FACE_THUMB_W; sph = Z8_FACE_THUMB_H; }
+        }
+        int32_t title_y = batch_cont ? (top_pad + 16) : (top_pad + 24);
+        p0_ctext_center(rgba, cw, ch, cx, title_y, (int32_t)cw - 24,
                         P0_F20_CFM_SAVED, 40u, 236u, 112u);
-        if (has_port) {
-            const int32_t ps = 160;
-            int32_t px = cx - ps / 2, py = top_pad + 72;
-            p0_cblit_rgb565(rgba, cw, ch, portrait, pw, ph, px, py, ps, ps);
+        int32_t sub_y = top_pad + 172;
+        if (show_port) {
+            int32_t ps = batch_cont ? ((ch >= 460u) ? 140 : 112) : ((ch >= 460u) ? 160 : 136);
+            int32_t px = cx - ps / 2;
+            int32_t py = batch_cont ? (title_y + 38) : (top_pad + 72);
+            p0_cblit_rgb565(rgba, cw, ch, show_port, spw, sph, px, py, ps, ps);
             p0_cstroke(rgba,cw,ch,px-2,py-2,ps+4,ps+4,2,251,214,36,255);
             z8_face_corners(rgba,cw,ch,px-2,py-2,ps+4,ps+4,14,2,0xfbd624ffu);
+            sub_y = py + ps + (batch_cont ? 18 : 24);
         }
-        char sub[32];
+        char sub[40];
         uint32_t sl = 0u;
         char dig[2] = { (char)('0' + (pnum>=1 && pnum<=8?pnum:1)), '\0' };
         sub[0] = '\0';
         p0_dir_str_cat(sub, sizeof(sub), &sl, P0_F20_DIR_SAVED_TO);
         p0_dir_str_cat(sub, sizeof(sub), &sl, dig);
-        p0_ctext_center(rgba, cw, ch, cx, has_port ? (top_pad + 258) : (top_pad + 172),
-                        (int32_t)cw - 24, sub, 255u, 255u, 255u);
-        p0_key_strip(rgba,cw,ch,foot_y,P0_F20_DIR_OK_CLOSE);
+        if (core_cnt >= 1u && core_cnt <= 4u) {
+            char cnt_s[8] = { ' ', ' ', '(', (char)('0' + core_cnt), '/', '4', ')', '\0' };
+            p0_dir_str_cat(sub, sizeof(sub), &sl, cnt_s);
+        }
+        p0_ctext_center(rgba, cw, ch, cx, sub_y, (int32_t)cw - 24, sub, 255u, 255u, 255u);
+        if (batch_cont) {
+            if (from_album) {
+                p0_dir_draw_btn(rgba, cw, ch, cx - bw / 2, btn_y, bw, bh, P0_F20_DIR_BTN_NEXT_ALBUM, 1);
+                p0_key_strip(rgba, cw, ch, foot_y, P0_F20_DIR_FOOTER_ALB_NEXT);
+            } else {
+                int foc_r = (focus_btn != 0u) ? 1 : 0;
+                p0_dir_draw_btn(rgba, cw, ch, lbx, btn_y, bw, bh, P0_F20_DIR_BTN_FINISH, !foc_r);
+                p0_dir_draw_btn(rgba, cw, ch, rbx, btn_y, bw, bh, P0_F20_DIR_BTN_NEXT_SHOT, foc_r);
+                p0_key_strip(rgba, cw, ch, foot_y, P0_F20_DIR_FOOTER_BATCH);
+            }
+        } else {
+            p0_key_strip(rgba,cw,ch,foot_y,P0_F20_DIR_OK_CLOSE);
+        }
         return;
     }
 

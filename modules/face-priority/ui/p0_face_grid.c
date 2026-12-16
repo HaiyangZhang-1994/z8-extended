@@ -118,10 +118,14 @@ static void grid_blit_thumb_scaled(uint8_t *rgba, int32_t dst_x, int32_t dst_y,
             uint8_t g = (uint8_t)((gt * wy0 + gb * fy + 32768) >> 16);
             uint8_t b = (uint8_t)((bt * wy0 + bb * fy + 32768) >> 16);
             if (dimmed) {
-                uint32_t luma = ((uint32_t)r * 77u + (uint32_t)g * 150u + (uint32_t)b * 29u) >> 9u;
-                r = (uint8_t)luma;
-                g = (uint8_t)luma;
-                b = (uint8_t)luma;
+                /* Low-saturation grayish muted color instead of monochrome B&W */
+                uint32_t luma = ((uint32_t)r * 77u + (uint32_t)g * 150u + (uint32_t)b * 29u) >> 8u;
+                uint32_t dr = ((uint32_t)r + luma + 1u) >> 1u;
+                uint32_t dg = ((uint32_t)g + luma + 1u) >> 1u;
+                uint32_t db = ((uint32_t)b + luma + 1u) >> 1u;
+                r = (uint8_t)((dr * 148u + 48u * 108u + 128u) >> 8u);
+                g = (uint8_t)((dg * 148u + 48u * 108u + 128u) >> 8u);
+                b = (uint8_t)((db * 148u + 48u * 108u + 128u) >> 8u);
             }
             grid_set_px(rgba, dst_x + i, dst_y + j, r, g, b, 255u);
         }
@@ -237,6 +241,7 @@ void p0_face_grid_close(P0FaceGridState *st) {
     st->source_target_slot  = -1;
     st->source_from_actions = 0u;
     st->seen_lv             = 0u;
+    st->source_replace_pose = 0u;
     st->dirty_seq++;
 }
 
@@ -360,23 +365,11 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                 st->toast_until_us = now_us + P0_GRID_TOAST_DURATION_US;
                 dirty = 1;
             } else {
-                /* Occupied slot #1 (already top priority):
-                 * if disabled, re-enable immediately; else open Quick Action Bar */
-                if (!slots[0].enabled) {
-                    if (out_ev) {
-                        out_ev->action      = (uint32_t)P0_GRID_ACT_TOGGLE_ENABLE;
-                        out_ev->target_slot = 0;
-                        out_ev->dirty       = 1u;
-                    }
-                    st->toast          = (uint8_t)P0_GRID_TOAST_TOGGLED;
-                    st->toast_until_us = now_us + P0_GRID_TOAST_DURATION_US;
-                } else {
-                    st->mode          = (uint8_t)P0_GRID_MODE_ACTIONS;
-                    st->action_cursor = (uint8_t)P0_QACT_ADD_SAMPLE;
-                    st->del_armed     = 0u;
-                    st->toast         = (uint8_t)P0_GRID_TOAST_ALREADY_TOP;
-                    st->toast_until_us = now_us + P0_GRID_TOAST_DURATION_US;
-                }
+                /* Occupied slot #1 (already top priority): always open Quick Action Bar
+                 * (never silently re-enable a disabled VIP when selecting its avatar!) */
+                st->mode          = (uint8_t)P0_GRID_MODE_ACTIONS;
+                st->action_cursor = (uint8_t)(slots[0].enabled ? P0_QACT_ADD_SAMPLE : P0_QACT_PIN_OR_TOGGLE);
+                st->del_armed     = 0u;
                 dirty = 1;
             }
         } else if ((edge & P0_KEY_DISP) != 0u) {
@@ -409,12 +402,25 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                 st->del_armed = 0u;
                 dirty = 1;
             } else if (st->action_cursor == (uint8_t)P0_QACT_ADD_SAMPLE) {
-                st->mode                = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
-                st->source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
-                st->source_target_slot  = (int8_t)cur;
-                st->source_from_actions = 1u;
-                st->del_armed           = 0u;
-                dirty = 1;
+                if (slots[cur].core_count >= 4u) {
+                    /* All 4 core samples full: open Sample Inspector so user chooses which slot to replace */
+                    st->mode      = (uint8_t)P0_GRID_MODE_BROWSE;
+                    st->del_armed = 0u;
+                    if (out_ev) {
+                        out_ev->action      = (uint32_t)P0_GRID_ACT_OPEN_INSPECTOR;
+                        out_ev->target_slot = (int32_t)cur;
+                        out_ev->dirty       = 1u;
+                    }
+                    dirty = 1;
+                } else {
+                    st->mode                = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
+                    st->source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
+                    st->source_target_slot  = (int8_t)cur;
+                    st->source_from_actions = 1u;
+                    st->source_replace_pose = 0u;
+                    st->del_armed           = 0u;
+                    dirty = 1;
+                }
             } else if (st->action_cursor == (uint8_t)P0_QACT_VIEW_SAMPLES) {
                 st->mode      = (uint8_t)P0_GRID_MODE_BROWSE;
                 st->del_armed = 0u;
@@ -470,6 +476,7 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                                                : (uint8_t)P0_GRID_MODE_BROWSE;
             st->source_target_slot  = -1;
             st->source_from_actions = 0u;
+            st->source_replace_pose = 0u;
             st->del_armed           = 0u;
             dirty = 1;
         } else if ((edge & (P0_KEY_UP | P0_KEY_LEFT)) != 0u) {
@@ -575,7 +582,10 @@ static void grid_render_tile(uint8_t *rgba, const Z8FaceVault *vault,
         const uint16_t *thumb=ps->has_thumb ? p0_core_thumb(vault,slot) : NULL;
         if (thumb) grid_blit_thumb_scaled(rgba,tx+19,ty+5,100,100,thumb,!enabled);
         else grid_draw_text(rgba,tx+49,ty+45,tx+tw,P0_F20_NO_PHOTO,0,190,190,190);
-        if (slot==0u) grid_draw_star9(rgba,tx+4,ty+9,255,255,255);
+        if (slot==0u) {
+            uint8_t sv = enabled ? 255u : 136u;
+            grid_draw_star9(rgba,tx+4,ty+9,sv,sv,sv);
+        }
         P0GStr lbl;
         gstr_init(&lbl);
         if (ps->label[0] != '\0') {
@@ -643,8 +653,10 @@ static void grid_person_page(uint8_t *rgba, const P0FaceGridState *st,
     }
 
     const char *items[P0_QACT_COUNT]={
-        P0_F20_ACT_ADD_SAMPLE, P0_F20_ACT_VIEW_SAMPLES,
-        slot>0 ? P0_F20_ACT_PIN_TOP : P0_F20_ACT_TOGGLE,
+        (person && slots[slot].core_count >= 4u) ? P0_F20_ACT_REPLACE_SAMPLE : P0_F20_ACT_ADD_SAMPLE,
+        P0_F20_ACT_VIEW_SAMPLES,
+        slot>0 ? P0_F20_ACT_PIN_TOP
+               : ((person && !slots[slot].enabled) ? P0_F20_ACT_TOGGLE_ON : P0_F20_ACT_TOGGLE_OFF),
         st->del_armed ? P0_F20_ACT_DELETE_CFM : P0_F20_ACT_DELETE
     };
     if(picking) {

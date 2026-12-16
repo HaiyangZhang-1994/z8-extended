@@ -4,6 +4,7 @@
 #include <stdint.h>
 typedef struct {const uint8_t *y,*uv; uint32_t w,h,stride;} Z8PbfImage;
 typedef struct {int32_t x,y,w,h;} Z8PbfBox;
+typedef struct {int32_t x0,y0,side; uint32_t valid;} Z8PbfCropGeom;
 typedef struct {
     Z8PbfImage image;
     Z8PbfBox boxes[8];
@@ -11,7 +12,7 @@ typedef struct {
     Z8PbfBox rect; uint32_t zoom,detail;
     const uint16_t *preview;
     uint16_t preview_w,preview_h;
-    uint8_t hi_res,auto_tried,target,pose,fixed,auto_supp,auto_core_cnt,_pad_p0;
+    uint8_t hi_res,auto_tried,target,pose,fixed,auto_supp,auto_core_cnt,batch_cont;
 } Z8PbfView;
 enum {PBF_LOADING=1,PBF_SELECT,PBF_CONFIRM,PBF_SAVING,PBF_DONE,PBF_ERROR,PBF_MOVE,PBF_READING,PBF_ANALYZE};
 #define Z8_PBF_HAS_PHOTO_ENROLL_ERRS 1
@@ -70,10 +71,13 @@ typedef struct {
     uint64_t session_at,lease_us;
     uint32_t auto_roi,auto_fallback_done;
     Z8PbfBox auto_box;
+    Z8PbfCropGeom crop_geom;
     uint32_t target,request_gen,request_vgen,request_seq,pose,opened_seq;
     Z8PbfDiag diag;
     uint16_t preview_w,preview_h;
-    uint8_t preview_valid,sn_fallback_tried,fast_tier,_pad_pv;
+    uint8_t preview_valid,sn_fallback_tried,fast_tier,replace_pose_1based;
+    uint8_t batch_active,batch_count,_pad_b[2];
+    uint32_t batch_req_seq,batch_target,batch_gen,batch_vgen,batch_done_req;
     uint8_t tile[96*144];
     uint16_t preview_rgb565[96*96];
 } Z8Pbf;
@@ -99,6 +103,9 @@ void z8_fp_album_tick(void);
 int z8_p0_direct_is_active(void);
 int z8_p0_direct_poll(Z8Pbf *p,uint64_t now_us,int paused,char out_path[32]);
 void z8_p0_direct_on_decoded(Z8Pbf *p,int ok,int n,uint8_t tier,uint16_t decode_ms,uint8_t *portrait_buf_51200,uint64_t now_us);
+Z8PbfCropGeom z8_pbf_compute_crop_geom(uint32_t img_w,uint32_t img_h,Z8PbfBox face_box,
+    int has_head,Z8PbfBox head_box,int has_eyes,int32_t elx,int32_t ely,int32_t erx,int32_t ery,
+    int use_npu_face_bias,int full_override);
 int z8_pbf_cas_job(Z8Pbf *p,uint32_t expected,uint32_t desired);
 void z8_pbf_kick_face_start(void);
 

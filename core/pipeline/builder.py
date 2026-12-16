@@ -10,6 +10,7 @@ stock firmware (Z_8_0311.bin) and this repository's modular sources:
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -20,6 +21,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from core.package import (
@@ -476,6 +479,144 @@ def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
     return out_dir
 
 
+def _parse_depfile(dep_text: str) -> list[str]:
+    text = dep_text.replace('\\\r\n', ' ').replace('\\\n', ' ')
+    m = re.search(r'(?<!\\):', text)
+    if m:
+        text = text[m.end():]
+    deps: list[str] = []
+    cur: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '\\' and i + 1 < n and text[i + 1] in (' ', '\t', '#', '$', '\\'):
+            cur.append(text[i + 1])
+            i += 2
+            continue
+        if ch in (' ', '\t', '\r', '\n'):
+            if cur:
+                deps.append(''.join(cur))
+                cur.clear()
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    if cur:
+        deps.append(''.join(cur))
+    seen: set[str] = set()
+    return [d for d in deps if d and not (d in seen or seen.add(d))]
+
+
+class _ParallelCompiler:
+    """Thread-pool compiler with header-aware (-MD -MF) SHA-256 object cache."""
+
+    def __init__(self, cache_dir: Path, compiler_version: str, *, use_cache: bool = True, max_workers: int = 0) -> None:
+        self.cache_dir = cache_dir
+        self.compiler_version = compiler_version
+        self.use_cache = use_cache and os.environ.get('Z8_NO_CACHE', '0') != '1'
+        self.max_workers = max_workers if max_workers > 0 else max(1, os.cpu_count() or 4)
+        self.jobs: list[tuple[list[str], Path]] = []
+        self._lock = threading.Lock()
+        self._sha_memo: dict[str, tuple[int, str] | None] = {}
+
+    def _sig(self, path_str: str) -> tuple[int, str] | None:
+        with self._lock:
+            if path_str in self._sha_memo:
+                return self._sha_memo[path_str]
+        try:
+            data = Path(path_str).read_bytes()
+            sig: tuple[int, str] | None = (len(data), hashlib.sha256(data).hexdigest())
+        except OSError:
+            sig = None
+        with self._lock:
+            self._sha_memo[path_str] = sig
+        return sig
+
+    def add(self, cmd: list[str], out_obj: Path) -> Path:
+        self.jobs.append((list(cmd), Path(out_obj)))
+        return Path(out_obj)
+
+    def _key(self, cmd: list[str]) -> str:
+        canon: list[str] = []
+        skip = False
+        for tok in cmd:
+            if skip:
+                skip = False
+                continue
+            if tok == '-o':
+                skip = True
+                continue
+            canon.append(tok)
+        return hashlib.sha256(json.dumps([self.compiler_version, canon], separators=(',', ':')).encode()).hexdigest()[:32]
+
+    def _run_one(self, job: tuple[list[str], Path]) -> bool:
+        cmd, out_obj = job
+        out_obj.parent.mkdir(parents=True, exist_ok=True)
+        if not self.use_cache:
+            subprocess.run(cmd, check=True)
+            return False
+        key = self._key(cmd)
+        meta_path = self.cache_dir / f'{key}.json'
+        cached_o = self.cache_dir / f'{key}.o'
+        if meta_path.is_file() and cached_o.is_file():
+            try:
+                deps = json.loads(meta_path.read_text(encoding='utf-8')).get('deps', {})
+                if deps and all(
+                    (sig := self._sig(dp)) is not None and sig[0] == exp[0] and sig[1] == exp[1]
+                    for dp, exp in deps.items()
+                ):
+                    shutil.copy2(cached_o, out_obj)
+                    return True
+            except Exception:
+                pass
+        fd, dep_name = tempfile.mkstemp(prefix='z8ext_dep_', suffix='.d', dir=str(self.cache_dir))
+        os.close(fd)
+        dep_path = Path(dep_name)
+        try:
+            subprocess.run([*cmd, '-MD', '-MF', str(dep_path)], check=True)
+            deps_map: dict[str, list] = {}
+            if dep_path.is_file():
+                for dp in _parse_depfile(dep_path.read_text(encoding='utf-8', errors='replace')):
+                    rp = str(Path(dp).resolve())
+                    sig = self._sig(rp)
+                    if sig is not None:
+                        deps_map[rp] = [sig[0], sig[1]]
+            if deps_map and out_obj.is_file():
+                tid = f'{os.getpid()}.{threading.get_ident()}'
+                tmp_o = self.cache_dir / f'.{key}.{tid}.o.tmp'
+                tmp_m = self.cache_dir / f'.{key}.{tid}.json.tmp'
+                shutil.copy2(out_obj, tmp_o)
+                os.replace(tmp_o, cached_o)
+                tmp_m.write_text(json.dumps({'deps': deps_map}) + '\n', encoding='utf-8')
+                os.replace(tmp_m, meta_path)
+        finally:
+            dep_path.unlink(missing_ok=True)
+        return False
+
+    def flush(self) -> dict[str, object]:
+        if not self.jobs:
+            return {'total': 0, 'hits': 0, 'compiled': 0, 'elapsed_s': 0.0}
+        t0 = time.monotonic()
+        if self.use_cache:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+        batch = list(self.jobs)
+        self.jobs.clear()
+        hits = compiled = 0
+        with ThreadPoolExecutor(max_workers=self.max_workers) as ex:
+            for hit in ex.map(self._run_one, batch):
+                if hit:
+                    hits += 1
+                else:
+                    compiled += 1
+        return {
+            'total': len(batch),
+            'hits': hits,
+            'compiled': compiled,
+            'workers': self.max_workers,
+            'elapsed_s': round(time.monotonic() - t0, 3),
+        }
+
+
 def run_build(
     *,
     stock_pkg: Path,
@@ -490,6 +631,8 @@ def run_build(
     with_nfp_repo: Path | None = None,
     with_nfp_bundle: Path | None = None,
     main_only: bool = False,
+    jobs: int = 0,
+    no_cache: bool = False,
 ) -> dict:
     """Execute full Stage 0-4 modular build from official Z_8_0311.bin."""
     if os.name != 'posix':
@@ -499,7 +642,7 @@ def run_build(
     if missing:
         raise FileNotFoundError(f'Missing repository paths for build plan: {missing[:5]}')
 
-    live_clang, _ = find_compiler(live_clang_name, 21)
+    live_clang, live_clang_ver = find_compiler(live_clang_name, 21)
     opt_movie = find_optional_compiler(movie_clang_name, 18)
     movie_clang = opt_movie[0] if opt_movie else live_clang
 
@@ -511,6 +654,12 @@ def run_build(
 
     out = output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    cc_pool = _ParallelCompiler(
+        cache_dir=out / '.obj_cache',
+        compiler_version=live_clang_ver,
+        use_cache=not no_cache,
+        max_workers=jobs,
+    )
     if not shutil.which('clang-21'):
         shim_dir = out / '_tool_shims'
         shim_dir.mkdir(exist_ok=True)
@@ -792,7 +941,8 @@ def run_build(
             extra = ['-DFX_FREESTANDING'] if name == 'memory.c' else []
             cmd = [live_clang, *common_cflags, *extra, '-I', str(disp_inc), '-I', str(inc_dir),
                    '-c', str(disp_dir / name), '-o', str(o)]
-        subprocess.run(cmd, check=True)
+        cc_pool.add(cmd, o)
+    cc_pool.flush()
 
     pb_stub_addrs = {
         'pb_output_target_enabled':    0x40196000,
@@ -892,7 +1042,7 @@ SECTIONS {
     subprocess.run(['bash', str(filmsim_dir / 'build_filmsim_objs.sh')], env=env_fs, check=True)
 
     # 1b. NEON scaler
-    subprocess.run([
+    cc_pool.add([
         live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11',
         '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
         '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
@@ -901,7 +1051,7 @@ SECTIONS {
         '-I', str(neon_scale), '-I', str(live_src / 'capture'),
         '-c', str(neon_scale / 'live_scale_neon.c'),
         '-o', str(obj / 'filmsim_19-live_scale_neon.c.o'),
-    ], check=True)
+    ], obj / 'filmsim_19-live_scale_neon.c.o')
 
     # 1c. Live Photo 21 units
     live_units = [
@@ -918,7 +1068,7 @@ SECTIONS {
     for rel in live_units:
         o = obj / ('live_' + rel.replace('/', '_') + '.o')
         live_objs.append(o)
-        subprocess.run([
+        cc_pool.add([
             live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline',
             '-ffreestanding', '-fno-builtin',
             '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
@@ -932,8 +1082,8 @@ SECTIONS {
             '-I', str(live_src / 'codec/freestanding'), '-I', str(layer0_dir),
             '-I', str(filmsim_src / 'runtime'), '-I', str(filmsim_src / 'include'),
             '-c', str(live_src / rel), '-o', str(o),
-        ], check=True)
-    filmsim_objs = sorted(obj.glob('filmsim_*.o'))
+        ], o)
+    filmsim_objs = sorted({*obj.glob('filmsim_*.o'), obj / 'filmsim_19-live_scale_neon.c.o'})
 
     # 1d. Core Layer 0 + optional LUT-3D (or zero-overhead stub)
     b1_common = [
@@ -951,23 +1101,23 @@ SECTIONS {
     for rel in ('neon_sentinel.c', 'photo_flight.c', 'smp.c', 'photo_workspace.c', 'layer0_provider.c'):
         o = obj / f'v71r7_b1_{rel}.o'
         b1_objs.append(o)
-        subprocess.run([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
-                        '-c', str(layer0_dir / rel), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
+                     '-c', str(layer0_dir / rel), '-o', str(o)], o)
     o_hooks = obj / 'v71r7_b1_lut_hooks.S.o'
     b1_objs.append(o_hooks)
-    subprocess.run([live_clang, '--target=aarch64-none-elf', '-c', str(layer0_dir / 'lut_hooks.S'),
-                    '-o', str(o_hooks)], check=True)
+    cc_pool.add([live_clang, '--target=aarch64-none-elf', '-c', str(layer0_dir / 'lut_hooks.S'),
+                 '-o', str(o_hooks)], o_hooks)
 
     if plan['lut_3d_enabled']:
         for rel in ('cube.c', 'cube_frame.c', 'layer0_color.c', 'lut_runtime.c'):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            subprocess.run([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
-                            '-c', str(lut_core_dir / rel), '-o', str(o)], check=True)
+            cc_pool.add([live_clang, '-Oz', '-moutline', '-mgeneral-regs-only', *b1_common,
+                         '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         for rel, opt in (('cube_frame_neon.c', '-Os'), ('layer0_color_neon.c', '-Oz')):
             o = obj / f'v71r7_b1_{rel}.o'
             b1_objs.append(o)
-            subprocess.run([live_clang, opt, '-moutline', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], check=True)
+            cc_pool.add([live_clang, opt, '-moutline', *b1_common, '-c', str(lut_core_dir / rel), '-o', str(o)], o)
         b2_flags = [
             '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-Oz', '-moutline', '-std=c11', '-ffreestanding', '-fno-builtin',
             '-fno-pic', '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
@@ -978,12 +1128,12 @@ SECTIONS {
         for rel in ('photo_catalog.c', 'photo_journal.c', 'photo_ui.c', 'photo_worker.c', 'photo_menu_ro_tables.c'):
             o = obj / f'v71r7_b2_{rel}.o'
             b2_objs.append(o)
-            subprocess.run([live_clang, *b2_flags, '-c', str(lut_menu_dir / rel), '-o', str(o)], check=True)
+            cc_pool.add([live_clang, *b2_flags, '-c', str(lut_menu_dir / rel), '-o', str(o)], o)
     else:
         o_stub = obj / 'v71r7_b1_lut_stub.c.o'
         b1_objs.append(o_stub)
-        subprocess.run([live_clang, '-Oz', '-mno-outline', '-mgeneral-regs-only', *b1_common,
-                        '-c', str(REPO_ROOT / 'modules/lut-3d/stub/lut_stub.c'), '-o', str(o_stub)], check=True)
+        cc_pool.add([live_clang, '-Oz', '-mno-outline', '-mgeneral-regs-only', *b1_common,
+                     '-c', str(REPO_ROOT / 'modules/lut-3d/stub/lut_stub.c'), '-o', str(o_stub)], o_stub)
 
     # 1e. Ext menu + slotcard + pair_journal + optional usb-diag + sq-video + xm6_c2_probe
     ext_flags = [
@@ -1016,25 +1166,25 @@ SECTIONS {
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
         ext_objs.append(o)
-        subprocess.run([live_clang, *ext_flags, '-c', str(src_p), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(src_p), '-o', str(o)], o)
     ext_asm_srcs = [sq_src_dir / 'sq_hooks.S']
     if plan.get('usb_diag_enabled'):
         ext_asm_srcs.insert(0, ptp_src_dir / 'z8_nf_ptp_trampoline.S')
     for asm_p in ext_asm_srcs:
         o = obj / f'v71nf_ext_{asm_p.name}.o'
         ext_objs.append(o)
-        subprocess.run([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(asm_p), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(asm_p), '-o', str(o)], o)
 
     # Native Photo f2 Custom Controls (.fp_f2_menu) + P0 Re-ID (.face_reid_p0)
     fpf2_objs: list[Path] = []
     for rel in ('fp_f2_ui.c', 'fp_f2_ro_tables.c'):
         o = obj / f'v71nf_fpf2_{rel}.o'
         fpf2_objs.append(o)
-        subprocess.run([live_clang, *ext_flags, '-c', str(fp_ui / rel), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(fp_ui / rel), '-o', str(o)], o)
     reid_p0_objs: list[Path] = []
     o_fgeom = obj / 'v71nf_reid_z8_face_geom_v2.c.o'
     reid_p0_objs.append(o_fgeom)
-    subprocess.run([live_clang, *ext_flags, '-c', str(aio_src / 'z8_face_geom_v2.c'), '-o', str(o_fgeom)], check=True)
+    cc_pool.add([live_clang, *ext_flags, '-c', str(aio_src / 'z8_face_geom_v2.c'), '-o', str(o_fgeom)], o_fgeom)
 
     # 1e2. AI AF + VIP Face Priority units (.ai_core, .face_ux, .ai_ext, .af_r113, .birdnp_v2, .face_vault, .af_aux, .face_ux_grid, .face_reid_p0, .face_ux_font, .face_ux_p0, .r463_ext)
     fp_common = [
@@ -1064,14 +1214,14 @@ SECTIONS {
     ]:
         o = obj / f'v71nf_aicore_{src_p.name}.o'
         aicore_objs.append(o)
-        subprocess.run([live_clang, *flags_u, '-c', str(src_p), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, *flags_u, '-c', str(src_p), '-o', str(o)], o)
     for asm_p in (fp_ui / 'z8_ai_bluebox_trampoline.S', fp_src / 'el1_hook/z8_faceprio_trampoline.S'):
         o = obj / f'v71nf_aicore_{asm_p.name}.o'
         aicore_objs.append(o)
-        subprocess.run([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(asm_p), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(asm_p), '-o', str(o)], o)
     o_p0_reid = obj / 'v71nf_reid_p0_reid_fsm.c.o'
     reid_p0_objs.append(o_p0_reid)
-    subprocess.run([live_clang, '-Oz', '-mgeneral-regs-only', *fp_common, '-c', str(fp_src / 'p0_reid_fsm.c'), '-o', str(o_p0_reid)], check=True)
+    cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *fp_common, '-c', str(fp_src / 'p0_reid_fsm.c'), '-o', str(o_p0_reid)], o_p0_reid)
 
     aio_common = [
         '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-std=c11', '-ffreestanding', '-fno-builtin',
@@ -1087,28 +1237,28 @@ SECTIONS {
     for s_name in ('z8_ipu_snap_trampoline.S', 'z8_cv_thresh_trampoline.S', 'z8_ipu_dir_lock.S'):
         o = obj / f'v71nf_aiext_{s_name}.o'
         aiext_objs.append(o)
-        subprocess.run([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(aio_src / s_name), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(aio_src / s_name), '-o', str(o)], o)
     for aio_rel in ('z8_ai_async_loader.c', 'z8_ipu_oneshot_snap.c', 'z8_subject_policy_v2.c',
                     'z8_allinone_probe.c', 'z8_route_b_loader.c', 'z8_cv_thresh.c'):
         o = obj / f'v71nf_aiext_{aio_rel}.o'
         aiext_objs.append(o)
-        subprocess.run([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / aio_rel), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / aio_rel), '-o', str(o)], o)
 
     r10_objs: list[Path] = []
     o_b1_s = obj / 'v71nf_r10_z8_hook_b1_trampoline.S.o'
     r10_objs.append(o_b1_s)
-    subprocess.run([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(aio_src / 'z8_hook_b1_trampoline.S'), '-o', str(o_b1_s)], check=True)
+    cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(aio_src / 'z8_hook_b1_trampoline.S'), '-o', str(o_b1_s)], o_b1_s)
     for r10_rel in ('z8_hook_b1_af_roi.c', 'z8_birdnp_runtime.c'):
         o = obj / f'v71nf_r10_{r10_rel}.o'
         r10_objs.append(o)
-        subprocess.run([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / r10_rel), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / r10_rel), '-o', str(o)], o)
     o_fnp_neon = obj / 'v71nf_r10_z8_facenp_neon.c.o'
     r10_objs.append(o_fnp_neon)
-    subprocess.run([live_clang, '-Oz', '-fno-vectorize', '-fno-slp-vectorize', *aio_common, '-c', str(aio_src / 'z8_facenp_neon.c'), '-o', str(o_fnp_neon)], check=True)
+    cc_pool.add([live_clang, '-Oz', '-fno-vectorize', '-fno-slp-vectorize', *aio_common, '-c', str(aio_src / 'z8_facenp_neon.c'), '-o', str(o_fnp_neon)], o_fnp_neon)
     r10m_objs = [obj / 'v71nf_r10m_z8_facenp_runtime.c.o']
-    subprocess.run([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / 'z8_facenp_runtime.c'), '-o', str(r10m_objs[0])], check=True)
+    cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(aio_src / 'z8_facenp_runtime.c'), '-o', str(r10m_objs[0])], r10m_objs[0])
 
-    # Index the same immutable HIF records that the final image will contain.
+    # Index the same immutable HIF records that the final image will contain (cached by font + script SHA-256).
     face_index_args = []
     if plan['font_cjk_enabled']:
         fp = font_path.resolve() if font_path else find_default_font()
@@ -1118,27 +1268,41 @@ SECTIONS {
         s3_fonts = s3 / 'fonts'
         s3_fonts.mkdir(parents=True, exist_ok=True)
         font_zh = REPO_ROOT / 'core/font-cjk'
-        subprocess.run([
-            sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'),
-            '--stock-main', str(stock_main_path), '--ttf', str(fp), '--out-dir', str(s3_fonts),
-        ], check=True)
+        font_key = hashlib.sha256(
+            (sha256_file(fp) + sha256_file(font_zh / 'build_cjk_hif.py') + STOCK_MAIN_SHA256).encode()
+        ).hexdigest()[:24]
+        font_stamp = s3_fonts / '.cjk_cache_key'
+        if (
+            no_cache
+            or not (s3_fonts / 'cjk_ext_1.hif').is_file()
+            or not (s3_fonts / 'cjk_ext_2.hif').is_file()
+            or not font_stamp.is_file()
+            or font_stamp.read_text(encoding='utf-8').strip() != font_key
+        ):
+            subprocess.run([
+                sys.executable, '-B', str(font_zh / 'build_cjk_hif.py'),
+                '--stock-main', str(stock_main_path), '--ttf', str(fp), '--out-dir', str(s3_fonts),
+            ], check=True)
+            font_stamp.write_text(font_key + '\n', encoding='utf-8')
         face_index_args = ['--extra', str(s3_fonts)]
     subprocess.run([sys.executable, '-B', str(REPO_ROOT / 'core/font-cjk/face_outlines.py'),
                     str(stock_main_path), str(obj / 'face_hif.h'), *face_index_args], check=True)
     enrux_objs = [obj / 'v71nf_enrux_z8_enroll_hud_card.c.o']
-    subprocess.run([live_clang, *ext_flags, '-DZ8_FACE_HIF', '-I', str(obj), '-c', str(fp_ui / 'z8_enroll_hud_card.c'), '-o', str(enrux_objs[0])], check=True)
+    cc_pool.add([live_clang, *ext_flags, '-DZ8_FACE_HIF', '-I', str(obj), '-c', str(fp_ui / 'z8_enroll_hud_card.c'), '-o', str(enrux_objs[0])], enrux_objs[0])
     fv_objs: list[Path] = []
     for src_p in (fp_ui / 'z8_voice_prompt.c', fp_ui / 'z8_face_vault.c', aio_m1 / 'z8_m1_u384_arm64.c'):
         o = obj / f'v71nf_fv_{src_p.name}.o'
         fv_objs.append(o)
-        subprocess.run([live_clang, *ext_flags, '-c', str(src_p), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(src_p), '-o', str(o)], o)
     uxgrid_objs = [obj / 'v71nf_uxgrid_z8_face_inspector.c.o']
-    subprocess.run([live_clang, *ext_flags, '-c', str(fp_ui / 'z8_face_inspector.c'), '-o', str(uxgrid_objs[0])], check=True)
+    cc_pool.add([live_clang, *ext_flags, '-c', str(fp_ui / 'z8_face_inspector.c'), '-o', str(uxgrid_objs[0])], uxgrid_objs[0])
     p0ux_objs: list[Path] = []
     for rel in ('p0_face_grid.c', 'p0_strict_enroll.c', 'p0_enroll_plan.c', 'z8_p0_ux_bridge.c'):
         o = obj / f'v71nf_p0ux_{rel}.o'
         p0ux_objs.append(o)
-        subprocess.run([live_clang, *ext_flags, '-c', str(fp_ui / rel), '-o', str(o)], check=True)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(fp_ui / rel), '-o', str(o)], o)
+    s1_cc = cc_pool.flush()
+    print(f"  [Stage 1 CC] {s1_cc['total']} units ({s1_cc['hits']} cached, {s1_cc['compiled']} compiled, {s1_cc['workers']}w) in {s1_cc['elapsed_s']}s", flush=True)
 
     # 1f. Link ELF (read Stage 0 bytes early to chain NFP v0.5.2 hooks dynamically)
     stage0_bytes = s0_main.read_bytes()
@@ -1229,7 +1393,8 @@ SECTIONS {{
     *v71nf_aicore_z8_a1a*.o(.text*)
     *v71nf_aiext_z8_subject_policy_v2.c.o(.text.pol_apply_part_stabilization)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
-    *(.ai_core.r111*)
+    *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_defer .ai_core.r111.hda_identity)
+    *(EXCLUDE_FILE(*filmsim_10-z8_hdf_async.c.o) .ai_core.r111*)
     . = ALIGN(16);
     *v71nf_aicore_*.o(.rodata*)
   }}
@@ -1239,7 +1404,8 @@ SECTIONS {{
     *v71nf_aicore_z8_sim_align.c.o(.text.OUTLINED_FUNCTION_*)
     *filmsim_17-photo_hooks.c.o(.r463_ext)
     *filmsim_14-filmsim_runtime.c.o(.text.filmsim_live_worker_entry)
-    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend .text.z8_hdf_async_on_cleanup .text.z8_hdf_async_on_card_change .text.hda_claim_slot_for_capture .text.z8_hdf_async_release_if_dormant)
+    *filmsim_14-filmsim_runtime.c.o(.text.filmsim_runtime_playback_enter .text.filmsim_photo_worker_step)
     *v71nf_aicore_z8_sim_align.c.o(.text.z8_nv12_crop_land5_roi_48x48_rgb0 .text.sim_sample_uv_q8)
     *v71nf_ext_*.o(.text*)
     *v71nf_aiext_z8_subject_policy_v2.c.o(.text.pol_extract_cand)
@@ -1256,7 +1422,7 @@ SECTIONS {{
   . = 0x401e2000;
   .text : {{
     *filmsim_17-photo_hooks.c.o(.text.z8_np_hook_review_scaler)
-    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_worker_step .text.z8_hdf_async_on_thumbnail .text.z8_hdf_async_on_resize)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_worker_step .text.z8_hdf_async_on_thumbnail .text.hda_builtin_grade_job .text.hda_validate_source_plane .text.hda_ensure_work_slab)
     *(EXCLUDE_FILE({excl}) .text*)
     *(.af_r113.r116.r126 .album_entry)
   }}
@@ -1270,6 +1436,7 @@ SECTIONS {{
   /* Bank .face_ux (0x40958000..0x40960000, 32 KiB) -- retires & zeroes 0x40A06000..0x40A10000 */
   .face_ux 0x40958000 : {{
     *v71nf_enrux_*.o(.text*)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_on_resize .text.z8_hdf_async_on_wait .text.z8_hdf_async_on_thumbnail_resize .text.z8_hdf_async_notify_dcf_closed)
     *v71nf_aicore_z8_nv12_crop.c.o(.text*)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_select_face_backend)
     *v71nf_aiext_z8_allinone_probe.c.o(.text.aio_try_start_next_queued)
@@ -1338,7 +1505,8 @@ SECTIONS {{
     *v71nf_aiext_z8_cv_thresh.c.o(.text.z8_cv_thresh_eval_s2)
     *v71nf_aicore_z8_faceprio_worker.c.o(.ai_ext.r124*)
     *(EXCLUDE_FILE(*v71nf_aicore_z8_ai_bluebox.c.o) .enroll_ux .enroll_ux.*)
-    *(EXCLUDE_FILE(*v71nf_aicore_z8_faceprio_worker.c.o) .face_vault .face_vault.*)
+    *filmsim_10-z8_hdf_async.c.o(.face_vault.hda_ds)
+    *(EXCLUDE_FILE(*v71nf_aicore_z8_faceprio_worker.c.o *filmsim_10-z8_hdf_async.c.o) .face_vault .face_vault.*)
     . = ALIGN(16);
     *v71nf_fv_*.o(.rodata*)
   }}
@@ -1360,7 +1528,8 @@ SECTIONS {{
     *v71nf_aiext_z8_ai_async_loader.c.o(.text*)
     *v71nf_aiext_z8_cv_thresh.c.o(.text*)
     *(.af_r113.r116)
-    *(.af_r113.r116.text*)
+    *filmsim_10-z8_hdf_async.c.o(.face_vault.hda_splice)
+    *(EXCLUDE_FILE(*filmsim_10-z8_hdf_async.c.o *filmsim_14-filmsim_runtime.c.o) .af_r113.r116.text*)
     . = ALIGN(16);
     *v71nf_r10_z8_hook_b1_trampoline.S.o(.rodata*)
     *v71nf_r10_z8_hook_b1_af_roi.c.o(.rodata*)
@@ -1400,6 +1569,7 @@ SECTIONS {{
 
   .face_reid_p0 0x40b01000 : {{
     *v71nf_reid_*.o(.text*)
+    *filmsim_10-z8_hdf_async.c.o(.af_r113.r116.text.hda_compact)
     *(.face_reid_p0 .face_reid_p0.text*)
     . = ALIGN(16);
     *v71nf_reid_*.o(.rodata*)
@@ -1409,6 +1579,8 @@ SECTIONS {{
 
   .face_ux_font 0x40b1b000 : {{
     *(.face_ux_font.draw)
+    *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_commit .face_vault.hda_review)
+    *filmsim_14-filmsim_runtime.c.o(.af_r113.r116.text.hda_guard)
     *v71nf_enrux_*.o(.rodata*)
     *(.face_ux_font .face_ux_font.*)
   }}
@@ -1480,7 +1652,7 @@ SECTIONS {{
         'z8_np_hook_resize', 'z8_np_hook_thumbnail', 'z8_np_hook_cleanup',
         'z8_np_wait64_stub', 'z8_np_wait54_stub', 'z8_np_thumbnail_resize_stub',
         'z8_np_engine19_stub', 'z8_np_engine19_job2_stub', 'z8_np_engine21_stub',
-        'z8_np_review_scaler1_stub', 'z8_np_review_scaler2_stub',
+        'z8_np_review_scaler1_stub', 'z8_np_review_scaler2_stub', 'z8_np_hook_review_func',
         'z8_np_hevc19_start_stub', 'z8_np_hevc19_finish_stub', 'z8_np_hevc20_sync_stub',
         'z8_np_mn_inject_stub',
         # Layer 0 + Power + S&Q + FacePrio / AI / CVT1
@@ -1554,9 +1726,10 @@ SECTIONS {{
         o = pb_obj_dir / f'pb_{name}.o'
         pb_objs.append(o)
         if name.endswith('.S'):
-            subprocess.run([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(pb_dir / name), '-o', str(o)], check=True)
+            cc_pool.add([live_clang, '--target=aarch64-none-elf', '-mcpu=cortex-a53', '-c', str(pb_dir / name), '-o', str(o)], o)
         else:
-            subprocess.run([live_clang, *pb_cflags, '-c', str(pb_dir / name), '-o', str(o)], check=True)
+            cc_pool.add([live_clang, *pb_cflags, '-c', str(pb_dir / name), '-o', str(o)], o)
+    cc_pool.flush()
 
     # Extract ELF banks & symbols from payload.elf
     elf_bytes = elf1.read_bytes()

@@ -139,7 +139,7 @@ typedef struct p0_face_grid_state {
     int8_t   source_target_slot;  /* -1 = new person, 0..7 = target VIP supplement */
     uint8_t  source_from_actions; /* 1 if picker was opened from Quick Action Bar */
     uint8_t  seen_lv;             /* 1 once LiveView observed */
-    uint8_t  _pad0;
+    uint8_t  source_replace_pose; /* 0 = auto free slot, 1..4 = explicit replace core slot 0..3 */
     uint32_t dirty_seq;           /* Monotonic redraw counter */
     uint64_t toast_until_us;      /* Monotonic expiry for toast pill */
 } P0FaceGridState;

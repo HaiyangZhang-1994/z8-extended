@@ -1379,7 +1379,7 @@ ENROLL_WIRE_SECTION uint32_t z8_enroll_s2_intercept_c(uint32_t full_down) {
             if (ss >= Z8_FACE_VAULT_CORE_SLOTS || vc->insp_del_armed) return 1u;
             z8_face_insp_close();
             if (ai_in_photo_lv()) {
-                z8_p0_grid_open_source_pick((uint8_t)ps);
+                z8_p0_grid_open_source_pick_slot((uint8_t)ps, (uint8_t)(ss + 1u));
             }
         }
         return 1u;
@@ -1497,6 +1497,8 @@ static PBF_462 int pbf_key(Z8Pbf *p,uint32_t hk,const uint8_t *raw,uint32_t *d,u
         else if(now>=PBF_GET(p->repeat_at)){edge=keys;PBF_SET(p->repeat_at,now+85000);}
     }
     uint32_t target=PBF_GET(p->available);
+    if (!visible && PBF_GET(p->batch_done_req) == PBF_GET(z8_enroll_shared_state()->pb_req_seq) &&
+        PBF_GET(p->batch_done_req) != 0u) return 0;
     if (!visible && !keys && !old && target && p->media && !PBF_GET(p->event)) {
         if (z8_pbf_try_auto_open(p, target, PBF_GET(*p->media))) return 1;
     }
@@ -1554,8 +1556,23 @@ static PBF_UI int pbf_crop(Z8Pbf *p) {
         return 0;
     }
     p->face_px=(uint32_t)b.w;
-    int32_t side=(v->fixed && PBF_GET(z8_p0_ux_mbox()->c2.pb_override_used))?(int32_t)i->w:((b.w>b.h?b.w:b.h)*4)/3;
-    int32_t x0=b.x+(b.w-side)/2,y0=b.y+(b.h-side)/2;
+    Z8PbfCropGeom cg = p->crop_geom;
+    if (!cg.valid || cg.side < 32 || cg.x0 < 0 || cg.y0 < 0 ||
+        cg.x0 + cg.side > (int32_t)i->w || cg.y0 + cg.side > (int32_t)i->h) {
+        Z8PbfBox zhead = { 0, 0, 0, 0 };
+        cg = z8_pbf_compute_crop_geom(
+            i->w, i->h, b, 0, zhead, 0, 0, 0, 0, 0, 0,
+            (v->fixed && PBF_GET(z8_p0_ux_mbox()->c2.pb_override_used)) ? 1 : 0
+        );
+        if (!cg.valid) {
+            p->diag.fail_code=PBF_Q_CROP;
+            p->diag.fail_stage=1u;
+            return 0;
+        }
+        p->crop_geom = cg;
+    }
+    int32_t side=cg.side;
+    int32_t x0=cg.x0,y0=cg.y0;
     int32_t max_x_q8=((int32_t)i->w-1)*256;
     int32_t max_y_q8=((int32_t)i->h-1)*256;
     for (int32_t y=0;y<96;y++){
@@ -1608,6 +1625,7 @@ static PBF_462 void pbf_cancel(Z8Pbf *p){
     else if(s==PBJ_READY)
         __atomic_compare_exchange_n(&p->job,&s,PBJ_ABORT,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED);
     p->auto_roi=0u;
+    p->crop_geom.valid=0u;
     p->view.preview=0;
     pbf_page(p,0u,0u);
 }
@@ -1652,6 +1670,7 @@ static PBF_ZOOM int pbf_start_analyze(Z8Pbf *p,uint64_t now) {
         pbf_page(p,PBF_ERROR,PBF_SOURCE);
         return 1;
     }
+    p->crop_geom.valid=0u;
     if (!pbf_crop(p)) {
         pbf_page(p,PBF_ERROR,p->diag.fail_code?p->diag.fail_code:PBF_Q_SMALL);
         return 1;
@@ -1847,17 +1866,35 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
         volatile Z8EnrollSharedBlock *session = z8_enroll_shared_state();
         uint32_t request = PBF_GET(session->pb_req_seq);
         if (!request || request != session->pb_seen_ms || session->pb_stage < 2u ||
-            session->pb_abort_seq == request ||
+            session->pb_abort_seq == request || PBF_GET(p->batch_done_req) == request ||
             (session->photo_capture && session->photo_shot_seq != request)) return 0;
         p->request_seq  = request;
-        p->request_gen  = session->photo_gen;
-        p->request_vgen = session->photo_vgen;
-        p->target       = session->photo_target;
+        if (!session->photo_capture && p->batch_req_seq == request &&
+            p->batch_target >= 1u && p->batch_target <= 8u) {
+            p->request_gen         = p->batch_gen;
+            p->request_vgen        = p->batch_vgen;
+            p->target              = p->batch_target;
+            p->replace_pose_1based = 0u;
+            p->batch_active        = 1u;
+        } else {
+            const volatile Z8FaceP0UxMbox *um = z8_p0_ux_mbox();
+            uint8_t repl = 0u, bnew = 0u;
+            if (PBF_GET(um->c0.magic) == Z8_P0_UX_MBOX_MAGIC && um->c0.reserved[1] == request) {
+                if (um->c0.reserved[0] <= 4u) repl = (uint8_t)um->c0.reserved[0];
+                if ((um->c0.reserved[2] & Z8_P0_SESS_FLAG_BATCH_NEW) != 0u) bnew = 1u;
+            }
+            p->request_gen         = session->photo_gen;
+            p->request_vgen        = session->photo_vgen;
+            p->target              = session->photo_target;
+            p->replace_pose_1based = repl;
+            p->batch_active        = bnew;
+        }
         if (p->target > 8u || request != PBF_GET(session->pb_req_seq)) return 0;
         v->target        = (uint8_t)p->target;
         v->fixed         = (uint8_t)(session->photo_capture ? 1u : 0u);
         v->auto_supp     = 0u;
         v->auto_core_cnt = 0u;
+        v->batch_cont    = 0u;
         p->id=id;p->epoch=epoch;p->source_key=key;
         p->started=now;p->session_at=now;PBF_SET(p->lease_us,now);
         PBF_SET(p->cancel,0u);
@@ -1878,6 +1915,10 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
         now<p->session_at || now<p->started ||
         now-p->session_at>UINT64_C(90000000) ||
         (event==PBK_BACK && !back_stays)) {
+        if (event==PBK_BACK && v->phase==PBF_DONE) {
+            p->batch_req_seq = 0u;
+            PBF_SET(p->batch_done_req, p->request_seq);
+        }
         pbf_cancel(p);return -1;
     }
     if (v->fixed) {
@@ -1892,6 +1933,21 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
     }
     /* The GUI may detach or become obstructed after the key interrupt. */
     if (event!=PBK_BACK && PBF_GET(p->armed)!=v->phase) event=0u;
+    if (v->phase == PBF_DONE) {
+        if (event == PBK_OK) {
+            if (!v->batch_cont) {
+                p->batch_req_seq = 0u;
+                PBF_SET(p->batch_done_req, p->request_seq);
+            }
+            pbf_cancel(p);
+            return -1;
+        }
+        return 1;
+    }
+    if (v->phase == PBF_ERROR && event == PBK_OK) {
+        pbf_cancel(p);
+        return -1;
+    }
     if ((v->phase==PBF_SELECT || v->phase==PBF_CONFIRM) &&
         (v->count>8u || v->sel>=v->count)) {
         pbf_page(p,PBF_ERROR,PBF_NOFACE);return 1;
@@ -2074,9 +2130,37 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
                 if (status==2u && vc->vault_loaded && vc->magic==Z8_FACE_VAULT_CTRL_MAGIC &&
                     u->fp_gallery_saved_gen==p->gen+1u && u->fp_gallery_dirty_gen==p->gen+1u &&
                     vc->vault_saved_gen==p->vgen+1u && vc->vault_dirty_gen==p->vgen+1u) {
-                    v->person=p->person;
+                    uint32_t post_cnt = 1u;
+                    if (p->person >= 1u && p->person <= 8u) {
+                        const Z8FaceVault *vv = (const Z8FaceVault *)(uintptr_t)PBF_GET(vc->vault_ptr_va);
+                        if (vv && vv->hdr.magic == Z8_FACE_VAULT_MAGIC) {
+                            uint32_t cnt = 0u;
+                            for (uint32_t si = 0u; si < Z8_FACE_VAULT_CORE_SLOTS; ++si) {
+                                if (vv->entries[p->person - 1u][si].meta.valid) cnt++;
+                            }
+                            if (cnt >= 1u) post_cnt = cnt;
+                        } else {
+                            post_cnt = (uint32_t)(v->auto_core_cnt + 1u);
+                            if (post_cnt > 4u) post_cnt = 4u;
+                        }
+                    }
+                    v->person        = p->person;
+                    v->pose          = (uint8_t)p->pose;
+                    v->auto_core_cnt = (uint8_t)post_cnt;
+                    if (!v->fixed && p->batch_active && !v->auto_supp && post_cnt < 4u &&
+                        p->person >= 1u && p->person <= 8u) {
+                        p->batch_req_seq = p->request_seq;
+                        p->batch_target  = p->person;
+                        p->batch_gen     = p->gen + 1u;
+                        p->batch_vgen    = p->vgen + 1u;
+                        p->batch_count   = (uint8_t)post_cnt;
+                        v->batch_cont    = 1u;
+                    } else {
+                        p->batch_req_seq = 0u;
+                        v->batch_cont    = 0u;
+                    }
                     z8_p0_pb_publish_save_result((p->person >= 1u && p->person <= 8u) ? (int32_t)(p->person - 1u) : -1,
-                                                 (uint32_t)(v->auto_core_cnt + 1u), 0u, vc->vault_saved_gen);
+                                                 post_cnt, 0u, vc->vault_saved_gen);
                     pbf_page(p,PBF_DONE,0u);
                 } else if(status==3u || now-p->started>UINT64_C(12000000)) err=PBF_SAVE;
                 else return 1;
@@ -2142,7 +2226,8 @@ PBF_462 int z8_pbf_try_auto_open(Z8Pbf *p, uint32_t id, uint32_t epoch) {
     return 1;
 }
 
-PBF_462 int z8_fp_photo_session(uint32_t target, uint32_t capture) {
+PBF_462 int z8_fp_photo_session_ex(uint32_t target, uint32_t capture,
+                                   uint32_t replace_pose_1based, uint32_t session_flags) {
     Z8EnrollSharedBlock *sh = z8_enroll_shared_ensure_init();
     if (sh) {
         volatile Z8AiUiState *ui = z8_ai_ui_state();
@@ -2165,6 +2250,11 @@ PBF_462 int z8_fp_photo_session(uint32_t target, uint32_t capture) {
         if (capture) {
             z8_p0_direct_arm_c0(nxt);
         }
+        z8_p0_ux_mbox_ensure_init();
+        volatile Z8FaceP0UxMbox *um = z8_p0_ux_mbox();
+        um->c0.reserved[0] = (replace_pose_1based <= 4u) ? replace_pose_1based : 0u;
+        um->c0.reserved[1] = nxt;
+        um->c0.reserved[2] = session_flags;
         z8_p0_ux_publish_session_start((int32_t)target - 1,
                                        capture ? (uint32_t)P0_SRC_PHOTO_CAPTURE : (uint32_t)P0_SRC_ALBUM,
                                        Z8_P0_STRICT_FLAG_NONE);
@@ -2172,6 +2262,11 @@ PBF_462 int z8_fp_photo_session(uint32_t target, uint32_t capture) {
         return 1;
     }
     return 0;
+}
+
+PBF_462 int z8_fp_photo_session(uint32_t target, uint32_t capture) {
+    return z8_fp_photo_session_ex(target, capture, 0u,
+                                  (target == 0u) ? Z8_P0_SESS_FLAG_BATCH_NEW : 0u);
 }
 /* Single-writer CPU0 key guard for direct Menu->Playback entry (0 LL/SC).
  * Only writes pb_ok_rel_seq / pb_abort_seq via stlr; never injects fake Play. */
@@ -2244,6 +2339,8 @@ static PBF_462 void p0_npu_latch_clear(volatile Z8P0DcfCapMbox *dc, uint32_t req
     dc->c2.npu_face_wh    = 0u;
     dc->c2.npu_leye_xy    = 0u;
     dc->c2.npu_reye_xy    = 0u;
+    dc->c2.npu_head_xy    = 0u;
+    dc->c2.npu_head_wh    = 0u;
     __atomic_thread_fence(__ATOMIC_RELEASE);
     PBF_SET(dc->c2.npu_latch_seq, (s + 2u) & ~1u);
 }
@@ -2321,11 +2418,13 @@ static PBF_462 void guide_tick(volatile Z8EnrollSharedBlock *sh) {
                 if (fx + fw > 540) fw = 540 - fx;
                 if (fy + fh > 540) fh = 540 - fy;
                 if (fw >= 72 && fh >= 72) {
-                    bb_disp_rect_t le = { 0 }, re = { 0 };
+                    bb_disp_rect_t le = { 0 }, re = { 0 }, hb = { 0 };
                     bb_project_part_to_disp(&pc, locked_g, Z8_CAT_LEYE_IND, &le);
                     bb_project_part_to_disp(&pc, locked_g, Z8_CAT_REYE_IND, &re);
-                    uint32_t has_eyes = 0u;
+                    bb_project_part_to_disp(&pc, locked_g, Z8_CAT_HEAD_IND, &hb);
+                    uint32_t has_eyes = 0u, has_head = 0u;
                     int32_t lx = 0, ly = 0, rx = 0, ry = 0;
+                    int32_t hx = 0, hy = 0, hw = 0, hh = 0;
                     if (le.valid && re.valid && fid == PBF_GET(pc.db->frame_id)) {
                         lx = ((le.cx - 128) * 540 + 64) / 128;
                         ly = ((le.cy -  64) * 540 + 64) / 128;
@@ -2340,17 +2439,33 @@ static PBF_462 void guide_tick(volatile Z8EnrollSharedBlock *sh) {
                             has_eyes = 1u;
                         }
                     }
+                    if (hb.valid && hb.w > 0 && hb.h > 0 && fid == PBF_GET(pc.db->frame_id)) {
+                        hx = ((hb.x - 128) * 540 + 64) / 128;
+                        hy = ((hb.y -  64) * 540 + 64) / 128;
+                        hw = (hb.w * 540 + 64) / 128;
+                        hh = (hb.h * 540 + 64) / 128;
+                        if (hx < 0) { hw += hx; hx = 0; }
+                        if (hy < 0) { hh += hy; hy = 0; }
+                        if (hx + hw > 540) hw = 540 - hx;
+                        if (hy + hh > 540) hh = 540 - hy;
+                        if (hw >= 48 && hh >= 48) {
+                            has_head = 1u;
+                        }
+                    }
                     uint32_t s = dc->c2.npu_latch_seq;
                     PBF_SET(dc->c2.npu_latch_seq, (s + 1u) | 1u);
                     __atomic_thread_fence(__ATOMIC_RELEASE);
                     dc->c2.npu_latch_req  = req;
                     dc->c2.npu_latch_meta = Z8_P0_NPU_LATCH_VALID |
                                             (has_eyes ? Z8_P0_NPU_LATCH_HAS_EYES : 0u) |
+                                            (has_head ? Z8_P0_NPU_LATCH_HAS_HEAD : 0u) |
                                             (((uint32_t)locked_g->group_id & 0xFFu) << Z8_P0_NPU_LATCH_GID_SH);
                     dc->c2.npu_face_xy    = ((uint32_t)fx & 0xFFFFu) | (((uint32_t)fy & 0xFFFFu) << 16u);
                     dc->c2.npu_face_wh    = ((uint32_t)fw & 0xFFFFu) | (((uint32_t)fh & 0xFFFFu) << 16u);
                     dc->c2.npu_leye_xy    = has_eyes ? (((uint32_t)lx & 0xFFFFu) | (((uint32_t)ly & 0xFFFFu) << 16u)) : 0u;
                     dc->c2.npu_reye_xy    = has_eyes ? (((uint32_t)rx & 0xFFFFu) | (((uint32_t)ry & 0xFFFFu) << 16u)) : 0u;
+                    dc->c2.npu_head_xy    = has_head ? (((uint32_t)hx & 0xFFFFu) | (((uint32_t)hy & 0xFFFFu) << 16u)) : 0u;
+                    dc->c2.npu_head_wh    = has_head ? (((uint32_t)hw & 0xFFFFu) | (((uint32_t)hh & 0xFFFFu) << 16u)) : 0u;
                     __atomic_thread_fence(__ATOMIC_RELEASE);
                     PBF_SET(dc->c2.npu_latch_seq, (s + 2u) & ~1u);
                 }
@@ -2590,10 +2705,11 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
 #endif
                 if (!is_video_sw) {
                     uint32_t t1 = (disp.ev.target_slot >= 0) ? (uint32_t)(disp.ev.target_slot + 1) : 0u;
+                    uint32_t sflg = (t1 == 0u) ? Z8_P0_SESS_FLAG_BATCH_NEW : 0u;
                     if (disp.ev.enroll_source == (uint32_t)P0_SRC_PHOTO_CAPTURE) {
-                        (void)z8_fp_photo_session(t1, 1u);
+                        (void)z8_fp_photo_session_ex(t1, 1u, disp.replace_pose_1based, sflg);
                     } else if (disp.ev.enroll_source == (uint32_t)P0_SRC_ALBUM && play_ok) {
-                        if (z8_fp_photo_session(t1, 0u)) {
+                        if (z8_fp_photo_session_ex(t1, 0u, disp.replace_pose_1based, sflg)) {
 #if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
                             ((void (*)(void))(uintptr_t)UINT64_C(0x403b1bb0))();
 #endif
@@ -2618,8 +2734,10 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
                                   Z8_NF_SAVE_FACEGAL | Z8_NF_SAVE_FACEVAULT, __ATOMIC_RELEASE);
             }
             if (reenter_slot >= 0 && in_lv) {
-                /* r4: Sample Inspector OK jumps directly to 2-entry Supplement Source Picker! */
-                z8_p0_grid_open_source_pick((uint8_t)reenter_slot);
+                /* r4: Sample Inspector OK jumps directly to 2-entry Supplement/Replace Source Picker! */
+                uint32_t sel_s = z8_face_vault_ctrl()->insp_sel_sample & 7u;
+                z8_p0_grid_open_source_pick_slot((uint8_t)reenter_slot,
+                    (sel_s < Z8_FACE_VAULT_CORE_SLOTS) ? (uint8_t)(sel_s + 1u) : 0u);
             }
             return;
         }

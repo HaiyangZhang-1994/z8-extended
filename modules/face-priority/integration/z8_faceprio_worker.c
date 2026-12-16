@@ -5403,6 +5403,7 @@ typedef struct fp_p0_step_args {
 static FP_P0_REID_SEC void fp_p0_reid_sync_cfg(
     z8_fp_worker_ctx_t                 *ctx,
     volatile const z8_faceprio_state_t *st,
+    volatile Z8AiUiState               *ui,
     uint32_t                            multi_vip_policy,
     int32_t                             base_thresh
 ) {
@@ -5463,18 +5464,38 @@ static FP_P0_REID_SEC void fp_p0_reid_sync_cfg(
     }
 
     if (!has_override) {
+        /* Always recompute sensitivity-linked thresholds cleanly so switching Strict <-> Standard <-> Loose
+         * or leaving an external P0_REID_MBOX override never leaves stale thresholds behind. */
+        uint32_t sens = ui ? __atomic_load_n(&ui->fp_sensitivity, __ATOMIC_ACQUIRE) : Z8_FP_SENS_STANDARD;
+        int32_t def_lock  = P0_DEF_T_LOCK_Q15;  /* Standard: 0.460 */
+        int32_t def_track = P0_DEF_T_TRACK_Q15; /* Standard: 0.360 */
+        int32_t def_reacq = P0_DEF_T_REACQ_Q15; /* Standard: 0.420 */
+        if (sens == Z8_FP_SENS_STRICT) {
+            def_lock  = 17695; /* Strict: 0.540 */
+            def_track = 12780; /* Strict: 0.390 (gentle hysteresis) */
+            def_reacq = 15073; /* Strict: 0.460 */
+        } else if (sens == Z8_FP_SENS_LOOSE) {
+            def_lock  = 13107; /* Loose:  0.400 */
+            def_track = 11796; /* Loose:  0.360 */
+            def_reacq = 13107; /* Loose:  0.400 (clamped <= t_lock) */
+        }
+        int32_t eff_lock = def_lock;
+        if (base_thresh != Z8_FP_DEFAULT_SIM_THRESH_Q15 && base_thresh >= 6554 && base_thresh <= 30000) {
+            eff_lock = base_thresh;
+        }
+        if (def_reacq > eff_lock)  def_reacq = eff_lock;
+        if (def_track > def_reacq) def_track = def_reacq;
+
+        p0_reid_cfg_default(&ctx->p0_reid.cfg);
         ctx->p0_reid.cfg.vip_policy = (multi_vip_policy == Z8_FP_VIP_POLICY_BEST)
                                     ? (uint8_t)P0_VIP_POLICY_BEST
                                     : (uint8_t)P0_VIP_POLICY_RANK;
-        if (st && st->margin_q15 > 0 && st->margin_q15 <= 16384) {
-            ctx->p0_reid.cfg.margin_q15 = (int16_t)st->margin_q15;
-        }
-        if (base_thresh != Z8_FP_DEFAULT_SIM_THRESH_Q15 && base_thresh >= 6554 && base_thresh <= 30000) {
-            ctx->p0_reid.cfg.t_lock_q15 = (int16_t)base_thresh;
-            if (ctx->p0_reid.cfg.t_track_q15 > ctx->p0_reid.cfg.t_lock_q15) {
-                ctx->p0_reid.cfg.t_track_q15 = ctx->p0_reid.cfg.t_lock_q15;
-            }
-        }
+        ctx->p0_reid.cfg.margin_q15 = (st && st->margin_q15 > 0 && st->margin_q15 <= 16384)
+                                    ? (int16_t)st->margin_q15
+                                    : (int16_t)P0_DEF_MARGIN_Q15;
+        ctx->p0_reid.cfg.t_lock_q15  = (int16_t)eff_lock;
+        ctx->p0_reid.cfg.t_track_q15 = (int16_t)def_track;
+        ctx->p0_reid.cfg.t_reacq_q15 = (int16_t)def_reacq;
     }
 }
 
@@ -6565,7 +6586,7 @@ static int fp_cpu1_worker_tick_body(
     int32_t margin      = (st->margin_q15 >= 0)    ? st->margin_q15     : Z8_FP_DEFAULT_MARGIN_Q15;
     int do_reid = (is_reid_mode && has_gal && roi_ok_count >= 1u);
     if (do_reid) {
-        fp_p0_reid_sync_cfg(ctx, st, multi_vip_policy, base_thresh);
+        fp_p0_reid_sync_cfg(ctx, st, ui, multi_vip_policy, base_thresh);
     }
     int32_t a1a_dual_floor  = 11796;
     int32_t a1a_primary_thr = 13762;
@@ -10118,9 +10139,10 @@ static PBF_462 uint32_t pbf_eval_p0_plan(
     in.facenp_pcs_bad = (uint8_t)(ctx->t463.facenp_pcs_bad ? 1u : 0u);
     in.dim_ok         = (!g->person_count || g->embed_dim == ctx->enroll_pend_fn_dim) ? 1u : 0u;
     in.vault_ok       = vault ? 1u : 0u;
-    in.yaw_deg        = ctx->enroll_cap_yaw_deg;
-    in.dup_slot       = dup_slot;
-    in.dup_sim_q15    = dup_sim;
+    in.yaw_deg             = ctx->enroll_cap_yaw_deg;
+    in.replace_pose_1based = p ? p->replace_pose_1based : 0u;
+    in.dup_slot            = dup_slot;
+    in.dup_sim_q15         = dup_sim;
 
     int32_t check_idx = (target_override >= 1u && target_override <= 8u)
                       ? (int32_t)(target_override - 1u)
@@ -10143,8 +10165,19 @@ static PBF_462 uint32_t pbf_eval_p0_plan(
         uint8_t ccnt = 0u;
         for (unsigned b = 0u; b < 4u; ++b) if (used & (1u << b)) ccnt++;
         in.existing_core_cnt = ccnt;
+        if (in.replace_pose_1based >= 1u && in.replace_pose_1based <= 4u) {
+            uint32_t rslot = (uint32_t)(in.replace_pose_1based - 1u);
+            uint8_t has_fn = 0u, has_a1a = 0u;
+            for (unsigned j = 0u; j < v->template_count && j < 8u; ++j) {
+                if ((v->pose_tags[j] & 3u) == rslot) {
+                    uint8_t bt = v->pose_tags[j] & 0xC0u;
+                    if (bt == Z8_FACE_TAG_BACKEND_FACENP) has_fn = 1u;
+                    else if (bt == Z8_FACE_TAG_BACKEND_A1A) has_a1a = 1u;
+                }
+            }
+            in.replace_need_slots = (uint8_t)((has_fn ? 0u : 1u) + (has_a1a ? 0u : 1u));
+        }
     }
-    (void)p;
     return z8_p0_worker_eval_plan(&in, out_plan);
 }
 
@@ -10249,13 +10282,13 @@ static PBF_462 int pbf_infer_body(
     fp_zero_bytes(s, sizeof(*s));
     s->roi_w = s->roi_h = 96u;
     s->roi_step = 1;
-    s->local_req.x0 = s->local_req.y0 = 12;
-    s->local_req.x1 = s->local_req.y1 = 84;
+    s->local_req.x0 = s->local_req.y0 = 16;
+    s->local_req.x1 = s->local_req.y1 = 80;
     for (unsigned j = 0u; j < 9216u; j++) s->y_buf[j] = p->tile[j];
     for (unsigned j = 0u; j < 4608u; j++) s->uv_buf[j] = p->tile[9216u + j];
 
     /* Stage 2: Sharpness gate */
-    uint32_t sharp = z8_face_crop_sharpness_y(s->y_buf, 96u, 12, 12, 84, 84);
+    uint32_t sharp = z8_face_crop_sharpness_y(s->y_buf, 96u, 16, 16, 80, 80);
     p->diag.sharp = (uint16_t)(sharp > 65535u ? 65535u : sharp);
     if (sharp < 90u) PBF_FAIL(PBF_Q_BLUR, 2);
 
@@ -10269,7 +10302,7 @@ static PBF_462 int pbf_infer_body(
     int8_t *l5_work = ctx->a1a_ws + Z8_LAND5_INPUT_BYTES;
     int8_t *l5_scr  = l5_work + Z8_LAND5_INPUT_BYTES;
     z8_land5_roi_t l5_box;
-    if (z8_nv12_crop_land5_roi_48x48_rgb0(&im, 12, 12, 84, 84, 307, &l5_box, l5_raw) != 0)
+    if (z8_nv12_crop_land5_roi_48x48_rgb0(&im, 16, 16, 80, 80, 307, &l5_box, l5_raw) != 0)
         PBF_FAIL(PBF_Q_LM, 3);
     int32_t sym_q12[10];
     uint8_t flip_err = 255u;
@@ -10361,9 +10394,9 @@ static PBF_462 int pbf_infer_body(
         PBF_FAIL(PBF_Q_VERIFY, 7);
     }
     if (p->view.fixed) {
-        uint32_t s_rc = z8_p0_worker_strict_hd_gate(
+        uint32_t s_rc = z8_p0_worker_strict_hd_gate_ex(
             q_sym, p->diag.sharp, eye_det, eye_std_min, mouth_std_min,
-            flip_err, (uint8_t)(ver_ok ? 1u : 0u), (P0HdGateDiag *)0);
+            flip_err, (uint8_t)(ver_ok ? 1u : 0u), &p->crop_geom, (P0HdGateDiag *)0);
         if (s_rc != PBF_OK) {
             PBF_FAIL(s_rc, 7);
         }
@@ -10377,10 +10410,17 @@ static PBF_462 int pbf_infer_body(
             int32_t det_w = ux_e->c2.pb_det_w;
             int32_t det_h = ux_e->c2.pb_det_h;
             if (det_w > 0 && det_h > 0) {
-                int32_t dmax = (det_w > det_h) ? det_w : det_h;
-                int32_t side = (dmax * 4) / 3;
-                int32_t x0   = det_x + (det_w - side) / 2;
-                int32_t y0   = det_y + (det_h - side) / 2;
+                int32_t side = 0, x0 = 0, y0 = 0;
+                if (p->crop_geom.valid && p->crop_geom.side > 0) {
+                    x0   = p->crop_geom.x0;
+                    y0   = p->crop_geom.y0;
+                    side = p->crop_geom.side;
+                } else {
+                    int32_t dmax = (det_w > det_h) ? det_w : det_h;
+                    side = (dmax * 3) / 2;
+                    x0   = det_x + (det_w - side) / 2;
+                    y0   = det_y + (det_h - side) / 2;
+                }
                 int32_t lm_lx = x0 + (int32_t)(((int64_t)q_sym[0] * (int64_t)side + 12288LL) / 24576LL);
                 int32_t lm_ly = y0 + (int32_t)(((int64_t)q_sym[1] * (int64_t)side + 12288LL) / 24576LL);
                 int32_t lm_rx = x0 + (int32_t)(((int64_t)q_sym[2] * (int64_t)side + 12288LL) / 24576LL);
@@ -10453,7 +10493,7 @@ static PBF_462 int pbf_infer_body(
         p->preview_h = ph;
     }
 
-    if (z8_a1a_align_and_infer_nv12(land5_mdl, a1a_mdl, &im, 12, 12, 84, 84, 1,
+    if (z8_a1a_align_and_infer_nv12(land5_mdl, a1a_mdl, &im, 16, 16, 80, 80, 1,
         ctx->a1a_ws, sizeof(ctx->a1a_ws), ctx->enroll_pend_a1a, 0)) {
         PBF_SET(p->preview_valid, 0u);
         PBF_MODEL_FAIL(15u);
@@ -10509,6 +10549,10 @@ static PBF_462 int pbf_infer_body(
             p->person = (plan.assigned_vip >= 0) ? (uint32_t)(plan.assigned_vip + 1) : 0u;
         }
     }
+    /* Center the 64x64 sample-wall vault thumbnail on LAND5 eye-mouth midpoint after inference */
+    z8_p0_thumb_box_from_land5(q_sym, edist, em_v,
+                               &s->local_req.x0, &s->local_req.y0,
+                               &s->local_req.x1, &s->local_req.y1);
     p->diag.fail_code  = 0u;
     p->diag.fail_stage = 0u;
     return 0;
@@ -10564,7 +10608,7 @@ static PBF_462 int pbf_worker(void) {
     int error = PBF_CHANGED;
     if (job != PBJ_READY && ctx && ui && ui->enroll_state == Z8_ENROLL_IDLE && !PBF_GET(p->cancel) &&
         p->request_seq == PBF_GET(sh->pb_req_seq) && p->request_seq != PBF_GET(sh->pb_abort_seq) &&
-        ((sh->photo_target == 0u && p->view.auto_supp) || p->target == sh->photo_target) &&
+        ((sh->photo_target == 0u && (p->view.auto_supp || p->batch_active)) || p->target == sh->photo_target) &&
         !ui->pending_gal_op &&
         p->epoch == PBF_GET(*p->media) && p->gen == ui->fp_gallery_dirty_gen && p->vgen == vc->vault_dirty_gen) {
         if (job == PBJ_QUEUE) {
@@ -10580,7 +10624,7 @@ static PBF_462 int pbf_worker(void) {
             int dup = (ctx->enroll_pend_mask == 3u) ? en_duplicate(ctx, &sim) : -2;
             uint32_t proposed_pose = p->pose;
             uint32_t proposed_tgt  = p->target;
-            uint32_t orig_tgt      = sh->photo_target;
+            uint32_t orig_tgt      = (sh->photo_target == 0u && p->batch_active) ? p->target : sh->photo_target;
             P0EnrollPlan plan;
             uint32_t prc = pbf_eval_p0_plan(p, ctx, z8_face_vault_get(0), dup, sim, orig_tgt, &plan);
             uint32_t eff_tgt = (plan.decision == (uint32_t)P0_PLAN_CONFIRM_NEW) ? 0u

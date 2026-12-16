@@ -66,15 +66,20 @@ typedef enum z8_p0_direct_phase {
 } Z8P0DirectPhase;
 
 typedef enum z8_p0_direct_btn_op {
-    Z8_P0_DIR_OP_NONE    = 0u,
-    Z8_P0_DIR_OP_CONFIRM = 1u,
-    Z8_P0_DIR_OP_CANCEL  = 2u,
-    Z8_P0_DIR_OP_RESHOOT = 3u
+    Z8_P0_DIR_OP_NONE     = 0u,
+    Z8_P0_DIR_OP_CONFIRM  = 1u,
+    Z8_P0_DIR_OP_CANCEL   = 2u,
+    Z8_P0_DIR_OP_RESHOOT  = 3u,
+    Z8_P0_DIR_OP_CONTINUE = 4u
 } Z8P0DirectBtnOp;
 
 /* P0CF.dir_c2.flags bit layout */
 #define Z8_P0_DIR_FLAG_AUTO_SUPP   (1u << 0)
 #define Z8_P0_DIR_FLAG_FROM_ALBUM  (1u << 12)
+#define Z8_P0_DIR_FLAG_BATCH_CONT  (1u << 13)
+
+/* P0_UX_MBOX.c0.reserved[2] session flags */
+#define Z8_P0_SESS_FLAG_BATCH_NEW  (1u << 0)
 
 /* P0_UX_MBOX.c0.strict_gate_req_flags (DEFAULT 0 = STRICT SINGLE-FACE ON!) */
 #define Z8_P0_STRICT_FLAG_NONE            0u
@@ -290,7 +295,8 @@ typedef struct z8_p0_worker_plan_in {
     uint8_t  used_pose_mask;   /* Bitmask of occupied manual slots 0..3 (bit 0 always forced 1) */
     uint8_t  existing_core_cnt;/* Count of occupied manual slots 0..3 (for confirm UI) */
     int16_t  yaw_deg;          /* Estimated yaw deg (-60..+60) */
-    int16_t  _pad0;
+    uint8_t  replace_pose_1based; /* 0 = auto free slot, 1..4 = explicit replace core slot 0..3 */
+    uint8_t  replace_need_slots;  /* Extra template slots needed (0..2) for in-place replacement */
     int32_t  dup_slot;         /* en_duplicate() result: -1=new, -2=conflict, 0..7=VIP */
     int32_t  dup_sim_q15;      /* en_duplicate() consensus similarity Q15 */
 } Z8P0WorkerPlanIn;
@@ -302,8 +308,8 @@ typedef struct z8_p0_grid_dispatch {
     uint32_t    gal_arg;       /* Target VIP slot (0..7) */
     uint8_t     need_save_kick;/* 1 if caller should set Z8_NF_SAVE_FACEGAL|FACEVAULT */
     uint8_t     open_inspector;/* 1 if caller should open z8_face_insp_open(ev.target_slot) */
-    uint8_t     start_enroll;  /* 1 if caller should route unified 3-entry source */
-    uint8_t     _pad0;
+    uint8_t     start_enroll;        /* 1 if caller should route unified 2-entry source */
+    uint8_t     replace_pose_1based; /* 0 = auto, 1..4 = explicit replace core slot 0..3 */
 } Z8P0GridDispatch;
 
 /* ============================================================================
@@ -317,6 +323,7 @@ P0_UX_GRID_SEC void     z8_p0_grid_view_ensure_init(void);
 /* 2x4 Avatar Grid lifecycle & HUD status (reuses ZFV1.insp_heap_buf_va 1,382,424 B!) */
 P0_UX_GRID_SEC void     z8_p0_grid_open(uint8_t initial_cursor);
 P0_UX_GRID_SEC void     z8_p0_grid_open_source_pick(uint8_t target_slot);
+P0_UX_GRID_SEC void     z8_p0_grid_open_source_pick_slot(uint8_t target_slot, uint8_t replace_pose_1based);
 P0_UX_GRID_SEC void     z8_p0_grid_close(void);
 P0_UX_GRID_SEC int      z8_p0_grid_is_active(void);
 P0_UX_GRID_SEC uint32_t z8_p0_grid_hud_status(void);
@@ -369,6 +376,15 @@ P0_UX_P0_SEC uint32_t z8_p0_worker_strict_hd_gate(const int32_t  q_sym[10],
                                                     uint8_t        flip_err_q8,
                                                     uint8_t        verify_ok,
                                                     P0HdGateDiag  *out_diag);
+P0_UX_P0_SEC uint32_t z8_p0_worker_strict_hd_gate_ex(const int32_t        q_sym[10],
+                                                       uint16_t             sharpness,
+                                                       uint8_t              eye_detail,
+                                                       uint8_t              eye_std_min,
+                                                       uint8_t              mouth_std_min,
+                                                       uint8_t              flip_err_q8,
+                                                       uint8_t              verify_ok,
+                                                       const Z8PbfCropGeom *crop_opt,
+                                                       P0HdGateDiag        *out_diag);
 
 /* Unified 3-entry + Auto-Detect Existing Person -> Auto-Supplement planner for CPU1 worker!
  * Never overwrites Slot 0 frontal anchor; fail-closed on single-model disagreement (-2).
@@ -404,14 +420,28 @@ P0_UX_P0_SEC void     z8_p0_direct_arm_c0(uint32_t req_seq);
 P0_UX_P0_SEC void     z8_p0_direct_reset_dormant(void);
 P0_UX_P0_SEC int      z8_p0_direct_is_active(void);
 P0_UX_P0_SEC uint32_t z8_p0_direct_hud_status(void);
-P0_UX_P0_SEC int      z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *decoded_words);
+P0_UX_DIR_SEC int      z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *decoded_words);
+P0_UX_P0_SEC int      z8_p0_direct_rgb565_from_crop(const Z8PbfImage *img,
+                                                    Z8PbfCropGeom     crop,
+                                                    uint16_t         *out_rgb565,
+                                                    uint32_t          out_w,
+                                                    uint32_t          out_h);
 P0_UX_P0_SEC int      z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
                                                     Z8PbfBox          face_box,
                                                     uint16_t         *out_rgb565,
                                                     uint32_t          out_w,
                                                     uint32_t          out_h);
+P0_UX_DIR_SEC void    z8_p0_thumb_box_from_land5(const int32_t q_sym[10],
+                                                 uint32_t      edist_q8,
+                                                 int32_t       em_v_q8,
+                                                 int32_t      *out_x0,
+                                                 int32_t      *out_y0,
+                                                 int32_t      *out_x1,
+                                                 int32_t      *out_y1);
 int                   z8_p0_guide_is_active(void);
 int                   z8_fp_photo_session(uint32_t target, uint32_t capture);
+int                   z8_fp_photo_session_ex(uint32_t target, uint32_t capture,
+                                             uint32_t replace_pose_1based, uint32_t session_flags);
 int                   z8_pbf_crop_tile_pub(Z8Pbf *p);
 
 /* Low HUD nibble. Only READY sets bit zero. When the streak is zero,

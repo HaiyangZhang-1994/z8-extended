@@ -128,8 +128,8 @@ void z8_p0_grid_open(uint8_t initial_cursor) {
 }
 
 /* r4: Open 2x4 Grid directly into the 2-entry Shoot-Photo / From-Album supplement picker
- * for target_slot (used by Sample Inspector Wall OK/S2 to replace legacy live re-shoot). */
-void z8_p0_grid_open_source_pick(uint8_t target_slot) {
+ * for target_slot (replace_pose_1based: 0=auto free slot, 1..4=explicit replace core slot 0..3). */
+void z8_p0_grid_open_source_pick_slot(uint8_t target_slot, uint8_t replace_pose_1based) {
     z8_p0_grid_view_ensure_init();
     volatile Z8FaceVaultCtrl *vc = z8_face_vault_ctrl();
     if (P0_LDAR(vc->magic) == Z8_FACE_VAULT_CTRL_MAGIC &&
@@ -145,6 +145,7 @@ void z8_p0_grid_open_source_pick(uint8_t target_slot) {
     st.source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
     st.source_target_slot  = (int8_t)slot;
     st.source_from_actions = 0u;
+    st.source_replace_pose = (replace_pose_1based <= 4u) ? replace_pose_1based : 0u;
     gv->c0.grid       = st;
     gv->c0.sub_mode   = st.mode;
     gv->c0.cursor_idx = st.cursor;
@@ -156,6 +157,10 @@ void z8_p0_grid_open_source_pick(uint8_t target_slot) {
     P0_STLR(gv->c0.ui_seq, seq);
     ux_c0_publish((uint32_t)Z8_P0_CMD_GRID_OPEN, (int32_t)slot,
                   (uint32_t)P0_SRC_PHOTO_CAPTURE, 0u);
+}
+
+void z8_p0_grid_open_source_pick(uint8_t target_slot) {
+    z8_p0_grid_open_source_pick_slot(target_slot, 0u);
 }
 
 void z8_p0_grid_close(void) {
@@ -281,6 +286,7 @@ int z8_p0_grid_handle_keys(int               in_any_lv,
 
     uint8_t cur_mask = p0_face_grid_decode_hw_keys(raw_body, decoded_words, 1);
     P0FaceGridState st = gv->c0.grid;
+    uint8_t repl_pose = (st.source_replace_pose <= 4u) ? st.source_replace_pose : 0u;
     P0GridEvent ev;
     memset(&ev, 0, sizeof(ev));
 
@@ -333,7 +339,8 @@ int z8_p0_grid_handle_keys(int               in_any_lv,
             out_disp->open_inspector = 1u;
             ux_c0_publish((uint32_t)Z8_P0_CMD_OPEN_INSPECTOR, ev.target_slot, 0u, 0u);
         } else if (ev.action == (uint32_t)P0_GRID_ACT_START_ENROLL) {
-            out_disp->start_enroll = 1u;
+            out_disp->start_enroll        = 1u;
+            out_disp->replace_pose_1based = repl_pose;
             z8_p0_ux_publish_session_start(ev.target_slot, ev.enroll_source, Z8_P0_STRICT_FLAG_NONE);
         } else if (ev.action == (uint32_t)P0_GRID_ACT_CLOSE) {
             ux_c0_publish((uint32_t)Z8_P0_CMD_GRID_CLOSE, -1, 0u, 0u);
@@ -461,14 +468,15 @@ int z8_p0_pb_finish_strict(uint32_t  phase,
     return 1;
 }
 
-uint32_t z8_p0_worker_strict_hd_gate(const int32_t  q_sym[10],
-                                     uint16_t       sharpness,
-                                     uint8_t        eye_detail,
-                                     uint8_t        eye_std_min,
-                                     uint8_t        mouth_std_min,
-                                     uint8_t        flip_err_q8,
-                                     uint8_t        verify_ok,
-                                     P0HdGateDiag  *out_diag) {
+uint32_t z8_p0_worker_strict_hd_gate_ex(const int32_t        q_sym[10],
+                                        uint16_t             sharpness,
+                                        uint8_t              eye_detail,
+                                        uint8_t              eye_std_min,
+                                        uint8_t              mouth_std_min,
+                                        uint8_t              flip_err_q8,
+                                        uint8_t              verify_ok,
+                                        const Z8PbfCropGeom *crop_opt,
+                                        P0HdGateDiag        *out_diag) {
     volatile Z8FaceP0UxMbox *m = z8_p0_ux_mbox();
     P0HdGateConfig cfg;
     p0_hd_gate_config_default(&cfg);
@@ -503,12 +511,20 @@ uint32_t z8_p0_worker_strict_hd_gate(const int32_t  q_sym[10],
     in.flip_err_q8   = flip_err_q8;
     in.verify_ok     = verify_ok;
 
-    /* Back-project 96x96 tile landmarks q_sym[10] into original HD ROI Q8 coords */
+    /* Back-project 96x96 tile landmarks q_sym[10] into original HD ROI Q8 coords
+     * using the exact shared EnrollCropGeometry when present (preserving det as detection box!). */
     if (q_sym && det.w > 0 && det.h > 0 && roi_w >= 128u) {
-        int32_t dmax = (det.w > det.h) ? det.w : det.h;
-        int32_t side = ovr_used ? (int32_t)roi_w : ((dmax * 4) / 3);
-        int32_t x0   = det.x + (det.w - side) / 2;
-        int32_t y0   = det.y + (det.h - side) / 2;
+        int32_t x0 = 0, y0 = 0, side = 0;
+        if (crop_opt && crop_opt->valid && crop_opt->side > 0) {
+            x0   = crop_opt->x0;
+            y0   = crop_opt->y0;
+            side = crop_opt->side;
+        } else {
+            int32_t dmax = (det.w > det.h) ? det.w : det.h;
+            side = ovr_used ? (int32_t)roi_w : ((dmax * 3) / 2);
+            x0   = det.x + (det.w - side) / 2;
+            y0   = det.y + (det.h - side) / 2;
+        }
         for (uint32_t k = 0u; k < 5u; ++k) {
             in.lm_q8[2u * k]      = x0 * 256 + (int32_t)(((int64_t)q_sym[2u * k] * (int64_t)side) / 96LL);
             in.lm_q8[2u * k + 1u] = y0 * 256 + (int32_t)(((int64_t)q_sym[2u * k + 1u] * (int64_t)side) / 96LL);
@@ -530,6 +546,19 @@ uint32_t z8_p0_worker_strict_hd_gate(const int32_t  q_sym[10],
     P0_DMB_ST();
     P0_STLR(m->c1.strict_eval_seq, nxt);
     return rc;
+}
+
+uint32_t z8_p0_worker_strict_hd_gate(const int32_t  q_sym[10],
+                                     uint16_t       sharpness,
+                                     uint8_t        eye_detail,
+                                     uint8_t        eye_std_min,
+                                     uint8_t        mouth_std_min,
+                                     uint8_t        flip_err_q8,
+                                     uint8_t        verify_ok,
+                                     P0HdGateDiag  *out_diag) {
+    return z8_p0_worker_strict_hd_gate_ex(q_sym, sharpness, eye_detail, eye_std_min,
+                                          mouth_std_min, flip_err_q8, verify_ok,
+                                          (const Z8PbfCropGeom *)0, out_diag);
 }
 
 /* ============================================================================
@@ -641,17 +670,29 @@ uint32_t z8_p0_worker_eval_plan(const Z8P0WorkerPlanIn *in,
         plan.err_code = PBF_WRONG_VIP;
         goto publish;
     }
-    if (in->template_count > 6u) {
-        plan.assigned_vip = (int32_t)ti;
-        plan.err_code     = PBF_NO_SLOT;
-        goto publish;
-    }
-    uint32_t slot = bridge_pick_manual_slot(in->used_pose_mask, in->yaw_deg);
-    if (slot == 0u) {
-        plan.assigned_vip        = (int32_t)ti;
-        plan.existing_core_count = 4u;
-        plan.err_code            = PBF_NO_SLOT;
-        goto publish;
+    uint32_t slot = 0u;
+    if (in->replace_pose_1based >= 1u && in->replace_pose_1based <= 4u) {
+        /* Explicit in-place sample replacement from Sample Inspector (allowed even at 4/4!) */
+        if ((uint32_t)in->template_count + (uint32_t)in->replace_need_slots > 8u) {
+            plan.assigned_vip        = (int32_t)ti;
+            plan.existing_core_count = (in->existing_core_cnt <= 4u) ? in->existing_core_cnt : 4u;
+            plan.err_code            = PBF_NO_SLOT;
+            goto publish;
+        }
+        slot = (uint32_t)(in->replace_pose_1based - 1u);
+    } else {
+        if (in->template_count > 6u) {
+            plan.assigned_vip = (int32_t)ti;
+            plan.err_code     = PBF_NO_SLOT;
+            goto publish;
+        }
+        slot = bridge_pick_manual_slot(in->used_pose_mask, in->yaw_deg);
+        if (slot == 0u) {
+            plan.assigned_vip        = (int32_t)ti;
+            plan.existing_core_count = 4u;
+            plan.err_code            = PBF_NO_SLOT;
+            goto publish;
+        }
     }
     plan.decision            = (uint32_t)P0_PLAN_CONFIRM_EXPLICIT_SUPP;
     plan.err_code            = PBF_OK;
@@ -740,13 +781,16 @@ int z8_p0_pb_draw_confirm(uint8_t           *rgba_600x380,
     uint32_t p1 = (target >= 1u && target <= 8u) ? (uint32_t)target
                 : (person >= 1u && person <= 8u) ? person
                 : (m_vip >= 0 && m_vip < 8) ? (uint32_t)(m_vip + 1) : 1u;
-    uint32_t core = auto_core_cnt ? (uint32_t)auto_core_cnt
+    uint32_t batch_cont = (auto_core_cnt & 0x80u) ? 1u : 0u;
+    uint32_t core_raw = (uint32_t)(auto_core_cnt & 7u);
+    uint32_t core = core_raw ? core_raw
                   : ((m_core <= 4u) ? m_core : 4u);
     uint32_t flags = (auto_supp ? Z8_P0_DIR_FLAG_AUTO_SUPP : 0u) |
                      ((core & 7u) << 1u) |
                      (((uint32_t)(target & 0xFu)) << 4u) |
                      (((uint32_t)(pose & 0xFu)) << 8u) |
-                     (fixed ? 0u : Z8_P0_DIR_FLAG_FROM_ALBUM);
+                     (fixed ? 0u : Z8_P0_DIR_FLAG_FROM_ALBUM) |
+                     (batch_cont ? Z8_P0_DIR_FLAG_BATCH_CONT : 0u);
 
     uint32_t dir_phase = (phase == PBF_CONFIRM) ? (uint32_t)Z8_P0_DIR_CONFIRM
                        : (phase == PBF_DONE)    ? (uint32_t)Z8_P0_DIR_DONE
@@ -824,7 +868,7 @@ static void dir_c0_emit_op(volatile Z8FaceP0GridState *gv, uint32_t op) {
     P0_STLR(gv->dir_c0.btn_seq, nxt);
 }
 
-P0_UX_P0_SEC int z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *decoded_words) {
+P0_UX_DIR_SEC int z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *decoded_words) {
     if (!raw_body || !decoded_words) return 0;
     volatile Z8FaceP0GridState *gv = z8_p0_grid_view();
     uint32_t phase = P0_LDAR(gv->dir_c2.direct_phase);
@@ -836,7 +880,9 @@ P0_UX_P0_SEC int z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *dec
 
     if (phase != gv->dir_c0.active_ack_phase) {
         gv->dir_c0.active_ack_phase = phase;
-        if (phase == (uint32_t)Z8_P0_DIR_CONFIRM || phase == (uint32_t)Z8_P0_DIR_ERROR) {
+        if (phase == (uint32_t)Z8_P0_DIR_CONFIRM || phase == (uint32_t)Z8_P0_DIR_ERROR ||
+            (phase == (uint32_t)Z8_P0_DIR_DONE &&
+             (P0_LDAR(gv->dir_c2.flags) & Z8_P0_DIR_FLAG_BATCH_CONT) != 0u)) {
             P0_STLR(gv->dir_c0.focus_btn, 1u);
             uint32_t us = gv->dir_c0.ui_dirty_seq + 1u;
             if (!us) us = 1u;
@@ -888,6 +934,24 @@ P0_UX_P0_SEC int z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *dec
     }
 
     if (phase == (uint32_t)Z8_P0_DIR_DONE) {
+        if ((P0_LDAR(gv->dir_c2.flags) & Z8_P0_DIR_FLAG_BATCH_CONT) != 0u) {
+            if ((edge & (P0_KEY_LEFT | P0_KEY_RIGHT)) != 0u) {
+                uint32_t cur_f = P0_LDAR(gv->dir_c0.focus_btn) & 1u;
+                uint32_t nf = ((edge & P0_KEY_LEFT) != 0u) ? 0u : 1u;
+                if (nf != cur_f) {
+                    P0_STLR(gv->dir_c0.focus_btn, nf);
+                    uint32_t us = gv->dir_c0.ui_dirty_seq + 1u;
+                    if (!us) us = 1u;
+                    P0_STLR(gv->dir_c0.ui_dirty_seq, us);
+                }
+            } else if ((edge & P0_KEY_OK) != 0u) {
+                uint32_t fb = P0_LDAR(gv->dir_c0.focus_btn) & 1u;
+                dir_c0_emit_op(gv, fb ? (uint32_t)Z8_P0_DIR_OP_CONTINUE : (uint32_t)Z8_P0_DIR_OP_CANCEL);
+            } else if ((edge & P0_KEY_MENU) != 0u) {
+                dir_c0_emit_op(gv, (uint32_t)Z8_P0_DIR_OP_CANCEL);
+            }
+            return 1;
+        }
         if ((edge & (P0_KEY_OK | P0_KEY_MENU)) != 0u) {
             dir_c0_emit_op(gv, (uint32_t)Z8_P0_DIR_OP_CANCEL);
         }
@@ -901,28 +965,181 @@ static inline uint8_t dir_clamp_u8(int32_t v) {
     return (v <= 0) ? 0u : (v >= 255) ? 255u : (uint8_t)v;
 }
 
-/* Pure-integer studio-range BT.601 NV12 -> out_w x out_h RGB565 portrait cropper at 1.35x face width */
-P0_UX_P0_SEC int z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
-                                               Z8PbfBox          face_box,
+static inline int32_t dir_clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+    return (v < lo) ? lo : (v > hi) ? hi : v;
+}
+
+/* Unified pure-integer enrollment crop geometry (HeadInd dual-anchor + soft eye constraint + 4-border clamp).
+ * Shared as single source of truth across portrait preview, pbf_crop 96x96 tile, HD Strict Gate, and r7 Eye Gate. */
+P0_UX_P0_SEC Z8PbfCropGeom z8_pbf_compute_crop_geom(uint32_t img_w,
+                                                    uint32_t img_h,
+                                                    Z8PbfBox face_box,
+                                                    int      has_head,
+                                                    Z8PbfBox head_box,
+                                                    int      has_eyes,
+                                                    int32_t  elx,
+                                                    int32_t  ely,
+                                                    int32_t  erx,
+                                                    int32_t  ery,
+                                                    int      use_npu_face_bias,
+                                                    int      full_override) {
+    Z8PbfCropGeom out = { 0, 0, 0, 0u };
+    int32_t iw = (int32_t)img_w;
+    int32_t ih = (int32_t)img_h;
+    if (iw < 32 || ih < 32) return out;
+    int32_t min_wh = (iw < ih) ? iw : ih;
+
+    if (full_override) {
+        out.side  = min_wh;
+        out.x0    = (iw - min_wh) / 2;
+        out.y0    = (ih - min_wh) / 2;
+        out.valid = 1u;
+        return out;
+    }
+    if (face_box.w <= 0 || face_box.h <= 0) return out;
+
+    int32_t fw        = face_box.w;
+    int32_t fh        = face_box.h;
+    int32_t fcx       = face_box.x + (fw / 2);
+    int32_t fcy       = face_box.y + (fh / 2);
+    int32_t face_side = (fw > fh) ? fw : fh;
+
+    int32_t anchor_cx   = fcx;
+    int32_t anchor_cy   = fcy;
+    int32_t anchor_side = face_side;
+
+    if (use_npu_face_bias) {
+        /* Mirror z8_face_geom_v2.c:268-362 HeadInd dual-anchor (or -16% upward fallback)
+         * specifically for chin-biased Nikon NPU FaceInd boxes. */
+        int use_head_dual = 0;
+        if (has_head && head_box.w >= 4 && head_box.h >= 4) {
+            int32_t ix0 = (face_box.x > head_box.x) ? face_box.x : head_box.x;
+            int32_t iy0 = (face_box.y > head_box.y) ? face_box.y : head_box.y;
+            int32_t ix1 = (face_box.x + fw < head_box.x + head_box.w) ? (face_box.x + fw) : (head_box.x + head_box.w);
+            int32_t iy1 = (face_box.y + fh < head_box.y + head_box.h) ? (face_box.y + fh) : (head_box.y + head_box.h);
+            int32_t head_side = (head_box.w > head_box.h) ? head_box.w : head_box.h;
+            if (ix1 > ix0 && iy1 > iy0 && head_side >= (face_side * 75) / 100) {
+                use_head_dual = 1;
+            }
+        }
+        if (use_head_dual) {
+            int32_t hw = head_box.w, hh = head_box.h;
+            int32_t hcy = head_box.y + (hh / 2);
+            int32_t head_side = (hw > hh) ? hw : hh;
+            anchor_cx = dir_clamp_i32(fcx, head_box.x + hw / 6, head_box.x + hw - hw / 6);
+            anchor_cy = hcy + (hh * 6) / 100;
+            /* 78% of HeadInd clamped to [1.00x .. 1.45x] FaceInd (avoids double-expansion before 1.50x tile) */
+            int32_t head_scale = (head_side * 78 + 50) / 100;
+            int32_t max_scale  = (face_side * 145 + 50) / 100;
+            anchor_side = dir_clamp_i32(head_scale, face_side, max_scale);
+            /* Encompassment guard: keep FaceInd safely inside the 1.20x core window */
+            int32_t roi_half = (anchor_side * 60) / 100;
+            if (face_box.y < anchor_cy - roi_half) {
+                int32_t need_up = (anchor_cy - roi_half) - face_box.y;
+                anchor_cy -= (need_up < hh / 4) ? need_up : (hh / 4);
+            } else if (face_box.y + fh > anchor_cy + roi_half &&
+                       face_box.y + fh <= head_box.y + hh + hh / 12) {
+                int32_t need_dn = (face_box.y + fh) - (anchor_cy + roi_half);
+                anchor_cy += (need_dn < hh / 6) ? need_dn : (hh / 6);
+            }
+        } else {
+            /* HeadInd unavailable -> shift raw FaceInd upward by 16% of face height */
+            int32_t dy_up = (fh * 16) / 100;
+            anchor_cy = fcy - dy_up;
+        }
+    }
+
+    int32_t side = (anchor_side * 3) / 2;
+    if (side < 32) side = 32;
+    if (side > min_wh) side = min_wh;
+
+    int32_t x0 = anchor_cx - (side / 2);
+    int32_t y0 = anchor_cy - (side / 2);
+
+    /* Soft eye-line framing constraint: nudge eye midpoint gently toward [38%, 45%] of tile height
+     * (capped at side / 8 so pitched/tilted poses never cause unnatural jumps). */
+    if (has_eyes && elx >= 0 && elx < iw && ely >= 0 && ely < ih &&
+        erx >= 0 && erx < iw && ery >= 0 && ery < ih) {
+        int32_t eye_y = (ely + ery) / 2;
+        int32_t lo_y  = y0 + (side * 38) / 100;
+        int32_t hi_y  = y0 + (side * 45) / 100;
+        int32_t cap   = side / 8;
+        if (eye_y < lo_y) {
+            int32_t d = lo_y - eye_y;
+            if (d > cap) d = cap;
+            y0 -= d;
+        } else if (eye_y > hi_y) {
+            int32_t d = eye_y - hi_y;
+            if (d > cap) d = cap;
+            y0 += d;
+        }
+    }
+
+    /* Four-border safe window clamp: eliminates top/bottom/left/right border-replication smearing */
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x0 + side > iw) x0 = iw - side;
+    if (y0 + side > ih) y0 = ih - side;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+
+    out.x0    = x0;
+    out.y0    = y0;
+    out.side  = side;
+    out.valid = 1u;
+    return out;
+}
+
+/* Compute LAND5 eye-mouth-centered face box inside 96x96 tile for 64x64 sample-wall vault thumbnails.
+ * z8_face_vault_pack_rgb565_from_nv12 expands this box by 1.30x and shifts -4% up so eyes sit ~36-40%. */
+P0_UX_DIR_SEC void z8_p0_thumb_box_from_land5(const int32_t q_sym[10],
+                                              uint32_t      edist_q8,
+                                              int32_t       em_v_q8,
+                                              int32_t      *out_x0,
+                                              int32_t      *out_y0,
+                                              int32_t      *out_x1,
+                                              int32_t      *out_y1) {
+    if (!q_sym || !out_x0 || !out_y0 || !out_x1 || !out_y1) return;
+    int32_t mx  = (q_sym[0] + q_sym[2]) >> 1;
+    int32_t my  = (q_sym[1] + q_sym[3]) >> 1;
+    int32_t mmx = (q_sym[6] + q_sym[8]) >> 1;
+    int32_t mmy = (q_sym[7] + q_sym[9]) >> 1;
+    int32_t cx  = (((mx + mmx) >> 1) + 128) >> 8;
+    int32_t cy  = (((my + mmy) >> 1) + 128) >> 8;
+
+    uint32_t iod_px = (edist_q8 + 128u) >> 8;
+    uint32_t em_px  = (em_v_q8 > 0)
+                    ? (uint32_t)(((uint64_t)edist_q8 * (uint64_t)(uint32_t)em_v_q8 + 32768ULL) >> 16)
+                    : iod_px;
+    uint32_t ref_px = (iod_px > em_px) ? iod_px : em_px;
+    int32_t  f_side = dir_clamp_i32((int32_t)((ref_px * 22u + 5u) / 10u), 36, 74);
+
+    int32_t x0 = dir_clamp_i32(cx - (f_side >> 1), 0, 96 - f_side);
+    int32_t y0 = dir_clamp_i32(cy - (f_side >> 1), 0, 96 - f_side);
+    *out_x0 = x0;
+    *out_y0 = y0;
+    *out_x1 = x0 + f_side;
+    *out_y1 = y0 + f_side;
+}
+
+/* Pure-integer studio-range BT.601 NV12 -> out_w x out_h RGB565 portrait cropper from explicit crop geom */
+P0_UX_P0_SEC int z8_p0_direct_rgb565_from_crop(const Z8PbfImage *img,
+                                               Z8PbfCropGeom     crop,
                                                uint16_t         *out_rgb565,
                                                uint32_t          out_w,
                                                uint32_t          out_h) {
-    if (!img || !img->y || !img->uv || !out_rgb565) return 0;
+    if (!img || !img->y || !img->uv || !out_rgb565 || !crop.valid) return 0;
     if (img->w < 32u || img->h < 32u || img->stride < img->w || out_w < 16u || out_h < 16u) return 0;
-    if (face_box.w <= 0 || face_box.h <= 0) return 0;
 
     int32_t iw = (int32_t)img->w;
     int32_t ih = (int32_t)img->h;
-    int32_t dim = (face_box.w > face_box.h) ? face_box.w : face_box.h;
-    int32_t pside = (dim * 27 + 10) / 20; /* 1.35x face width: chin + forehead + hair */
     int32_t min_wh = (iw < ih) ? iw : ih;
+    int32_t pside = crop.side;
     if (pside < 32) pside = 32;
     if (pside > min_wh) pside = min_wh;
 
-    int32_t fcx = face_box.x + (face_box.w / 2);
-    int32_t fcy = face_box.y + (face_box.h / 2);
-    int32_t cx0 = fcx - (pside / 2);
-    int32_t cy0 = fcy - (pside / 2);
+    int32_t cx0 = crop.x0;
+    int32_t cy0 = crop.y0;
     if (cx0 < 0) cx0 = 0;
     if (cy0 < 0) cy0 = 0;
     if (cx0 + pside > iw) cx0 = iw - pside;
@@ -979,6 +1196,19 @@ P0_UX_P0_SEC int z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
     return 1;
 }
 
+P0_UX_P0_SEC int z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
+                                               Z8PbfBox          face_box,
+                                               uint16_t         *out_rgb565,
+                                               uint32_t          out_w,
+                                               uint32_t          out_h) {
+    if (!img) return 0;
+    Z8PbfBox zhead = { 0, 0, 0, 0 };
+    Z8PbfCropGeom cg = z8_pbf_compute_crop_geom(
+        img->w, img->h, face_box, 0, zhead, 0, 0, 0, 0, 0, 0, 0
+    );
+    return z8_p0_direct_rgb565_from_crop(img, cg, out_rgb565, out_w, out_h);
+}
+
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(V71R7_HOST_TEST) && \
     !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST) && \
     !defined(P0_UX_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
@@ -1033,7 +1263,7 @@ static P0_UX_P0_SEC int dir_c2_pop_btn(volatile Z8FaceP0GridState *gv, uint32_t 
     return 1;
 }
 
-P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char out_path[32]) {
+P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char out_path[32]) {
     volatile Z8FaceP0GridState   *gv = z8_p0_grid_view();
     volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
     volatile Z8P0DcfCapMbox      *dc = z8_p0_dcf_cap_mbox();
@@ -1070,6 +1300,16 @@ P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char o
         p->request_gen  = sh->photo_gen;
         p->request_vgen = sh->photo_vgen;
         p->target       = sh->photo_target;
+        {
+            const volatile Z8FaceP0UxMbox *um = z8_p0_ux_mbox();
+            uint8_t repl = 0u, bnew = 0u;
+            if (P0_LDAR(um->c0.magic) == Z8_P0_UX_MBOX_MAGIC && um->c0.reserved[1] == req) {
+                if (um->c0.reserved[0] <= 4u) repl = (uint8_t)um->c0.reserved[0];
+                if ((um->c0.reserved[2] & Z8_P0_SESS_FLAG_BATCH_NEW) != 0u) bnew = 1u;
+            }
+            p->replace_pose_1based = repl;
+            p->batch_active        = bnew;
+        }
         p->epoch        = PBF_GET(*p->media);
         p->started      = now_us;
         p->session_at   = now_us;
@@ -1210,9 +1450,30 @@ P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char o
                 if (status == 2u && vc->vault_loaded && vc->magic == Z8_FACE_VAULT_CTRL_MAGIC &&
                     u->fp_gallery_saved_gen == p->gen + 1u && u->fp_gallery_dirty_gen == p->gen + 1u &&
                     vc->vault_saved_gen == p->vgen + 1u && vc->vault_dirty_gen == p->vgen + 1u) {
+                    uint32_t post_cnt = 1u;
+                    if (p->person >= 1u && p->person <= 8u) {
+                        const Z8FaceVault *vv = (const Z8FaceVault *)(uintptr_t)P0_LDAR(vc->vault_ptr_va);
+                        if (vv && vv->hdr.magic == Z8_FACE_VAULT_MAGIC) {
+                            uint32_t cnt = 0u;
+                            for (uint32_t si = 0u; si < Z8_FACE_VAULT_CORE_SLOTS; ++si) {
+                                if (vv->entries[p->person - 1u][si].meta.valid) cnt++;
+                            }
+                            if (cnt >= 1u) post_cnt = cnt;
+                        } else {
+                            post_cnt = (uint32_t)(p->view.auto_core_cnt + 1u);
+                            if (post_cnt > 4u) post_cnt = 4u;
+                        }
+                    }
+                    uint32_t batch_cont = (p->batch_active && !p->view.auto_supp && post_cnt < 4u &&
+                                           p->person >= 1u && p->person <= 8u) ? 1u : 0u;
                     gv->dir_c2.person_1based = p->person;
+                    gv->dir_c2.flags = (p->view.auto_supp ? Z8_P0_DIR_FLAG_AUTO_SUPP : 0u) |
+                                       ((post_cnt & 7u) << 1u) |
+                                       (((uint32_t)(p->target & 0xFu)) << 4u) |
+                                       (((uint32_t)(p->pose & 0xFu)) << 8u) |
+                                       (batch_cont ? Z8_P0_DIR_FLAG_BATCH_CONT : 0u);
                     z8_p0_pb_publish_save_result((p->person >= 1u && p->person <= 8u) ? (int32_t)(p->person - 1u) : -1,
-                                                 (uint32_t)(p->view.auto_core_cnt + 1u), 0u, vc->vault_saved_gen);
+                                                 post_cnt, 0u, vc->vault_saved_gen);
                     PBF_SET(p->job, PBJ_IDLE);
                     p->started = now_us;
                     dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_DONE, 0u);
@@ -1238,8 +1499,18 @@ P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char o
     }
 
     if (phase == (uint32_t)Z8_P0_DIR_DONE) {
+        int bcont = ((gv->dir_c2.flags & Z8_P0_DIR_FLAG_BATCH_CONT) != 0u) ? 1 : 0;
+        if (bcont && has_btn && op == (uint32_t)Z8_P0_DIR_OP_CONTINUE) {
+            uint32_t next_tgt = gv->dir_c2.person_1based & 0xFu;
+            dir_c2_finish_idle(gv, sh, dc, p, 0);
+            if (next_tgt >= 1u && next_tgt <= 8u) {
+                (void)z8_fp_photo_session_ex(next_tgt, 1u, 0u, Z8_P0_SESS_FLAG_BATCH_NEW);
+            }
+            return 1;
+        }
+        uint64_t lim_us = bcont ? UINT64_C(60000000) : UINT64_C(1500000);
         if ((has_btn && op == (uint32_t)Z8_P0_DIR_OP_CANCEL) ||
-            (now_us >= p->started && (now_us - p->started) >= UINT64_C(1200000))) {
+            (now_us >= p->started && (now_us - p->started) >= lim_us)) {
             dir_c2_finish_idle(gv, sh, dc, p, 0);
         }
         return 1;
@@ -1248,8 +1519,10 @@ P0_UX_P0_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char o
     if (phase == (uint32_t)Z8_P0_DIR_ERROR) {
         if (has_btn && op == (uint32_t)Z8_P0_DIR_OP_RESHOOT) {
             uint32_t orig_tgt = sh->photo_target & 0xFu;
+            uint32_t orig_rep = p->replace_pose_1based;
+            uint32_t orig_flg = p->batch_active ? Z8_P0_SESS_FLAG_BATCH_NEW : 0u;
             dir_c2_finish_idle(gv, sh, dc, p, 1);
-            (void)z8_fp_photo_session(orig_tgt, 1u);
+            (void)z8_fp_photo_session_ex(orig_tgt, 1u, orig_rep, orig_flg);
             return 1;
         }
         if ((has_btn && op == (uint32_t)Z8_P0_DIR_OP_CANCEL) ||
@@ -1303,6 +1576,24 @@ static P0_UX_P0_SEC void dir_rot_pt_540(uint32_t orient, int32_t *px, int32_t *p
     else if (orient == 8u) { *px = y;       *py = 539 - x; }
 }
 
+static P0_UX_P0_SEC void dir_rot_box_540(uint32_t orient, int32_t *bx, int32_t *by, int32_t *bw, int32_t *bh) {
+    int32_t x = *bx, y = *by, w = *bw, h = *bh;
+    if (orient == 3u) {
+        x = 540 - (x + w); y = 540 - (y + h);
+    } else if (orient == 6u) {
+        int32_t nx = 540 - (y + h), ny = x, nw = h, nh = w;
+        x = nx; y = ny; w = nw; h = nh;
+    } else if (orient == 8u) {
+        int32_t nx = y, ny = 540 - (x + w), nw = h, nh = w;
+        x = nx; y = ny; w = nw; h = nh;
+    }
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > 540) w = 540 - x;
+    if (y + h > 540) h = 540 - y;
+    *bx = x; *by = y; *bw = w; *bh = h;
+}
+
 P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
                                           int       ok,
                                           int       n,
@@ -1324,14 +1615,16 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
         return;
     }
 
-    /* r7 Pillar 2: Read pre-shutter Nikon NPU face+eye latch (seqlock in P0DC.c2). */
+    /* r7 Pillar 2 + Dual-Anchor HeadInd: Read pre-shutter Nikon NPU face+head+eye latch (seqlock in P0DC.c2). */
     int use_npu_latch = 0;
-    uint32_t has_eyes = 0u, nsh = 0u, orient = 1u;
+    uint32_t has_eyes = 0u, has_head = 0u, nsh = 0u, orient = 1u;
     int32_t elx = 0, ely = 0, erx = 0, ery = 0;
-    Z8PbfBox latched_box = { 0, 0, 0, 0 };
+    Z8PbfBox latched_box  = { 0, 0, 0, 0 };
+    Z8PbfBox latched_head = { 0, 0, 0, 0 };
     if (ok > 0 && p->view.image.w == 540u && p->view.image.h == 540u &&
         P0_LDAR(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC) {
         uint32_t l_req = 0u, l_meta = 0u, l_fxy = 0u, l_fwh = 0u, l_lxy = 0u, l_rxy = 0u;
+        uint32_t l_hxy = 0u, l_hwh = 0u;
         int got_snap = 0;
         for (uint32_t t = 0u; t < 2u; ++t) {
             uint32_t s1 = P0_LDAR(dc->c2.npu_latch_seq);
@@ -1344,6 +1637,8 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
             l_lxy  = dc->c2.npu_leye_xy;
             l_rxy  = dc->c2.npu_reye_xy;
             orient = dc->c2.dec_orient;
+            l_hxy  = dc->c2.npu_head_xy;
+            l_hwh  = dc->c2.npu_head_wh;
             P0_DMB_LD();
             if (s1 == P0_LDAR(dc->c2.npu_latch_seq)) {
                 got_snap = 1;
@@ -1354,21 +1649,18 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
         if (got_snap && l_req == p->request_seq && (l_meta & Z8_P0_NPU_LATCH_VALID) != 0u) {
             int32_t bx = (int32_t)(l_fxy & 0xFFFFu), by = (int32_t)(l_fxy >> 16u);
             int32_t bw = (int32_t)(l_fwh & 0xFFFFu), bh = (int32_t)(l_fwh >> 16u);
-            if (orient == 3u) {
-                bx = 540 - (bx + bw); by = 540 - (by + bh);
-            } else if (orient == 6u) {
-                int32_t nx = 540 - (by + bh), ny = bx, nw = bh, nh = bw;
-                bx = nx; by = ny; bw = nw; bh = nh;
-            } else if (orient == 8u) {
-                int32_t nx = by, ny = 540 - (bx + bw), nw = bh, nh = bw;
-                bx = nx; by = ny; bw = nw; bh = nh;
-            }
-            if (bx < 0) { bw += bx; bx = 0; }
-            if (by < 0) { bh += by; by = 0; }
-            if (bx + bw > 540) bw = 540 - bx;
-            if (by + bh > 540) bh = 540 - by;
+            dir_rot_box_540(orient, &bx, &by, &bw, &bh);
             if (bw >= 72 && bh >= 72) {
                 latched_box = (Z8PbfBox){ bx, by, bw, bh };
+                if ((l_meta & Z8_P0_NPU_LATCH_HAS_HEAD) != 0u) {
+                    int32_t hx = (int32_t)(l_hxy & 0xFFFFu), hy = (int32_t)(l_hxy >> 16u);
+                    int32_t hw = (int32_t)(l_hwh & 0xFFFFu), hh = (int32_t)(l_hwh >> 16u);
+                    dir_rot_box_540(orient, &hx, &hy, &hw, &hh);
+                    if (hw >= 48 && hh >= 48) {
+                        latched_head = (Z8PbfBox){ hx, hy, hw, hh };
+                        has_head = 1u;
+                    }
+                }
                 has_eyes = (l_meta & Z8_P0_NPU_LATCH_HAS_EYES) ? 1u : 0u;
                 if (has_eyes) {
                     elx = (int32_t)(l_lxy & 0xFFFFu); ely = (int32_t)(l_lxy >> 16u);
@@ -1450,9 +1742,19 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
     p->view.auto_tried = 1u;
     p->view.fixed      = 1u;
 
+    /* Compute single authoritative crop geometry (separate from pb_det_* detection box!):
+     * shared across 160x160 confirm portrait, 96x96 pbf_crop tile, HD Strict Gate, and r7 Eye Gate. */
+    p->crop_geom = z8_pbf_compute_crop_geom(
+        p->view.image.w, p->view.image.h, p->view.boxes[0],
+        (use_npu_latch && has_head) ? 1 : 0, latched_head,
+        (use_npu_latch && has_eyes) ? 1 : 0, elx, ely, erx, ery,
+        use_npu_latch,
+        (p->view.fixed && PBF_GET(z8_p0_ux_mbox()->c2.pb_override_used)) ? 1 : 0
+    );
+
     /* Render crisp 160x160 RGB565 portrait into PbRuntime.pixels + 1048576 (0 B extra heap!) */
     if (portrait_buf_51200 &&
-        z8_p0_direct_rgb565_from_nv12(&p->view.image, p->view.boxes[0],
+        z8_p0_direct_rgb565_from_crop(&p->view.image, p->crop_geom,
                                       (uint16_t *)(void *)portrait_buf_51200, 160u, 160u)) {
         gv->dir_c2.portrait_w = 160u;
         gv->dir_c2.portrait_h = 160u;

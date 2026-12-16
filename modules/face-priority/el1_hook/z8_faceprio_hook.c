@@ -714,6 +714,7 @@ static FP_R116_HOOK_SECTION void fp_publish_blue_status(int active, int32_t pers
                 uint32_t dm_magic = dvm->magic;
                 uint8_t  dm_act   = dvm->active;
                 uint8_t  dm_rank  = dvm->prio_rank;
+                uint8_t  missed   = dvm->miss_streak;
                 uint32_t dm_fid   = dvm->frame_id;
                 uint32_t dm_epoch = dvm->birth_epoch;
                 fp_dmb_ishld();
@@ -726,7 +727,7 @@ static FP_R116_HOOK_SECTION void fp_publish_blue_status(int active, int32_t pers
                                     : 0u;
                     const z8_subject_db_t *db = fp_read_subject_db();
                     int32_t age = (db && db->frame_id != 0u) ? (int32_t)(db->frame_id - dm_fid) : 0;
-                    if (dm_epoch == cur_ep && age >= -2 && age <= (int32_t)Z8_FP_DV_MAX_FRAME_AGE) {
+                    if (!missed && dm_epoch == cur_ep && age >= -2 && age <= Z8_FP_DV_COORD_MAX_AGE) {
                         active = 0;
                     }
                 }
@@ -2320,6 +2321,9 @@ FP_R123_HIL_SECTION void z8_faceprio_a0_post_sync_c(void) {
     uint32_t real_cmd  = fp_read_switch_cmd();
     int32_t  real_slot = fp_read_switch_slot();
     int32_t  real_arg  = fp_read_direct_target_gid();
+    /* A mailbox sync can leave our own pre-call selection intact. Let ROM
+     * consume it and let the wrapper restore the original command. */
+    if (real_cmd == Z8_SW_CMD_DIRECT_GID && real_arg == a0b->inject_gid) return;
     a0b->saved_cmd  = real_cmd;
     a0b->saved_slot = real_slot;
     a0b->saved_arg  = real_arg;
@@ -2833,7 +2837,15 @@ FP_R126_RC_SECTION static int fp_a1_consume_a0_handoff(
     if (a0->magic != Z8_FP_A0_STATE_MAGIC || a0->handled_frame_id != ctx->frame_id) {
         return 0;
     }
-    if ((a0->handled_valid & 2u) != 0u) {
+    /* During AF the native selector can keep SS on the VIP while rebuilding
+     * the commit list around a different subject. Reconcile the actual list
+     * after the manual-switch gate, using only this frame's verified group. */
+    const volatile Z8AiUiState *ui = fp_ai_ui();
+    int held_vip = mode == Z8_FP_MODE_REID && a0->chosen_gid >= 0 &&
+        a0->chosen_gid == st->hyst_active_gid && a0->matched_person >= 0 &&
+        fp_read_photo_af_area_setdb() == Z8_SETDB_AF_AREA_AUTO && ui &&
+        __atomic_load_n(&ui->af_reserved[Z8_AI_AF_RES_LV_AF_HELD], __ATOMIC_ACQUIRE);
+    if ((a0->handled_valid & 2u) != 0u || (held_vip && (a0->handled_valid & 1u))) {
         return fp_a1_route_c1_activate_sl(st, ctx, a0, mode);
     }
     if ((a0->handled_valid & 1u) == 0u) {

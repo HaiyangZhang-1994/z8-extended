@@ -17,6 +17,33 @@
  *   P0-5. Runtime P0_REID_MBOX cfg_gen hot-tune & AF_RESET_EPOCH cross-core isolation.
  */
 #include "fp_worker_harness.h"
+#include "z8_af_b1_abi.h"
+
+extern void z8_b1_test_set_pre_override_ptrs(const void *, const void *, const void *, const void *);
+
+/* Start with a bystander packet in both VIP-only and full AF modes. */
+static int32_t af_packet_primary(const z8_fp_dv_mbox_t *dv, uint32_t command) {
+    Z8AfB1State state = { .enabled = !!(g_hw.nf_ctrl.enabled_mask & Z8_NF_MOD_AF_B1) };
+    uint32_t area = Z8_SETDB_AF_AREA_AUTO;
+    z8_af_b1_host_env_t env = {
+        .nf_ctrl = &g_hw.nf_ctrl, .b1_state = &state, .subject_db = &g_hw.subject_db,
+        .ss_switch_cmd = &command, .photo_af_area_mode = &area
+    };
+    z8_af_b1_set_host_env(&env);
+    z8_b1_test_set_pre_override_ptrs(&g_hw.fp_state, &g_hw.a0_state, dv, NULL);
+    z8_af_subject_packet_t pkt = {0};
+    pkt.entry_count = 1;
+    pkt.frame_id = g_hw.subject_db.frame_id;
+    pkt.entries[0].group_id = 0;
+    pkt.entries[0].subject_type = 1;
+    pkt.entries[0].face.detect_status = 1;
+    pkt.entries[0].face.cx = 90;
+    pkt.entries[0].face.cy = 128;
+    pkt.entries[0].face.w = pkt.entries[0].face.h = 56;
+    z8_hook_b1_on_af_packet(&pkt);
+    if (pkt.entries[0].group_id == 1) assert(pkt.entries[0].face.cx == 290);
+    return pkt.entries[0].group_id;
+}
 
 typedef struct z8_fp_host_env {
     z8_nf_ctrl_view_t     *nf_ctrl;
@@ -98,6 +125,8 @@ typedef struct hook_rig {
     int32_t              slot0_gid;
     int32_t              eye_gen;
     int32_t              eye_gid;
+    int preserve_cmd, diverge, manual_right;
+    int32_t committed_gid;
     uint32_t             cb_seen_cmd;
     int32_t              cb_seen_direct_gid;
     z8_selection_entry_t cache_e;
@@ -114,7 +143,8 @@ static uint64_t mock_a0_cb(uint32_t msg_id, void *sel_list_ptr) {
      * followed immediately by Hook A0b (0x410EDA58) re-injecting cmd=6,
      * followed by Nikon 0x410EDF0C reading sw_cmd & direct_target_gid! */
     if (g_active_rig) {
-        g_active_rig->sw_cmd = Z8_SW_CMD_AUTO_KEEP;
+        if (!g_active_rig->preserve_cmd) g_active_rig->sw_cmd = Z8_SW_CMD_AUTO_KEEP;
+        if (g_active_rig->manual_right) g_active_rig->sw_cmd = Z8_SW_CMD_SWITCH_RIGHT;
         z8_faceprio_a0_post_sync_c();
         g_active_rig->cb_seen_cmd        = g_active_rig->sw_cmd;
         g_active_rig->cb_seen_direct_gid = g_active_rig->direct_gid;
@@ -142,6 +172,8 @@ static void init_hook_rig(hook_rig_t *r) {
 
     z8_fp_host_env_t henv;
     memset(&henv, 0, sizeof(henv));
+    static const uint32_t auto_area = Z8_SETDB_AF_AREA_AUTO;
+    henv.photo_af_area_mode = &auto_area;
     henv.nf_ctrl                  = &g_hw.nf_ctrl;
     henv.fp_state                 = &g_hw.fp_state;
     henv.ss_manual_switch_active  = &r->man_act;
@@ -194,10 +226,21 @@ static void run_hook_a0_frame(hook_rig_t *r, int32_t g0, int16_t cx0, int32_t g1
     cctx.db             = &g_hw.subject_db;
     cctx.selection_list = &sl;
     cctx.frame_id       = g_hw.subject_db.frame_id;
+    if (r->diverge) {
+        sl.entries[0].selection_rank = Z8_RANK_PRIMARY;
+        sl.entries[1].selection_rank = Z8_RANK_CANDIDATE;
+    }
     z8_faceprio_a1_pre_c(&cctx);
+    r->committed_gid = -1;
+    for (int i = 0; i < sl.count; ++i) {
+        if (sl.entries[i].selection_rank == Z8_RANK_PRIMARY) {
+            assert(r->committed_gid < 0);
+            r->committed_gid = sl.entries[i].group_id;
+        }
+    }
 }
 
-static void test_p0_abi_and_end_to_end(void) {
+static void test_p0_abi_and_end_to_end(int manual_case) {
     /* P0-1: ABI & layout checks */
     _Static_assert(sizeof(Z8FaceP0UxMbox) == 256u, "P0_UX_MBOX must be 256 B");
     _Static_assert(sizeof(Z8FaceP0ReidMbox) == 512u, "P0_REID_MBOX must be 512 B");
@@ -271,7 +314,37 @@ static void test_p0_abi_and_end_to_end(void) {
     assert(g_hw.a0_state.chosen_gid == 1);
     assert(z8_ai_ui_state()->fp_active_vip_blue == 1u);
     assert(z8_ai_ui_state()->fp_active_vip_gid == 1);
-    printf("[PASS] P0-2: RC3 Zero-Lag Handover (locked_tick=%d, 1-CV-frame ss_gid=1, blue=1)\n", locked_at_tick);
+    if (!manual_case) printf("[PASS] P0-2: RC3 Zero-Lag Handover (locked_tick=%d, 1-CV-frame ss_gid=1, blue=1)\n", locked_at_tick);
+
+    /* Nikon may rebuild the selection list during AF even when SS still names VIP. */
+    z8_ai_ui_state()->af_reserved[Z8_AI_AF_RES_LV_AF_HELD] = 1;
+    if (manual_case) {
+        rig.manual_right = 1;
+        rig.sel_gid = 0;
+        run_hook_a0_frame(&rig, 0, 90, 1, 290);
+        assert(rig.sw_cmd == Z8_SW_CMD_SWITCH_RIGHT && rig.committed_gid == 0);
+        assert(g_hw.a0_state.lease_until_ms > rig.now_ms);
+        assert(!z8_ai_ui_state()->fp_active_vip_blue);
+        puts("[PASS] Real manual selection during AF keeps the bystander primary");
+        hw463_free_all();
+        return;
+    }
+    rig.diverge = 1;
+    run_hook_a0_frame(&rig, 0, 90, 1, 290);
+    assert(rig.committed_gid == 1);
+    assert(af_packet_primary(NULL, Z8_SW_CMD_AUTO_KEEP) == 1);
+    assert(af_packet_primary(NULL, Z8_SW_CMD_SWITCH_RIGHT) == 0);
+    g_hw.nf_ctrl.enabled_mask |= Z8_NF_MOD_AF_B1;
+    assert(af_packet_primary(NULL, Z8_SW_CMD_AUTO_KEEP) == 1);
+    g_hw.nf_ctrl.enabled_mask &= ~Z8_NF_MOD_AF_B1;
+    rig.diverge = 0;
+    rig.preserve_cmd = 1;
+    run_hook_a0_frame(&rig, 0, 90, 1, 290);
+    assert(rig.sw_cmd == Z8_SW_CMD_AUTO_KEEP && rig.direct_gid == -1);
+    assert(!g_hw.a0_state.lease_until_ms && g_hw.fp_state.hyst_active_gid == 1);
+    puts("[PASS] Held AF reconciles native primary, VIP ROI and command ownership");
+    rig.preserve_cmd = 0;
+    z8_ai_ui_state()->af_reserved[Z8_AI_AF_RES_LV_AF_HELD] = 0;
 
     /* P0-3: T_track [0.36..0.46) Hold (AB220 regression)
      * Mix BOTH FACENP and A1A vectors at cos ~ 0.415 (53/127 along VIP axis, 115/127 orthogonal)
@@ -643,9 +716,43 @@ static void test_module_a_conflict_pause_hardening(void) {
     printf("[PASS] P0-8 (Module A): CONFLICT_PAUSE distant/quarantine/gen16-recycle/cached-probe/no-shadow guards\n");
 }
 
+extern int z8_test_dv_overlay(void *);
+extern void z8_ai_bluebox_set_host_route_c(const z8_subject_db_t *, const z8_fp_dv_mbox_t *, int32_t, int32_t);
+
+static void test_dv_cut(void) {
+    hw463_reset(640u, 426u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    z8_ai_ui_state()->fp_blue_box_on = 1;
+    uint32_t frame[24] = { [0]=7, [3]=(512u<<16)|768u, [8]=1 };
+    uint32_t before[24];
+    memcpy(before, frame, sizeof(frame));
+    g_hw.subject_db.frame_id = 100;
+    z8_fp_dv_mbox_t dv = { .magic=Z8_FP_DV_MBOX_MAGIC, .active=1, .frame_id=100,
+        .ts_us=z8_ai_host_now_us, .cx=300, .cy=120, .w=36, .h=36 };
+    z8_ai_bluebox_set_host_route_c(&g_hw.subject_db, &dv, 384, 256);
+    assert(z8_test_dv_overlay(frame));
+    assert(af_packet_primary(&dv, Z8_SW_CMD_AUTO_KEEP) == 30);
+    assert(!memcmp(frame, before, sizeof(frame)));
+    dv.miss_streak = 1;
+    assert(af_packet_primary(&dv, Z8_SW_CMD_AUTO_KEEP) == 0);
+    assert(!z8_test_dv_overlay(frame));
+    dv.miss_streak = 0;
+    dv.frame_id -= 3;
+    assert(af_packet_primary(&dv, Z8_SW_CMD_AUTO_KEEP) == 0);
+    assert(!z8_test_dv_overlay(frame));
+    dv.frame_id += 3;
+    dv.ts_us -= 200000;
+    assert(!z8_test_dv_overlay(frame));
+    z8_ai_bluebox_set_host_route_c(NULL, NULL, 384, 256);
+    puts("[PASS] Direct-Vision overlay restore, miss, age and frozen frame rejection");
+}
+
 int main(void) {
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
-    test_p0_abi_and_end_to_end();
+    test_dv_cut();
+    test_p0_abi_and_end_to_end(1);
+    test_p0_abi_and_end_to_end(0);
     test_module_a_conflict_pause_hardening();
     printf("=== ALL PHASE 2A P0 INTEGRATION TESTS PASSED ===\n");
     return 0;

@@ -3101,7 +3101,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                         dv.person_idx >= 0 &&
                         dv.prio_rank < 16u &&
                         dv.birth_epoch == cur_epoch &&
-                        dv_age >= -2 && dv_age <= (int32_t)Z8_FP_DV_MAX_FRAME_AGE &&
+                        !dv.miss_streak && dv_age >= -2 && dv_age <= Z8_FP_DV_COORD_MAX_AGE &&
                         dv.w >= 8 && dv.h >= 8) {
                         dv_ok = 1;
                     }

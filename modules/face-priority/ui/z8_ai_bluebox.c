@@ -975,7 +975,7 @@ BB_R126_RC_SECTION int z8_fp_plane3_fpdv_overlay_apply(
         return 0;
     }
 
-    /* Cross-core epoch & strict <= 6-frame freshness guard (zero ghost box!) */
+    /* Rendering requires a recent positive observation even if the CV clock stalls. */
     const volatile Z8NfControlState *c = z8_nf_ctrl();
     uint32_t cur_ep = (c && __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC)
                     ? __atomic_load_n(&c->reserved[Z8_NF_RES_AF_RESET_EPOCH], __ATOMIC_ACQUIRE)
@@ -985,7 +985,8 @@ BB_R126_RC_SECTION int z8_fp_plane3_fpdv_overlay_apply(
     const z8_subject_db_t *db = bb_read_subject_db();
     if (!db || db->frame_id == 0u) return 0;
     int32_t age = (int32_t)(db->frame_id - dm.frame_id);
-    if (age < -2 || age > 6) return 0;
+    if (age < -2 || age > Z8_FP_DV_COORD_MAX_AGE || dm.miss_streak || !dm.ts_us ||
+        ai_now_us() - dm.ts_us > UINT64_C(100000)) return 0;
 
     /* Yield to any in-DB VIP of equal or higher priority already handled by A0b / Route C1 */
     if (fp->hyst_active_gid >= 0 &&
@@ -1088,6 +1089,15 @@ BB_R126_RC_SECTION void z8_fp_plane3_fpdv_overlay_restore(
     uint32_t *s0 = (uint32_t *)(void *)base;
     for (uint32_t k = 0u; k < 4u; ++k) s0[k] = save->slot0_words[k];
 }
+
+#ifdef V71R7_HOST_TEST
+int z8_test_dv_overlay(void *frame) {
+    z8_fp_p3_c2_save_t save;
+    int drawn = z8_fp_plane3_fpdv_overlay_apply(frame, &save);
+    if (drawn) z8_fp_plane3_fpdv_overlay_restore(frame, &save);
+    return drawn;
+}
+#endif
 
 #ifndef V71R7_HOST_TEST
 void z8_fp_plane3_box_wrap_c(uint32_t dev_mask, void *af_frame) {

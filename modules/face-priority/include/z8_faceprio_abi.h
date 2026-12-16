@@ -70,6 +70,8 @@ extern "C" {
 #define Z8_FP_A0_STATE_MAGIC           0x30415046u     /* 'FPA0'                            */
 #define Z8_FP_DV_MBOX_VA               0x0A1171CF40ULL /* r116 Direct-Vision VIP mailbox    */
 #define Z8_FP_DV_MBOX_MAGIC            0x56445046u     /* 'FPDV'                            */
+/* Retain identity for recovery longer than coordinates for AF and drawing. */
+#define Z8_FP_DV_COORD_MAX_AGE         2
 #define Z8_FP_DV_MAX_FRAME_AGE         48u             /* Max CV frame_id age (~800ms@60Hz) */
 
 #define Z8_FP_A0B_HANDOFF_DEFINED      1

@@ -277,7 +277,7 @@ echo "[7/9] Host ASan+UBSan: Native Photo f2 Face Priority UI (Pages 0x1D1 & 0x2
   -o "$TMPDIR_TESTS/test_fp_f2_host"
 "$TMPDIR_TESTS/test_fp_f2_host"
 
-echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + Hook A0 Integration"
+echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + A0/A1/B1 Integration"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
   -DZ8_FACEPRIO_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 \
   -I"$ROOT/tests" \
@@ -299,6 +299,8 @@ echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + Hook A0 Integration"
   -I"$ROOT/modules/face-priority/ui" \
   -I"$ROOT/modules/live-photo/src/ui" \
   -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -DZ8_AF_B1_HOST_TEST=1 -DZ8_SILICON_EXACT_REPLAY=1 \
+  "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c" \
   "$ROOT/tests/test_p0_reid_integration.c" \
   "$ROOT/modules/face-priority/p0_reid_fsm.c" \
   "$ROOT/modules/face-priority/el1_hook/z8_faceprio_hook.c" \

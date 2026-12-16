@@ -7195,8 +7195,11 @@ static int fp_cpu1_worker_tick_body(
                 }
             }
 
-            /* Mirror confirmed SubjectDb VIP directly into dv_mbox whenever no higher-priority DV VIP owns it */
+            /* A cached winner can retain identity but must not refresh old coordinates
+             * or erase a newer tracking miss while a different face is probed. */
             if (best_gid >= 0 && arb.win_cache_idx >= 0 && dvm &&
+                t->cand_cache[arb.win_cache_idx].ts_us == t0 &&
+                t->cand_cache[arb.win_cache_idx].probe_fid == db_frame_id &&
                 (!dv_live || best_prio <= dv_cur.prio_rank)) {
                 const fp_cand_cache_entry_t *we = &t->cand_cache[arb.win_cache_idx];
                 ctx->dv_miss_streak = 0u;

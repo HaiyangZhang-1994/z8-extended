@@ -32,7 +32,7 @@ struct cs {
     uint32_t code_a, code_b, root_a, root_b, reg_a, reg_b, rewrites, refused;
     uint32_t class_a, class_b;
     /* Appended tail (inside boot-cleared 0xa1171b000..0xa1172b000), ABI-compatible: */
-    uint32_t lock, reserved;
+    uint32_t lock, paths;
 };
 #define S ((volatile struct cs *)(uintptr_t)UINT64_C(0xa1171b000))
 #define DRIVE_OVERRIDE ((volatile uint32_t *)(uintptr_t)UINT64_C(0xa1171b068))
@@ -59,9 +59,19 @@ static int dir_ok(const char *p, volatile uint32_t *code) {
     if (!r && fd >= 0) { (void)CLOSEDIR(fd); return 1; }
     return fd >= 0 ? -1 : 0;
 }
-static unsigned classify(const char *fen, const char *root, uint32_t present,
+static char *native(char *p) {
+    uintptr_t a = (uintptr_t)p;
+    return (char *)(a >= UINT64_C(0xc00000000) && a < UINT64_C(0x1000000000) ? a - UINT64_C(0x400000000) : a);
+}
+static uint32_t drive(void);
+static void cs_init_once(volatile struct cs *s);
+#define CLOSE_FILE ((uint32_t (*)(int32_t))(uintptr_t)UINT64_C(0x402dd558))
+#include "paths.h"
+
+static PATH_CODE unsigned classify(const char *fen, const char *root, uint32_t present,
                          volatile uint32_t *code, volatile uint32_t *root_code) {
     int k = dir_ok(fen, code);
+    if (!k) k = dir_ok(legacy_root(*fen), code);
     if (k > 0) return HAS;
     if (k < 0) return UNCERTAIN;
     if (!present) return ABSENT;
@@ -87,7 +97,7 @@ static void cs_init_once(volatile struct cs *s) {
         }
     }
 }
-__attribute__((noinline)) static uint32_t drive(void) {
+static PATH_CODE uint32_t drive(void) {
     volatile struct cs *s = S;
     if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != MAGIC) {
         cs_init_once(s);
@@ -139,36 +149,7 @@ __attribute__((noinline)) static uint32_t drive(void) {
     __atomic_store_n(&s->lock, 0u, __ATOMIC_RELEASE);
     return pick;
 }
-__attribute__((noinline)) static int fenestra(const char *p) {
-    static const char tag[] = "A:\\FWEXT";
-    if (!p) return 0;
-    for (unsigned i = 0; i < 8u; ++i)
-        if (p[i] != tag[i]) return 0;
-    return p[8] == 0 || p[8] == '\\';
-}
-static char *native(char *p) {
-    uintptr_t a = (uintptr_t)p;
-    return (char *)(a >= UINT64_C(0xc00000000) && a < UINT64_C(0x1000000000) ? a - UINT64_C(0x400000000) : a);
-}
-static const char *route(const char *p, char *buf) {
-    uint32_t d = drive();
-    if (d == 1) return p;
-    if (d == 2) {
-        unsigned i = 0;
-        for (; i < BUFN - 1u && p[i]; ++i) buf[i] = p[i];
-        if (p[i]) { __atomic_fetch_add(&S->refused, 1u, __ATOMIC_RELAXED); return 0; }
-        buf[i] = 0; buf[0] = 'B';
-        __atomic_fetch_add(&S->rewrites, 1u, __ATOMIC_RELAXED);
-        return native(buf);
-    }
-    __atomic_fetch_add(&S->refused, 1u, __ATOMIC_RELAXED);
-    return 0;
-}
 #define REFUSED 0xff01u
-__attribute__((noinline)) static int32_t slow_open(const char *p, uint32_t f, uint32_t a) {
-    char b[BUFN]; const char *q = route(p, b);
-    return q ? o_open(q, f, a) : (int32_t)0x8000ff01u;
-}
 __attribute__((noinline)) static uint32_t slow_remove(const char *p) {
     char b[BUFN]; const char *q = route(p, b);
     return q ? o_remove(q) : REFUSED;

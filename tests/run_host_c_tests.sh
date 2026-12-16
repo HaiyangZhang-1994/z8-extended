@@ -17,6 +17,11 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   DARWIN_SEC_FLAG=("-Dsection(x)=unused")
 fi
 
+echo "Host ASan+UBSan: card directory and model group selection"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  "$ROOT/tests/test_cardslot_paths.c" -o "$TMPDIR_TESTS/test_cardslot_paths"
+"$TMPDIR_TESTS/test_cardslot_paths"
+
 echo "Host ASan+UBSan: landscape S&Q badge clearance"
 "$CC" "${ASAN_FLAGS[@]}" -I"$ROOT/modules/live-photo/src/ui" \
   "$ROOT/tests/test_sq_layout.c" -o "$TMPDIR_TESTS/test_sq_layout"

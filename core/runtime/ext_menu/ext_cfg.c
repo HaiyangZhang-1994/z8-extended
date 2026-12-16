@@ -1566,6 +1566,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         __atomic_store_n((volatile uint32_t *)(uintptr_t)Z8_NF_DRIVE_OVERRIDE_VA, 0u, __ATOMIC_RELEASE);
         volatile uint32_t *cs = (volatile uint32_t *)(uintptr_t)Z8_NF_CARDSLOT_VA;
         if (__atomic_load_n(&cs[0], __ATOMIC_ACQUIRE) == UINT32_C(0x314c5343)) {
+            __atomic_store_n(&cs[19], 0u, __ATOMIC_RELEASE); /* per-slot directory choices */
             __atomic_store_n(&cs[1], 0u, __ATOMIC_RELEASE);
         }
         uint32_t rc = ROM_CARD_MKDIR("A:\\FWEXT");
@@ -1580,6 +1581,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         __atomic_store_n((volatile uint32_t *)(uintptr_t)Z8_NF_DRIVE_OVERRIDE_VA, 0u, __ATOMIC_RELEASE);
         volatile uint32_t *cs = (volatile uint32_t *)(uintptr_t)Z8_NF_CARDSLOT_VA;
         if (__atomic_load_n(&cs[0], __ATOMIC_ACQUIRE) == UINT32_C(0x314c5343)) {
+            __atomic_store_n(&cs[19], 0u, __ATOMIC_RELEASE); /* per-slot directory choices */
             __atomic_store_n(&cs[1], 0u, __ATOMIC_RELEASE);
         }
         ctx->probed = 0u;

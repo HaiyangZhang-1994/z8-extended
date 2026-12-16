@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -30,7 +31,9 @@ FORBIDDEN_FILENAMES = {
 FORBIDDEN_EXTENSIONS = {'.wlm', '.zip', '.dmg', '.main', '.nef', '.NEF', '.mov', '.MOV'}
 
 # Only tiny audited DSP coexist blobs (< 32 KiB) are permitted as .bin assets
+CORE2_TEXT = 'modules/face-priority/xm6_neupro/text_z8c2reid_0x42124500.bin'
 ALLOWED_SMALL_BINS = {
+    CORE2_TEXT,
     'modules/filmsim-hdf/xm6_coexist/text_z8fx_0x418c4580.bin',
     'modules/filmsim-hdf/xm6_coexist/text_z8fx_0x418c4580_raw_le.bin',
     'modules/filmsim-hdf/xm6_coexist/rodata_idm_0x0003bc40.bin',
@@ -74,6 +77,9 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
 
             size = p.stat().st_size
             if p.suffix == '.bin':
+                if rel == CORE2_TEXT and (size != 17920 or hashlib.sha256(p.read_bytes()).hexdigest() !=
+                                          '650451b3cd77a8388dd6be9e95afd1a87a667a3b6fec242f9f7d834d76cf2937'):
+                    violations.append('Invalid Core 2 payload')
                 if rel not in ALLOWED_SMALL_BINS or size > 256 * 1024:
                     violations.append(f'Unapproved or oversized .bin asset ({size} B): {rel}')
                 continue

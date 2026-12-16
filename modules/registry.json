@@ -18,6 +18,7 @@
       { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },
       { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401A3000" },
       { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E2000" },
+      { "name": "cardslot_paths", "lo": "0x40A2F000", "hi": "0x40A30000" },
       { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
       { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
       { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x40951000" },
@@ -123,7 +124,7 @@
       "depends": ["core"],
       "banks": [
         { "name": "ai_ext",    "lo": "0x40976000", "hi": "0x4097F000" },
-        { "name": "af_aux",    "lo": "0x40A24000", "hi": "0x40A30000" },
+        { "name": "af_aux",    "lo": "0x40A24000", "hi": "0x40A2F000" },
         { "name": "af_r113",   "lo": "0x40A32000", "hi": "0x40A40000" },
         { "name": "birdnp_v2", "lo": "0x40A42000", "hi": "0x40A50000" }
       ],

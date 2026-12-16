@@ -20,7 +20,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 
 ## Core Design Principles
 
-- **Self-Contained Pure-EL1 Runtime & 0-Byte Safe Bypass**: All extensions compile directly into native EL1 firmware with no external runtime loader or plugin binaries. Creating an empty **`FWEXT/`** directory on the memory card (or using the in-camera `Setup → Z8 Extensions → Create FWEXT/ on Card` button) activates all extensions; omitting `FWEXT/` or placing an empty `SAFE.FLAG` (card root or `FWEXT/`) enters **0-byte Safe Bypass** (100% stock behavior).
+- **Self-Contained Pure-EL1 Runtime & 0-Byte Safe Bypass**: All extensions compile directly into native EL1 firmware with no external runtime loader or plugin binaries. Creating an empty **`FWEXT/`** directory on the memory card (or using the in-camera `Setup → Z8 Extensions → Create FWEXT/ on Card` button) activates all extensions; omitting both `FWEXT/` and legacy `FENESTRA/` or placing an empty `SAFE.FLAG` (card root or either directory) enters **0-byte Safe Bypass** (100% stock behavior).
 - **Native Nikon Menu & Button Integration**:
   - **Setup Menu Row 0**: `Z8 Extended Settings` (`Page 0x5D5`, 10 unified rows)
   - **Photo `f2` Custom Controls**: `Registered Face Priority` (`Pages 0x1D1` / `0x221` Row 119, 16 buttons × Banks A–D — short-press toggles ON/OFF, long-press `600 ms` opens the full-screen 2×4 Avatar Grid)
@@ -51,7 +51,7 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 
 | Module | Toggleable | Highlights |
 | :--- | :---: | :--- |
-| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), 0-byte Safe Bypass (`SAFE.FLAG` / no `FWEXT/`), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
+| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), 0-byte Safe Bypass (`SAFE.FLAG` / neither card directory present), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
 | **`modules/face-priority`** | Required | **VIP Face Priority Re-ID & Native UX (`C 4.71`)**: P0 Re-ID FSM (1–3 frame sliding similarity average, switching hysteresis, crossing conflict pause & shadow preservation, decoupled identity tracking, fast small-face cold-lock), dual-model `FACENP_V3_PCS16` + `A1A` verification, Plane 3 sky-blue VIP focus box, photo-only registration (**Take a photo** / **Choose from photos**), **full-screen 2×4 Avatar Grid** (yellow focus, `#1` star, single `+` tile, `OK` promotes, `DISP` manages), dimmed-scrim white→green guide with live cues, **fast 1620×1080 zero-playback direct confirm & dual-avatar append**, and **Native Photo `f2` Custom Controls** (`Pages 0x1D1`/`0x221` Row 119). |
 | **`modules/filmsim-hdf`** | Required | **FilmSim & Optical HDF (`C 4.71`)**: 3-Style Optical HDF (`Standard` / `Black Mist` / `White Mist`) + 18-level twisted-torus Film Grain (**built-in clean-room procedural generator works out of the box with zero external files**; optional custom `ZF_GRAIN.BIN` card override supported), **HDA1 async background grading** (burst-safe bounded pool, playback-deferred DCF commit), **HIF10 10-bit HEIF XM6 DSP** acceleration, **Auto Image Review** scaled preview, and **RAW (`.NEF`) preview** support. |
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, Photo Shooting Menu Row 47 (`Page 0x5D6`), 528 KiB L2-resident live preview, still JPEG grading (`0-diff` `.NEF`). Disable via `--disable lut-3d` / `--profile core-no-lut` to free 128 KiB ROM and guarantee 60 fps EVF/AF-C stability while keeping Optical HDF + Zf Grain. |
@@ -155,7 +155,9 @@ open "out/macos/Z8 Extended Packager.app"
 
 ## Memory Card Layout
 
-Create an empty `FWEXT/` directory at the card root to activate Pure-EL1 extensions. Place an empty `SAFE.FLAG` in the card root or `FWEXT/` (or remove `FWEXT/`) to enter 0-byte Safe Bypass:
+Create an empty `FWEXT/` directory at the card root to activate Pure-EL1 extensions. The old `FENESTRA/` directory also works on its own. For safe bypass, place an empty `SAFE.FLAG` at the card root or in either directory, or remove both directories on all cards.
+
+When both directories exist on the selected card, settings and the gallery stay in `FWEXT/`. Face registration prefers `FWEXT/` for the entire model set and falls back to `FENESTRA/` only if the first set is incomplete and all three files open in the old directory. The set is `FACENP.BIN`, `LAND5MDL.BIN` and either `FACEMDL_A1A.BIN` or `FACEA1A.BIN`. The loader still validates model contents. No files are migrated or combined across directories or cards.
 
 ```text
 <Card Root>/

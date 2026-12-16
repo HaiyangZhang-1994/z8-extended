@@ -35,6 +35,9 @@ from core.package import (
 from core.package.z8_package import eg_module_name, package_filename, sha256_bytes, sha256_file
 from core.pipeline.registry import REPO_ROOT, build_plan, load_registry
 
+CS_PATHS = 0x40A2F000
+CS_LIMIT = 0x40A30000
+CORE2 = REPO_ROOT / 'modules/face-priority/xm6_neupro/patch_elf2.py'
 BASE = MAIN_BASE_VA
 ID_OFF = BUILD_ID_VA - BASE
 
@@ -223,6 +226,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'core/display/include/fenestra_native_display.h',
         r / 'core/runtime/pb-fix37/hooks.S',
         r / 'core/runtime/cardslot/cardslot.c',
+        r / 'core/runtime/cardslot/paths.h',
+        CORE2,
         r / 'core/runtime/ext_menu/ext_cfg.c',
         r / 'core/runtime/ext_menu/ext_menu_ui.c',
         r / 'core/runtime/ext_menu/ext_menu_ro_tables.c',
@@ -334,6 +339,7 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
 
     if plan['xm6_dsp_enabled']:
         req += [
+            CORE2.with_name('text_z8c2reid_0x42124500.bin'),
             r / 'modules/filmsim-hdf/xm6_coexist/text_z8fx_0x418c4580.bin',
             r / 'modules/filmsim-hdf/xm6_coexist/rodata_idm_0x0003bc40.bin',
             r / 'modules/filmsim-hdf/xm6_coexist/coexist_manifest.json',
@@ -407,7 +413,8 @@ def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
     (out_dir / 'tramp.s').write_text('\n'.join(tramp) + '\n', encoding='utf-8')
     (out_dir / 'cave.ld').write_text(
         f'SECTIONS {{\n  . = {cave_base:#x};\n'
-        '  .text : { *(.text.tramp) *(.text*) *(.rodata*) }\n'
+        '  .text : { *(.text.tramp) *(.text*) }\n'
+        f'  .paths {CS_PATHS:#x} : {{ *(.paths) *(.rodata*) }}\n'
         '  /DISCARD/ : { *(.comment) *(.note*) *(.ARM.attributes) *(.data*) *(.bss*) }\n}\n',
         encoding='utf-8',
     )
@@ -426,6 +433,11 @@ def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
     subprocess.run(ld_cmd, check=True)
     subprocess.run(['llvm-objcopy', '-O', 'binary', '--only-section=.text',
                     str(out_dir / 'cave.elf'), str(out_dir / 'cave.bin')], check=True)
+    subprocess.run(['llvm-objcopy', '-O', 'binary', '--only-section=.paths',
+                    str(out_dir / 'cave.elf'), str(out_dir / 'paths.bin')], check=True)
+    paths = (out_dir / 'paths.bin').read_bytes()
+    if not 0 < len(paths) <= CS_LIMIT - CS_PATHS or audit_split_llsc_raw(paths, CS_PATHS):
+        raise ValueError(f'Invalid cardslot paths bank ({len(paths)} bytes)')
     cave = (out_dir / 'cave.bin').read_bytes()
     assert len(cave) <= cave_end - cave_base, f'cardslot cave overflow: {len(cave)}'
     nm = subprocess.check_output(['llvm-nm', '--defined-only', str(out_dir / 'cave.elf')], text=True)
@@ -439,6 +451,7 @@ def _build_cardslot_cave(clang: str, out_dir: Path) -> Path:
         }
     (out_dir / 'manifest.json').write_text(json.dumps({
         'schema': 'z8-extended.cardslot/v1',
+        'paths_base': hex(CS_PATHS), 'paths_bytes': len(paths), 'paths_sha256': sha256_bytes(paths),
         'cave_base': hex(cave_base), 'cave_bytes': len(cave),
         'cave_sha256': sha256_bytes(cave), 'hooks': hooks,
     }, indent=2) + '\n', encoding='utf-8')
@@ -727,10 +740,12 @@ def run_build(
     patch_c64_ui = load_mod('z8ext_patch_c64_ui', c64_tools / 'patch_c64_imenu_ui.py')
     patch_c64_ui.apply(img)
 
+    core2 = load_mod('z8ext_core2', CORE2)
     if plan['xm6_dsp_enabled']:
         patch_xm6 = load_mod('z8ext_patch_xm6', REPO_ROOT / 'modules/filmsim-hdf/patch_xm6_elf0_stage0.py')
         xm6_meta = patch_xm6.apply(img, payload_dir=REPO_ROOT / 'modules/filmsim-hdf/xm6_coexist')
         patch_xm6.verify(img, xm6_meta)
+        core2.apply(img)
 
     # Pure-EL1 z8_display_lib (0x401A0000..0x401A3000) + cardslot (0x401FE300).
     # pb-fix37 (0x40196000..0x4019F020) is linked in Stage 1 right after payload.elf
@@ -808,6 +823,10 @@ SECTIONS {
 
     cs_dir = _build_cardslot_cave(live_clang, s0 / 'cardslot')
     cs_man = json.loads((cs_dir / 'manifest.json').read_text(encoding='utf-8'))
+    cs_paths = (cs_dir / 'paths.bin').read_bytes()
+    if any(img[CS_PATHS - BASE:CS_LIMIT - BASE]):
+        raise ValueError('Cardslot paths bank already occupied')
+    img[CS_PATHS - BASE:CS_PATHS - BASE + len(cs_paths)] = cs_paths
     cs_cave = (cs_dir / 'cave.bin').read_bytes()
     img[0x401FE300 - BASE:0x401FE300 - BASE + len(cs_cave)] = cs_cave
     for h in cs_man['hooks'].values():
@@ -1314,7 +1333,7 @@ SECTIONS {{
     *v71nf_aiext_z8_allinone_probe.c.o(.rodata*)
     *v71nf_aiext_z8_route_b_loader.c.o(.rodata*)
   }}
-  ASSERT(. <= 0x40a30000, "AF auxiliary bank 0x40A24000..0x40A30000 exhausted")
+  ASSERT(. <= {CS_PATHS:#x}, "AF auxiliary bank exhausted")
 
   .af_r113 0x40a32000 : {{
     *v71nf_r10_z8_hook_b1_trampoline.S.o(.text*)
@@ -1540,7 +1559,7 @@ SECTIONS {{
         'lut_core':     (0x409DB000, 0x409EC000),
         'fp_f2_menu':   (0x40B6B000, 0x40B70000),
         'face_vault':   (0x40A14000, 0x40A20000),
-        'af_aux':       (0x40A24000, 0x40A30000),
+        'af_aux':       (0x40A24000, CS_PATHS),
         'af_r113':      (0x40A32000, 0x40A40000),
         'birdnp_v2':    (0x40A42000, 0x40A50000),
         'face_ux_grid': (0x40AFA000, 0x40B00000),
@@ -1699,6 +1718,7 @@ SECTIONS {
         ('pb_fix37',    0x40196000, 0x4019F020),
         ('z8_disp_lib', 0x401A0000, 0x401A3000),
         ('portrait_pb', 0x401FCD00, 0x401FCF40),
+        ('cardslot_paths', CS_PATHS, CS_LIMIT),
         ('cardslot',    0x401FE300, 0x401FEF00),
         ('font_zh',     0x401FEF00, 0x401FFF80),
         *[(rname, lo, hi) for rname, (lo, hi) in bounds.items()],
@@ -1893,9 +1913,15 @@ SECTIONS {
 
     # Legacy runtime & retired card-path signature guard on 81.8 MB MAIN
     main_bytes = final_main.read_bytes()
+    core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
+    start = CS_PATHS - BASE
+    if main_bytes[start:start + len(cs_paths)] != cs_paths:
+        raise ValueError('Cardslot paths changed during composition')
+    # Only the card router may reference the old directory.
+    if b'\\FENESTRA' in main_bytes[:start] or b'\\FENESTRA' in main_bytes[start + len(cs_paths):]:
+        raise ValueError('Unexpected direct use of the legacy card path')
     for sig in (b'FXBOOT1', b'FXCONF1', b'WonderLantern', b'STARTUP-Z8.0', b'BOOT-Z8.FLAG',
-                b'LIVEPHOTO.WLM', b'FILMSIM.WLM', b'SLOTCARD.WLM', b'PORTRAIT.WLM', b'FXLUT.WLM',
-                b'\\FENESTRA'):
+                b'LIVEPHOTO.WLM', b'FILMSIM.WLM', b'SLOTCARD.WLM', b'PORTRAIT.WLM', b'FXLUT.WLM'):
         assert main_bytes.find(sig) == -1, f'Forbidden legacy signature found: {sig!r}'
 
     # ── Stage 4: Pack .bin via standalone core/package ──
@@ -1921,6 +1947,7 @@ SECTIONS {
         'main_sha256': sha256_bytes(main_bytes),
         'stock_package_sha256': STOCK_PACKAGE_SHA256,
         'compat_nfp_applied': bool(nfp_receipt),
+        'xm6_core2': core2_meta,
     }
     (out / 'manifest.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
     return receipt

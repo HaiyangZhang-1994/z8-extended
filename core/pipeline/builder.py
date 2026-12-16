@@ -104,14 +104,32 @@ def find_optional_compiler(name: str, major: int) -> tuple[str, str] | None:
 
 
 def find_default_font() -> Path | None:
-    for p in (
+    # Prefer SIL OFL 1.1 open-source CJK TrueType fonts first; fall back to
+    # local OS system fonts for personal builds when OFL fonts are not installed.
+    home = Path.home()
+    candidates = (
+        # SIL OFL 1.1 Noto Sans SC / CJK (TrueType / Variable TTF)
+        home / 'Library/Fonts/NotoSansSC[wght].ttf',
+        home / 'Library/Fonts/NotoSansSC-VF.ttf',
+        home / 'Library/Fonts/NotoSansSC-Regular.ttf',
+        Path('/Library/Fonts/NotoSansSC[wght].ttf'),
+        Path('/Library/Fonts/NotoSansSC-VF.ttf'),
+        Path('/Library/Fonts/NotoSansSC-Regular.ttf'),
+        home / '.local/share/fonts/NotoSansSC[wght].ttf',
+        home / '.local/share/fonts/NotoSansSC-VF.ttf',
+        home / '.local/share/fonts/NotoSansSC-Regular.ttf',
+        Path('/usr/share/fonts/truetype/noto/NotoSansSC[wght].ttf'),
+        Path('/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf'),
+        Path('/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc'),
+        Path('/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc'),
+        Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'),
+        # OS system CJK fallbacks (for local personal builds only)
         Path('/mnt/c/Windows/Fonts/msyh.ttc'),
         Path('/mnt/c/Windows/Fonts/msyh.ttf'),
-        Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'),
-        Path('/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc'),
-        Path('/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc'),
         Path('/System/Library/Fonts/PingFang.ttc'),
-    ):
+        Path('/System/Library/Fonts/STHeiti Medium.ttc'),
+    )
+    for p in candidates:
         if p.is_file():
             return p
     return None

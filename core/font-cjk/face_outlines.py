@@ -13,7 +13,6 @@ def index(main, extra, header, host):
     text = source.read_text()
     metrics = [[int(s[:-1], 0) for s in row.split(', ')]
                for row in re.findall(r'{ (0x[0-9A-Fa-f]+u, [0-9u, ]+) }', text)]
-    bits = bytes(int(x, 16) for x in re.findall(r'0x(..)u', text.split('k_z8_enroll_font20_bits[')[1]))
     fonts = []
     for i in (2, 18, 0, 13, 16):
         addr, = struct.unpack_from('<Q', main, h.FONT_PTR_TABLE - h.BASE + i*8)
@@ -45,26 +44,22 @@ def index(main, extra, header, host):
                 addr = len(local)
                 local.extend(blob[pos:end])
             records[cp] = (addr, len(curves))
-    fallback = bytearray()
     rows = []
-    for cp, adv, x, y, w, height, _, off in metrics:
-        addr, contours = records.get(cp, (len(fallback), 0))
-        if not contours:
-            fallback.extend(bits[off:off+(w*height+3)//4])
+    for cp, *_ in metrics:
+        addr, contours = records.get(cp, (0, 0))
         rows.append(f'{{{addr}u,{contours}}}')
-    assert len(records) >= 265 and len(fallback) < 2048
+    assert len(records) >= 265
     with header.open('w') as f:
         print('static const struct { uint32_t at, count; } face_index[] = {', file=f)
         print(',\n'.join(rows), '};', file=f)
         print('_Static_assert(sizeof(face_index)/sizeof(*face_index)==Z8_ENROLL_FONT20_COUNT,"glyph index");', file=f)
-        for name, data in [('face_fallback', fallback), ('face_fixture', local)]:
-            if data:
-                print('static const uint8_t '+name+'[] = {', file=f)
-                for j in range(0,len(data),32):
-                    print(','.join(map(str, data[j:j+32]))+',', file=f)
-                print('};', file=f)
-        print('#define FACE_RECORD(at) '+('(face_fixture+(at))' if host else '((const uint8_t *)(uintptr_t)(at))'),file=f)
-    print(f'Face UI: {len(records)} HIF outlines, {len(fallback)} fallback bytes')
+        if local:
+            print('static const uint8_t face_fixture[] = {', file=f)
+            for j in range(0, len(local), 32):
+                print(','.join(map(str, local[j:j+32]))+',', file=f)
+            print('};', file=f)
+        print('#define FACE_RECORD(at) '+('(face_fixture+(at))' if host else '((const uint8_t *)(uintptr_t)(at))'), file=f)
+    print(f'Face UI: {len(records)} HIF outlines, 0 fallback bitmap bytes')
 
 
 if __name__ == '__main__':

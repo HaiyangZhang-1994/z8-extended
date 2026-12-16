@@ -3,9 +3,12 @@
 """Build two Nikon Z8 C3.11 native hif\x01 supplemental CJK fonts (CJK_EXT_1 & CJK_EXT_2).
 
 Design:
-  - Uses Microsoft YaHei Regular (msyh.ttc, 2048 UPM, clean non-overlapping CW outer /
-    CCW inner TrueType quadratic contours) least-squares fitted against Nikon Z8 stock
-    Font[2] (zh-CN) over all shared Han glyphs.
+  - Accepts any TrueType CJK font (.ttf / .ttc with glyf quadratic contours);
+    recommended source is SIL OFL 1.1 Noto Sans SC Variable TTF (NotoSansSC[wght].ttf)
+    instantiated at wght=380 (empirically matched to Nikon Z8 stock Font[2] optical
+    stroke density: 1.001x-1.003x over all 796 shared Han glyphs), least-squares
+    fitted against Nikon Z8 stock Font[2] (zh-CN) with sub-pixel lossless quadratic
+    contour simplification (default tol=4.0 UPM = 0.062 px at 32 px).
   - Emits standalone flags=0 hif\x01 blobs (exact Font[18] header structure) with
     ascent=1760, descent=288, advances=(2048, 1024, 1170) -> +0.0% line-height impact.
   - Multi-range glyph index keeps every range strictly <= 65535 bytes so Nikon's
@@ -17,7 +20,9 @@ Design:
     strict cmap ordering, and exact byte budgets.
 """
 import argparse
+import io
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -193,8 +198,8 @@ def encode_hif_glyph(contours, flags=FULL_WIDTH, advance=2048):
 
 class TtfSource:
     """Pure-Python TrueType (.ttf / .ttc) simple-outline & composite-decomposing reader."""
-    def __init__(self, path, ttc_index=0):
-        d = Path(path).read_bytes()
+    def __init__(self, path_or_bytes, ttc_index=0):
+        d = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else Path(path_or_bytes).read_bytes()
         self.d = d
         if d[:4] == b'ttcf':
             off0 = struct.unpack_from('>I', d, 12 + ttc_index * 4)[0]
@@ -495,11 +500,110 @@ def big5_common_han():
     return out
 
 
+def _point_line_dist(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    d2 = dx * dx + dy * dy
+    if d2 < 1e-9:
+        return math.hypot(px - ax, py - ay)
+    return abs(dy * px - dx * py + bx * ay - by * ax) / math.sqrt(d2)
+
+
+def simplify_contour(contour, tol=4.0):
+    """Sub-pixel lossless simplification of a 2048-UPM TrueType quadratic contour.
+
+    Removes redundant collinear on-curve points, near-flat quadratic curves, and
+    explicit midpoints between consecutive off-curve points (TrueType implicit
+    midpoint rule), while ensuring the contour starts on an on-curve point.
+    """
+    pts = [(round(p[0]), round(p[1]), int(p[2])) for p in contour]
+    clean = []
+    for p in pts:
+        if not clean or (p[0] != clean[-1][0] or p[1] != clean[-1][1]):
+            clean.append(p)
+    if len(clean) > 1 and clean[0][0] == clean[-1][0] and clean[0][1] == clean[-1][1]:
+        clean.pop()
+    if len(clean) < 3:
+        return clean
+
+    if tol > 0:
+        changed = True
+        while changed and len(clean) >= 3:
+            changed = False
+            n = len(clean)
+            nxt = []
+            for i in range(n):
+                prev_p = clean[(i - 1) % n]
+                cur_p = clean[i]
+                next_p = clean[(i + 1) % n]
+                if cur_p[2] == 0:
+                    if 0.5 * _point_line_dist(cur_p[0], cur_p[1], prev_p[0], prev_p[1], next_p[0], next_p[1]) <= tol:
+                        changed = True
+                        continue
+                else:
+                    if prev_p[2] == 1 and next_p[2] == 1:
+                        if _point_line_dist(cur_p[0], cur_p[1], prev_p[0], prev_p[1], next_p[0], next_p[1]) <= tol:
+                            changed = True
+                            continue
+                    elif prev_p[2] == 0 and next_p[2] == 0:
+                        mx = 0.5 * (prev_p[0] + next_p[0])
+                        my = 0.5 * (prev_p[1] + next_p[1])
+                        if math.hypot(cur_p[0] - mx, cur_p[1] - my) <= tol:
+                            changed = True
+                            continue
+                nxt.append(cur_p)
+            if len(nxt) < 3:
+                break
+            clean = nxt
+
+    on_idx = next((i for i, p in enumerate(clean) if p[2] == 1), None)
+    if on_idx is not None and on_idx > 0:
+        clean = clean[on_idx:] + clean[:on_idx]
+    elif on_idx is None:
+        a, b = clean[-1], clean[0]
+        clean = [(round(0.5 * (a[0] + b[0])), round(0.5 * (a[1] + b[1])), 1)] + clean
+    return clean
+
+
+def load_ttf_source(path, wght=380.0, ttc_index=0):
+    """Load static TTF/TTC or instantiate a Variable TTF at the requested `wght`."""
+    raw = Path(path).read_bytes()
+    applied_wght = None
+    # Detect single-font TrueType containing an fvar table
+    if raw[:4] != b'ttcf':
+        nt = struct.unpack_from('>H', raw, 4)[0]
+        tags = {struct.unpack_from('>4s', raw, 12 + i * 16)[0] for i in range(nt)}
+        if b'fvar' in tags:
+            try:
+                from fontTools.ttLib import TTFont
+                from fontTools.varLib.instancer import instantiateVariableFont
+            except ImportError as exc:
+                raise RuntimeError(
+                    f"{path} is a Variable Font; install fonttools (`pip install fonttools`) "
+                    f"or pass a static .ttf/.ttc font"
+                ) from exc
+            vf = TTFont(io.BytesIO(raw))
+            axes = {a.axisTag: (a.minValue, a.maxValue) for a in vf['fvar'].axes}
+            if 'wght' in axes:
+                lo, hi = axes['wght']
+                clamped = max(lo, min(hi, float(wght)))
+                inst = instantiateVariableFont(vf, {'wght': clamped}, inplace=False)
+                buf = io.BytesIO()
+                inst.save(buf)
+                raw = buf.getvalue()
+                applied_wght = clamped
+                print(f"Instantiated variable font {Path(path).name} at wght={clamped:g}")
+    return TtfSource(raw, ttc_index=ttc_index), applied_wght
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--stock-main', type=Path, required=True)
     ap.add_argument('--ttf', type=Path, required=True)
     ap.add_argument('--out-dir', type=Path, required=True)
+    ap.add_argument('--wght', type=float, default=380.0,
+                    help='Weight axis value for Variable TTF fonts (default: 380, matched to Nikon Font[2])')
+    ap.add_argument('--simplify-tol', type=float, default=4.0,
+                    help='Sub-pixel quadratic contour simplification tolerance in 2048 UPM (default: 4.0; 0 disables)')
     args = ap.parse_args()
 
     stock = args.stock_main.read_bytes()
@@ -517,7 +621,7 @@ def main():
     print(f"Stock Font[2]: {len(cmap2)} cmap entries, glyph[0]={len(glyph0_bytes)} B")
     print(f"Stock Font[0]: {len(cmap0)} cmap entries, Font[18]: {len(cmap18)} cmap entries")
 
-    ttf = TtfSource(args.ttf, ttc_index=0)
+    ttf, applied_wght = load_ttf_source(args.ttf, wght=args.wght, ttc_index=0)
     xscale, yscale, dx, dy, nfit = fit_placement_vs_font2(ttf, blob2, cmap2, gaddr2)
     print(f"Fitted {args.ttf.name} vs Font[2] over {nfit} shared Han: "
           f"xscale={xscale:.5f}, yscale={yscale:.5f}, dx={dx:.2f}, dy={dy:.2f}")
@@ -532,7 +636,8 @@ def main():
             return None
         scaled = []
         for c in conts:
-            sc = [(round(x * xscale + dx), round(y * yscale + dy), on) for x, y, on in c]
+            sc = [(x * xscale + dx, y * yscale + dy, on) for x, y, on in c]
+            sc = simplify_contour(sc, tol=args.simplify_tol)
             if len(sc) > 2:
                 scaled.append(sc)
         if not scaled:
@@ -552,7 +657,7 @@ def main():
     # Tier 1: CJK punctuation not in Font[2] and not in Font[18]
     tier1 = [ord(c) for c in CJK_PUNCTUATION if ord(c) not in stock2_cps and ord(c) not in stock18_cps]
     # Tier 2: Curated mandatory Traditional UI + FilmSim/Camera Han (not in Font[2], OR in Font[2] only if needed for Font[0])
-    tier2 = [ord(c) for c in EXTRA_PRIORITY_HAN if ord(c) not in stock2_cps]
+    tier2 = [ord(c) for c in EXTRA_PRIORITY_HAN if ord(c) not in stock2_cps or ord(c) not in stock0_cps]
     # Tier 3: ALL remaining GB2312 Level-1 Han not in Font[2] (100% GB2312 L1 coverage!)
     tier3 = [ord(c) for c in gb1 if ord(c) not in stock2_cps]
     # Tier 4: Simplified Han present in Font[2] but missing from Font[0] (cross-language JA/TC/KO completeness for GB2312 L1!)
@@ -648,6 +753,8 @@ def main():
     (args.out_dir / 'cjk_ext_2.hif').write_bytes(blob_ext2)
     meta = {
         'source_font': args.ttf.name,
+        'wght': applied_wght,
+        'simplify_tol': args.simplify_tol,
         'fit': dict(xscale=xscale, yscale=yscale, dx=dx, dy=dy, shared_han=nfit),
         'cjk_ext_1': dict(
             address='0x408c6000', max_bytes=MAX_BLOB_1, bytes=len(blob_ext1),

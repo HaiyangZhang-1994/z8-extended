@@ -106,16 +106,33 @@ static FACE_DRAW void face_glyph(FaceMask *m,const Z8EnrollGlyph20 *g,int size) 
         }
         return;
     }
-    const uint8_t *bits=face_fallback+face_index[idx].at;
-#else
-    const uint8_t *bits=k_z8_enroll_font20_bits+g->data_off;
 #endif
-    for(int y=0;y<size;y++) for(int x=0;x<size;x++) {
-        unsigned j=(unsigned)((20*y+10)/size-g->yoff);
-        unsigned i=(unsigned)((20*x+10)/size-g->xoff);
-        if(i>=g->bw || j>=g->bh) continue;
-        unsigned k=j*g->bw+i;
-        m->area[y][x]=85*((bits[k/4]>>((k%4)*2))&3);
+    if(!g->bw || !g->bh) return;
+    if(g->codepoint==0x2713u) {
+        /* Procedural clean-room checkmark (no third-party glyph data). */
+        int x0=(size*2)/10, y0=(size*55)/100;
+        int x1=(size*42)/100, y1=(size*78)/100;
+        int x2=(size*85)/100, y2=(size*22)/100;
+        for(int t=0;t<=16;t++) {
+            int px=x0+((x1-x0)*t)/16, py=y0+((y1-y0)*t)/16;
+            if(px>=0 && px<size && py>=0 && py<size) m->area[py][px]=255;
+            if(px>=0 && px<size && py+1<size) m->area[py+1][px]=255;
+        }
+        for(int t=0;t<=24;t++) {
+            int px=x1+((x2-x1)*t)/24, py=y1+((y2-y1)*t)/24;
+            if(px>=0 && px<size && py>=0 && py<size) m->area[py][px]=255;
+            if(px>=0 && px<size && py+1<size) m->area[py+1][px]=255;
+        }
+        return;
+    }
+    /* Minimal .notdef hollow box fallback (only used in --skip-fontzh or non-HIF host builds). */
+    int x0=(g->xoff*size)/20, y0=(g->yoff*size)/20;
+    int x1=((g->xoff+g->bw)*size+19)/20 - 1;
+    int y1=((g->yoff+g->bh)*size+19)/20 - 1;
+    if(x1>=size) x1=size-1;
+    if(y1>=size) y1=size-1;
+    for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++) {
+        if(x==x0 || x==x1 || y==y0 || y==y1) m->area[y][x]=255;
     }
 }
 

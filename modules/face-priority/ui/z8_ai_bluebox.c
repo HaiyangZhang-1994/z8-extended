@@ -3059,6 +3059,7 @@ extern int z8_pbf_interrupted(void);
 #endif
 #define PFR_MAX (384u*1024u)
 enum {
+    PFR_STREAM_THUMB      = 3u, /* Z8 HIF / HLG NEF only */
     PFR_STREAM_OVERVIEW   = 0u, /* 640x424 MPF[1] / NEF MakerNote preview (in-RAM) */
     PFR_STREAM_SCREENNAIL = 1u, /* 1620x1080 MPF[2] 0x40010002 / NEF SubIFD[2] (streamed) */
     PFR_STREAM_PRIMARY    = 2u  /* 45 MP MPF[0] / NEF SubIFD[0] / non-MPF primary (streamed) */
@@ -3124,7 +3125,9 @@ static PBF_FV int pfr_decode(pfr_LpJpeg *j,PfrFile *f,uint32_t n,
             if(len!=17||(flags&64)||s[0]!=8||s[5]!=3||s[6]!=1||s[7]!=0x21||s[8]!=0||
                s[9]!=2||s[10]!=0x11||s[11]!=1||s[12]!=3||s[13]!=0x11||s[14]!=1)return 0;
             w=pfr_be(s+3);h=pfr_be(s+1);
-            if(w>8256||h>5504||w<240||h<160||((w|h)&1)||(!f->main&&(w>640||h>480)))return 0;
+            if(f->stream_mode==PFR_STREAM_THUMB){
+                if(w!=160||h!=120)return 0;
+            }else if(w>8256||h>5504||w<240||h<160||((w|h)&1)||(!f->main&&(w>640||h>480)))return 0;
             flags|=64;
         }else if(tag==0xdb){
             while(s<e){
@@ -3262,7 +3265,7 @@ static PBF_LU uint32_t pfr_tag(const uint8_t *b,uint32_t n,uint32_t tag,uint32_t
 static PBF_LU int pfr_tiff(const uint8_t *b){
     return pfr_le32(b)==0x002a4949u && pfr_le32(b+4)==8;
 }
-/* r5 Pillar 1: Placed in PBF_FV (.face_vault, 5.7 KB free) to keep .v71r7_lut_core headroom clean. */
+#include "pfr_hlg.h"
 static PBF_FV int pfr_nef(PfrFile *f,uint32_t *orient){
     uint8_t *b=f->buf;
     if(!pfr_get(f,0,2048)||!pfr_tiff(b))return 0;
@@ -3337,7 +3340,7 @@ static PBF_LU int pfr_name(const char *s){
         if(i<11||i>=21||(!(c>='A'&&c<='Z')&&c!='_'))return 0;
     }
     if(s[8]=='0'||!memcmp(s+21,"0000",4))return 0;
-    return !memcmp(s+26,"JPG",3)?1:!memcmp(s+26,"NEF",3)?2:0;
+    return !memcmp(s+26,"JPG",3)?1:!memcmp(s+26,"NEF",3)?2:!memcmp(s+26,"HIF",3)?3:0;
 }
 #ifdef PFR_TEST
 static int pfr_name_or_host(const char *s){
@@ -3346,6 +3349,7 @@ static int pfr_name_or_host(const char *s){
     size_t len=strlen(s);
     if(len<5)return 0;
     const char *e=s+len-4;
+    if(!memcmp(e,".HIF",4)||!memcmp(e,".hif",4))return 3;
     if((e[0]=='.')&&(e[1]=='J'||e[1]=='j')&&(e[2]=='P'||e[2]=='p')&&(e[3]=='G'||e[3]=='g'))return 1;
     if((e[0]=='.')&&(e[1]=='N'||e[1]=='n')&&(e[2]=='E'||e[2]=='e')&&(e[3]=='F'||e[3]=='f'))return 2;
     return 0;
@@ -3358,6 +3362,10 @@ static PBF_FV int pfr_decode_fd_twotier(pfr_LpJpeg *j,PfrFile *f,int type,int tr
                                         uint8_t *out_tier,uint8_t *out_orient){
     if(out_tier)*out_tier=0u;
     if(out_orient)*out_orient=1u;
+    if(type!=1){
+        int rc=pfr_hlg_preview(j,f,type,dst,cap,view,out_tier,out_orient);
+        if(rc>=0)return rc;
+    }
     uint32_t orientation=0u;
     if(try_sn){
         f->stream_mode=PFR_STREAM_SCREENNAIL;
@@ -3445,7 +3453,7 @@ static PBF_FV int pfr_read_image(uint32_t id,uint8_t *dst,uint32_t cap,Z8PbfImag
         uint64_t bytes=0;
         if(!pfr_stop(&f) && pfr_seek(f.fd,0,2,&bytes) && bytes>=4096 && bytes<=UINT32_C(268435456)){
             f.size=(uint32_t)bytes;
-            if(vw){
+            if(vw||type==3){
                 n=pfr_decode_fd_twotier(j,&f,type,try_sn,dst,cap,&view,&tier,(uint8_t *)0);
             }else{
                 uint32_t orientation=0u;
@@ -3453,6 +3461,8 @@ static PBF_FV int pfr_read_image(uint32_t id,uint8_t *dst,uint32_t cap,Z8PbfImag
                 int rd=(type==1)?pfr_jpg(&f,&orientation):pfr_nef(&f,&orientation);
                 if(rd>0 && (orientation==1||orientation==3||orientation==6||orientation==8))
                     n=pfr_decode(j,&f,(uint32_t)rd,dst,cap,&view,orientation);
+                if(!n&&type==2&&!pfr_stop(&f))
+                    n=pfr_hlg_preview(j,&f,type,dst,cap,&view,&tier,0)>0;
             }
         }
         if(pfr_close(f.fd))n=0;

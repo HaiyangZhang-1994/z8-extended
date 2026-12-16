@@ -1162,6 +1162,7 @@ SECTIONS {
     sq_banner_chain_va = 0x404D312C if banner_hex == '150940b9' else _decode_s0_branch(0x404D3128, expect_link=False)
 
     req_s0 = [
+        'fx_glyph',
         'fx_memset', 'fx_memcpy', 'fx_memmove', 'fx_memcmp',
         'fx_native_display_attach_global', 'fx_native_display_detach',
         'fx_native_display_is_current', 'fx_native_display_is_current_locked',

@@ -153,6 +153,10 @@ open "out/macos/Z8 Extended Packager.app"
 
 ---
 
+## HLG and HEIF face registration
+
+Both shoot-to-register and album selection can read the 160×120 JPEG thumbnail in native Z8 `.HIF` and HLG `.NEF` files. This path does not decode the high-resolution HEVC preview. Fill the guide with one front-facing subject. Small or distant faces may fail the sharpness check. Use JPEG or SDR NEF for more detail.
+
 ## Memory Card Layout
 
 Create an empty `FWEXT/` directory at the card root to activate Pure-EL1 extensions. The old `FENESTRA/` directory also works on its own. For safe bypass, place an empty `SAFE.FLAG` at the card root or in either directory, or remove both directories on all cards.

@@ -230,7 +230,7 @@ typedef struct z8_p0_direct_line_c2 {
     uint16_t portrait_h;       /* +0x22: 160 (or 96 fallback) */
     uint16_t decode_ms;        /* +0x24: telemetry: fast decode time (ms) */
     uint16_t infer_ms;         /* +0x26: telemetry: detect + CPU1 embed time (ms) */
-    uint8_t  fast_tier;        /* +0x28: 1=1620x1080 Screen-Nail, 2=45MP Primary fallback */
+    uint8_t  fast_tier;        /* +0x28: 1=1620x1080 Screen-Nail, 2=45MP Primary fallback, 3=HLG thumbnail */
     uint8_t  _pad[3];
     uint32_t reserved[5];      /* +0x2C..+0x3F -> exact 64 B ([0]=seen_btn_seq, [1]=substate, [2..3]=phase_t0_us) */
 } Z8P0DirectLineC2;

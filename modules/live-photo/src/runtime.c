@@ -1019,6 +1019,7 @@ static LIVE_EXT_SEC int p0_dcf_is_photo_path(const char *s, uint32_t n) {
      s[3] != 'D' || s[4] != 'C' || s[5] != 'I' || s[6] != 'M' || s[7] != '\\' ||
      s[16] != '\\' || s[25] != '.') return 0;
  if ((s[26] == 'J' && s[27] == 'P' && s[28] == 'G') ||
+     (s[26] == 'H' && s[27] == 'I' && s[28] == 'F') ||
      (s[26] == 'N' && s[27] == 'E' && s[28] == 'F')) return 1;
  return 0;
 }

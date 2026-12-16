@@ -387,17 +387,19 @@ static int pb_clamp(int x,int m) {return x<0?0:x>m?m:x;}
 #ifndef PBF_462
 #define PBF_462
 #endif
-static void pb_photo(uint8_t *rgba,const Z8PbfImage *im,Z8PbfBox src,Z8PbfBox dst) {
+static void pb_photo(uint8_t *rgba,const Z8PbfImage *im,Z8PbfBox src,Z8PbfBox dst,int pad) {
     /* Pixel centers. A fixed increment avoids division in the pixel loop. */
     int dx=(src.w*65536)/dst.w, dy=(src.h*65536)/dst.h;
     int sy=src.y*65536+dy/2;
     for (int j=0;j<dst.h;j++,sy+=dy) {
         uint8_t *out=rgba+4*((dst.y+j)*600+dst.x);
+        if(pad && (unsigned)(sy>>16)>=im->h)continue;
         unsigned row=pb_clamp(sy>>16,(int)im->h-1);
         const uint8_t *Y=im->y+row*im->stride;
         const uint8_t *UV=im->uv+(row>>1)*im->stride;
         int sx=src.x*65536+dx/2;
         for (int i=0;i<dst.w;i++,sx+=dx,out+=4) {
+            if(pad && (unsigned)(sx>>16)>=im->w)continue;
             unsigned x=pb_clamp(sx>>16,(int)im->w-1);
             int a=((int)Y[x]-16)*298+128, u=UV[x&~1u]-128, v=UV[x|1u]-128;
             out[0]=pb_u8((a+409*v)>>8);
@@ -510,19 +512,24 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
                 char number[]="1/1";number[0]+=(char)selected;number[2]+=(char)(count-1u);
                 pb_text(r,553,12,number);
             }
-            int pw=w>=2*h?600:(300*w+h/2)/h, ph=w>=2*h?(600*h+w/2)/w:300;
-            if(pw<1||ph<1){err=PBF_SOURCE;goto bad;}
-            Z8PbfBox d={(600-pw)/2,45+(300-ph)/2,pw,ph};
-            pb_photo(r,im,(Z8PbfBox){0,0,w,h},d);
-            /* Draw the selected face last so overlapping boxes stay legible. */
-            for(unsigned n=0;n<count;n++){
-                unsigned i=(selected+1u+n)%count;
-                Z8PbfBox b=boxes[i];
+            Z8PbfBox b=boxes[selected];
+            if(!move && v->detail!=2u){
+                /* Four face widths by two face heights at a uniform scale.
+                 * Keep the candidate centered even at a photo edge. Uncovered
+                 * pixels retain the black background. Never change the ROI. */
+                int side=b.w>b.h?b.w:b.h;
+                Z8PbfBox src={b.x+b.w/2-2*side,b.y+b.h/2-side,4*side,2*side};
+                pb_photo(r,im,src,(Z8PbfBox){0,45,600,300},1);
+                insp_stroke_rect(r,225,120,150,150,3,251,214,36,255);
+            }else{
+                /* Manual search and unverified center crops need full context. */
+                int pw=w>=2*h?600:(300*w+h/2)/h, ph=w>=2*h?(600*h+w/2)/w:300;
+                if(pw<1||ph<1){err=PBF_SOURCE;goto bad;}
+                Z8PbfBox d={(600-pw)/2,45+(300-ph)/2,pw,ph};
+                pb_photo(r,im,(Z8PbfBox){0,0,w,h},d,0);
                 int x=b.x*pw/w,y=b.y*ph/h;
                 int fw=((b.x+b.w)*pw+w-1)/w-x,fh=((b.y+b.h)*ph+h-1)/h-y;
-                int sel=i==selected;
-                int t=(sel && fw>=6 && fh>=6)?3:1;
-                insp_stroke_rect(r,d.x+x,d.y+y,fw,fh,t,sel?251:255,sel?214:255,sel?36:255,255);
+                insp_stroke_rect(r,d.x+x,d.y+y,fw,fh,fw>=6 && fh>=6?3:1,251,214,36,255);
             }
         }else{
             title=v->hi_res?"照片    高清确认":"照片    确认人脸";
@@ -535,7 +542,7 @@ PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
                 /* Mirror the registration tile extent, center and border replication. */
                 int side=(b.w>b.h?b.w:b.h)*4/3;
                 int x=b.x+(b.w-side)/2,y=b.y+(b.h-side)/2;
-                pb_photo(r,im,(Z8PbfBox){x,y,side,side},(Z8PbfBox){22,67,256,256});
+                pb_photo(r,im,(Z8PbfBox){x,y,side,side},(Z8PbfBox){22,67,256,256},0);
             }
             char target[]="VIP 1";
             if(v->target && v->target<=8u) {

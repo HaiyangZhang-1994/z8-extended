@@ -756,7 +756,47 @@ static void test_module_c_enroll_crop_geom_and_gates(void) {
     memset(&z8_p0_dcf_cap_host_mbox, 0, sizeof(z8_p0_dcf_cap_host_mbox));
 }
 
+static void test_album_face_fit(void) {
+    static uint8_t y[640*480], uv[640*240], rgba[380][600][4];
+    memset(uv,128,sizeof uv);
+    Z8PbfView v = {.phase=PBF_SELECT, .image={y,uv,640,480,640},
+        .count=6, .boxes={{0,0,48,48},{240,80,400,400},{150,110,95,95},
+                          {22,35,60,60},{190,300,80,80},{592,432,48,48}}};
+    for(unsigned i=0;i<v.count;i++){
+        v.sel=i;
+        v.detail=(i==2);
+        Z8PbfView before=v;
+        Z8PbfBox b=v.boxes[i];
+        memset(y,16,sizeof y);
+        for(int j=0;j<b.h;j++)memset(y+(b.y+j)*640+b.x,128,b.w);
+        z8_pbface_draw(&rgba[0][0][0],&v);
+        assert(!memcmp(&before,&v,sizeof v));
+        for(int row=45;row<345;row++)for(int col=0;col<600;col++){
+            const uint8_t *px=rgba[row][col];
+            int inside=col>=225 && col<375 && row>=120 && row<270;
+            int border=inside && (col<228 || col>=372 || row<123 || row>=267);
+            if(border)assert(px[0]==251 && px[1]==214 && px[2]==36);
+            else {
+                assert(px[0]==px[1] && px[1]==px[2] && px[0]<200);
+                if(inside)assert(px[0]>120);
+                if(col<223 || col>=377 || row<118 || row>=272)assert(!px[0]);
+            }
+        }
+    }
+    v.phase=PBF_MOVE;
+    v.rect=v.boxes[0];
+    z8_pbface_draw(&rgba[0][0][0],&v);
+    assert(rgba[45][100][0]==251 && rgba[120][225][0]==0);
+    v.phase=PBF_SELECT;
+    v.detail=2;
+    v.count=1;
+    v.sel=0;
+    z8_pbface_draw(&rgba[0][0][0],&v);
+    assert(rgba[45][100][0]==251 && rgba[120][225][0]==0);
+}
+
 int main(void) {
+    test_album_face_fit();
     test_supplement_pages();
     test_registration_panels();
     test_face_reg_bugfixes_and_batch();

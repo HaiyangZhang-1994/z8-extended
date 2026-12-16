@@ -596,6 +596,13 @@ static inline uint32_t map_box_color_to_blue(uint32_t c, int mode) {
     return c;
 }
 
+BB_R126_RC_SECTION static int bb_photo_wide(void) {
+    uint8_t area;
+    bb_read_af_area_and_subj(&area, NULL);
+    return area == Z8_SETDB_AF_AREA_WIDE_S || area == Z8_SETDB_AF_AREA_WIDE_L ||
+           area == Z8_SETDB_AF_AREA_WIDE_C1 || area == Z8_SETDB_AF_AREA_WIDE_C2;
+}
+
 /* Non-destructive save-and-restore Plane 3 subject-switch arrows (◀ ▶ ▲ ▼) at
  * *(uint8_t **)(af_frame + 0x28): flags at +0..+3, fill CLUT words at +36..+48,
  * black outline CLUT words at +52..+64 (verified from 0x40381CC4 & 0x403826E0). */
@@ -604,7 +611,8 @@ void z8_fp_plane3_arrow_recolor_apply(void *af_frame, uint8_t saved_arrows[4],
     *out_arrow_mask = 0u;
     if (!af_frame || !ai_valid_ram_ptr((uintptr_t)af_frame, 0x40u)) return;
     int blue_mode = fp_plane3_blue_mode();
-    if (!blue_mode) return;
+    /* Wide arrows belong to the area layer, not the matched face record. */
+    if (!blue_mode || bb_photo_wide()) return;
 
     uintptr_t arrow_va = *(const uintptr_t *)((const uint8_t *)af_frame + 0x28u);
     if (!ai_valid_ram_ptr(arrow_va, 68u)) return;
@@ -681,7 +689,9 @@ BB_AIEXT_SECTION static void bb_project_part_to_disp(
     out->valid = 1u;
 }
 
-BB_AIEXT_SECTION static int bb_match_face_or_head(
+/* Keep the geometry helper in ai_core so the shared face_ux_grid
+ * bank also fits the AF-HD layout with the wide-area checks. */
+static __attribute__((noinline)) int bb_match_face_or_head(
     int32_t bx, int32_t by, int32_t bw, int32_t bh,
     int32_t bcx, int32_t bcy, const bb_disp_rect_t *ref, int32_t *out_dist
 ) {
@@ -695,6 +705,23 @@ BB_AIEXT_SECTION static int bb_match_face_or_head(
     *out_dist = bb_i32_abs(bcx - ref->cx) + bb_i32_abs(bcy - ref->cy) +
                 ((bb_i32_abs(bw - ref->w) + bb_i32_abs(bh - ref->h)) >> 1);
     return 1;
+}
+
+/* C3.11: 0x40381810 selects the renderer. Only modes 2/3 and the
+ * inline tail of mode 7 reach the individual outline path (0x403840b4).
+ * Mode 7 starts after the last empty XY/WH separator, at least index 1
+ * (0x40383e40..7c, 0x40384084). Never tint the area/fill pass. */
+BB_R126_RC_SECTION static uint32_t bb_wide_first_outline(
+    uint32_t mode, const uint8_t *base, uint32_t cnt
+) {
+    if (mode == 2u || mode == 3u) return 0u;
+    if (mode != 7u) return cnt;
+    while (cnt > 1u) {
+        const uint32_t *r = (const uint32_t *)(const void *)(base + (cnt - 1u) * 16u);
+        if (!(r[1] | r[2])) break;
+        --cnt;
+    }
+    return cnt;
 }
 
 BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
@@ -787,8 +814,10 @@ BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
         }
     }
 
+    int wide = bb_photo_wide();
+    uint32_t first = wide ? bb_wide_first_outline(*(const uint32_t *)f, base, cnt) : 0u;
     int32_t best_i = -1, best_tier = 0, best_dist = 0x7FFFFFFF;
-    for (uint32_t i = 0u; i < cnt; ++i) {
+    for (uint32_t i = first; i < cnt; ++i) {
         const uint8_t *rec = base + i * 16u;
         uint32_t c = (*(const uint32_t *)(void *)(rec + 0x0Cu)) & 0xFFFFu;
         if (map_box_color_to_blue(c, blue_mode) == c) continue;
@@ -798,6 +827,13 @@ BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
         int32_t bw = (int32_t)*(const int16_t *)(void *)(rec + 0x08u);
         int32_t bh = (int32_t)*(const int16_t *)(void *)(rec + 0x0Au);
         if (bw <= 0 || bh <= 0) continue;
+        if (wide) {
+            /* Preserve Nikon red even at idle. Reject zero or oversized strokes
+             * after the renderer's even rounding (0x40384228..50). */
+            int32_t stroke = *(const int16_t *)(const void *)rec;
+            if (c == 1u || c == 7u || c == 20u || c == 26u || stroke <= 0 ||
+                2 * (stroke + (stroke & 1)) >= (bw < bh ? bw : bh)) continue;
+        }
         if (bw > (disp_w * 3) / 4 || bh > (disp_h * 3) / 4) continue;
         if (max_tw > 0 && (bw > max_tw * 2 + 48 || bh > max_th * 2 + 48)) continue;
         if (max_tw == 0) {
@@ -905,7 +941,7 @@ void z8_fp_plane3_box_recolor_restore(void *af_frame, const uint8_t saved_colors
     if (is_inline) {
         for (uint32_t i = 0u; i < count; ++i) {
             uint32_t *cp = (uint32_t *)(f + 0x44u + i * 16u);
-            *cp = (*cp & 0xFFFF0000u) | (uint32_t)saved_colors[i];
+            *cp = (*cp & 0xFFFFFF00u) | (uint32_t)saved_colors[i];
         }
     } else {
         uintptr_t arr_va = *(const uintptr_t *)(f + 0x18u);
@@ -913,7 +949,7 @@ void z8_fp_plane3_box_recolor_restore(void *af_frame, const uint8_t saved_colors
         uint8_t *arr = (uint8_t *)arr_va;
         for (uint32_t i = 0u; i < count; ++i) {
             uint32_t *cp = (uint32_t *)(arr + i * 16u + 0x0Cu);
-            *cp = (*cp & 0xFFFF0000u) | (uint32_t)saved_colors[i];
+            *cp = (*cp & 0xFFFFFF00u) | (uint32_t)saved_colors[i];
         }
     }
 }
@@ -952,7 +988,10 @@ BB_R126_RC_SECTION int z8_fp_plane3_fpdv_overlay_apply(
     if (!fp || fp->magic != Z8_FACEPRIO_STATE_MAGIC) return 0;
     if (fp->mode != Z8_FP_MODE_REID) return 0;
     if (fp->reserved[Z8_FP_RES_ENROLL_ACTIVE_FLAG] != 0u) return 0;
-    if (!bb_read_af_area_and_subj((uint8_t *)0, (uint8_t *)0)) return 0;
+    /* Wide S/L/C1/C2 own slot 0 in both standby and AF-C. A DV hit
+     * must not resize that layer or demote the other native boxes. */
+    uint8_t area;
+    if (!bb_read_af_area_and_subj(&area, NULL) || area != Z8_SETDB_AF_AREA_AUTO) return 0;
 
     const volatile z8_fp_dv_mbox_t *dvm = bb_read_dv_mbox();
     if (!dvm) return 0;

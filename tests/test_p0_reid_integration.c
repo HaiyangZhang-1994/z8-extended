@@ -734,6 +734,99 @@ static void test_module_a_conflict_pause_hardening(void) {
 extern int z8_test_dv_overlay(void *);
 extern void z8_ai_bluebox_set_host_route_c(const z8_subject_db_t *, const z8_fp_dv_mbox_t *, int32_t, int32_t);
 
+extern void z8_ai_bluebox_set_host_af_area(uint32_t, uint32_t);
+extern void z8_fp_plane3_box_recolor_apply(void *, uint8_t *, uint32_t *, uint32_t *, uint32_t *);
+extern void z8_fp_plane3_arrow_recolor_apply(void *, uint8_t *, uint8_t *);
+extern void z8_fp_plane3_box_recolor_restore(void *, const uint8_t *, uint32_t, uint32_t);
+
+static void check_wide_draw(uint32_t mode, uint32_t slot, uint32_t width,
+                            uint32_t color, uint32_t expected) {
+    uint32_t frame[0x248/4] = { [0]=mode, [3]=(512u<<16)|768u, [8]=slot+1 };
+    uint32_t boxes[12] = {0}, old_frame[0x248/4], old_boxes[12];
+    uint32_t *base = mode == 7 ? frame + 14 : boxes;
+    uintptr_t arr = (uintptr_t)boxes;
+    memcpy(frame+6, &arr, sizeof(arr));
+    uint32_t *r = base + slot*4;
+    r[0] = width;
+    r[1] = (200u << 16) | 328u;
+    r[2] = (112u << 16) | 112u;
+    r[3] = color;
+    if (slot) {
+        memcpy(base, r, 16); /* overlapping area, then empty XY/WH delimiter */
+        base[3] = 7;
+        base[7] = 0xAB00u; /* unrelated record must survive restore intact */
+    }
+    uint32_t arrows[17] = { [0]=1, [9]=7 };
+    uintptr_t arrow_addr = (uintptr_t)arrows;
+    memcpy(frame+10, &arrow_addr, sizeof(arrow_addr));
+    memcpy(old_frame, frame, sizeof(frame));
+    memcpy(old_boxes, boxes, sizeof(boxes));
+    assert(!z8_test_dv_overlay(frame));
+    uint32_t n, inl, changed;
+    uint8_t saved[32];
+    z8_fp_plane3_box_recolor_apply(frame, saved, &n, &inl, &changed);
+    assert(changed == (color != expected));
+    assert(r[3] == expected);
+    if (slot) assert(base[3] == 7);
+    if (changed) {
+        uint8_t arrows_saved[4], mask;
+        z8_fp_plane3_arrow_recolor_apply(frame, arrows_saved, &mask);
+        assert(mask == 0 && arrows[9] == 7);
+        z8_fp_plane3_box_recolor_restore(frame, saved, n, inl);
+    }
+    assert(!memcmp(frame, old_frame, sizeof(frame)));
+    assert(!memcmp(boxes, old_boxes, sizeof(boxes)));
+}
+
+static void test_wide_plane3(void) {
+    const unsigned areas[] = { Z8_SETDB_AF_AREA_WIDE_S, Z8_SETDB_AF_AREA_WIDE_L,
+                               Z8_SETDB_AF_AREA_WIDE_C1, Z8_SETDB_AF_AREA_WIDE_C2 };
+    hw463_reset(640,426);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    hw463_add_face(0, 0, 10, 192, 128, 56, 56, 0, 0);
+    g_hw.subject_db.frame_id = 100;
+    g_hw.fp_state.hyst_active_gid = 0;
+    volatile Z8AiUiState *u = z8_ai_ui_state();
+    u->fp_blue_box_on = 1;
+    u->fp_active_vip_gid = 0;
+    u->fp_active_vip_rank = 1;
+    z8_fp_dv_mbox_t dv = { .magic=Z8_FP_DV_MBOX_MAGIC, .active=1, .frame_id=100,
+        .ts_us=z8_ai_host_now_us, .cx=300, .cy=120, .w=36, .h=36 };
+    z8_ai_bluebox_set_host_route_c(&g_hw.subject_db, &dv, 384, 256);
+    for (unsigned i=0; i<4; ++i) for (unsigned held=0; held<2; ++held)
+    for (unsigned subject=1; subject<=2; ++subject) {
+        z8_ai_bluebox_set_host_af_area(areas[i], subject);
+        u->af_reserved[Z8_AI_AF_RES_LV_AF_HELD] = held;
+        for (unsigned k=0; k<8; ++k) {
+            dv.miss_streak = k & 1;
+            u->fp_active_vip_blue = (k >> 1) & 1;
+            check_wide_draw(4, 0, 2, 6, 6);
+            check_wide_draw(5, 0, 2, 7, 7);
+            check_wide_draw(3, 0, 2, 7, 7);
+            check_wide_draw(6, 0, 2, 6, 6);
+            check_wide_draw(7, 0, 2, 6, 6);
+            check_wide_draw(7, 2, 2, 26, 26);
+            check_wide_draw(3, 0, 2, 1, 1);
+            check_wide_draw(2, 0, 2, 20, 20);
+        }
+        check_wide_draw(2, 0, 0, 6, 6);
+        check_wide_draw(3, 0, 60, 6, 6);
+        check_wide_draw(2, 0, 2, 6, 11);
+        check_wide_draw(3, 0, 2, 25, 30);
+        check_wide_draw(7, 2, 2, 6, 11);
+        check_wide_draw(7, 2, 2, 2, 2);
+    }
+    dv.miss_streak = 0;
+    z8_ai_bluebox_set_host_af_area(Z8_SETDB_AF_AREA_3D, 2);
+    uint32_t frame[24] = { [0]=7, [3]=(512u<<16)|768u, [8]=1 };
+    assert(!z8_test_dv_overlay(frame));
+    z8_ai_bluebox_set_host_af_area(Z8_SETDB_AF_AREA_AUTO, 2);
+    assert(z8_test_dv_overlay(frame));
+    z8_ai_ui_reset_dormant();
+    puts("[PASS] Wide S/L/C1/C2 idle + AF held: area, red and fill protected, VIP outline retained");
+}
+
 static void test_dv_cut(void) {
     hw463_reset(640u, 426u);
     z8_ai_ui_reset_dormant();
@@ -765,6 +858,7 @@ static void test_dv_cut(void) {
 
 int main(void) {
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
+    test_wide_plane3();
     test_dv_cut();
     photo_area = Z8_SETDB_AF_AREA_WIDE_C1;
     test_p0_abi_and_end_to_end(0);

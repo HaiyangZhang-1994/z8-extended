@@ -25,6 +25,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#define PB700_HOST
+#include "../core/runtime/pb-fix37/album700.h"
 
 /* Host-side state & minimal stubs required by ext_cfg.c / z8_ai_bluebox.c under -DV71R7_HOST_TEST=1 */
 Z8NfControlState     z8_nf_host_ctrl;
@@ -534,6 +536,78 @@ static void test_face_reg_bugfixes_and_batch(void) {
         p.event = PBK_OPEN;
         assert(z8_pbf_advance(&p, 100u, media_ep, 1u, 1000u) == 1);
         assert(p.view.phase == PBF_LOADING && p.batch_active == 1u && p.target == 0u);
+
+        /* No raw boxes appear while LAND5 owns a tile. */
+        static uint8_t pixels[640*320*3/2];
+        static _Alignas(16) uint8_t work[0xbe2c0];
+        Z8PbfImage im={pixels,pixels+640*320,640,320,640};
+        memset(pixels,128,sizeof pixels);
+        memset(pixels,235,640*320);
+        PbFit fit=people_fit(640,320);
+        people_params(work,0);
+        people_pack(&im,fit,work+0x762c0);
+        assert(fit.x==0 && fit.y==32 && fit.w==384 && fit.h==192);
+        assert(*(uintptr_t *)(work+0x78)==(uintptr_t)(work+0x660c0));
+        assert(people_fit(320,480).x==106);
+        for(int plane=0;plane<3;plane++){
+            uint8_t *rgb=work+0x762c0+plane*384*256;
+            assert(!rgb[0] && rgb[384*32]==255 && !rgb[384*224]);
+        }
+        PbPeopleHit hits[]={{330,105,32,33,1000,1},{332,104,32,34,980,1},
+            {88,105,45,49,999,2},{100,200,88,80,917,0},{95,12,39,39,999,1},
+            {180,100,37,37,900,1},{84,115,33,34,999,1}};
+        for(int mode=0;mode<6;mode++){
+            Z8Pbf q=p;
+            q.view.image=im;
+            int n=people_boxes(&im,fit,hits,7,q.view.boxes);
+            assert(n==3 && people_boxes(&im,fit,hits,11,q.view.boxes)==0);
+            z8_pbf_finish(&q,1,n);
+            assert(q.view.phase==PBF_ANALYZE);
+            assert(z8_pbf_advance(&q,100,media_ep,1,1100)==1 && q.job==PBJ_LOAD);
+            if(mode>=2){
+                q.job=PBJ_RUN;
+                if(mode==2)q.event=PBK_BACK;
+                if(mode==5){
+                    q.job=PBJ_REPLY;q.result=PBF_MODEL;
+                    assert(z8_pbf_advance(&q,100,media_ep,1,1200)==1);
+                    assert(q.view.phase==PBF_ERROR && !q.view.count);
+                    continue;
+                }
+                assert(z8_pbf_advance(&q,mode==3?101:100,media_ep,1,mode==4?7000000:1200)==-1);
+                assert(q.cancel && q.job==PBJ_RUN && !q.visible);
+                continue;
+            }
+            for(int i=0;i<n;i++){
+                if(i)assert(q.job==PBJ_QUEUE);
+                assert(q.visible==PBF_ANALYZE);
+                q.job=PBJ_REPLY;
+                q.result=(mode || i==1)?PBF_Q_VERIFY:0;
+                assert(z8_pbf_advance(&q,100,media_ep,1,1200+i)==1);
+            }
+            assert(q.job==PBJ_IDLE && !q.screening);
+            if(mode)assert(q.visible==PBF_MOVE && !q.view.count);
+            else assert(q.visible==PBF_SELECT && q.view.count==2 &&
+                        q.view.boxes[0].x<150 && q.view.boxes[1].x>500);
+        }
+
+        /* Retain a wider rescue crop when the tight IPU crop fails. */
+        for(int reject=0;reject<=1;reject++){
+            Z8Pbf q=p;
+            q.view.image=im;
+            q.view.boxes[0]=(Z8PbfBox){123,113,50,50};
+            q.view.boxes[1]=(Z8PbfBox){116,88,75,75};
+            z8_pbf_finish(&q,1,2);
+            z8_pbf_advance(&q,100,media_ep,1,1100);
+            q.job=PBJ_REPLY;q.result=reject?PBF_Q_VERIFY:0;
+            z8_pbf_advance(&q,100,media_ep,1,1200);
+            if(reject){
+                assert(q.job==PBJ_QUEUE && q.visible==PBF_ANALYZE);
+                q.job=PBJ_REPLY;q.result=0;
+                z8_pbf_advance(&q,100,media_ep,1,1300);
+            }
+            assert(q.visible==PBF_SELECT && q.view.count==1);
+            assert(q.view.boxes[0].w==(reject?75:50));
+        }
 
         /* Simulate save completion of sample 1/4 -> PBF_DONE with batch_cont=1 */
         p.view.phase = PBF_SAVING;

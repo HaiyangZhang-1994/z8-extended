@@ -1551,7 +1551,7 @@ static PBF_UI int pbf_crop(Z8Pbf *p) {
         p->diag.fail_stage=1u;
         return 0;
     }
-    if (b.w<48 || b.h<48) {
+    if (!p->screening && (b.w<48 || b.h<48)) {
         p->diag.fail_code=PBF_Q_SMALL;
         p->diag.fail_stage=1u;
         return 0;
@@ -1667,7 +1667,7 @@ static PBF_ZOOM void pbf_move(Z8Pbf *p,unsigned ev) {
 }
 static PBF_ZOOM int pbf_start_analyze(Z8Pbf *p,uint64_t now) {
     /* Never silently substitute the overview when the main-image decode fails. */
-    if (!p->view.hi_res) {
+    if (!p->screening && !p->view.hi_res) {
         pbf_page(p,PBF_ERROR,PBF_SOURCE);
         return 1;
     }
@@ -1696,6 +1696,11 @@ static PBF_ZOOM int pbf_start_analyze(Z8Pbf *p,uint64_t now) {
     p->view.preview_w=0u;
     p->view.preview_h=0u;
     pbf_page(p,PBF_ANALYZE,0u);
+    if(p->screening){
+        unsigned loaded=p->screening==2u;
+        p->screening=2u;
+        if(loaded){PBF_SET(p->job,PBJ_QUEUE);return 1;}
+    }
     PBF_SET(p->job,PBJ_LOAD);
     __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask,Z8_NF_ACT_FACE_START,__ATOMIC_RELEASE);
     return 1;
@@ -1843,13 +1848,62 @@ PBF_ZOOM void z8_pbf_finish(Z8Pbf *p,int ok,int n){
             pbf_page(p,PBF_READING,0u);
             return;
         }
-        /* The user has to review the center crop explicitly. Do not claim
-         * detection, skip the landmark gate or silently pick another person. */
-        int w=(int)v->image.w,side=w*2/5,a=(w-side)/2;
-        v->boxes[0]=(Z8PbfBox){a,a,side,side};
-        v->detail=2u;v->count=1u;
+        *v=p->overview;
+        pbf_page(p,PBF_MOVE,PBF_NOFACE);
+        return;
     }
-    pbf_page(p,PBF_SELECT,0u);
+    /* The UI must never see the unverified candidate array. */
+    p->screening=1u;p->passed=0;
+    pbf_page(p,PBF_ANALYZE,0u);
+}
+
+/* PBJ_REPLY publishes the outcome for exactly one copied 96x96 tile.
+ * Compact in place, preserving left-to-right navigation across sources. */
+static P0_UX_P0_SEC __attribute__((noinline)) int pbf_screen(Z8Pbf *p,unsigned job,uint64_t now){
+    Z8PbfView *v=&p->view;
+    if(job==PBJ_REPLY){
+        unsigned err=p->result;
+        PBF_SET(p->job,PBJ_IDLE);
+        if(err && !PBF_IS_QUALITY_ERR(err)){
+            p->screening=0;v->count=0;
+            pbf_page(p,PBF_ERROR,err);return 1;
+        }
+        if(!err){
+            Z8PbfBox b=v->boxes[v->sel];
+            unsigned i=p->passed++;
+            while(i && v->boxes[i-1].x*2+v->boxes[i-1].w>b.x*2+b.w){
+                v->boxes[i]=v->boxes[i-1];i--;
+            }
+            v->boxes[i]=b;
+        }
+        v->sel++;
+    }else if(job!=PBJ_IDLE){
+        if(now-p->started>UINT64_C(6000000)){pbf_cancel(p);return -1;}
+        return 1;
+    }
+    while(v->sel<v->count){
+        /* A region can only suppress another proposal after verification. */
+        Z8PbfBox b=v->boxes[v->sel];
+        unsigned i=0;
+        for(;i<p->passed;i++){
+            Z8PbfBox a=v->boxes[i];
+            int dx=2*(b.x-a.x)+b.w-a.w,dy=2*(b.y-a.y)+b.h-a.h;
+            int r=(a.w+b.w)/3;
+            if(dx*dx+dy*dy<r*r)break;
+        }
+        if(i<p->passed){v->sel++;continue;}
+        p->crop_geom.valid=0;
+        pbf_start_analyze(p,now);
+        if(PBF_GET(p->job)!=PBJ_IDLE)return 1;
+        if(!PBF_IS_QUALITY_ERR(v->error)){p->screening=0;v->count=0;return 1;}
+        v->sel++;
+    }
+    p->screening=0;
+    v->count=p->passed;v->sel=0;
+    if(v->count)pbf_page(p,PBF_SELECT,0u);
+    else if(v->detail){*v=p->overview;pbf_page(p,PBF_MOVE,PBF_NOFACE);}
+    else pbf_move(p,PBK_OPEN);
+    return 1;
 }
 /* Worker-only FSM. Return -1 detach, 0 native handling, 1 retain, 2 read snapshot, 3 read ROI. */
 PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint64_t now){
@@ -1869,6 +1923,7 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
         if (!request || request != session->pb_seen_ms || session->pb_stage < 2u ||
             session->pb_abort_seq == request || PBF_GET(p->batch_done_req) == request ||
             (session->photo_capture && session->photo_shot_seq != request)) return 0;
+        p->screening=0;
         p->request_seq  = request;
         if (!session->photo_capture && p->batch_req_seq == request &&
             p->batch_target >= 1u && p->batch_target <= 8u) {
@@ -2005,6 +2060,10 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
             return pbf_start_analyze(p,now);
         }
     } else if(v->phase==PBF_ANALYZE) {
+        if(p->screening){
+            if(event==PBK_BACK){pbf_cancel(p);return -1;}
+            return pbf_screen(p,job,now);
+        }
         if(p->auto_roi==2u || p->auto_roi==4u || p->auto_roi==5u){
             if(event==PBK_BACK){
                 if((p->auto_roi==2u || p->auto_roi==5u) && v->hi_res)*v=p->overview;

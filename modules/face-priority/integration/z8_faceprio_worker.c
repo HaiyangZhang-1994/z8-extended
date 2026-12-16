@@ -10232,52 +10232,17 @@ static PBF_462 int pbf_infer(Z8Pbf *p, z8_fp_worker_ctx_t *ctx) {
     return rc;
 }
 
-static PBF_462 int pbf_infer_body(
-    Z8Pbf *p, z8_fp_worker_ctx_t *ctx, volatile Z8AiHubState *hub, uint32_t start_epoch
-) {
+typedef struct {
+    int32_t lm[10];
+    uint32_t sharp;
+} PbfLandmarks;
+
+/* Shared by overview screening and the final HD enrollment. No gallery
+ * mutation or DSP inference is allowed during the first pass. */
 #define PBF_FAIL(code, stg) do { p->diag.fail_code = (uint8_t)(code); p->diag.fail_stage = (uint8_t)(stg); return (code); } while (0)
-#define PBF_MODEL_FAIL(sub) do { z8_p0_ux_mbox()->c1.reserved[0] = (uint32_t)(sub); PBF_FAIL(PBF_MODEL, 8); } while (0)
-
-    if (!ctx->gal_v2_loaded) PBF_MODEL_FAIL(4u);
-    if (__atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE)
-        PBF_MODEL_FAIL(5u | ((hub->loader_state & 0xFFu) << 8u));
-    if (hub->snap_reserved[3])
-        PBF_MODEL_FAIL(6u | ((hub->snap_reserved[3] & 0xFFFFu) << 8u));
-    /* Do NOT reject person_count==8 early: P0 auto-supplement allows matching an existing VIP! */
-    const Z8FaceVault *vault = z8_face_vault_get(0);
-    if (!vault || !z8_face_vault_ctrl()->vault_loaded ||
-        !z8_face_gallery_v2_verify_crc(&ctx->gallery_v2) ||
-        !z8_face_vault_verify_crc(vault)) PBF_FAIL(PBF_SAVE, 8);
-    for (unsigned k = 0u; k < 8u; k++) {
-        if ((k < ctx->gallery_v2.person_count) != !!vault->entries[k][0].meta.valid)
-            PBF_FAIL(PBF_SAVE, 8);
-    }
-    /* Locate available neural backends */
-    fp_hub_models_t hm;
-    fp_hub_fetch_models(hub, 0, 1, &hm);
-    const void             *facenp_ptr   = hm.facenp_ptr;
-    uint32_t                facenp_bytes = hm.facenp_bytes;
-    const z8_a1a_model_t   *a1a_mdl      = hm.a1a_mdl;
-    const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
-    int models_loading = (int)hm.models_loading;
-
-    fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
-    if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u)
-        PBF_MODEL_FAIL(7u | (((uint32_t)ctx->t463.facenp_pcs_bad & 0xFFu) << 8u) |
-                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
-    if (!a1a_mdl)
-        PBF_MODEL_FAIL(8u | ((hub->slots[Z8_AI_SLOT_FACE_A1A].state & 0xFFu) << 8u));
-    if (!land5_mdl)
-        PBF_MODEL_FAIL(9u | ((hub->slots[Z8_AI_SLOT_FACE_LAND5].state & 0xFFu) << 8u));
-    if (models_loading)
-        PBF_MODEL_FAIL(10u);
-    if (z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
-        PBF_MODEL_FAIL(11u | ((hub->router_last_reason & 0xFFu) << 8u) |
-                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
-    void *arena = (void *)0;
-    uint32_t dsp = 0u;
-    if (fp_get_slot3_arena(&arena, &dsp) || !arena) PBF_MODEL_FAIL(12u);
-
+static PBF_462 int pbf_check_landmarks(Z8Pbf *p,z8_fp_worker_ctx_t *ctx,
+                                      const z8_land5_model_t *land5_mdl,
+                                      PbfLandmarks *check) {
     z8_fp_roi_slot_t *s = &ctx->rois[5];
     fp_zero_bytes(s, sizeof(*s));
     s->roi_w = s->roi_h = 96u;
@@ -10310,7 +10275,7 @@ static PBF_462 int pbf_infer_body(
                                       sym_q12, &flip_err, (uint8_t *)0, (int *)0))
         PBF_FAIL(PBF_Q_LM, 3);
     p->diag.flip_err_q8 = flip_err;
-    int32_t q_sym[10];
+    int32_t *q_sym=check->lm;
     z8_land5_roi_q12_to_frame_q8(&l5_box, sym_q12, q_sym);
     for (unsigned k = 0u; k < 10u; k++) {
         if ((unsigned)q_sym[k] >= 96u * 256u) PBF_FAIL(PBF_Q_LM, 3);
@@ -10393,10 +10358,74 @@ static PBF_462 int pbf_infer_body(
     if (flip_err > max_flip || !ver_ok) {
         PBF_FAIL(PBF_Q_VERIFY, 7);
     }
+    check->sharp=sharp;
+    return 0;
+}
+
+static PBF_462 int pbf_infer_body(
+    Z8Pbf *p, z8_fp_worker_ctx_t *ctx, volatile Z8AiHubState *hub, uint32_t start_epoch
+) {
+#define PBF_MODEL_FAIL(sub) do { z8_p0_ux_mbox()->c1.reserved[0] = (uint32_t)(sub); PBF_FAIL(PBF_MODEL, 8); } while (0)
+
+    if (!ctx->gal_v2_loaded) PBF_MODEL_FAIL(4u);
+    if (__atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE)
+        PBF_MODEL_FAIL(5u | ((hub->loader_state & 0xFFu) << 8u));
+    if (hub->snap_reserved[3])
+        PBF_MODEL_FAIL(6u | ((hub->snap_reserved[3] & 0xFFFFu) << 8u));
+    /* Do NOT reject person_count==8 early: P0 auto-supplement allows matching an existing VIP! */
+    const Z8FaceVault *vault = z8_face_vault_get(0);
+    if (!vault || !z8_face_vault_ctrl()->vault_loaded ||
+        !z8_face_gallery_v2_verify_crc(&ctx->gallery_v2) ||
+        !z8_face_vault_verify_crc(vault)) PBF_FAIL(PBF_SAVE, 8);
+    for (unsigned k = 0u; k < 8u; k++) {
+        if ((k < ctx->gallery_v2.person_count) != !!vault->entries[k][0].meta.valid)
+            PBF_FAIL(PBF_SAVE, 8);
+    }
+    /* Locate available neural backends */
+    fp_hub_models_t hm;
+    fp_hub_fetch_models(hub, 0, 1, &hm);
+    const void             *facenp_ptr   = hm.facenp_ptr;
+    uint32_t                facenp_bytes = hm.facenp_bytes;
+    const z8_a1a_model_t   *a1a_mdl      = hm.a1a_mdl;
+    const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
+    int models_loading = (int)hm.models_loading;
+
+    fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
+    if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u)
+        PBF_MODEL_FAIL(7u | (((uint32_t)ctx->t463.facenp_pcs_bad & 0xFFu) << 8u) |
+                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
+    if (!a1a_mdl)
+        PBF_MODEL_FAIL(8u | ((hub->slots[Z8_AI_SLOT_FACE_A1A].state & 0xFFu) << 8u));
+    if (!land5_mdl)
+        PBF_MODEL_FAIL(9u | ((hub->slots[Z8_AI_SLOT_FACE_LAND5].state & 0xFFu) << 8u));
+    if (models_loading)
+        PBF_MODEL_FAIL(10u);
+    if (z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
+        PBF_MODEL_FAIL(11u | ((hub->router_last_reason & 0xFFu) << 8u) |
+                       ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
+    void *arena = (void *)0;
+    uint32_t dsp = 0u;
+    if (fp_get_slot3_arena(&arena, &dsp) || !arena) PBF_MODEL_FAIL(12u);
+
+    PbfLandmarks check;
+    int rc=pbf_check_landmarks(p,ctx,land5_mdl,&check);
+    if(rc)return rc;
+    if(p->screening && !p->view.fixed)
+        return z8_ai_rg_epoch_fresh(hub,start_epoch) ? 0 : PBF_CHANGED;
+
+    z8_fp_roi_slot_t *s = &ctx->rois[5];
+    z8_nv12_frame_t im = {
+        .y_plane = s->y_buf, .uv_plane = s->uv_buf,
+        .width = 96u, .height = 96u, .y_stride = 96u, .uv_stride = 96u
+    };
+    int32_t *q_sym=check.lm;
+    uint32_t sharp=check.sharp,edist=p->diag.iod_q8;
+    int32_t em_v=p->diag.em_v_q8,ea_yaw_q8=p->diag.yaw_q8;
+    uint8_t flip_err=p->diag.flip_err_q8,eye_std_min=p->diag.eye_std_min;
     if (p->view.fixed) {
         uint32_t s_rc = z8_p0_worker_strict_hd_gate_ex(
-            q_sym, p->diag.sharp, eye_det, eye_std_min, mouth_std_min,
-            flip_err, (uint8_t)(ver_ok ? 1u : 0u), &p->crop_geom, (P0HdGateDiag *)0);
+            q_sym, p->diag.sharp, p->diag.eye_detail, eye_std_min, p->diag.mouth_std_min,
+            flip_err, 1u, &p->crop_geom, (P0HdGateDiag *)0);
         if (s_rc != PBF_OK) {
             PBF_FAIL(s_rc, 7);
         }
@@ -10615,7 +10644,7 @@ static PBF_462 int pbf_worker(void) {
             error = p->existing && !(w_fp_state()->reserved[Z8_FP_RES_ASSET_FLAGS] & Z8_FP_ASSET_GAL_OK)
                   ? PBF_SAVE : pbf_infer(p, ctx);
             if (!error && (PBF_GET(p->cancel) || p->epoch != PBF_GET(*p->media))) error = PBF_CHANGED;
-            if (!error) {
+            if (!error && !p->screening) {
                 PBF_SET(p->job, PBJ_READY);
                 return 1;
             }

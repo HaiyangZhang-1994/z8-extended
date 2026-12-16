@@ -2,6 +2,13 @@
 #ifndef Z8_PBF_HEADER
 #define Z8_PBF_HEADER
 #include <stdint.h>
+typedef struct {
+    void *work;
+    uint8_t *param;
+    void *request;
+    uint32_t done;
+} PbPeopleJob;
+
 typedef struct {const uint8_t *y,*uv; uint32_t w,h,stride;} Z8PbfImage;
 typedef struct {int32_t x,y,w,h;} Z8PbfBox;
 typedef struct {int32_t x0,y0,side; uint32_t valid;} Z8PbfCropGeom;
@@ -80,6 +87,9 @@ typedef struct {
     uint32_t batch_req_seq,batch_target,batch_gen,batch_vgen,batch_done_req;
     uint8_t tile[96*144];
     uint16_t preview_rgb565[96*96];
+    /* PB owns the list. Worker sees only one copied tile per request. */
+    uint8_t screening,passed;
+    PbPeopleJob people;
 } Z8Pbf;
 #define PBF_GET(x) __atomic_load_n(&(x),__ATOMIC_ACQUIRE)
 #define PBF_SET(x,v) __atomic_store_n(&(x),(v),__ATOMIC_RELEASE)

@@ -1788,6 +1788,7 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
     PBF_SET(p->preview_valid, 0u);
     gv->dir_c2.reserved[1] = 2u; /* awaiting CPU1 inference */
     P0_DMB_ST();
+    p->screening = 0u;
     PBF_SET(p->job, PBJ_LOAD);
     z8_pbf_kick_face_start();
 }

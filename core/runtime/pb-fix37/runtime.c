@@ -76,6 +76,7 @@ static void pb_clear_pending(PbRuntime *r) {
 void pb_set_key(uint32_t key){PbRuntime*r=pb_runtime_get();if(r&&(key==0||key==9)){FxRegistry*g=pb_registry();if(g)__atomic_store_n(&g->spare[1],key?2u:1u,__ATOMIC_RELEASE);STORE(&r->key,key);atomic_fetch_add_explicit(&r->key_epoch,1,memory_order_relaxed);pb_close_gate(r,0);}}
 static uint64_t now_us(void){uint64_t n,f;__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(n),"=r"(f));return f?n/f*1000000+(n%f)*1000000/f:0;}
 static void yield(void){FN(0x40187b00,int32_t(*)(uint32_t))(5);}
+#include "album700.h"
 static int lock(PbRuntime*r){uint32_t z=0;return atomic_compare_exchange_strong_explicit(&r->journal_lock,&z,1,memory_order_acquire,memory_order_relaxed);}
 static void unlock(PbRuntime*r){STORE(&r->journal_lock,0);}
 static int readfile(const char *path,void *out,uint32_t cap,uint32_t *got,uint64_t *size){
@@ -520,7 +521,26 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
             if(p->view.fixed) {
                 /* Strict HD square detection: feed exact candidate count n & boxes[0..n-1] to p0_hd_strict_box_precheck. */
                 if(action==3)n=z8_pbface_detect(&p->view.image,p->view.boxes,8);
-            } else n=action==3 ? z8_pbface_refine(&p->view.image,p->view.boxes,8) : z8_pbface_detect(&p->view.image,p->view.boxes,8);
+            } else if(p->auto_roi==1u){
+                /* The selected identity was already checked. Refine only
+                 * inside the projected region, then repeat full HD checks. */
+                n=z8_pbface_refine(&p->view.image,p->view.boxes,8);
+            } else {
+                Z8PbfImage *im=&p->view.image;
+                if(pb_io_enter(r)){
+                    n=people_run(&p->people,im,p->view.boxes);
+                    pb_io_leave();
+                }
+                /* Rescue missed profiles and offline IPU sessions. Neither
+                 * source bypasses the same pre-display landmark check. */
+                if(n<8){
+                    Z8PbfBox extra[8];
+                    int k=action==3?z8_pbface_refine(im,extra,8):z8_pbface_detect(im,extra,8);
+                    /* Preserve alternative crop sizes until LAND5 has checked
+                     * them. A tight IPU crop can fail where a wider crop passes. */
+                    for(int i=0;i<k && n<8;i++)p->view.boxes[n++]=extra[i];
+                }
+            }
         }
         if (!pbf_current(r,&current_id)||id!=current_id||LOAD(&r->media_epoch)!=ep||
             LOAD(&r->key_epoch)!=key || PBF_GET(p->cancel) || (action==2 && PBF_GET(p->event)==PBK_BACK)){
@@ -551,6 +571,8 @@ static void worker(void *arg){
  PbRuntime*r=arg;r->started=1;uint32_t lastkey=LOAD(&r->key_epoch),lastid=0,last_mux=__atomic_load_n(PB_MUX_SEQ,__ATOMIC_ACQUIRE);uint64_t nb2_idle=0;int buf_tried=0;
  for(;;){
   r->polls++;
+  PbPeopleJob *people=&((Z8Pbf *)(r+1))->people;
+  if(people->work && people_reap(people))people_free(people);
   if(pb_face_work(r)){lastid=0;lastkey=LOAD(&r->key_epoch);yield();continue;}
   if(!pb_livephoto_loaded()){
    hide(r);r->current_id=0;STORE(&r->cache_valid,0);STORE(&r->start_request,0);

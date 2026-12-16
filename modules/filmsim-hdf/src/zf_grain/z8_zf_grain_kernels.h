@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Zf C3.01 Film Grain — Internal Scalar C11 & __aarch64__ NEON row kernels.
  * Every NEON kernel executes 100% bit-identical integer arithmetic to its Scalar
  * counterpart across all pixel values, edge cases, and arbitrary odd widths.

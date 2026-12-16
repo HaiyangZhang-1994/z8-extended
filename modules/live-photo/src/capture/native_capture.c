@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "native_capture.h"
 #include <stddef.h>
 #include <string.h>

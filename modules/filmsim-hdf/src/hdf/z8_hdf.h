@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (c) 2026 Nikon Z8 Optical HDF Multi-Scale Scatter Contributors.
  * Clean-room first-principles optical highlight diffusion kernel (z8_hdf).
  */

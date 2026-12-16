@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Stage 0 EL1 UI patch module fixing all 9 C64 i-menu, Live View OSD, Fn+dial & native icon defects.
 
 Fixes (all new RX code & RODATA strictly placed in C64's own RX tail cave

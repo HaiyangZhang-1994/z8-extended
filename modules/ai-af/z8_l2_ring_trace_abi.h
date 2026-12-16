@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Stage 6c-1: Zero-Heap 23.5 KiB Tail L2 Frame-by-Frame Ring Trace ABI ('L2T1').
  *
  * Placement inside verified boot-zeroed free DRAM tail (0x0A11724C00..0x0A1172B000):
@@ -9,7 +9,7 @@
  *   0x0A11725200..0x0A1172AEFF (23,808 B): Z8L2RingTrace        ('L2T1')
  *   0x0A1172AF00..0x0A1172AFFF (   256 B): Tail guard before 0x0A1172B000
  *
- * Hard No-Fenestra Pure EL1 Invariants:
+ * Hard Pure-EL1 Invariants:
  *   - 0 writable .data / .bss in ROM, 0 heap allocation, 0 card writes
  *   - 100% opt-in via \FENESTRA\L2TRACE.REQ (disarmed fast-path: single armed==0 check)
  *   - Natural alignment on every field (-mstrict-align clean), 0 FP / 0 SIMD

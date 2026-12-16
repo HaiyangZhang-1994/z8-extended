@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Native entry hooks preserve integer registers, NZCV, SIMD and original LR.
  * All helpers are compiled mgeneral-regs-only. */
 .text

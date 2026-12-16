@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* v37 in-camera preview: baseline JPEG pictures in a trailing 'free' atom of the
  * Live MOV (layout in preview_writer.h). Integer only, no allocation, no statics
  * that are written; the caller supplies every buffer. */

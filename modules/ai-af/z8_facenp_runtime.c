@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Z8FaceNet-NeuPro-XL (`FACENP.BIN`) Bare-Metal EL1 Runtime Implementation.
  *
  * Bare-metal build flags (strict scalar EL1 contract):

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * r9-allmodels (04.16.p0) Stepwise Async Streaming AI Hot-Loader:
  *   - ALL 5 IPU PCNNP Detection Models (744 Bird, 754 Airplane, 700 People, 740 Animal, 750 Vehicle)
  *   - FACENP.BIN (NeuPro-XL Face Re-ID on Core 2 Slot 35)
@@ -15,7 +15,7 @@
  *     -mgeneral-regs-only -mstrict-align -mno-outline -mno-outline-atomics \
  *     -Wall -Wextra -Werror
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 0 writable .data / .bss in ROM (all state in AIH1 @ 0x0A11724C00 & AIE1 @ 0x0A1172AF00).
  *   - 0 FP instructions, 0 SIMD instructions, 0 Q-spills, 0 ARMv8.2+, 0 Split LL/SC.
  *   - NEVER reads card directly into a live IPU/DSP pool; streams 1..2 x 64 KiB chunks

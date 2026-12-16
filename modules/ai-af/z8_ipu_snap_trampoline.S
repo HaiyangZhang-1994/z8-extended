@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Unified IPU Completion 1-Shot Snapshot Trampoline.
  *
  * Hook Site (Disassembly-Verified on z8-c311-main.bin):

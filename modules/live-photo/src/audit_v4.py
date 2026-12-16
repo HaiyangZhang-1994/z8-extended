@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 import datetime,hashlib,json,shutil
 from pathlib import Path
 D=Path(__file__).resolve().parent;H=Path('/path/to/user/.local/share/nikon-z8-qemu');R=H/'live-a-driver-20261104'

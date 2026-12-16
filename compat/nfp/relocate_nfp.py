@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Non-fork external relocator for upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2 (b01d1a6).
 
 Reads strictly read-only upstream XinmiaoZhao/NikonFirmwarePatch (v0.4.0 and v0.5.2)

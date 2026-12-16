@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 Deduplicated .cube 3D LUT Parser, Tetrahedral Interpolator & 1D Curve Compiler.
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/cube.h.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube.h.
  * Strictly scalar (-mgeneral-regs-only), zero FP, zero SIMD, zero .data/.bss.
  */
 #ifndef V71R7_CUBE_H

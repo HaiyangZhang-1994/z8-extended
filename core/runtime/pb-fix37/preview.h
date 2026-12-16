@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Emulation-only preview kernel. No GUI, filesystem or native task ownership. */
 #ifndef LP_PREVIEW_H
 #define LP_PREVIEW_H

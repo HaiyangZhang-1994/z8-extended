@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_stream.h"
 #include "live_alias.h"
 #include "live_scale_neon.h"

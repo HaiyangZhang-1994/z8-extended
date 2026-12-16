@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.71r2 -> P0 Face Registration & Tracking)
  * Zero-LL/SC Static DRAM Cross-Core Mailbox ABI
  *

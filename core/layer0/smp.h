@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 3-Core SMP (CPU0 + CPU1 helpers + CPU2 caller) Lock-Free Stripe Pool (Hardening #5).
  *
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/smp.{h,c}.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/smp.{h,c}.
  * Uses stock Z8 C3.11 cre_tsk (0x40185064), sta_tsk (0x401855E0), dly_tsk (0x40187B00),
  * semaphores (0x40180E50/102C/11E8/15CC), FxZ8LutIoGate helper-owner arbitration
  * (FX_Z8_LUT_HELPER_JPEG preempts FX_Z8_LUT_HELPER_REAR), heartbeat instrumentation,

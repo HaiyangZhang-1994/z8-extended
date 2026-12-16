@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent repository boundary, ROM bank, and package verifier for z8-extended."""
 from __future__ import annotations
 
@@ -26,7 +26,12 @@ FORBIDDEN_FILENAMES = {
     'v050_bundle.bin',
     'nofenestra_overlay.zlib',
     'overlay.zlib',
+    'CC-BY-NC-SA-4.0.txt',
+    'FENESTRA-EXCEPTIONS.md',
 }
+
+SPDX_RE = re.compile(r'SPDX-License-Identifier:\s*([^\s*]+)')
+SPDX_SOURCE_EXTS = {'.c', '.h', '.S', '.py', '.sh', '.swift'}
 
 FORBIDDEN_EXTENSIONS = {'.wlm', '.zip', '.dmg', '.main', '.nef', '.NEF', '.mov', '.MOV'}
 
@@ -67,6 +72,10 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
                 violations.append(f'Symlink forbidden in source tree: {rel}')
                 continue
 
+            if fname.startswith('fenestra_') and p.suffix == '.h':
+                violations.append(f'Forbidden legacy Fenestra header present: {rel}')
+                continue
+
             if fname in FORBIDDEN_FILENAMES:
                 violations.append(f'Forbidden proprietary/vendored artifact: {rel}')
                 continue
@@ -102,6 +111,12 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
                     violations.append(f'Secret/token pattern detected in: {rel}')
             if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
                 violations.append(f'Hardcoded personal path in: {rel}')
+            if p.suffix in SPDX_SOURCE_EXTS and not rel.startswith('LICENSES/'):
+                m_spdx = SPDX_RE.search(text[:500])
+                if not m_spdx:
+                    violations.append(f'Missing SPDX-License-Identifier header in: {rel}')
+                elif m_spdx.group(1) != 'GPL-3.0-only':
+                    violations.append(f'Non-GPL-3.0-only SPDX ({m_spdx.group(1)}) in: {rel}')
 
     # Validate module registry, profiles, path existence, and ROM bank disjointness
     reg = load_registry(root / 'modules/registry.json')

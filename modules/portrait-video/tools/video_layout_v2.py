@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Full-canvas portrait coordinates for the video live view (Z8 C3.11).
 
 Video widgets follow the native photo-mode portrait layout: a video widget

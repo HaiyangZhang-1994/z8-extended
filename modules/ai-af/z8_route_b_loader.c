@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Route B Pre-Slot-29 QData Boot Hot-Loader (0x40FE86D0 -> z8_route_b_pre_slot29_hook).
  *
  * Bare-metal build flags (strict scalar EL1 contract):
@@ -10,7 +10,7 @@
  *     -mgeneral-regs-only -mstrict-align -mno-outline -mno-outline-atomics \
  *     -Wall -Wextra -Werror
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 0 writable .data / .bss in ROM (all telemetry in Z8RouteBState @ 0x0A11725180).
  *   - 0 FP, 0 SIMD, 0 Q-spills, 0 ARMv8.2+, 0 LL/SC (ldxr/stxr/ldaxr/stlxr).
  *   - NEVER touches Slot 30 (CCdnnNetwork_Release).

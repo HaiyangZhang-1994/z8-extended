@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Stage 1 Adapter: Ricoh Optical HDF (z8_hdf).
  * Isolated translation unit to keep z8_hdf.h enum identifiers disjoint from z8_filmsim_abi.h.
  * Freestanding C11, scalar-only (-mgeneral-regs-only), zero malloc, zero .data/.bss.

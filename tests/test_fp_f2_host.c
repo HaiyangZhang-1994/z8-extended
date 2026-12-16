@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan+UBSan Unit Tests for Nikon Z8 C 4.71 Native Photo f2 Face Priority UI.
  *
  * Covers:

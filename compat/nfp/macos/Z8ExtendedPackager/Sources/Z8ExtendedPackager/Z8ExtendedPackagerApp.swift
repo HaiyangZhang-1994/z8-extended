@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Application entry point and headless --self-test harness for Z8 Extended Packager.
 
 import CryptoKit

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Hook Site B1 (ROM 0x410EDCDC) AF-ROI Optimizer (r111 Champion)
  *
  * r111 Unified Synthesis Upgrades (over r110):

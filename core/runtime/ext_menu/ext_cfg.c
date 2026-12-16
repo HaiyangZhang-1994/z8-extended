@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C3.11 Zero-Fenestra Pure-EL1 Config Persistence, Safe Bypass & C64 Sync.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C3.11 Pure-EL1 Config Persistence, Safe Bypass & C64 Sync.
  *
  * Runs cooperatively inside CPU2 prio-30 photo_worker_task_entry() via
  * v71nf_ext_cfg_worker_step() — ZERO extra threads, ZERO prio-28 threads, ZERO EL0!

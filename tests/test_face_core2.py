@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Core 2 payload integrity and optional stock-image integration checks."""
 import hashlib
 import os

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.65 Concurrency Hardening) Real-Production Host Test Harness Implementation.
  */
 #include "conc_prod_harness.h"

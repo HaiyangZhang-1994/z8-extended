@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Data models and streaming CryptoKit stock firmware validator for Z8 Extended Packager.
 
 import CryptoKit

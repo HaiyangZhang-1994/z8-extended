@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Simulation-only C32/C64 bindings for the original C3.11 GUI list.
 
 This retains the original nine-item constructors, appends bounded owned rows,

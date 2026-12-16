@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Unified AI/Face Menu UI, Native Plane 3 Blue Focus Box, Photo LiveView Hotkey
  * (default OFF; opt-in Fn2/Fn3), On-Camera Direct Face Enrollment & Dual-Slot Config ABI.
  *

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Fixed C64 storage ABI, selectable C32/C64 exposure; simulation only."""
 from dataclasses import dataclass
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef MINIH264_H
 #define MINIH264_H
 /*

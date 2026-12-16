@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_NATIVE_SYNC_H
 #define LIVE_NATIVE_SYNC_H
 #include "sync.h"

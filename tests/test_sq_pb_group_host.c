@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan+UBSan unit test for S&Q playback reorder group fix (Hook 22: 0x40CF9A04)
  * and MoviePlayCfg slow-mo sanitizer (Hook 19: 0x4071AFF0) in production sq_engine.c.
  */

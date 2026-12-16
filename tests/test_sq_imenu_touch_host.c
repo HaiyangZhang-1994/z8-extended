@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan+UBSan unit test for Video i-Menu rear touchscreen S&Q switching
  * (Hook 23: 0x4048B2BC -> sq_imenu_on_activate) and Landscape/Portrait i-Menu
  * page detection (Page 0x5D8 / Page 0x61F) in production sq_engine.c.

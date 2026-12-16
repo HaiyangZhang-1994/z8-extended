@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Dual-slot CRC32 card-selection config for slotcard.wlm (next-boot strict mode).
  * Freestanding C11, zero libc dependencies, zero pointer relocations.
  */
@@ -31,7 +31,7 @@
 #define SLTCARD_CS_MAGIC        UINT32_C(0x314c5343) /* 'CSL1' */
 
 enum {
-    SC_DRIVE_AUTO = 0u, /* Follow Fenestra boot card via card.files */
+    SC_DRIVE_AUTO = 0u, /* Follow active boot card automatically */
     SC_DRIVE_A    = 1u, /* Strict CFexpress (A:\FWEXT\sc*.rec) */
     SC_DRIVE_B    = 2u  /* Strict SD        (B:\FWEXT\sc*.rec) */
 };

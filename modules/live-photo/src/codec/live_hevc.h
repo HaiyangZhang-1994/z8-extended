@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_HEVC_H
 #define LIVE_HEVC_H
 #include <stddef.h>

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Compose C32/C64 simulation images with all code and initial data inside MAIN.
 
 Derived from .publish-20261029/slots/tools/z8_slots_image.py. The external loader

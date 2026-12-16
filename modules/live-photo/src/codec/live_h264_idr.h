@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_H264_IDR_H
 #define LIVE_H264_IDR_H
 #include <stddef.h>

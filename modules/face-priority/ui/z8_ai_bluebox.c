@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Native Plane 3 Sky-Blue Focus Box (0x403EE36C CLUT + 0x40380A9C Box Wrapper),
  * Photo LiveView Quick Hotkey (Default OFF; opt-in Fn2 / Fn3),
  * On-Camera Face Enrollment Key Handler & 144x64 RGBA8 LiveView HUD Compositor,

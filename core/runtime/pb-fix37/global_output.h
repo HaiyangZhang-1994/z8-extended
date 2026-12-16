@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef PB_GLOBAL_OUTPUT_H
 #define PB_GLOBAL_OUTPUT_H
 /* Nikon GUI surface tuples are (group, output, target). The descriptor/VG
@@ -25,7 +26,7 @@ void pb_output_target_enable(uint32_t group,uint32_t output,uint32_t target,uint
     PB_OUTPUT_NATIVE(0x403409a4,void (*)(uint32_t,uint32_t,uint32_t,uint32_t))(output,group,target,enabled);
 }
 /* Called under the existing native GUI mutex, before attaching a child.
- * A stock-owned root is never reconstructed or rebound. A Fenestra-created
+ * A stock-owned root is never reconstructed or rebound. A z8-extended-created
  * root has id7fdf and both pinned draw callbacks; only an empty one may move.
  * Existing list storage is retained, including its native allocation cache. */
 FxResult pb_output_initialize_global(void *surface) {

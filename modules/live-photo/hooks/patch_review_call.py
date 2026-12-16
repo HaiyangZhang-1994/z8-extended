@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Bind the one native automatic-review consumer to a linked wrapper.
 
 Exactly one BL changes. Does not allocate a code bank, rewrite settings, or

@@ -167,7 +167,7 @@ static const Labels4 k_status_resources =
 static const Labels4 k_status_close_error =
     LABEL4("Card close failed", "存储卡关闭失败", "記憶卡關閉失敗", "カード終了エラー");
 
-/* Dynamic Row 47 / Page 0x5D6 disabled & master-off labels (Zero-Fenestra, Stage 3 audited). */
+/* Dynamic Row 47 / Page 0x5D6 disabled & master-off labels (Pure-EL1, Stage 3 audited). */
 static const Labels4 k_title_mod_disabled =
     LABEL4("Select LUT (Off)",
            "选择 LUT (未启用)",

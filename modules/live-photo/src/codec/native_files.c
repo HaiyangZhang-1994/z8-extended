@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* C3.11 ONLY. All handles stay in the 0x402dd... family.
  * Exclusive 0x101 proof: FS-EXCLUSIVE.md. Runtime collision test still required.
  * Callback convention is zero=success, including the normalized seek below. */

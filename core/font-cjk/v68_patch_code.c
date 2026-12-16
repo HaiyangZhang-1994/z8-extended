@@ -1,4 +1,5 @@
-/* Zero-Fenestra Nikon Z8 C3.11 CJK Font Engine overlay (0x401fef00..0x401fff80).
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Pure-EL1 Nikon Z8 C3.11 CJK Font Engine overlay (0x401fef00..0x401fff80).
  * Pure read-only code; ZERO writable .data/.bss (uses 32 B of boot-cleared DRAM
  * at 0xa116d3490 for the 3 cached font faces).
  *

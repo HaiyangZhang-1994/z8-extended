@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """V69 All-in-One Photo Hook Patcher (16 stock callsites, Job 2 err-85 bypass guard + Auto Image Review).
 
 Patches the 16 stock Nikon Z8 C3.11 photo pipeline hook sites (0x40ea44d0..0x40eb02dc)

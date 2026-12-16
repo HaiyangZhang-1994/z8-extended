@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_A_NATIVE_CAPTURE_H
 #define LIVE_A_NATIVE_CAPTURE_H
 #include "live_capture.h"
@@ -8,7 +9,7 @@ int la_native_geometry_k(struct la_native_geometry *,unsigned k);
 int la_native_allocate(void *,uint32_t,void **,uint8_t **,uint32_t *);
 void la_native_release(void *,void *);
 uint64_t la_native_time_us(void);
-/* Generic affinity parameter, preserving every existing Fenestra caller. */
+/* Generic affinity parameter, preserving every existing EL1 caller. */
 int la_native_task_start(struct la_native_task *,void (*)(void *),void *,void *,uint32_t,uint32_t,uint32_t,uint32_t);
 int la_native_cpu2_start(struct la_native_task *,void (*)(void *),void *,void *,uint32_t,uint32_t);
 void la_native_yield(void);

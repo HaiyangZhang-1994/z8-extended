@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Read-Only Nikon Z8 Zero-Fenestra (Pure EL1, C 4.08 / v71r7r23+) USB Diagnostic Probe.
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 YCX81 (z8-extended)
+"""Read-Only Nikon Z8 Pure-EL1 (z8-extended) USB Diagnostic Probe.
 
 100% READ-ONLY DRAM/ROM ACCESS ONLY (verified DRAM 0xA00000000..0xA40000000 and
 ROM 0x40000000..0x50000000). Never writes camera memory, never reads hardware MMIO.
@@ -27,11 +29,15 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from ptp_client import BackendError, Client, PtpError  # noqa: E402
-from ptp_rtos import RtosDebug  # noqa: E402
-from ptp_transport import open_transport  # noqa: E402
+from z8_ptp_link import (  # noqa: E402
+    BackendError,
+    DiagPtpClient as Client,
+    PtpError,
+    RtosReadMonitor as RtosDebug,
+    open_z8_transport as open_transport,
+)
 
-# Fixed Zero-Fenestra Z8 C3.11 / C 4.08 ROM & DRAM roots
+# Fixed z8-extended Pure-EL1 Z8 C3.11 ROM & DRAM roots
 ADDR_BUILD_ID             = 0x401FE060
 ADDR_PANEL_BANK_L0        = 0xA02810470
 ADDR_PANEL_BANK_R5        = 0xA0306C4D8
@@ -41,8 +47,8 @@ ADDR_XM6_FAULT            = 0xA02E803EE
 ADDR_XM6_MBOX             = 0xA02E7EED0
 ADDR_CSL1                 = 0xA1171B000
 ADDR_STANDBY_QUIESCE      = 0xA1171B050
-ADDR_REGISTRY_ROOT        = 0xA1171B080  # Zero-Fenestra FxRegistry*
-ADDR_NF_CTRL              = 0xA1171B090  # Zero-Fenestra Z8NfControlState (112 B)
+ADDR_REGISTRY_ROOT        = 0xA1171B080  # Pure-EL1 FxRegistry*
+ADDR_NF_CTRL              = 0xA1171B090  # Pure-EL1 Z8NfControlState (112 B)
 ADDR_LIVE_TWIN            = 0xA1171B100
 V71R7_DRAM_ANCHOR_VA      = 0xA11640000
 V71R7_DRAM_FLIGHT_RING_VA = 0xA11641000
@@ -586,12 +592,12 @@ def run_selftest_ro(client: Client, dbg: RtosDebug) -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Read-Only Nikon Z8 Zero-Fenestra USB Diagnostic Probe")
+    ap = argparse.ArgumentParser(description="Read-Only Nikon Z8 Pure-EL1 USB Diagnostic Probe")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("info", help="Handshake, identity, status, EL1 regs & root pointers")
 
-    p_snap = sub.add_parser("snap", help="Capture full Zero-Fenestra live telemetry snapshot(s)")
+    p_snap = sub.add_parser("snap", help="Capture full Pure-EL1 live telemetry snapshot(s)")
     p_snap.add_argument("--count", type=int, default=1, help="Number of snapshots")
     p_snap.add_argument("--interval", type=float, default=1.0, help="Seconds between snapshots")
     p_snap.add_argument("--out", type=Path, default=None, help="Optional JSON output file")
@@ -676,7 +682,7 @@ def main() -> None:
                 time.sleep(args.interval)
         flight = decode_flight_ring(rm)
         report = {
-            "schema": "z8-nofenestra-usb-probe/v1",
+            "schema": "z8-extended-usb-probe/v1",
             "transport_identity": getattr(transport, "identity", None),
             "hello": hello,
             "ptrs": {k: (hex(v) if isinstance(v, int) else v) for k, v in ptrs.items()},

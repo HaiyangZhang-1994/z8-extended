@@ -2,7 +2,7 @@
 /* V71.7 Display Layer 0 WYSIWYG Preview (LUT + Ricoh HDF + Nikon Zf Grain),
  * HangFix V69 pool_suspend/pool_resume, and POWER_OFF_SYNC/POWER_CANCEL_SYNC.
  *
- * Adapted from Fenestra-Z8-C311-source (modules/lut_preview/layer0_provider.h) for
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only) (modules/lut_preview/layer0_provider.h) for
  * V71.7 static unified EL1 integration:
  *   - All 6 verified-clean stock ROM hook sites:
  *       0x40E9A540 (BL 0x40CD7AD8 -> v71r7_layer0_enqueue_hook)

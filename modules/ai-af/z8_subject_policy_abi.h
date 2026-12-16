@@ -1,10 +1,11 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / No-Fenestra Pure EL1) Universal Subject Policy Optimizer ABI
+ * Nikon Z8 (C3.11 / Pure-EL1) Universal Subject Policy Optimizer ABI
  *
  * Operates cleanly inside Hook Site A1 (ROM 0x40FEAEC0: bl #0x40ff8174),
  * immediately before CvAlgorithmService::commitSubjectSelection(z8_commit_ctx_t *ctx).
  *
- * Hard No-Fenestra Pure EL1 Invariants:
+ * Hard Pure-EL1 Invariants:
  *   - ZERO writable .data/.bss in ROM (all mutable state in boot-cleared DRAM <= 512 B)
  *   - Pure integer C11 (-mgeneral-regs-only -mstrict-align -Oz): 0 FP, 0 SIMD, 0 Q-spills
  *   - Strict O(1) bounded execution (< 5 us worst case, N <= 32)

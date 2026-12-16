@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Prototype: replace only the default 8K initial crop for the two Live sizes.
  * 40cf7d08 has w9=stock width,w8=stock height,x0=decoder config,x19=crop state.
  * The native scaler still computes all coefficients and output dimensions.

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Face Priority Config Loader
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Face Priority Config Loader
  * & CPU1 prio-30 Async Re-ID Worker Public Interface.
  *
  * Strictly freestanding C11, scalar-only (-mgeneral-regs-only -mstrict-align),

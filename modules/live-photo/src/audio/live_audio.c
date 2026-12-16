@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_audio.h"
 #define CANCEL(a) __atomic_load_n(&(a)->cancelled,__ATOMIC_ACQUIRE)
 static __attribute__((noinline,minsize)) uint64_t sample_floor(uint64_t us) {

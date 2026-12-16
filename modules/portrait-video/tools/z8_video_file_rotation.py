@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Private Z8 C3.11 experiment: latch a matrix in each configured mux object.
 
 This changes two existing A64 function extents. It is not an update package;

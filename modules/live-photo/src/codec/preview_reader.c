@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* v37: reader side of the embedded preview (atom parser + baseline JPEG decoder).
  * It is compiled into the Live layer, which has the room; the playback layer calls
  * these functions through link symbols (tools-v37/build.py passes their addresses).

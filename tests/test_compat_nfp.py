@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Contract tests for the non-fork compat/nfp external compatibility adapter (v0.5.2)."""
 from __future__ import annotations
 

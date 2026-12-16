@@ -1,11 +1,11 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # macOS 图形打包器与 NFP 兼容桥接（`compat/nfp/macos/`）
 
 [English](README.md) | **简体中文**
 
-本目录提供 **100% 原创、MIT 协议** 的原生 macOS SwiftUI 打包应用（`Z8 Extended Packager.app`）以及非 Fork 运行时桥接器（`nfp_app_bridge.py`），用于一键打包 `z8-extended` 固件，并支持在不 Fork、不内置任何上游源码的前提下，与外部原版 [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`）或其 macOS 应用无缝协同。
+本目录提供 **100% 原创、`GPL-3.0-only` 协议** 的原生 macOS SwiftUI 打包应用（`Z8 Extended Packager.app`）以及非 Fork 运行时桥接器（`nfp_app_bridge.py`），用于一键打包 `z8-extended` 固件，并支持在不 Fork、不内置任何上游源码的前提下，与外部原版 [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`）或其 macOS 应用无缝协同。
 
-> **非 Fork 协议边界：** `z8-extended` 仓库内不复制、不内置任何上游 `NikonFirmwarePatch` 的源码、预编译二进制、目录 JSON 或 macOS App 代码。`compat/nfp/` 与 `compat/nfp/macos/` 中全部文件均为独立原创并采用 MIT 许可；上游 `NikonFirmwarePatch` 保持完全外部独立并受其自身 `GPL-3.0-only` 许可约束。
+> **非 Fork 协议边界：** `z8-extended` 仓库内不复制、不内置任何上游 `NikonFirmwarePatch` 的源码、预编译二进制、目录 JSON 或 macOS App 代码。`compat/nfp/` 与 `compat/nfp/macos/` 中全部文件均为独立原创并采用 `GPL-3.0-only` 许可（署名要求见 `NOTICE.md`）；上游 `NikonFirmwarePatch` 保持完全外部独立并受其自身 `GPL-3.0-only` 许可约束。
 
 ---
 
@@ -118,6 +118,6 @@ bash compat/nfp/macos/build_macos_app.sh \
 工作原理：
 1. 将原版 `Z8 Patch Builder.app` 复制为 `<out>/Z8 Patch Builder + z8-extended.app`（原应用完全不受影响）。
 2. 将 `nfp_app_bridge.py` 与 `bridge_config.json` 写入 `Contents/Resources/z8_extended/`（位于 `toolkit/` 外部）。
-3. 仅在副本中用轻量的 MIT 委托垫片替换 `Contents/Resources/toolkit/{patch.py,verify.py}`，并同步更新副本 `release-manifest.json` 中这两个条目的大小与 SHA-256，使应用启动自检 100% 通过。
+3. 仅在副本中用轻量的 `GPL-3.0-only` 委托垫片替换 `Contents/Resources/toolkit/{patch.py,verify.py}`，并同步更新副本 `release-manifest.json` 中这两个条目的大小与 SHA-256，使应用启动自检 100% 通过。
 4. 对本地副本执行 ad-hoc 重签名（`codesign --force --deep --sign -`）。
 5. 构建时，`nfp_app_bridge.py` 将上游应用的 `patch.py` / `verify.py` 调用翻译为 `compat/nfp/packager.py` 与 `build.py`，构建日志流向 `stderr`，`stdout` 仅输出严格兼容的 JSON，并在新建输出目录中仅保留上游应用校验要求的 3 个文件（`Z_8_NNNN.bin`、`manifest.json`、`SHA256SUMS.txt`）。

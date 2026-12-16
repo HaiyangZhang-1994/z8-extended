@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_audio.h"
 /* v50: frozen s16 source is losslessly packed to signed LE24 for stock playback. */
 struct atoms {uint8_t *p;size_t n,cap;int bad;};

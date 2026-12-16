@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan+UBSan unit tests for Nikon MakerNote Tag 0x006B (Film Grain metadata
  * for Nikon NX Studio) against the real production photo_hooks.c translation unit.
  */

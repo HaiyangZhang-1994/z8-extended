@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Install the face inference kernels in the stock Z8 C3.11 XM6 Core 2 ELF."""
 import hashlib
 from pathlib import Path

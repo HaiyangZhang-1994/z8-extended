@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Generate Sony S&Q x Nikon Z8 native-style 110x44 OSD badge assets.
 
 Visual DNA:

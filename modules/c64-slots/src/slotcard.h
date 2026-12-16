@@ -1,6 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Picture Control extended slots on the memory card: storage prototype.
  * Emulation/host only, never flashed. No IO here: the caller performs each ScIo
- * and passes the reply back, so the host test and the Fenestra module run the
+ * and passes the reply back, so the host test and the Pure-EL1 runtime run the
  * same code. Independent of the GPL slots tree: no code copied from it. */
 #ifndef SLOTCARD_H
 #define SLOTCARD_H

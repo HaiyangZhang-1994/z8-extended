@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Z8BirdNP-96x64 (`BIRDNP.BIN`) Pure-Integer Bare-Metal EL1 Runtime Implementation.
  *
  * Placed into `.v71r7_lut_core` (`0x409DB000..0x409EC000`) via `v71nf_r10_z8_birdnp_runtime.c.o`:

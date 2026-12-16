@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_TRANSACTION_H
 #define LIVE_TRANSACTION_H
 #include "live_codec.h"

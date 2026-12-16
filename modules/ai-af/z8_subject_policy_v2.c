@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1) Universal Subject Policy Optimizer v2 (r111 Champion)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1) Universal Subject Policy Optimizer v2 (r111 Champion)
  *
  * Hook Site A1 (ROM 0x40FEAEC0 -> 0x40FF8174).
  * Pure integer C11, ZERO FP, ZERO SIMD, ZERO writable .data/.bss globals in bare-metal.

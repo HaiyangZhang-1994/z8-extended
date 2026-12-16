@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Whole-shot 6-slot NV16 Native Photo Coordinator for Z8 FilmSim WLM.
  * - Zero touch on NEF RAW sensor/metadata.
  * - 512 B aligned private class24 blocks, strict disjointness validation.

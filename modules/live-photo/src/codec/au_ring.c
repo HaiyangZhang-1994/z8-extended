@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "au_ring.h"
 #include <string.h>
 typedef uint64_t __attribute__((may_alias)) au_u64a;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent C-10 guest text resources for the original Nikon GUI renderer.
 
 The original row setter accepts bitmap IDs. Only the five extension IDs are

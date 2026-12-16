@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Native Plane 3 Sky-Blue Focus Box Trampolines:
  *   1. Hook 0x403EE36C (bl 0x40695D94) -> bl z8_fp_plane3_clut_hook
  *      Returns custom 31-entry RGBA8888 CLUT with Vivid Sky-Blue at [11] & [30]

@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C3.11 Zero-Fenestra Standalone Read-Only USB PTP Diagnostic Responder.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C3.11 Standalone Pure-EL1 Read-Only USB PTP Diagnostic Responder.
  *
  * Strictly pure-EL1, read-only diagnostics compatible with FXP2 / Windows WPD /
  * PyUSB host probes:
  *   - 3 stock Z8 C3.11 USB PTP hook sites ONLY (0x407dea74 / 0x407dd4a0 / 0x40356a74)
- *   - ZERO Fenestra Core, ZERO .wlm, ZERO Linux bridge, ZERO RTOS shell, ZERO RAM write
+ *   - Pure-EL1 only: ZERO .wlm plugins, ZERO Linux bridge, ZERO RTOS shell, ZERO RAM write
  *   - Read-only RTOS monitor (registers + strictly bounded DRAM/ROM reads ONLY)
  *   - ZERO writable .data/.bss globals; heap state allocated lazily ONLY when active
  *     (0 bytes allocated under No-Card / SAFE.FLAG Safe Bypass!)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Index the supplied firmware's HIF outlines. No font files in the source tree."""
 import argparse
 import re

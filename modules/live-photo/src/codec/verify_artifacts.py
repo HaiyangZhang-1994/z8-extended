@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 import hashlib,json,pathlib,subprocess,sys
 from PIL import Image
 source=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); pair=out/'paired.JPG'

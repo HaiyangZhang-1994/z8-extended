@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * All-in-One r5 Probe Coordinator Interface (AI Hub + IPU 1-Shot + Subject Policy).
  */
 #ifndef Z8_ALLINONE_PROBE_H

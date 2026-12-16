@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Explicit Z8 virtual ROM diagnostics outside the original program image.
 
 Locations come from C3.11 resource readers; small gate/index/timing values

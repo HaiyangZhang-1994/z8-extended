@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Z8 FilmSim EL1 Runtime Coordinator (V66 baseline, zero-invasive Fenestra Core).
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Z8 FilmSim EL1 Runtime Coordinator (V66 baseline, Pure-EL1 unified runtime).
  *
- * - Zero writes / zero patches to Fenestra Core (0x401a0000..0x401e2000) or PB (0x40196000..0x4019f020).
+ * - Zero writes / zero patches to z8_display_lib / ext_menu (0x401a0000..0x401e2000) or PB (0x40196000..0x4019f020).
  * - Strict Dormant Bypass: allocates 0 bytes (heap & class24) and spawns 0 workers
  *   when filmsim.wlm is unloaded OR when all stages are Off.
  * - Consolidated SINGLE 512B-aligned class24 arena block (V71.3 Fuji-stripped:
@@ -28,8 +28,6 @@
 #include "ui/live_ui.h"
 #include "capture/native_capture.h"
 #include "codec/native_files.h"
-#include "fenestra_module_bus.h"
-#include "fenestra_native_menu.h"
 #include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
@@ -669,7 +667,7 @@ static int filmsim_bus_read_latest(Z8FilmSimConfig *out_cfg, uint64_t *out_corr)
     }
     return 1;
 #else
-    /* Zero-Fenestra: legacy EL0 FxModuleBus removed; native EL1 menu calls
+    /* Pure-EL1: legacy EL0 module bus removed; native EL1 menu calls
      * filmsim_runtime_service_call() directly. */
     (void)out_cfg;
     (void)out_corr;
@@ -4508,7 +4506,7 @@ int v71r7_lut_ipc_service_call(uint32_t raw_op,
  *   z8_op 32..47 (raw 64..79, 'LTI1'): v71r7_lut_ipc_service_call(raw_op, ...)
  * FxServiceRequest layout: bytes @ +0x0c (u32), data[768] @ +0x30.
  * FxServiceReply   layout: bytes @ +0x08 (u32), value[0] @ +0x10 (u64), data[768] @ +0x30.
- * Returns Fenestra FxResult: 0=FX_OK, 1=FX_ARGUMENT, 2=FX_STATE, 3=FX_CAPABILITY, 5=FX_BUSY. */
+ * Returns FxResult: 0=FX_OK, 1=FX_ARGUMENT, 2=FX_STATE, 3=FX_CAPABILITY, 5=FX_BUSY. */
 __attribute__((noinline))
 uint32_t filmsim_slots_svc_dispatch(uint32_t z8_op, const void *q_ptr, void *a_ptr)
 {
@@ -4567,7 +4565,7 @@ uint32_t filmsim_slots_svc_dispatch(uint32_t z8_op, const void *q_ptr, void *a_p
     return 2u; /* FX_STATE */
 }
 
-/* Zero-Fenestra: slots.state EL0 trampoline disabled (no 0x401a7898). */
+/* Pure-EL1: slots.state EL0 trampoline disabled (no 0x401a7898). */
 void filmsim_slots_svc_trampoline(void) {}
 
 /* Published under the HDA queue lock. USB preflight may not take that lock. */

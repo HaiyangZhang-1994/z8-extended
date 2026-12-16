@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Phase 2A End-to-End Integration Test (Host ASan+UBSan):
  *   Real z8_faceprio_worker.c + p0_reid_fsm.c + z8_faceprio_hook.c + Z8FaceP0ReidMbox
  *

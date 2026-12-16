@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / No-Fenestra Pure EL1) SubjectSelectService & CvAlgorithmService ABI
+ * Nikon Z8 (C3.11 / Pure-EL1) SubjectSelectService & CvAlgorithmService ABI
  *
  * Reverse-engineered directly from official z8-c311-main.bin (VA = 0x40160000 + file_offset).
  * Every address, size, enum, and field offset below has been verified against ARM64 disassembly

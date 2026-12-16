@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Clean-room Optical HDF Multi-Scale Scatter Kernel (z8_hdf) for Nikon Z8.
  * Zero malloc, zero writable static data/bss, zero floating-point instructions,
  * <= 512 KiB caller-owned deterministic workspace.

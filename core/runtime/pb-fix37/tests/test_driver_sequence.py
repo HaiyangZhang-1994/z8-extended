@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Guard the retry against the observed unsuccessful second playback entry.
 Construct actual contacts without importing/launching the command-line driver.
 """

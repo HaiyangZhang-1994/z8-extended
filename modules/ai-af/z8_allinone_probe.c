@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * All-in-One r5 Probe Coordinator (AI Hub Async Hot-Loader + 1-Shot IPU Snapshot +
  * Relocated Subject Policy P1-P4 + Mode-Aware Face Backend Telemetry).
  *
@@ -11,7 +11,7 @@
  *     -mgeneral-regs-only -mstrict-align -mno-outline -mno-outline-atomics \
  *     -Wall -Wextra -Werror
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - ZERO writable .data / .bss in ROM (all state in 0x0A11724C00 / 5000 / 5200).
  *   - ZERO FP, ZERO SIMD, ZERO Q-spills, ZERO ARMv8.2+, ZERO Split LL/SC.
  *   - 100% opt-in: empty card leaves IPU 744 stock, snapshot/L2 trace disarmed, policy disabled.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Standalone Nikon Z8 C3.11 update package (.bin) reader, validator, and repacker.
 
 Uses only the Python standard library — zero external archives, zero bundled XOR

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_SHUTTER_Z8_H
 #define LIVE_SHUTTER_Z8_H
 #include "live_audio_z8.h"

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Thin Z8 C3.11 / V66 photo hook adapters preserving original ABI and registers.
  */
 .text

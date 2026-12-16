@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Zero-overhead scalar stub linked when the optional read-only `usb-diag`
  * module is not enabled (default public release builds).
  *

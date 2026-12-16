@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Z8 FilmSim EL1 Runtime Coordinator (V66 baseline, zero-invasive Fenestra Core).
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Z8 FilmSim EL1 Runtime Coordinator (V66 baseline, Pure-EL1 unified runtime).
  * Freestanding C11, scalar-only (-mgeneral-regs-only), zero .data/.bss.
  */
 #ifndef FILMSIM_RUNTIME_H

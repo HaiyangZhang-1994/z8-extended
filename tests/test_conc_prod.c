@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.65 Concurrency Hardening) Stage 5 Production Forced-Interleaving
  * & Multi-Threaded Stress Verification Suite.
  *

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Voice-Guided On-Camera Face Enrollment Prompt Engine (VOICE.BIN + AudioApplicationService).
  *
  * Strictly freestanding C11, scalar-only (-mgeneral-regs-only -mstrict-align -Oz):

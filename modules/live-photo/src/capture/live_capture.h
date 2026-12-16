@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_A_CAPTURE_H
 #define LIVE_A_CAPTURE_H
 #include <stdint.h>

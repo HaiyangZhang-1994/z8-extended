@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Native macOS SwiftUI interface for Z8 Extended Packager.
 
 import AppKit
@@ -48,7 +48,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Z8 Extended Packager")
                     .font(.title2.bold())
-                Text("Modular Pure-EL1 Firmware Builder for Nikon Z8 (C 3.11) · MIT Non-Fork Bridge")
+                Text("Modular Pure-EL1 Firmware Builder for Nikon Z8 (C 3.11) · GPL-3.0-only Non-Fork Bridge")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

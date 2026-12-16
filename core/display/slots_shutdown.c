@@ -1,5 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Pure-EL1 C64 Picture Control shutdown restore (Zero-Fenestra).
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (c) 2026 YCX81 (z8-extended)
+ *
+ * Pure-EL1 C64 Picture Control shutdown restore.
  * Ensures extended Picture Control selectors (>= 0x1000) never leak into
  * persistent Nikon settings on standby/power-off (ev=7).
  */
@@ -13,22 +15,27 @@
 #define SLOTS_INHERIT_KEY  0x0300122cu
 #define SLOTS_MOVIE_KEY    0x0700122bu
 
-static int nf_slots_photo_legal(uint32_t v) {
+static int nf_slots_photo_legal(uint32_t v)
+{
     return v < 0x28u || (v >= 0x258u && v <= 0x25au);
 }
 
-static int nf_slots_movie_legal(uint32_t v) {
+static int nf_slots_movie_legal(uint32_t v)
+{
     return v >= 50u && v <= 89u;
 }
 
-void fx_slots_shutdown(void) {
+void fx_slots_shutdown(void)
+{
     volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)SLOTS_PROXY_WORDS;
     const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS;
     uint32_t (*select_fn)(uint32_t) = (uint32_t (*)(uint32_t))(uintptr_t)SLOTS_NATIVE_SEL;
     uint32_t result = 0u, photo = sel[0], movie = sel[1];
     if (photo >= 0x1000u) {
         uint32_t known = w[0] >> 31, target = w[0] & 0xfffu;
-        if (!known || !nf_slots_photo_legal(target)) target = 0x258u;
+        if (!known || !nf_slots_photo_legal(target)) {
+            target = 0x258u;
+        }
         result |= select_fn(target) == 1u ? 1u : 0x10u;
     }
     if (movie >= 0x1000u) {

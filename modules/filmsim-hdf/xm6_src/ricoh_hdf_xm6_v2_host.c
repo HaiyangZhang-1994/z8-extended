@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 EXPEED 7 CEVA-XM6 DSP — Ricoh Optical HDF v2 Reference Kernel (Core 0 Slot 41)
  *
  * Pure-integer, zero-float, zero-malloc, zero-mutable-global, DMA-tiled C11 reference kernel:

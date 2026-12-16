@@ -1,11 +1,11 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # macOS App & NFP-Compatible Packager (`compat/nfp/macos/`)
 
 **English** | [简体中文](README.zh-CN.md)
 
-This directory provides a **100% original, MIT-licensed** native macOS SwiftUI packager (`Z8 Extended Packager.app`) and a non-fork runtime bridge (`nfp_app_bridge.py`) for composing `z8-extended` firmware packages — optionally alongside an external, unmodified local checkout or macOS App build of upstream [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch) (`v0.5.2`).
+This directory provides a **100% original, GPL-3.0-only** native macOS SwiftUI packager (`Z8 Extended Packager.app`) and a non-fork runtime bridge (`nfp_app_bridge.py`) for composing `z8-extended` firmware packages — optionally alongside an external, unmodified local checkout or macOS App build of upstream [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch) (`v0.5.2`).
 
-> **Non-Fork Licensing Boundary:** Zero upstream `NikonFirmwarePatch` source files, prebuilt units, catalogs, or macOS app sources are copied or vendored into `z8-extended`. All files in `compat/nfp/` and `compat/nfp/macos/` are authored independently under the MIT License; upstream `NikonFirmwarePatch` remains external under `GPL-3.0-only`.
+> **Non-Fork Licensing Boundary:** Zero upstream `NikonFirmwarePatch` source files, prebuilt units, catalogs, or macOS app sources are copied or vendored into `z8-extended`. All files in `compat/nfp/` and `compat/nfp/macos/` are authored independently under `GPL-3.0-only` (with attribution requirements documented in `NOTICE.md`); upstream `NikonFirmwarePatch` remains external under its own `GPL-3.0-only` license.
 
 ---
 
@@ -118,6 +118,6 @@ You can also run the same workflow from inside **Z8 Extended Packager.app** unde
 How the non-fork bridge works:
 1. Copies the external `Z8 Patch Builder.app` into `<out>/Z8 Patch Builder + z8-extended.app` (leaving the original bundle untouched).
 2. Places `nfp_app_bridge.py` and `bridge_config.json` in `Contents/Resources/z8_extended/` (outside `Contents/Resources/toolkit/`).
-3. Replaces `Contents/Resources/toolkit/patch.py` and `verify.py` in the copy with thin MIT delegation shims and updates only those two file entries in `release-manifest.json` so the app's startup integrity check passes.
+3. Replaces `Contents/Resources/toolkit/patch.py` and `verify.py` in the copy with thin `GPL-3.0-only` delegation shims and updates only those two file entries in `release-manifest.json` so the app's startup integrity check passes.
 4. Re-signs the local copy ad-hoc (`codesign --force --deep --sign -`).
 5. During builds, `nfp_app_bridge.py` translates upstream `patch.py` / `verify.py` calls into `compat/nfp/packager.py`, streams build logs to `stderr`, emits pure NFP-compatible JSON to `stdout`, and stages only the 3 expected files (`Z_8_NNNN.bin`, `manifest.json`, `SHA256SUMS.txt`) into the output folder.

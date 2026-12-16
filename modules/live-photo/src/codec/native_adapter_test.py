@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Execute adapter AArch64 only; native entrypoints are ABI-checking stubs.
 This is NOT a native filesystem/collision test."""
 import json,pathlib,struct,subprocess,sys

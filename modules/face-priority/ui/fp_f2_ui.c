@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.71 — Native Photo f2 Custom Controls (shooting) Face Priority UI.
  *
  * Linked strictly inside Bank 29 .fp_f2_menu (0x40B6B000..0x40B70000, 20 KiB).

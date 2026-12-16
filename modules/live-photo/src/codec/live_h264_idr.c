@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Slice-header rewriter: Wave5 I pictures -> IDR, P pictures renumbered (see header). */
 #include "live_h264_idr.h"
 #if !LIVE_W5_HEVC

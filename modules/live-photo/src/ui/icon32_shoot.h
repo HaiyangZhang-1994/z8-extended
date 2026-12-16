@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef ICON32_SHOOT_H
 #define ICON32_SHOOT_H
 #include <stdint.h>

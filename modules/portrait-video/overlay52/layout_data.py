@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Portrait UI layout table reader for Nikon Z8 C 3.11 MAIN images."""
 from pathlib import Path
 import struct

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Build & run Mac Host ASan+UBSan test suite for V71.7 LUT Core & XM6 Hardening,
 # re-run existing V71.6-XM6 bridge host acceptance tests (NEON + SCALAR),
 # and perform bare-metal AArch64 EL1 static audit (0 .data/.bss, 0 non-kernel FP/SIMD).

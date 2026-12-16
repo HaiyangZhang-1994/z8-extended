@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "z8_photo_source.h"
 #include <string.h>
 

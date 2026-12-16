@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 Display Layer 0 WYSIWYG Contiguous 14.55 MiB (0xE8C000) Class 0x24 Workspace.
  *
- * Adapted from Fenestra-Z8-C311-source (modules/lut_preview/photo_workspace.h) for
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only) (modules/lut_preview/photo_workspace.h) for
  * V71.7 static unified EL1 integration:
  *   - Single contiguous 14.55 MiB (0xE8C000) Class 0x24 block:
  *       0x000000..0x1C2000 : Stage bank (1.76 MiB; reused as 512 KiB HDF scratch after copy)

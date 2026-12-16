@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Unified EL1 Freestanding Film Simulation Streaming Pipeline Orchestrator (V71.3).
  * Strict optical chain: Stage 1 (Ricoh Optical HDF) -> Stage 2 (Nikon Zf Film Grain).
  * Zero malloc, zero writable .data/.bss, scalar-only (-mgeneral-regs-only), zero libc.

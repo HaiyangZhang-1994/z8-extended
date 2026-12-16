@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 LiveView Layer 0 NV12 -> 64x64x4 INT8 (RGB0) Pure-Integer Cropper
  *

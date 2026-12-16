@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Frozen Shared ABI Contract between EL0 filmsim.wlm and EL1 z8_filmsim.
  * Keep work/filmsim/src/include/z8_filmsim_abi.h and
  * work/wlm-zh/filmsim/filmsim_abi.h byte-identical (verified by SHA-256).

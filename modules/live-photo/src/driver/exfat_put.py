@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Add one directory and optional files to a freshly formatted exFAT image (MBR partition), without mounting."""
 import struct
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 NV16 (4:2:2) 4 MiB Tagged YCbCr Cache Row Kernels (Scalar & AArch64 NEON).
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/cube_frame.h.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube_frame.h.
  */
 #ifndef V71R7_CUBE_FRAME_H
 #define V71R7_CUBE_FRAME_H

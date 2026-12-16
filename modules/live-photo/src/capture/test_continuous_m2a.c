@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host ASan+UBSan verification suite for V71.7-r13 Model 2A Continuous Overlapping Live Photo.
  * Links real live_capture.c, live_stream.c, au_ring.c, live_audio.c, live_audio_mov.c,
  * live_mov.c, live_jpeg.c, live_transaction.c, and preview_writer.c under LIVE_HOST_TEST. */

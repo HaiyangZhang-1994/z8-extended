@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Z8 C3.11 / V71.7 platform class24 allocator (incl. XM6 512 MiB spacer retry),
  * D-cache maintenance, and safe RAM reader.
  * Zero NEF metadata write helpers (NEF RAW strictly zero-touch).

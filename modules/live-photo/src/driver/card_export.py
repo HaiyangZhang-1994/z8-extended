@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Bounded, read-only catalog of an extracted exFAT virtual-card volume.
 
 Reports names/sizes only. A file entry is not proof of a decoded photograph.
@@ -88,7 +88,7 @@ def volume_offset(path):
     if first[510:512]!=b'\x55\xaa':raise ValueError('No MBR or exFAT signature')
     return struct.unpack_from('<I',first,0x1c6)[0]*512
 
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Extract one actual file from an already audited, stopped virtual card.
 
 This only reads the volume. It never constructs a camera file or changes a

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Exercise the final MAIN card hooks with mocked native file operations."""
 import argparse
 from pathlib import Path

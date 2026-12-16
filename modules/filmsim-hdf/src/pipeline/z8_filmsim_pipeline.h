@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Unified EL1 Freestanding Streaming Film Simulation Pipeline (z8_filmsim_pipeline).
  *
  * Strict Optical Chain Order (V71.3 Fuji-stripped):

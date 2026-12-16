@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Apply the Zero-Fenestra CJK Font Engine overlay onto a verified Z8 MAIN.
+# SPDX-License-Identifier: GPL-3.0-only
+"""Apply the Pure-EL1 CJK Font Engine overlay onto a verified Z8 MAIN.
 
 Exact patched sites (every pre-patch byte asserted!):
   1. 0x40880d74 (set_primary_font):   b v68_set_primary_font
   2. 0x41184d8c..0x41184d94 (loader): copy-end 0x40b8a000 -> 0x40c00000
   3. 0x401fe060 (Build ID):           recomputed SHA-256[0:4] | 0x01000000
-  (ZERO Fenestra hooks, ZERO 0x401cd328, ZERO 0x401fe20c, ZERO 0x4032e130 chaining!)
+  (Direct stock hooks only; zero external loader chaining)
 """
 import argparse
 import hashlib
@@ -97,7 +98,7 @@ def main():
     ap.add_argument('--cjk1', type=Path, default=HERE / 'fonts' / 'cjk_ext_1.hif')
     ap.add_argument('--cjk2', type=Path, default=HERE / 'fonts' / 'cjk_ext_2.hif')
     ap.add_argument('--c-src', type=Path, default=HERE / 'v68_patch_code.c')
-    ap.add_argument('--version', type=str, default='v71r7-nofenestra-font-zh')
+    ap.add_argument('--version', type=str, default='v71r7-pure-el1-font-zh')
     ap.add_argument('--identity', type=str, default='04.71.p1',
                     help='8-char firmware identity NN.NN.[a-z][0-9] (e.g. 04.71.p1)')
     ap.add_argument('--out-main', type=Path, required=True)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Simulation-only C3.11 Picture Control adapter and original A64 fixture.
 
 No update container is produced. Native bytes are obtained from the user's

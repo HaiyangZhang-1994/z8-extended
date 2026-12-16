@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Z8FaceNet-NeuPro-XL (`FACENP.BIN`) Bare-Metal EL1 Runtime Public Interface.
  *
  * Strictly honors `z8_facenp_abi.h`:
@@ -9,7 +9,7 @@
  *   - Core 2 Slot 35 NeuPro-S CNNHA Reg 2 (12x8, 4 layers, 276,848 B)
  *   - ARM64 Spatial-Pyramid Head (12x8x30 -> 240 -> Linear 240->64 -> isqrt L2Norm -> Q7 int8[64])
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 100% pure-integer scalar C11 (-mgeneral-regs-only -mstrict-align -Oz)
  *   - ZERO FP, ZERO SIMD, ZERO Q-spills, ZERO writable .data/.bss, ZERO libc calls
  */

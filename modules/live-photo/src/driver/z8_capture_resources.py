@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Opt-in synthetic ROM cells and passive guards for original Z8 C3.11.
 
 These are authored missing-resource hypotheses, not recovered calibration.

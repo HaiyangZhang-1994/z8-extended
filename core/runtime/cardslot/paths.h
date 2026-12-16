@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Logical FWEXT paths. All probes use the original filesystem trampolines. */
 #define PATH_CODE __attribute__((section(".paths"), noinline))
 

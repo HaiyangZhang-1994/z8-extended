@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 EXPEED 7 CEVA-XM6 256-bit VPU SIMD Primitives for Ricoh HDF v2 (Slot 41)
  *
  * All primitives bit-exact verified on CEVA-XM6 V18.0.3 (clang 7.1.0, rtlv1.2.0, dcli).

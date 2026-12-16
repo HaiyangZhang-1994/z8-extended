@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // In-camera form of liveify.py. Runs right after the recorder closes the finished MOV.
 // Any failure leaves the MOV as the firmware wrote it.
 typedef unsigned char u8;

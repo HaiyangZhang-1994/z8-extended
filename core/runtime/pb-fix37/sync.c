@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "sync.h"
 static size_t length(const char *s,size_t n){size_t i=0;if(!s)return n;while(i<n&&s[i])i++;return i;}
 static void copy(void *d,const void *s,size_t n){uint8_t *a=d;const uint8_t*b=s;while(n--)*a++=*b++;}

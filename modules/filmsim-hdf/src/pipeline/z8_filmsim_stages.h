@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Internal stage adapters isolating kernel headers (avoiding enum name collisions
  * between z8_filmsim_abi.h, z8_hdf.h, and z8_zf_grain.h).
  */

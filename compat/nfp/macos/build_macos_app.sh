@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Build Z8 Extended Packager.app natively on macOS (14+) with zero repo pollution,
 # OR attach the non-fork z8-extended bridge onto a copy of an upstream NFP macOS App.
 set -euo pipefail

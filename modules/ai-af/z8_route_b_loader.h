@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Route B Pre-Slot-29 QData Boot Hot-Loader ABI ('ZRB1' @ 0x0A11725180, exact 128 B).
  *
  * Strictly obeys ROUTE_B_BOOT_LOADER_SPEC.md:

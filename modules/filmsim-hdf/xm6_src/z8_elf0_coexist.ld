@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 (z8_xm6_elf0.elf) CEVA-XM6 Core 0 Coexistence Linker Script
  * Links Slot 39/40 (FilmGrain) + Slot 41 (Ricoh Optical HDF) together in-place!
  *

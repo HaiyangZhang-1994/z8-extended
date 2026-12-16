@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan+UBSan unit test suite for C 4.64 AI AF & VIP Face Priority modules:
  *   1. Z8AiUiState / ExtFacePrioCfg / ExtAfOptCfg ABI & CRC32 dual-slot codecs
  *   2. Z8_AF_EFFECTIVE_B1 four-style + Portrait depth-veto invariant

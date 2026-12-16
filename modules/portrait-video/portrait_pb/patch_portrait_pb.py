@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Apply the gated portrait video playback patch on top of V63-Live1280 (or compatible) MAIN.
 
 All externally visible behaviors are gated on *(uint32_t *)0xA116D3480 (portrait.wlm):

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C 4.22 / r105 Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C 4.22 / r105 Pure-EL1)
  * Face Sample Thumbnail Vault (FACETHM.BIN), Rich Per-Sample Quality Metadata,
  * Lossless 24-Bit PC-Viewable BMP Export (FENESTRA/FACES/), and 600x380
  * Flagship Nikon Visual Sample Inspector Wall ABI.

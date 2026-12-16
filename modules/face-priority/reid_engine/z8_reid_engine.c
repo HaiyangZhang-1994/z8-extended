@@ -1,9 +1,10 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 Z8FaceNet-INT8-64 Graph Orchestrator, Scalar Reference & Gallery Matcher
  *
  * Compiles strictly as a PURE SCALAR unit (-mgeneral-regs-only -mstrict-align,
  * 0 FP, 0 SIMD, 0 writable .data/.bss!) so all control/memory/matching logic obeys
- * Nikon Z8 No-Fenestra Stage 1 static audits while delegating inner tensor math
+ * Nikon Z8 Pure-EL1 Stage 1 static audits while delegating inner tensor math
  * either to z8_reid_neon_kernels.c (ARMv8.0-A Cortex-A53) or future XM6 Core 2.
  */
 

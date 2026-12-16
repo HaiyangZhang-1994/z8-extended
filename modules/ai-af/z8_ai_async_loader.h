@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / No-Fenestra Pure EL1) Stepwise Async Streaming AI Hot-Loader
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1) Stepwise Async Streaming AI Hot-Loader
  * & Mode-Aware Face Backend Router Public Interface (r9-allmodels: ALL 5 IPU PCNNP + Face slots).
  */
 #ifndef Z8_AI_ASYNC_LOADER_H

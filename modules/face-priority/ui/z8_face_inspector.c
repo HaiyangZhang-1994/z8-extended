@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C 4.22 / r105 Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C 4.22 / r105 Pure-EL1)
  * 600x380 Flagship Nikon Visual Face Sample Inspector Wall Renderer,
  * Multi-Selector/DISP/OK/MENU Key Controller & On-Demand Scene Bridge.
  *

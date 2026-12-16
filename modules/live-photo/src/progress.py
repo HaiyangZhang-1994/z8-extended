@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 import json
 from pathlib import Path
 R=Path('/path/to/user/.local/share/nikon-z8-qemu/live-a-driver-20261104')

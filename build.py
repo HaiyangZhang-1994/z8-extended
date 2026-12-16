@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """z8-extended — Modular Pure-EL1 Firmware Extension Builder for Nikon Z8 (C 3.11).
 
 Standalone Pure-EL1 runtime, zero cross-repo dependency, and zero NikonFirmwarePatch fork.

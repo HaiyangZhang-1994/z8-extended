@@ -1,76 +1,134 @@
-#include "fenestra_scene.h"
-#include "fenestra_memory.h"
-void fx_scene_init(FxSceneStore *s,FxSceneCommand *first,FxSceneCommand *second) {
-    memset(s,0,sizeof(*s));s->front=1u;
-    s->scene[0].commands=first;s->scene[1].commands=second;
-    s->scene[0].capacity=first?FX_SCENE_COMMANDS:0u;
-    s->scene[1].capacity=second?FX_SCENE_COMMANDS:0u;
-}
-FxResult fx_scene_validate(const FxScene *s) {
-    if(!s || !s->commands || !s->width || !s->height || s->width>FX_SCENE_EXTENT || s->height>FX_SCENE_EXTENT ||
-       !s->count || s->count>s->capacity || s->capacity>FX_SCENE_COMMANDS)return FX_BOUNDS;
-    if(s->commands[0].kind!=FX_SCENE_CLEAR)return FX_INTEGRITY;
-    for(uint32_t i=0;i<s->count;++i) {
-        const FxSceneCommand *c=&s->commands[i];
-        if(c->kind!=FX_SCENE_IMAGE && c->rgb>0xffffffu)return FX_BOUNDS;
-        if(c->kind==FX_SCENE_CLEAR) {
-            if(i || c->y || c->glyph || c->scale || (c->x && (c->x!=FX_SCENE_KEEP || c->rgb)))return FX_INTEGRITY;
-            if(c->x && s->count>1u && s->commands[1].kind!=FX_SCENE_RECT)return FX_INTEGRITY;
-        } else {
-            uint32_t w,h;
-            if(c->kind==FX_SCENE_GLYPH) {
-                if(c->glyph<32u || c->glyph>126u || !c->scale || c->scale>32u)return FX_BOUNDS;
-                w=5u*c->scale;h=7u*c->scale;
-            } else if(c->kind==FX_SCENE_RECT || c->kind==FX_SCENE_IMAGE) {
-                w=c->glyph;h=c->scale;if(!w || !h)return FX_BOUNDS;
-                if(c->kind==FX_SCENE_IMAGE) {
-                    if(!s->data || s->data_bytes>s->data_capacity || s->data_bytes>FX_SCENE_DATA_BYTES ||
-                       (c->rgb&3u) || c->rgb>s->data_bytes || sizeof(FxSceneImage)>s->data_bytes-c->rgb)return FX_BOUNDS;
-                    FxSceneImage image;memcpy(&image,s->data+c->rgb,sizeof(image));
-                    if(image.format!=FX_SCENE_RGBA8 || image.reserved)return FX_ARGUMENT;
-                    if(!image.width || !image.height || image.width>FX_SCENE_EXTENT || image.height>FX_SCENE_EXTENT ||
-                       (image.pixels&3u) || (image.stride&3u) || image.stride>INT32_MAX || image.stride<image.width*4u ||
-                       image.pixels>s->data_bytes ||
-                       (uint64_t)(image.height-1u)*image.stride+image.width*4u>s->data_bytes-image.pixels)return FX_BOUNDS;
-                }
-            }
-            else return FX_ARGUMENT;
-            if(c->x>=s->width || c->y>=s->height || w>s->width-c->x || h>s->height-c->y)return FX_BOUNDS;
-        }
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (c) 2026 YCX81 (z8-extended)
+ *
+ * Clean-room validator for 2D overlay scene command lists.
+ */
+#include "z8_display_scene.h"
+#include "z8_display_mem.h"
+
+static FxResult check_image_payload(const FxScene *scene, uint32_t offset)
+{
+    if (!scene->data ||
+        scene->data_bytes > scene->data_capacity ||
+        scene->data_bytes > FX_SCENE_DATA_BYTES) {
+        return FX_BOUNDS;
+    }
+    if ((offset & 3u) != 0u ||
+        offset > scene->data_bytes ||
+        sizeof(FxSceneImage) > (size_t)(scene->data_bytes - offset)) {
+        return FX_BOUNDS;
+    }
+
+    FxSceneImage hdr;
+    fx_memcpy(&hdr, scene->data + offset, sizeof(hdr));
+
+    if (hdr.format != FX_SCENE_RGBA8 || hdr.reserved != 0u) {
+        return FX_ARGUMENT;
+    }
+    if (hdr.width == 0u || hdr.height == 0u ||
+        hdr.width > FX_SCENE_EXTENT || hdr.height > FX_SCENE_EXTENT) {
+        return FX_BOUNDS;
+    }
+    if ((hdr.pixels & 3u) != 0u || (hdr.stride & 3u) != 0u) {
+        return FX_BOUNDS;
+    }
+    uint32_t row_bytes = hdr.width * 4u;
+    if (hdr.stride < row_bytes || hdr.stride > (uint32_t)INT32_MAX) {
+        return FX_BOUNDS;
+    }
+    if (hdr.pixels > scene->data_bytes) {
+        return FX_BOUNDS;
+    }
+    uint64_t required = (uint64_t)(hdr.height - 1u) * (uint64_t)hdr.stride + (uint64_t)row_bytes;
+    if (required > (uint64_t)(scene->data_bytes - hdr.pixels)) {
+        return FX_BOUNDS;
     }
     return FX_OK;
 }
-static FxResult stage(FxSceneStore *s,FxPlatformOwner *o,const FxSceneSubmission *r,uint64_t data,uint32_t bytes) {
-    if(!s || !r)return FX_ARGUMENT;
-    s->ready=0u;
-    if(s->frames==UINT32_MAX)return FX_BUDGET;
-    if(r->abi!=FX_SCENE_ABI || !r->page)return FX_ARGUMENT;
-    if(!r->width || !r->height || r->width>FX_SCENE_EXTENT || r->height>FX_SCENE_EXTENT ||
-       !r->count || r->count>FX_SCENE_COMMANDS)return FX_BOUNDS;
-    uint32_t at=s->front^1u;FxScene *next=&s->scene[at];
-    if(!next->commands || next->capacity<r->count || next->capacity>FX_SCENE_COMMANDS)return FX_STATE;
-    FxResult result=fx_platform_module_transfer(o,r->commands,next->commands,r->count*(uint32_t)sizeof(FxSceneCommand),0u);
-    if(result!=FX_OK)return result;
-    next->data_bytes=0u;
-    if(bytes) {
-        if(!next->data || bytes>next->data_capacity || bytes>FX_SCENE_DATA_BYTES)return FX_BOUNDS;
-        result=fx_platform_module_transfer(o,data,next->data,bytes,0u);
-        if(result!=FX_OK)return result;
-        next->data_bytes=bytes;
+
+FxResult fx_scene_validate(const FxScene *scene)
+{
+    if (!scene || !scene->commands) {
+        return FX_BOUNDS;
     }
-    next->width=r->width;next->height=r->height;next->count=r->count;
-    result=fx_scene_validate(next);
-    if(result==FX_OK){s->staged=at;s->ready=1u;}
-    return result;
+    if (scene->width == 0u || scene->height == 0u ||
+        scene->width > FX_SCENE_EXTENT || scene->height > FX_SCENE_EXTENT) {
+        return FX_BOUNDS;
+    }
+    if (scene->count == 0u ||
+        scene->count > scene->capacity ||
+        scene->capacity > FX_SCENE_COMMANDS) {
+        return FX_BOUNDS;
+    }
+    if (scene->commands[0].kind != FX_SCENE_CLEAR) {
+        return FX_INTEGRITY;
+    }
+
+    for (uint32_t i = 0u; i < scene->count; ++i) {
+        const FxSceneCommand *cmd = &scene->commands[i];
+
+        if (cmd->kind != FX_SCENE_IMAGE && cmd->rgb > 0xFFFFFFu) {
+            return FX_BOUNDS;
+        }
+
+        if (cmd->kind == FX_SCENE_CLEAR) {
+            if (i != 0u || cmd->y != 0u || cmd->glyph != 0u || cmd->scale != 0u) {
+                return FX_INTEGRITY;
+            }
+            if (cmd->x != 0u) {
+                if (cmd->x != FX_SCENE_KEEP || cmd->rgb != 0u) {
+                    return FX_INTEGRITY;
+                }
+                if (scene->count > 1u && scene->commands[1].kind != FX_SCENE_RECT) {
+                    return FX_INTEGRITY;
+                }
+            }
+            continue;
+        }
+
+        uint32_t box_w = 0u;
+        uint32_t box_h = 0u;
+
+        switch (cmd->kind) {
+        case FX_SCENE_GLYPH:
+            if (cmd->glyph < 32u || cmd->glyph > 126u ||
+                cmd->scale == 0u || cmd->scale > 32u) {
+                return FX_BOUNDS;
+            }
+            box_w = 5u * cmd->scale;
+            box_h = 7u * cmd->scale;
+            break;
+
+        case FX_SCENE_RECT:
+            box_w = cmd->glyph;
+            box_h = cmd->scale;
+            if (box_w == 0u || box_h == 0u) {
+                return FX_BOUNDS;
+            }
+            break;
+
+        case FX_SCENE_IMAGE: {
+            box_w = cmd->glyph;
+            box_h = cmd->scale;
+            if (box_w == 0u || box_h == 0u) {
+                return FX_BOUNDS;
+            }
+            FxResult img_rc = check_image_payload(scene, cmd->rgb);
+            if (img_rc != FX_OK) {
+                return img_rc;
+            }
+            break;
+        }
+
+        default:
+            return FX_ARGUMENT;
+        }
+
+        if (cmd->x >= scene->width || cmd->y >= scene->height ||
+            box_w > scene->width - cmd->x || box_h > scene->height - cmd->y) {
+            return FX_BOUNDS;
+        }
+    }
+
+    return FX_OK;
 }
-FxResult fx_scene_stage(FxSceneStore *s,FxPlatformOwner *o,const FxSceneSubmission *r) {
-    if(!r || r->bytes!=sizeof(*r))return FX_ARGUMENT;
-    return stage(s,o,r,0u,0u);
-}
-FxResult fx_scene_stage_images(FxSceneStore *s,FxPlatformOwner *o,const FxSceneImageSubmission *r) {
-    if(!r || r->base.bytes!=sizeof(*r) || r->reserved)return FX_ARGUMENT;
-    if(!r->data_bytes || r->data_bytes>FX_SCENE_DATA_BYTES)return FX_BOUNDS;
-    return stage(s,o,&r->base,r->data,r->data_bytes);
-}
-const FxScene *fx_scene_candidate(const FxSceneStore *s){return s && s->ready?&s->scene[s->staged]:0;}
-void fx_scene_commit(FxSceneStore *s){if(s && s->ready){s->front=s->staged;s->ready=0u;++s->frames;}}

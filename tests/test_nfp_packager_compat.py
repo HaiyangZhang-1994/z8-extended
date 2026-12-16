@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Comprehensive tests for NFP-compatible CLI packager and macOS non-fork bridge."""
 from __future__ import annotations
 
@@ -425,7 +425,7 @@ class NonForkAndHygieneTests(unittest.TestCase):
         for path in owned_files:
             self.assertTrue(path.is_file(), f'Expected file missing: {path}')
             text = path.read_text(encoding='utf-8')
-            self.assertIn('SPDX-License-Identifier: MIT', text[:400], f'Missing MIT SPDX header in {path}')
+            self.assertIn('SPDX-License-Identifier: GPL-3.0-only', text[:400], f'Missing GPL-3.0-only SPDX header in {path}')
             self.assertIsNone(z8_verify.PERSONAL_PATH_RE.search(text), f'Personal path leaked in {path}')
             self.assertIsNone(PRIVATE_HOST_RE.search(text), f'Private host reference leaked in {path}')
             if path.suffix == '.py':

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Build and hard-audit the monolithic 2-PHDR `coexist_nikondma` CEVA-XM6 Core 0 payload
 (Slot 39/40 Zf FilmGrain NikonDMA + Slot 41 Ricoh Optical HDF v2 NikonDMA) on win-lab
 using CEVA-ToolBox V18.0.3.

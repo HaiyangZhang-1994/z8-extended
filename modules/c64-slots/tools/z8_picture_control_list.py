@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Simulation-only adapter for original nine-byte Picture Control list callers.
 
 The stock 410d951c builds only nine availability bytes. Expanding the original

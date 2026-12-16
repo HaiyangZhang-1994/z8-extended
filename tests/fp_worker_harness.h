@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Shared Host ASan/UBSan Hardware, DSP & Neural Mock Harness for Nikon Z8 C 4.63
  * Regression Suites (Suites A, B2, C, D).
  *

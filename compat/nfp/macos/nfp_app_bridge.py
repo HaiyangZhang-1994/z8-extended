@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Non-fork runtime bridge between upstream NikonFirmwarePatch macOS App and z8-extended.
 
-This MIT-licensed adapter layers onto a user's external copy of the upstream
+This GPL-3.0-only adapter layers onto a user's external copy of the upstream
 NikonFirmwarePatch macOS App (Z8 Patch Builder.app) — OR runs directly from
 Z8 Extended Packager.app / CLI — without forking or vendoring a single upstream
 NikonFirmwarePatch source file.
@@ -15,7 +15,7 @@ Capabilities:
      macOS Homebrew LLVM (llvm@21 / llvm), Xcode Apple Clang 21, Python 3, and
      Docker / OrbStack / Lima / WSL2 fallbacks.
   3. Non-fork app attachment (--attach-nfp-app <Upstream.app> --out <dir>) that
-     clones a user's local upstream NFP macOS App bundle, injects thin MIT shims
+     clones a user's local upstream NFP macOS App bundle, injects thin GPL-3.0-only shims
      plus an external bridge config, updates release-manifest.json hashes for the
      two shims so launch-time integrity checks pass, and ad-hoc signs the copy.
 """
@@ -61,7 +61,7 @@ REQUIRED_LLVM_TOOLS: tuple[str, ...] = (
 )
 
 SHIM_TEMPLATE = '''#!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Non-fork z8-extended bridge shim for upstream NikonFirmwarePatch macOS App ({mode})."""
 import runpy
 import sys

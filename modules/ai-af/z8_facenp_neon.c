@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C 4.34 / V71.7 Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C 4.34 / V71.7 Pure-EL1)
  * Z8FaceNet-NeuPro-XL v1/v2 (`FACENP.BIN`) & `BIRDNP.BIN` Pure-Integer NEON Stem Kernels.
  *
  * Bare-metal Cortex-A53 build contract (`v71nf_r10_z8_facenp_neon.c.o` in `.v71r7_lut_core`):

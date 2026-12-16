@@ -1,6 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LP_NATIVE_UI_H
 #define LP_NATIVE_UI_H
-#include "fenestra_native_display.h"
+#include "z8_display_vg.h"
 typedef struct {
     FxNativeDisplay display; /* First: native object callbacks receive this address. */
     uint32_t images_created,images_destroyed,paths_created,paths_destroyed;

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Dedicated CEVA-XM6 dcli.exe Bit-Exactness & Cycle Benchmark Suite
  * for 10-bit HIF10_420 Ricoh Optical HDF v2 (Pure-HDF + Fused HDF+Grain)
  * against the EXACT shipped coexist_nikondma objects + NikonDMA mode=4 mock.

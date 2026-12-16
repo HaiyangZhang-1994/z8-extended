@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Shared EL1 DRAM control & registry layout for Nikon Z8 C3.11 Zero-Fenestra Unified Build
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Shared EL1 DRAM control & registry layout for Nikon Z8 C3.11 Pure-EL1 Unified Build
  * (v71r7-ai-ultimate-r103 / C 4.20: C 4.16 Native S&Q + r10.2 AI Ultimate + Native Blue Box
  *  + On-Camera Face Registration + Full Native Page 0x5D5 AI/Face Menu).
  *
@@ -90,7 +90,7 @@
 #define Z8_NF_CTRL_MAGIC           UINT32_C(0x31464E5A)  /* 'ZNF1' */
 #endif
 
-/* Enabled module bits (replaces Fenestra Core 0x401ccde4) */
+/* Enabled module bits (Pure-EL1 module enable mask) */
 #define Z8_NF_MOD_LIVEPHOTO        (1u << 0)
 #define Z8_NF_MOD_FILMSIM          (1u << 1)
 #define Z8_NF_MOD_LUT              (1u << 2)

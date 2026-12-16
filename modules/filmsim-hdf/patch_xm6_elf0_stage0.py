@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Stage 0 standalone patch module for V71.6-XM6:
 In-place zero-shift overlay patcher & bit-accurate ARM64 loader (0x40c92194) +
 hardware SRAM copy (0x40c92434) verifier for Nikon Z8 C3.11 EXPEED 7 CEVA-XM6

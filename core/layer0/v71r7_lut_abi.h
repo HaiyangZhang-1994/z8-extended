@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Unified Nikon Z8 C3.11 V71.7 LUT Preview + Layer 0 WYSIWYG + Hardening Shared ABI.
  *
- * Adapted from Fenestra-Z8-C311-source (tag wlm-2026.11.23-lut-preview) for static
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only) (tag wlm-2026.11.23-lut-preview) for static
  * unified EL1 integration into V71.7 (Bank 1: 0x409DB000..0x409EC000, Bank 2:
  * 0x40981000..0x40990000, DRAM Anchor+Flight: 0xA11640000..0xA11644000).
  *
@@ -466,7 +466,7 @@ void v71r7_anchor_init_once(void);
 #include "z8_nf_shared.h"
 #endif
 
-/* Zero-Fenestra: Lock-free module gate via Z8NfControlState (0xA1171B090).
+/* Pure-EL1: Lock-free module gate via Z8NfControlState (0xA1171B090).
  * Returns 0 before boot probe, under No-Card / SAFE.FLAG safe bypass, or when disabled. */
 static inline int v71r7_lut_is_module_loaded(void) {
 #ifdef V71R7_HOST_TEST

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Pixel & multi-scale optical scatter kernels for z8_hdf.
  * Includes Lever 5 (100% bit-exact shared kernel speedups) and
  * V71 Live Fast LIVE_256_YC Q15/Q13 kernels (1024x{680,682} NV12).

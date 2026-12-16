@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.71 P0 r4 — Independent Shoot-Photo DCF Write-Complete Mailbox ('P0DC')
  *
  * Placement inside verified boot-cleared static DRAM gap (0x0A1171FC00..0x0A1171FCFF, 256 B):

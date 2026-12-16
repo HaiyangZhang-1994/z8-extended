@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host check: v4 MOV writer + appended sowt PCM + live_audio_mov_trak (track 3). */
 #include "live_codec.h"
 #include "../audio/live_audio.h"

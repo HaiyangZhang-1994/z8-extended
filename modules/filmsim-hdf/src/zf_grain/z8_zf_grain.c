@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Zf C3.01 Bit-Exact Film Grain Kernel — Orchestrator, ZFG1 Asset
  * Validator, Preset/Fuji Mapping Helpers, Two-Stage Streaming BlurLineRing,
  * and V71 Live Pre-Baked 512x256 Twisted-Torus Tile Baker.

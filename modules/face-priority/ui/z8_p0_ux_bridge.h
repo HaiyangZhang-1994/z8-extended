@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.71r2 -> P0 Face Registration & Management UX Production Bridge
  *
  * Connects Track C pure-C UX modules (p0_face_grid, p0_strict_enroll, p0_enroll_plan)

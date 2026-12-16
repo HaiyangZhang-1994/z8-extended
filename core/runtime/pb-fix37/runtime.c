@@ -1,10 +1,11 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* C3.11 emulation layer. No writable code/RX state; all state is Nikon heap.
  * Native GUI callbacks only see cached scenes. Card reads happen here on CPU2. */
 #include "z8_pbface.h"
 #include "runtime.h"
 #include "ui.h"
 #include "icon32_layout.h"
-#include "fenestra_memory.h"
+#include "z8_display_mem.h"
 #include "fx_registry.h"
 #include "z8_nf_shared.h"
 #define FN(a,t) ((t)(uintptr_t)(a))
@@ -37,7 +38,7 @@ extern uint32_t pb_ui_old_poll(void *);
 extern uint32_t pb_ui_old_wait(void);
 extern uint64_t pb_key_original(const uint8_t *,uintptr_t,uintptr_t);
 static int ram(uintptr_t p,size_t n){return !(p&7)&&p>=UINT64_C(0xa00000000)&&p<=UINT64_C(0xa40000000)-n;}
-/* Zero-Fenestra: Lock-free dormant gate via Z8NfControlState (0xA1171B090).
+/* Pure-EL1: Lock-free dormant gate via Z8NfControlState (0xA1171B090).
  * Returns 0 before boot probe, under No-Card / SAFE.FLAG bypass, or when disabled. */
 static int pb_livephoto_loaded(void){
  return z8_nf_mod_enabled(Z8_NF_MOD_LIVEPHOTO);
@@ -47,7 +48,7 @@ _Static_assert(sizeof(PbRuntime)==9672u,"PbRuntime ABI size");
 _Static_assert(offsetof(PbRuntime,key)==8u&&offsetof(PbRuntime,key_epoch)==20u&&offsetof(PbRuntime,gate)==32u,"PbRuntime key/gate ABI");
 _Static_assert(offsetof(PbRuntime,error)==44u&&offsetof(PbRuntime,frames)==72u&&offsetof(PbRuntime,consumed_rec)==8224u&&
                offsetof(PbRuntime,nb_starts)==9368u&&offsetof(PbRuntime,nb_fail)==9404u,"PbRuntime IPC counters ABI");
-/* Zero-Fenestra: Shared registry root lives directly at boot-cleared DRAM 0xA1171B080. */
+/* Pure-EL1: Shared registry root lives directly at boot-cleared DRAM 0xA1171B080. */
 static uintptr_t *slot_create(int create){
  FxRegistry *g=fx_registry((uintptr_t *)(uintptr_t)Z8_NF_REGISTRY_ROOT_VA,create);
  return g?&g->playback:0;

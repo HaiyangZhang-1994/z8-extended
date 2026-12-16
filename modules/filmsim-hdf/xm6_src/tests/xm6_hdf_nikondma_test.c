@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "ricoh_hdf_xm6_v2.h"
 #include "xm6_cycles_port.h"
 #include "nikondma_mock.h"

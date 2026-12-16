@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Byte-Exact Shared ABI for Z8FaceNet-NeuPro-XL v2 (`FACENP_V2.BIN` / `FACENP_V2_RAW.BIN`).
  *
  * ZERO-NPU-OVERHEAD DUAL-HEAD UPGRADE (Strict Superset of `z8_facenp_abi.h` v1!):

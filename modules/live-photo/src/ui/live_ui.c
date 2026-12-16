@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Overlay for the pinned fix-20261104 core. No writable statics/RX state. */
 #include "live_ui.h"
 #ifdef __clang__
@@ -5,9 +6,9 @@
 #endif
 #include "icon32_shoot.h"
 #include "icon32_layout.h"
-#include "fenestra_memory.h"
-#include "fenestra_native_menu.h"
-#include "fenestra_native_display.h"
+#include "z8_display_mem.h"
+#include "z8_display_menu.h"
+#include "z8_display_vg.h"
 #include "fx_registry.h"
 #ifdef __clang__
 #pragma clang attribute pop
@@ -125,7 +126,7 @@ __attribute__((minsize)) void live_shutter_mute_set(uint32_t mute) {UiState *u=u
 __attribute__((minsize)) uint32_t live_shutter_mute_get(void) {UiState *u=ui();return u?atomic_load(&u->mute_live):0u;}
 __attribute__((section(".live_extra"),noinline,minsize)) void live_storage_target_set(uint32_t v) {UiState *u=ui();if(u)atomic_store(&u->storage_target,v<=2u?v:0u);}
 __attribute__((section(".live_extra"),noinline,minsize)) uint32_t live_storage_target_get(void) {UiState *u=ui();return u?atomic_load(&u->storage_target):0u;}
-/* v39/Zero-Fenestra: stock shutter-sound task, at its mute check (hooks.S live_shutter_entry).
+/* Pure-EL1: stock shutter-sound task, at its mute check (hooks.S live_shutter_entry).
  * Mute only while Live Photo module is enabled and Live is requested in photo mode.
  * Lock-free, no IO. */
 __attribute__((minsize))
@@ -138,7 +139,7 @@ uint32_t live_shutter_gate(uint32_t stock) {
     if(!photo||!atomic_load(&u->mute_live)||atomic_load(&u->shutdown)||!(live_status()&LIVE_REQUESTED))return 0u;
     atomic_fetch_add(&u->shutter_suppressed,1u);return 1u;
 }
-/* Zero-Fenestra: Allocates UiState on boot (ev=19), publishes g->live_ui at 0xA1171B080,
+/* Pure-EL1: Allocates UiState on boot (ev=19), publishes g->live_ui at 0xA1171B080,
  * and starts the resident Live/FilmSim runtime worker. Remains strictly dormant (0 Class 0x24
  * pool alloc) while safe_bypass==1 or Live/FilmSim disabled. */
 static __attribute__((minsize)) void install(void) {
@@ -174,7 +175,7 @@ uint64_t live_ui_system_dispatch(void *message,uint32_t sync) {
     if(u&&(event==33u||event==34u)){atomic_store(&u->usb,event==33u);atomic_fetch_add(&u->usb_events,1u);}
     if(u&&(event==7u||event==8u||event==14u||event==15u||event==16u||event==24u||event==33u||event==34u))
         live_runtime_ui_event(event|atomic_load(&u->usb)<<8);
-    /* Zero-Fenestra ev=7 (BSShutdown): idempotent standby quiesce drain, save active
+    /* Pure-EL1 ev=7 (BSShutdown): idempotent standby quiesce drain, save active
      * C64 NP3 slots, swap to safe stock proxy BEFORE Phase-1 NOR Save, then dispatch
      * straight into stock system_dispatch (via pb_system_entry at 0x40d60ecc). */
     if(u&&event==7u) {

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 EL1 ARM64 <-> CEVA-XM6 Core 0 Hardware Acceleration Bridge.
  *
  * Strictly freestanding C11, scalar-only (-mgeneral-regs-only), zero FP,

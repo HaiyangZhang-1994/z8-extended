@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Standalone freestanding AArch64 builder for the 16 FilmSim/HDF EL1 units
 # (Nikon Zf Film Grain + 3-Style Optical HDF + HDA1 Async + CEVA-XM6 Core 0 Bridge).
 # Compiles 14 non-kernel units strictly scalar (-mgeneral-regs-only) and ONLY

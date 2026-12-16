@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C3.11 Zero-Fenestra Native Setup Menu UI Controller (Page 0x5D5).
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C3.11 Native Pure-EL1 Setup Menu UI Controller (Page 0x5D5).
  *
  * ZERO-GLOBAL, STRICT SCALAR (-mgeneral-regs-only, 0 FP/NEON, 0 .data/.bss).
  * Follows the proven native Nikon page lifecycle from photo_ui.c:
@@ -13,7 +13,7 @@
  */
 #include "ext_menu.h"
 #ifndef V71R7_HOST_TEST
-#include "fenestra_native_menu.h"
+#include "z8_display_menu.h"
 _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
 #endif
 #include "z8_voice_prompt.h"

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-only
  * MOV metadata layout derived from .live-photo-20261030/live_hook.c.
  * No filesystem calls, allocation, hidden clocks, or assumed frame rate. */
 #include "live_codec.h"

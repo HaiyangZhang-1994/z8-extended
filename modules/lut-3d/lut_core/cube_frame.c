@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 NV16 (4:2:2) 4 MiB Tagged YCbCr Cache Scalar Row Kernel.
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/cube_frame.c.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube_frame.c.
  * Strictly scalar (-mgeneral-regs-only), zero FP, zero SIMD, zero .data/.bss.
  */
 #include <stddef.h>

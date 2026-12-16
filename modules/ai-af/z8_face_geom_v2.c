@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C3.11 / v2.1) HeadInd/FaceInd 3.8x Dual-Anchor Crop Geometry,
  * Photo (384x256) & Video 16:9 (384x216) Square-Pixel Coordinate Mapping,
  * and Heap-Backed Multi-Pose Z8FaceGalleryV2 (16 Persons x 8 Templates).
@@ -11,7 +11,7 @@
  *     -mgeneral-regs-only -mstrict-align -mno-outline -mno-outline-atomics \
  *     -Wall -Wextra -Werror
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 0 writable .data / .bss in ROM; 0 FP; 0 SIMD; 0 Q-spills; 0 Split LL/SC.
  *   - Real-Z8 v2.1 calibrated crop rules:
  *       1) Require active FaceInd (cat 0) -> 100% skips pure back-of-head!

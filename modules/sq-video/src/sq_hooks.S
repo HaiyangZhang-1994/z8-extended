@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C 4.09 Zero-Fenestra Slow & Quick Motion (S&Q) AArch64 ROM Hook Trampolines.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C 4.09 Pure-EL1 Slow & Quick Motion (S&Q) AArch64 ROM Hook Trampolines.
  *
  * Linked strictly inside .ext_menu (0x401B0000..0x401E2000).
  * ZERO FP/SIMD instructions, ZERO Q-spills, ZERO Split LL/SC, ZERO writable globals.
  *
- * 18 Stock-Exact Hook Sites (disjoint from all 37 Fenestra hooks and all Stage 0/1/2/3 hooks;
+ * 18 Stock-Exact Hook Sites (disjoint from all Stage 0/1/2/3 hooks;
  * Hooks 10 & 11 cleanly chain directly to Stage 0 C64 BMP hooks 0x40B69150 / 0x40B691B0):
  *    1. 0x40D09094 (29bf40b9: ldr w9, [x25, #0xbc])      -> sq_muxer_fps_entry      (Pipeline A H.264/H.265)
  *    2. 0x402F72F8 (f37b48a9: ldp x19, x30, [sp, #0x80]) -> sq_vui_fps_entry        (Wave5 VPS + SPS VUI)

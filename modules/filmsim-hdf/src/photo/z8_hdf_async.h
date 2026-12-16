@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.67 Live-Like True Asynchronous Background HDF/Grain Engine ('HDA1').
  *
  * Replaces C 4.65/4.66's blocking 30-second Lane 5 thumbnail wait and 2.5-second

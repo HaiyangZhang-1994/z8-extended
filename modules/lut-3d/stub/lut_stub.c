@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Zero-overhead scalar stub for modules/lut-3d when built with --disable lut-3d
  * (e.g. --profile core-no-lut).
  *

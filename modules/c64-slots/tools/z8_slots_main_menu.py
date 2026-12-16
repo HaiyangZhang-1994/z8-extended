@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Guarded simulation Picture Control registry, PTP metadata and LCD pages.
 
 The original publisher rejects 41 candidates when its separate registry has

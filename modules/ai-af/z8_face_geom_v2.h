@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C3.11 / v2.1) HeadInd/FaceInd 3.8x Dual-Anchor Geometry,
  * Photo (384x256) & Video 16:9 (384x216) Square-Pixel Coordinate Mapping,
  * and Heap-Backed Multi-Pose Z8FaceGalleryV2 Public Interface.

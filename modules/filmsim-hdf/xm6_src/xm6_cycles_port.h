@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef XM6_CYCLES_PORT_H
 #define XM6_CYCLES_PORT_H
 

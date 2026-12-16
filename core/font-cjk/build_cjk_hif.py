@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Build two Nikon Z8 C3.11 native hif\x01 supplemental CJK fonts (CJK_EXT_1 & CJK_EXT_2).
 
 Design:
@@ -43,7 +44,7 @@ CJK_PUNCTUATION = (
 
 # Curated Traditional Chinese UI & Photography/FilmSim/Camera Level-2 Han
 EXTRA_PRIORITY_HAN = (
-    # All Traditional Chinese UI characters for Live / C64 / Portrait / Fenestra / NFP
+    # All Traditional Chinese UI characters for Live / C64 / Portrait / Z8 Extensions / NFP
     "實況照片快門聲音開啟關閉準備短片段就緒儲存不可用卡錯誤回放按鍵"
     "豎直拍錄像錄影切換重啟恢復濾鏡槽狀態啟動讀取寫入套用運行已用異常"
     "換卡存檔代提交上限生效激活插件管理自動關機保護清除標記正常取消調試"

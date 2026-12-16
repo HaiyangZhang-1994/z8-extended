@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 Pure-Integer ARMv8.0-A Cortex-A53 NEON Kernels for Z8FaceNet-INT8-64
  *

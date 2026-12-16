@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_codec.h"
 #include <assert.h>
 #include <stdio.h>

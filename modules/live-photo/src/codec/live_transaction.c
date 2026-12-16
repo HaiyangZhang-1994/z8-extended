@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_transaction.h"
 #include "au_ring.h"
 #include <string.h>

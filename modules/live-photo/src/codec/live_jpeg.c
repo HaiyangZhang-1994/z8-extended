@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
+/* SPDX-License-Identifier: GPL-3.0-only
  * Apple note payload matches live_hook.c; unlike its NCVW writer this only
  * replaces the native JPEG or ISO-BMFF HEIF (.HIF) Exif item's existing note
  * in-place (0 bytes added/removed), preserving all MPO / iloc / tile offsets. */

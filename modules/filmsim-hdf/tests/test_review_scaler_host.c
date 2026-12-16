@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan + UBSan + TSan Verification Suite for YCX81/fenestra-z8#3 Part 2
  * (Auto Image Review Priority-1 Scalers: FUN_40eae640 @ 0x40eae7bc &
  *  FUN_40eade18 @ 0x40eae0e4).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.50 / r133+) ARM64 EL1 <-> CEVA-XM6 Core 2 (ELF#2) Slot 36 (0x24)
  * M1_Unified_384 Mode B (30 Hz Full-Rate Unified Animal+Vehicle) Shared ABI.
  *

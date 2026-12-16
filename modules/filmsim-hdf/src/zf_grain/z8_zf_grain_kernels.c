@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Zf C3.01 Film Grain — Scalar C11 & __aarch64__ NEON row kernels +
  * V71 Live Pre-Baked 512x256 Twisted-Torus Grain Tile Apply kernel.
  *

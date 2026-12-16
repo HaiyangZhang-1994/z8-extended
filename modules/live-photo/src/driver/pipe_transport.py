@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Socket-free local QEMU IPC using named FIFO character devices.
 
 Opt-in only; firmware and protocol traffic stay unchanged.

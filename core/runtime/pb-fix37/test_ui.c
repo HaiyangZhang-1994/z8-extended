@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host-only test: scene validity, known BT.601 colors and rejection safety. */
 #include "ui.h"
 #include <assert.h>

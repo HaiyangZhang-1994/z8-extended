@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 Pure-Integer Q12 5-Point Umeyama Similarity Aligner & NV12 Cropper
  *

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 EXPEED 7 CEVA-XM6 DSP — 256-bit VPU SIMD Ricoh Optical HDF v2 (Core 0 Slot 41)
  *
  * opt2: Full VLIW dual-VPU + LVPU + dual-LS0/LS1 software-pipelined architecture:

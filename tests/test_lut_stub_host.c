@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host C11 ASan+UBSan verification for modular --disable lut-3d mode.
  *
  * Links core/layer0/ (layer0_provider.c, neon_sentinel.c, photo_flight.c,

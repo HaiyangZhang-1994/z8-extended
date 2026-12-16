@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Modular Stage 0-4 from-stock EL1 firmware builder for z8-extended.
 
-Zero dependency on Fenestra Core, zero dependency on z8-qemu, and zero vendored
+Standalone Pure-EL1 runtime (zero dependency on external loaders or z8-qemu), and zero vendored
 NikonFirmwarePatch fork. Starts solely from the user's official Nikon Z8 C3.11
 stock firmware (Z_8_0311.bin) and this repository's modular sources:
   - core/     : shared Pure-EL1 runtime, display lib, ext_menu, Layer 0, CJK font, packager
@@ -223,7 +223,7 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'core/include/z8_ai_ui_abi.h',
         r / 'core/include/z8_pbface.h',
         r / 'core/display/native_display.c',
-        r / 'core/display/include/fenestra_native_display.h',
+        r / 'core/display/include/z8_display_vg.h',
         r / 'core/runtime/pb-fix37/hooks.S',
         r / 'core/runtime/cardslot/cardslot.c',
         r / 'core/runtime/cardslot/paths.h',

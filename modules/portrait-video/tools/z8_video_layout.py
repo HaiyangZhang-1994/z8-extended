@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Authored coordinates for absent video portrait fields in pinned C3.11.
 
 The original renderer, font sizes and bitmap resources remain in use. These

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C3.11 / r139 C 4.56) IPU Directory Persistence & GDMA Suppression Hooks.
  *
  * Strictly zero FP/SIMD, zero LL-SC/atomics, zero stack traffic, pure scratch regs.

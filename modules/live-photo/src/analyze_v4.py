@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Analyze exported run artifacts only; no guest control or media edits."""
 import hashlib,json,subprocess,sys
 from pathlib import Path

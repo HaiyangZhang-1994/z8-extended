@@ -1,4 +1,5 @@
-/* V71.3 SMP-safe Fenestra card-slot routing + hardened SD DMA cache maintenance.
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* V71.3 SMP-safe Pure-EL1 card-slot routing + hardened SD DMA cache maintenance.
  *
  * Root causes fixed vs v42/cardslot.c:
  *  1. Atomic 3-state one-time init on s->magic (0/garbage -> INIT_MAGIC -> MAGIC)

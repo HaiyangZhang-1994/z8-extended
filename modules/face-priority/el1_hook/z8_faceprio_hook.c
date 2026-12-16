@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Hook Site A1 Handler & Layer 0 Tap
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Hook Site A1 Handler & Layer 0 Tap
  *
  * Build flags for Z8 bare-metal EL1:
  *   clang --target=aarch64-none-elf -mcpu=cortex-a53 -Oz -std=c11 \
@@ -509,7 +510,7 @@ static void fp_lazy_init(volatile z8_faceprio_state_t *st) {
     st->magic = Z8_FACEPRIO_STATE_MAGIC;
 }
 
-/* Exact No-Fenestra safe-bypass gate (3 loads, O(1)) */
+/* Exact Pure-EL1 safe-bypass gate (3 loads, O(1)) */
 static int fp_nf_allowed(volatile z8_faceprio_state_t *st) {
     if ((st->flags & Z8_FP_FLAG_STANDALONE_NO_NF) != 0u) {
         return 1;

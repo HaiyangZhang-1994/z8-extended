@@ -70,6 +70,6 @@ python3 build.py \
 
 ## Licensing Boundary
 
-- The adapter scripts in `compat/nfp/` are authored for `z8-extended` under `MIT`.
+- The adapter scripts in `compat/nfp/` are authored independently for `z8-extended` under `GPL-3.0-only` (see [NOTICE.md](../../NOTICE.md)).
 - Upstream [XinmiaoZhao/NikonFirmwarePatch](https://github.com/XinmiaoZhao/NikonFirmwarePatch)
   remains strictly separate and is governed by its own `GPL-3.0-only` license.

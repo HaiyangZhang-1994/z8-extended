@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * V70 Silky30fps AArch64 NEON Direct NV12 / I420 Scaler, Copy & Preview Kernel.
  *
  * Linked into .filmsim (0x409B0000..0x409D8000) as live_scale_neon.c.o.

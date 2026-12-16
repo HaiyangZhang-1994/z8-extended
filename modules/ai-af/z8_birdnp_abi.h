@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Byte-Exact Shared ABI for Z8BirdNP-96x64 (`BIRDNP.BIN` / `BIRDNP_RAW.BIN`).
  *
  * High-Res 96x64 NV12 Sub-Pixel Bird Eye Refiner & Twig/Branch Hard-Negative Verifier

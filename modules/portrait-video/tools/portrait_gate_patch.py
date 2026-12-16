@@ -1,8 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Portrait video as a switchable plugin on the user's own base (v36b 1c47e779 lineage).
 
 The portrait layer (tkhd orientation snapshot, video OSD policy, portrait OSD layout tables)
 stays in MAIN but is gated by one RAM word; the default after every boot is 0 = stock behaviour.
-portrait.wlm turns it on through the existing Fenestra service `slots.state`, which gains two ops:
+Pure-EL1 portrait toggle is controlled via the slotcard state gate:
   13 PORTRAIT_SET  value 0/1 -> gate word      (FX_BOUNDS for anything else)
   14 PORTRAIT_GET  reply.value[0] = gate word, value[1] = magic 0x50525431 ("PRT1")
 Gate word 0xa116d3480 lies in the slot reservation that boot init clears (page after the

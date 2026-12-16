@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_audio.h"
 /* C3.11 allocator ABI verified statically; selector0 admission + memory budget
  * must be checked by integrator before enabling ANY backend. Allocation may

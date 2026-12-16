@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Freestanding Card Asset Loader for Film Simulation Runtime.
  * Loads and CRC32-validates ZF_GRAIN.BIN (ZFG1, 27,588 B).
  * Zero malloc, zero writable .data/.bss, scalar-only (-mgeneral-regs-only), zero libc.

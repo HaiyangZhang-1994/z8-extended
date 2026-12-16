@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 original 16-byte preimage trampolines for the 3 stock USB PTP
  * hook sites (0x407dea74 lookup, 0x407dd4a0 session, 0x40356a74 operations).
  *

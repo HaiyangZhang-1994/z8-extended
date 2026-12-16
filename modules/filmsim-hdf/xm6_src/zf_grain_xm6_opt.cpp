@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 CEVA-XM6 DSP — Vectorized 256-bit VPU SIMD FilmGrain Kernel (Slot 39 / 40)
  *
  * 100% bit-exact against Nikon Zf C3.01 DSP (EXACT mode) and Z8 EL1 z8_zf_grain.c (SHARP mode).

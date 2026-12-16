@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Identity-bound rotation policy and scoped layout for a private QEMU image.
 
 The caller explicitly chooses menu/video scope. This is not an update package

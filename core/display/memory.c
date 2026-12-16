@@ -1,86 +1,174 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (c) 2026 YCX81 (z8-extended)
+ *
+ * Clean-room freestanding memory primitives for EL1 firmware modules.
+ * Compiled with -mgeneral-regs-only and zero writable static state.
+ */
 #include <stddef.h>
 #include <stdint.h>
-void *fx_memset(void *destination, int value, size_t bytes) {
-    uint8_t *p = destination;
-    while (bytes != 0u) { *p++ = (uint8_t)value; --bytes; }
-    return destination;
+
+void *fx_memset(void *dst, int byte_val, size_t len)
+{
+    uint8_t *out = (uint8_t *)dst;
+    uint8_t fill = (uint8_t)byte_val;
+    for (size_t i = 0u; i < len; ++i) {
+        out[i] = fill;
+    }
+    return dst;
 }
-void *fx_memcpy(void *destination, const void *source, size_t bytes) {
-    uint8_t *p = destination;
-    const uint8_t *q = source;
-    while (bytes != 0u) { *p++ = *q++; --bytes; }
-    return destination;
+
+void *fx_memcpy(void *dst, const void *src, size_t len)
+{
+    uint8_t *out = (uint8_t *)dst;
+    const uint8_t *in = (const uint8_t *)src;
+    for (size_t i = 0u; i < len; ++i) {
+        out[i] = in[i];
+    }
+    return dst;
 }
-void *fx_memmove(void *destination,const void *source,size_t bytes) {
-    uint8_t *p=destination;const uint8_t *q=source;
-    if((uintptr_t)p>(uintptr_t)q && (uintptr_t)p-(uintptr_t)q<bytes) {
-        while(bytes){--bytes;p[bytes]=q[bytes];}
-    } else {while(bytes){*p++=*q++;--bytes;}}
-    return destination;
+
+void *fx_memmove(void *dst, const void *src, size_t len)
+{
+    uint8_t *out = (uint8_t *)dst;
+    const uint8_t *in = (const uint8_t *)src;
+    if (out == in || len == 0u) {
+        return dst;
+    }
+    if ((uintptr_t)out > (uintptr_t)in && (uintptr_t)(out - in) < len) {
+        for (size_t i = len; i > 0u; --i) {
+            out[i - 1u] = in[i - 1u];
+        }
+    } else {
+        for (size_t i = 0u; i < len; ++i) {
+            out[i] = in[i];
+        }
+    }
+    return dst;
 }
-int fx_memcmp(const void *left, const void *right, size_t bytes) {
-    const uint8_t *p = left, *q = right;
-    while (bytes != 0u) {
-        if (*p != *q) return (int)*p - (int)*q;
-        ++p; ++q; --bytes;
+
+int fx_memcmp(const void *lhs, const void *rhs, size_t len)
+{
+    const uint8_t *a = (const uint8_t *)lhs;
+    const uint8_t *b = (const uint8_t *)rhs;
+    for (size_t i = 0u; i < len; ++i) {
+        if (a[i] != b[i]) {
+            return (int)a[i] - (int)b[i];
+        }
     }
     return 0;
 }
-/* The supported GNU/Clang native toolchains provide a byte-alias-safe word
- * type. Never cast an unaligned pointer, overread a tail, or access beyond the
- * supplied object. Other compilers keep the byte implementation. */
-#if defined(__GNUC__) || defined(__clang__)
-typedef uint64_t FxRamWord __attribute__((__may_alias__));
-#define FX_RAM_WORDS 1
+
+#if defined(__clang__) || defined(__GNUC__)
+typedef uint64_t z8_alias_u64_t __attribute__((__may_alias__));
+#define Z8_USE_WORD_MEM 1
 #endif
-void *fx_ram_copy(void *destination,const void *source,size_t bytes) {
-    uint8_t *p=destination;const uint8_t *q=source;
-    if(p==q)return destination;
-#ifdef FX_RAM_WORDS
-    if((((uintptr_t)p|(uintptr_t)q)&7u)==0u) {
-        FxRamWord *d=(FxRamWord *)p;const FxRamWord *s=(const FxRamWord *)q;
-        while(bytes>=32u){d[0]=s[0];d[1]=s[1];d[2]=s[2];d[3]=s[3];d+=4;s+=4;bytes-=32u;}
-        while(bytes>=8u){*d++=*s++;bytes-=8u;}
-        p=(uint8_t *)d;q=(const uint8_t *)s;
+
+void *fx_ram_copy(void *dst, const void *src, size_t len)
+{
+    if (dst == src || len == 0u) {
+        return dst;
+    }
+    uint8_t *out = (uint8_t *)dst;
+    const uint8_t *in = (const uint8_t *)src;
+#ifdef Z8_USE_WORD_MEM
+    if ((((uintptr_t)out | (uintptr_t)in) & 7u) == 0u) {
+        z8_alias_u64_t *wd = (z8_alias_u64_t *)out;
+        const z8_alias_u64_t *ws = (const z8_alias_u64_t *)in;
+        while (len >= 32u) {
+            wd[0] = ws[0];
+            wd[1] = ws[1];
+            wd[2] = ws[2];
+            wd[3] = ws[3];
+            wd += 4;
+            ws += 4;
+            len -= 32u;
+        }
+        while (len >= 8u) {
+            *wd++ = *ws++;
+            len -= 8u;
+        }
+        out = (uint8_t *)wd;
+        in = (const uint8_t *)ws;
     }
 #endif
-    while(bytes){*p++=*q++;--bytes;}return destination;
+    while (len-- > 0u) {
+        *out++ = *in++;
+    }
+    return dst;
 }
-void fx_ram_zero(void *destination,size_t bytes) {
-    uint8_t *p=destination;
-#ifdef FX_RAM_WORDS
-    while(bytes && ((uintptr_t)p&7u)){*p++=0u;--bytes;}
-    if(!bytes)return;
-    FxRamWord *d=(FxRamWord *)p;
-    while(bytes>=32u){d[0]=0u;d[1]=0u;d[2]=0u;d[3]=0u;d+=4;bytes-=32u;}
-    while(bytes>=8u){*d++=0u;bytes-=8u;}p=(uint8_t *)d;
+
+void fx_ram_zero(void *dst, size_t len)
+{
+    uint8_t *out = (uint8_t *)dst;
+#ifdef Z8_USE_WORD_MEM
+    while (len > 0u && (((uintptr_t)out & 7u) != 0u)) {
+        *out++ = 0u;
+        --len;
+    }
+    z8_alias_u64_t *wd = (z8_alias_u64_t *)out;
+    while (len >= 32u) {
+        wd[0] = 0u;
+        wd[1] = 0u;
+        wd[2] = 0u;
+        wd[3] = 0u;
+        wd += 4;
+        len -= 32u;
+    }
+    while (len >= 8u) {
+        *wd++ = 0u;
+        len -= 8u;
+    }
+    out = (uint8_t *)wd;
 #endif
-    while(bytes){*p++=0u;--bytes;}
+    while (len-- > 0u) {
+        *out++ = 0u;
+    }
 }
-int fx_ram_equal(const void *left,const void *right,size_t bytes) {
-    const uint8_t *p=left,*q=right;
-#ifdef FX_RAM_WORDS
-    if((((uintptr_t)p|(uintptr_t)q)&7u)==0u) {
-        const FxRamWord *a=(const FxRamWord *)p,*b=(const FxRamWord *)q;
-        while(bytes>=8u){if(*a++!=*b++)return 0;bytes-=8u;}
-        p=(const uint8_t *)a;q=(const uint8_t *)b;
+
+int fx_ram_equal(const void *lhs, const void *rhs, size_t len)
+{
+    const uint8_t *a = (const uint8_t *)lhs;
+    const uint8_t *b = (const uint8_t *)rhs;
+#ifdef Z8_USE_WORD_MEM
+    if ((((uintptr_t)a | (uintptr_t)b) & 7u) == 0u) {
+        const z8_alias_u64_t *wa = (const z8_alias_u64_t *)a;
+        const z8_alias_u64_t *wb = (const z8_alias_u64_t *)b;
+        while (len >= 8u) {
+            if (*wa++ != *wb++) {
+                return 0;
+            }
+            len -= 8u;
+        }
+        a = (const uint8_t *)wa;
+        b = (const uint8_t *)wb;
     }
 #endif
-    while(bytes){if(*p++!=*q++)return 0;--bytes;}return 1;
+    while (len-- > 0u) {
+        if (*a++ != *b++) {
+            return 0;
+        }
+    }
+    return 1;
 }
+
 #ifdef FX_FREESTANDING
-/* Compilers may emit ABI memory calls for struct assignments even with
- * -ffreestanding. These symbols resolve to our implementation, not libc. */
-void *memcpy(void *destination, const void *source, size_t bytes) {
-    return fx_memcpy(destination, source, bytes);
+void *memcpy(void *dst, const void *src, size_t len)
+{
+    return fx_memcpy(dst, src, len);
 }
-void *memset(void *destination, int value, size_t bytes) {
-    return fx_memset(destination, value, bytes);
+
+void *memset(void *dst, int byte_val, size_t len)
+{
+    return fx_memset(dst, byte_val, len);
 }
-void *memmove(void *destination,const void *source,size_t bytes) {
-    return fx_memmove(destination,source,bytes);
+
+void *memmove(void *dst, const void *src, size_t len)
+{
+    return fx_memmove(dst, src, len);
 }
-int memcmp(const void *left, const void *right, size_t bytes) {
-    return fx_memcmp(left, right, bytes);
+
+int memcmp(const void *lhs, const void *rhs, size_t len)
+{
+    return fx_memcmp(lhs, rhs, len);
 }
 #endif

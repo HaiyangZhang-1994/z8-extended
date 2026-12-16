@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Auto-generated 14 Nikon Z8 8-bit grayscale PNG icons:
  *   - 0x8100..0x810B: 88x36 S&Q Video i-menu tiles (12 modes)
  *   - 0x810C: 72x36 S&Q g2/g1 menu icon

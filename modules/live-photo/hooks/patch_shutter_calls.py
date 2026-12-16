@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Bind scoped native SFX calls to the linked duplex adapter; preserve B/BL."""
 import hashlib
 import struct

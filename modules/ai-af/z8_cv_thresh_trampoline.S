@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * ARM CV Consumer Per-Mode Threshold Table & SubjectDb Admission Trampolines.
  *
  * Hook Site C1 (Stage 1 Pre-Filter Threshold Convergence):

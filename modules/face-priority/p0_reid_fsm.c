@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.71r2 -> P0 ReID FSM) Pure-C EL1 State Machine Implementation
  *
  * Strictly complies with Nikon Z8 bare-metal Cortex-A53 EL1 contract:

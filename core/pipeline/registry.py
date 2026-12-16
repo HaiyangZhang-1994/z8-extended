@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Module registry loader, dependency resolver, and ROM bank collision auditor."""
 from __future__ import annotations
 

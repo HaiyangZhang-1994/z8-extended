@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent exact-byte, region-isolation, and branch-target audit for V63-PortraitPB."""
 import argparse
 import hashlib

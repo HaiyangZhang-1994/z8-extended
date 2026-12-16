@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_STREAM_H
 #define LIVE_STREAM_H
 #include "live_capture.h"

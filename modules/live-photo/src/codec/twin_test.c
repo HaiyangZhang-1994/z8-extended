@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host test for live_write_twin (second-card Live copy). Usage: twin_test NATIVE.JPG
  * Path-keyed fake card: the first card's set is A:, the twin goes to B:. Checks the
  * copied MOV, the rebuilt pairing JPG, the twin manifest, every I/O failure point,

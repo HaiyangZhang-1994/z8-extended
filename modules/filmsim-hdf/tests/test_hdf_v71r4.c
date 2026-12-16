@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Comprehensive Host ASan + UBSan verification suite for V71.3 Live HDF:
  *   1. 45.4MP-representative Still HDF (NV16 + NV12, multi-plane, odd height) 0-diff vs V71.2 baseline
  *   2. Live HDF NEON == Scalar bit-exact 0-diff across:

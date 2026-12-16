@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 NV16 (4:2:2) 4 MiB Tagged YCbCr Cache AArch64 NEON Kernel + NEON Sentinel Probe.
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/cube_frame_neon.c.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/cube_frame_neon.c.
  *
  * ONE OF ONLY TWO NEON-ENABLED COMPILATION UNITS in work/lut_core/
  * (the other is layer0_color_neon.c). Gated by v71r7_neon_sentinel_is_allowed().

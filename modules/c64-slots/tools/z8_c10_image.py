@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Construct a guarded, simulation-only MAIN and explicit loader regions.
 
 This emits no Nikon update container. The original input is never overwritten.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """v52 EVF portrait authoring. Native photo twins retain their own EVF geometry.
 Video-only groups use the free center of native EVF status rows; source fonts and
 compound control geometry are retained. This is authored layout, not recovered Nikon art.

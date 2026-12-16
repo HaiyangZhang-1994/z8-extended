@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Stage 2 Adapter: Nikon Zf 18-level Silver-Halide Grain (z8_zf_grain)
  * and V71 Live pre-baked 512x256 twisted-torus grain tile baking.
  * Operates strictly on 8-bit luma Plane 0 (Y); Cb/Cr/U/V are strictly untouched.

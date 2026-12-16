@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Authored A64 persistence for the C10 simulation-only extension.
 
 Two explicitly reserved blocks on a new laboratory NAND image are used. They

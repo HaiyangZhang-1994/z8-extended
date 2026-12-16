@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Host ASan+UBSan unit test suite for z8_nf_ptp.c (Zero-Fenestra Read-Only USB PTP).
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Host ASan+UBSan unit test suite for z8_nf_ptp.c (Pure-EL1 Read-Only USB PTP).
  */
 #define V71R7_HOST_TEST 1
 #include "z8_nf_ptp.h"

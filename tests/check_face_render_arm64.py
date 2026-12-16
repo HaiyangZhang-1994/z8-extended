@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Run the linked registration renderer in Unicorn, using the final MAIN's HIF data."""
 import argparse
 from pathlib import Path

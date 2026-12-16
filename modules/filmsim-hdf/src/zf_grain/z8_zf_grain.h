@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Zf C3.01 Bit-Exact Film Grain Kernel (z8_zf_grain).
  *
  * Freestanding C11 + __aarch64__ NEON implementation of Zf C3.01 CEVA-XM6

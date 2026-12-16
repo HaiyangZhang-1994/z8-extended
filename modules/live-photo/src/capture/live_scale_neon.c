@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * V71 Fast AArch64 NEON Direct NV12 / I420 Scaler, Fused 512x256 Grain, Copy & Preview Kernel.
  *
  * - V71 Fast 4:5 Horizontal Upscaler: vld4q_u8 (Luma) / vld4q_u16 (NV12 UV) + 14 single-cycle

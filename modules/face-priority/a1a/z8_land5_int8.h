@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 Z8Land5-INT8: Pure-Integer ARMv8.0-A 5-Point Facial Landmark Aligner
  *

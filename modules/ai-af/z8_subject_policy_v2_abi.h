@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1) SubjectPolicy v2 ABI (r111 Champion)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1) SubjectPolicy v2 ABI (r111 Champion)
  *
  * 100% binary-compatible evolution of Z8SubjectPolicyState ('ZSP1', exact 384 B @ 0x0A11725000):
  *   - All existing offsets +0x000..+0x15B preserved identically!

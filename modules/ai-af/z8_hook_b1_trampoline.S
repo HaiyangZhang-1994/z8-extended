@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1) Hook Site B1 Trampoline
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1) Hook Site B1 Trampoline
  *
  * Patch Site: ROM VA 0x410EDCDC (orig insn 0x94006A6A = bl #0x41108684)
  *   - Runs immediately after 0x410FA878 packs 0x1D28 B 0x04150002 AF packet

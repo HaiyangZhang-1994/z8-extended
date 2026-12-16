@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Z8 C3.11 / V71.7 platform Class 0x24 allocator (incl. XM6 512 MiB spacer retry),
  * D-cache maintenance, and safe RAM reader.
  * Freestanding C11, scalar-only (-mgeneral-regs-only), zero .data/.bss.

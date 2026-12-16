@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef NIKONDMA_MOCK_H
 #define NIKONDMA_MOCK_H
 #include <stdint.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "../runtime.h"
 #include "../ui/live_ui.h"
 #define FN(a,t) ((t)(uintptr_t)(a))

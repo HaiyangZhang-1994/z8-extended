@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Unified Dual-Path Photo Hook Callbacks for Nikon Z8 C 4.71 ('HDA1' + 'NFSP' Coexistence).
  *
  * Deterministic zero-conflict, zero-double-grading dispatch across 25 stock callsites:

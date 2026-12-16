@@ -34,7 +34,7 @@
 
 | 仓库 | 定位 | 许可证 |
 | :--- | :--- | :--- |
-| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓库） | 模块化纯 EL1 固件扩展（`C 4.71`）+ 非 Fork `compat/nfp/`（`v0.5.2`）与 macOS 图形打包器 | MIT + 分模块 SPDX（[NOTICE.md](NOTICE.md)） |
+| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓库） | 模块化纯 EL1 固件扩展（`C 4.71`）+ 非 Fork `compat/nfp/`（`v0.5.2`）与 macOS 图形打包器 | `GPL-3.0-only`（[LICENSE](LICENSE)、[NOTICE.md](NOTICE.md)） |
 | **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`FACENP_V3_PCS16`、`FACEMDL_A1A`、`LAND5MDL`、`BIRDNP_V2`、`PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | 统一 QEMU 11.1.1 Nikon Z8 硬件模拟器与交互式 `lab/` | GPL-2.0-or-later |
 
@@ -142,7 +142,7 @@ python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.b
 
 ### 3. macOS 14+ 原生图形打包器（`Z8 Extended Packager.app`）
 
-一键编译并启动 100% 原创 MIT 协议 SwiftUI 图形打包器（亦支持对外部原版 `Z8 Patch Builder.app` 生成非 Fork 桥接副本，详见 [`compat/nfp/macos/README.zh-CN.md`](compat/nfp/macos/README.zh-CN.md)）：
+一键编译并启动 100% 原创 `GPL-3.0-only` SwiftUI 图形打包器（亦支持对外部原版 `Z8 Patch Builder.app` 生成非 Fork 桥接副本，详见 [`compat/nfp/macos/README.zh-CN.md`](compat/nfp/macos/README.zh-CN.md)）：
 
 ```bash
 bash compat/nfp/macos/build_macos_app.sh
@@ -188,3 +188,17 @@ python3 modules/usb-diag/host/z8_nf_probe.py info
 python3 modules/usb-diag/host/z8_nf_probe.py selftest-ro
 python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out z8.json
 ```
+
+---
+
+## 开源协议与署名要求
+
+本仓库整体采用 **`GPL-3.0-only`** 开源协议（详见 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)）。依据 GPLv3 第 5 条与第 7(b) 条，任何基于本仓库的二次分发、衍生项目、固件打包工具或修改版**必须**：
+
+1. 清晰保留原始版权声明与来源署名（`YCX81/z8-extended`）；
+2. 显著标注修改内容与修改日期；
+3. 以同样的 **`GPL-3.0-only`** 协议公开全部对应源代码（禁止闭源二次打包分发）。
+
+上游致谢与协议边界：
+- `core/layer0/` 与 `modules/lut-3d/` 改编自 PIPA 的 `GPL-3.0-only` LUT 预览与 `.cube` 调色模块（`Fenestra-Z8-C311-source`），用于纯 EL1 静态集成；
+- `compat/nfp/` 面向外部原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`，`GPL-3.0-only`）提供非 Fork 动态重定位兼容层，仓库内零内置上游文件。

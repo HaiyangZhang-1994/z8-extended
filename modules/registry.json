@@ -29,7 +29,7 @@
     "live-photo": {
       "name": "Live Photo (Model 2A + Apple 100LIVE_ + PAIRQ)",
       "path": "modules/live-photo",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core"],
@@ -44,7 +44,7 @@
     "filmsim-hdf": {
       "name": "Film Simulation (Dynamic Zf Grain + 3-Style Optical HDF + CEVA-XM6 DSP)",
       "path": "modules/filmsim-hdf",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core", "live-photo"],
@@ -70,7 +70,7 @@
     "c64-slots": {
       "name": "C64 Dual-Card Custom Picture Control Slots (C-10..C-64)",
       "path": "modules/c64-slots",
-      "license": "GPL-2.0-or-later",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core"],
@@ -83,7 +83,7 @@
     "portrait-video": {
       "name": "Portrait Video Recording & Native Vertical OSD",
       "path": "modules/portrait-video",
-      "license": "GPL-2.0-or-later",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core"],
@@ -97,7 +97,7 @@
     "sq-video": {
       "name": "Native Dual-Pipeline Slow & Quick Motion (S&Q)",
       "path": "modules/sq-video",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core", "c64-slots"],
@@ -107,7 +107,7 @@
     "usb-diag": {
       "name": "Optional Read-Only USB PTP Diagnostics & Host Probe (Default OFF)",
       "path": "modules/usb-diag",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": true,
       "default_enabled": false,
       "stub_source": "modules/usb-diag/stub/usb_diag_stub.c",
@@ -118,7 +118,7 @@
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, BirdNP v2, FaceNP v3 & M1 U384",
       "path": "modules/ai-af",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core"],
@@ -133,7 +133,7 @@
     "face-priority": {
       "name": "VIP Face Priority Re-ID (P0 FSM), 2x4 Avatar Grid, Fast Direct Confirm & Native f2 Fn",
       "path": "modules/face-priority",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "optional": false,
       "default_enabled": true,
       "depends": ["core", "ai-af", "live-photo", "sq-video"],

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_UI_H
 #define LIVE_UI_H
 #include <stdint.h>
@@ -36,7 +37,7 @@ uint32_t live_ui_save_error(void);
 struct live_runtime;
 void live_ui_evf_flush(struct live_runtime *);
 _Atomic(void *) *live_ui_filmsim_context_slot(void);
-/* V71.7-r4: 1 iff livephoto.wlm is loaded & Fenestra phase==2 (0x401ccde4). */
+/* Returns 1 when Pure-EL1 Live Photo module is enabled & active. */
 int livephoto_is_module_loaded(void);
 /* V71.7-r17: Standby pause overlay/UI gate and USB attach query. */
 void live_ui_set_standby_pause(uint32_t pause);

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * ARM CV Consumer Per-Mode Threshold Table & SubjectDb Admission Hook ABI ('CVT1').
  *
  * Disassembly-verified on z8-c311-main.bin (VA_BASE = 0x40160000):
@@ -21,7 +21,7 @@
  *   Fixed Zero-Collision DRAM Placement:
  *     0x0A1171D800..0x0A1171DBFF (exact 1,024 B inside 27,936 B free gap 0x0A1171D6E0..0x0A117243FF).
  *
- * Hard Zero-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 0 writable .data/.bss globals in ROM
  *   - 0 FP / 0 SIMD / 0 Q-spills / 0 ARMv8.2+ / 0 LL/SC
  *   - 100% opt-in (enabled == 0 or SAFE.FLAG -> exact stock passthrough)

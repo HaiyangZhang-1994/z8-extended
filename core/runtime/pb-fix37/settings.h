@@ -1,6 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef PB_SETTINGS_H
 #define PB_SETTINGS_H
-#include "fenestra_native_menu.h"
+#include "z8_display_menu.h"
 #include <stdint.h>
 /* REC=9 is the runtime's default. Off=0 releases REC to native playback.
  * This explicit setting is used because reading Nikon f3's role is unclosed.

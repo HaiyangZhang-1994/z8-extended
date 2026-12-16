@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C3.11 Zero-Fenestra Standalone Read-Only USB PTP Diagnostic Responder.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C3.11 Standalone Pure-EL1 Read-Only USB PTP Diagnostic Responder.
  *
  * Linked into .ext_menu (0x401B0000..0x401E2000).
  * Hard invariants:

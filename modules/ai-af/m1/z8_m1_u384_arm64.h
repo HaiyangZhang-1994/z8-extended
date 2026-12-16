@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C 4.50) ARM64 EL1 pb_fix37 — 4-Stage Safe Opt-In Diagnostic Harness
  * for M1_Unified_384 Mode B ('M1B1' @ 0x0A1171E400, exact 1,024 B).
  *

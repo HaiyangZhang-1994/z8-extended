@@ -34,7 +34,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 
 | Repository | Scope | License |
 | :--- | :--- | :--- |
-| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.71`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager | MIT + per-module SPDX ([NOTICE.md](NOTICE.md)) |
+| **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.71`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager | `GPL-3.0-only` ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) |
 | **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `FACEMDL_A1A`, `LAND5MDL`, `BIRDNP_V2`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | Unified QEMU 11.1.1 Nikon Z8 hardware emulator & interactive `lab/` | GPL-2.0-or-later |
 
@@ -140,7 +140,7 @@ python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.b
 
 ### 3. Native macOS GUI App Packager (`macOS 14+`)
 
-Build and open the standalone MIT-licensed SwiftUI app **`Z8 Extended Packager.app`** (or create a non-fork bridged copy of an external upstream `Z8 Patch Builder.app`; see [`compat/nfp/macos/README.md`](compat/nfp/macos/README.md)):
+Build and open the standalone `GPL-3.0-only` SwiftUI app **`Z8 Extended Packager.app`** (or create a non-fork bridged copy of an external upstream `Z8 Patch Builder.app`; see [`compat/nfp/macos/README.md`](compat/nfp/macos/README.md)):
 
 ```bash
 bash compat/nfp/macos/build_macos_app.sh
@@ -186,3 +186,12 @@ python3 modules/usb-diag/host/z8_nf_probe.py info
 python3 modules/usb-diag/host/z8_nf_probe.py selftest-ro
 python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out z8.json
 ```
+
+---
+
+## License & Attribution
+
+This repository is licensed under **`GPL-3.0-only`** (see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md)). Any redistribution, fork, derivative build tool, or modified release **must** retain original copyright notices and attribution to **`YCX81/z8-extended`**, document modifications, and release all corresponding source code under **`GPL-3.0-only`**.
+
+- `core/layer0/` and `modules/lut-3d/` adapt PIPA's `GPL-3.0-only` LUT preview & `.cube` grading modules (`Fenestra-Z8-C311-source`) for static Pure-EL1 integration.
+- `compat/nfp/` provides an external non-fork compatibility layer for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) (`v0.5.2`, `GPL-3.0-only`) without vendoring any upstream files.

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${LIVE_CODEC_TEST_OUT:-/path/to/user/.local/share/nikon-z8-qemu/fenestra-z8/bundle/live-a/host-tests}

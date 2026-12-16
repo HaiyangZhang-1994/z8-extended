@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Strict v52 portrait overlay. No code cave, landscape, resource or font changes.
 Input may contain independently linked Live changes; every affected 68-byte native
 record must still equal the pinned v51d record. Bootguard stamping is caller-owned.

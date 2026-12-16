@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * V71.3 P1-2 Exhaustive Bit-Exact 0-Diff Verification Suite (Host ASan+UBSan, NEON & Scalar):
  *   1. Exhaustive ALL 65,536 (y in [0..255] x g in [-128..+127]) pairs:
  *      - Proves [32, 223] is the exact maximal interval with tone == 64 => delta == g.

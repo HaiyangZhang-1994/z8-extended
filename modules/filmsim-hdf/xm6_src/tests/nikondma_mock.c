@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Strict CEVA-XM6 NikonDMA hardware-behavior mock for dcli.exe verification.
  * Intercepts the EXACT stock Z8 C3.11 NikonDMA C++ symbols called by
  * zf_grain_xm6_opt.cpp and ricoh_hdf_xm6_opt.cpp compiled with

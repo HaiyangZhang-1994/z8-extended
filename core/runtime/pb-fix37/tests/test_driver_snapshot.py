@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Exercise read-only ownership resolution and malformed receipt rejection."""
 import importlib.util,json,struct
 from pathlib import Path

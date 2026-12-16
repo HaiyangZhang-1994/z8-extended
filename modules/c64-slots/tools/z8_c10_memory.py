@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Guarded C10 RAM reservation in a simulation-only derived MAIN.
 
 The original General heap descriptor is shortened by 256 KiB. Its removed

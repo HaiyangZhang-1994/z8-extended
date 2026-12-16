@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Compile and execute pure-C Host ASan+UBSan unit tests across core/ and modules/.
 set -euo pipefail
 
@@ -359,4 +359,36 @@ CONC_SRCS=(
 "$CC" "${CONC_COMMON[@]}" -fsanitize=thread "${CONC_SRCS[@]}" -o "$TMPDIR_TESTS/test_conc_prod_tsan"
 "$TMPDIR_TESTS/test_conc_prod_tsan"
 
-echo "ALL 9 HOST C11 ASAN+UBSAN+TSAN TESTS PASSED!"
+echo "Host ASan+UBSan: clean-room core/display (memory, scene, glyph, OpenVG lifecycle)"
+"$CC" "${ASAN_FLAGS[@]}" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/include" \
+  "$ROOT/tests/test_display_cleanroom_host.c" \
+  "$ROOT/core/display/memory.c" \
+  "$ROOT/core/display/scene.c" \
+  "$ROOT/core/display/fx_glyph_export.c" \
+  "$ROOT/core/display/native_display.c" \
+  -o "$TMPDIR_TESTS/test_display_cleanroom_host"
+"$TMPDIR_TESTS/test_display_cleanroom_host"
+
+echo "Host ASan+UBSan: clean-room pb-fix37 native_ui detach contract"
+cat > "$TMPDIR_TESTS/pb_ui_stubs.c" <<'EOF'
+#include "native_ui.h"
+const FxDemoScene *pb_icon32_scene(FxNativeDisplay *d, const FxDemoScene *s) { (void)d; return s; }
+void pb_icon32_label(FxDemoScene *s, FxSceneCommand *c, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    (void)s; (void)c; (void)x; (void)y; (void)w; (void)h;
+}
+EOF
+"$CC" "${ASAN_FLAGS[@]}" \
+  -I"$ROOT/core/runtime/pb-fix37" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/include" \
+  "$ROOT/core/runtime/pb-fix37/test_native_restore.c" \
+  "$ROOT/core/runtime/pb-fix37/native_ui.c" \
+  "$ROOT/core/display/scene.c" \
+  "$ROOT/core/display/fx_glyph_export.c" \
+  "$TMPDIR_TESTS/pb_ui_stubs.c" \
+  -o "$TMPDIR_TESTS/test_pb_native_restore"
+"$TMPDIR_TESTS/test_pb_native_restore"
+
+echo "ALL 11 HOST C11 ASAN+UBSAN+TSAN TESTS PASSED!"

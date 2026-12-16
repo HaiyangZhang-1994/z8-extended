@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host check: HEADERS-style param sets -> live_hevc_au per AU -> au ring style start at an
  * IRAP -> HEVC MOV. usage: hevc_test in.hevc width height out.mov [start_au] */
 #include "live_codec.h"

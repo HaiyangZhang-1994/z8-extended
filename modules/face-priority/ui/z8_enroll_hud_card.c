@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * 384x96 Multi-Angle Chinese LiveView Enrollment Guidance Card Renderer,
  * Pure-Integer 5-Point Head-Pose & Quality Evaluator, Auto-Capture UX FSM,
  * and OK Physical-Release + 400 ms Anti-Leak Key Filter.

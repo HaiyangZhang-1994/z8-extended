@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_audio_z8.h"
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define LOAD(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)

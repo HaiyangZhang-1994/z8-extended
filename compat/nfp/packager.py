@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """NFP-compatible CLI packager, unified catalog bridge, and verifier for z8-extended.
 
 Provides a drop-in NikonFirmwarePatch-familiar command-line workflow for

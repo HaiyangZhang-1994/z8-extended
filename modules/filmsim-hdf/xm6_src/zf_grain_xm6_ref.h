@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C3.11 CEVA-XM6 DSP Porting Kit — FilmGrain Reference Kernel (Slot 39 / 40)
  *
  * 100% bit-exact C11 reference implementation matching:

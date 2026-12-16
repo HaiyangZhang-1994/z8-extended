@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Host contract test of the real detach implementation and native API order. */
 #include "native_ui.h"
 #include <assert.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_NATIVE_FILES_H
 #define LIVE_NATIVE_FILES_H
 #include "live_transaction.h"

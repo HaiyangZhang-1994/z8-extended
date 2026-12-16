@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "native_sync.h"
 #define FN(addr,type) ((type)(uintptr_t)(addr))
 #define MISSING UINT32_C(0x80000010)

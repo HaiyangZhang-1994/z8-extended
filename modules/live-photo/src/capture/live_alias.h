@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_ALIAS_H
 #define LIVE_ALIAS_H
 #include <stdint.h>
@@ -9,7 +10,7 @@ static inline void la_dc_ivac(uintptr_t p,size_t n){(void)p;(void)n;}
 static inline void la_dc_cvac(uintptr_t p,size_t n){(void)p;(void)n;}
 static inline void la_dc_civac(uintptr_t p,size_t n){(void)p;(void)n;}
 #else
-/* PAR_EL1 of an EL1 read translation; interrupts masked and PAR restored (Fenestra pattern). */
+/* PAR_EL1 of an EL1 read translation; interrupts masked and PAR restored (ARM64 EL1 AT/PAR pattern). */
 static inline uint64_t la_par(uintptr_t va) {
  uint64_t daif,old,par;
  __asm__ volatile("mrs %0,daif\n msr daifset,#15\n mrs %1,par_el1\n at s1e1r,%3\n isb\n mrs %2,par_el1\n msr par_el1,%1\n msr daif,%0"

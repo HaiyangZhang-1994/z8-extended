@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C 4.16 Zero-Fenestra Pure-EL1 Slow & Quick Motion (S&Q) Engine.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C 4.16 Pure-EL1 Slow & Quick Motion (S&Q) Engine.
  *
  * Linked strictly in .ext_menu (0x401B0000..0x401E2000).
  * ZERO writable .data/.bss globals, strict scalar (-mgeneral-regs-only),

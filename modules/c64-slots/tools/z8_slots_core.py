@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """C32/C64 guest core. Original A64 parsing, setting and current-object code.
 
 The schema reserves 64 records per bank but exposes only the configured count.
-Extended records (C10+) live only in RAM and on the card, loaded by a Fenestra module;
+Extended records (C10+) live only in RAM and on the card, loaded by the Pure-EL1 slotcard runtime;
 C1..C9 and the native settings table are untouched.
 Nothing in this module writes the original MAIN or accesses a physical camera.
 """

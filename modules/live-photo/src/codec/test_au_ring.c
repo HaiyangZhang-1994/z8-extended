@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "au_ring.h"
 #include <assert.h>
 #include <string.h>

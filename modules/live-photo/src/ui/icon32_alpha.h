@@ -1,6 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef ICON32_ALPHA_H
 #define ICON32_ALPHA_H
-#include "fenestra_native_display.h"
+#include "z8_display_vg.h"
 
 /* This code is invoked inside the native owner draw on reserved foreground
  * root 4. KEEP's first RECT supplies bounds to the pinned scene validator.

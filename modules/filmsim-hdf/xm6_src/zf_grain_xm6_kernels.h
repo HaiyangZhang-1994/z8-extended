@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Internal shared CEVA-XM6 256-bit VPU Zf FilmGrain row micro-kernels
  * exported by zf_grain_xm6_opt.cpp (Slot 39/40) and reused directly by
  * ricoh_hdf_xm6_opt.cpp (Slot 41 fused Stage-3 Still HDF+Grain) so the

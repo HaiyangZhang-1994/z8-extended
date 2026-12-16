@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Freestanding Card Asset Loader for Film Simulation Runtime.
  * Loads on demand (zero allocation while Dormant):
  *   - <drive>:\FWEXT\ZF_GRAIN.BIN (27,588 B ZFG1 dual 83x83 maps, CRC32 checked)

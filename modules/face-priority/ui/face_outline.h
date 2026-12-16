@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Scalar outline rasterizer. The builder verifies each HIF record against
  * the exact stock image and optional supplemental font before linking.
  * No heap, GUI calls, shared cache or floating point on the drawing thread.

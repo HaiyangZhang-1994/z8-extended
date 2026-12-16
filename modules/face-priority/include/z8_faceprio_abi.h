@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Face Priority & Re-ID Shared ABI
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Face Priority & Re-ID Shared ABI
  *
  * Shared contract between:
  *   - Hook Site A1 @ ROM 0x40FEAEC0 (CvAlgorithmService::selectAndCommit -> 0x40FF8174)
@@ -8,7 +9,7 @@
  *   - ext_cfg.c boot/card-change config loader ({A|B}:\FENESTRA\FACEPRIO.CFG, FACEGAL.BIN)
  *   - Read-Only USB diagnostic probe (z8_nf_probe.py peek 0xA1171B880 ...)
  *
- * Hard No-Fenestra Pure EL1 invariants obeyed:
+ * Hard Pure-EL1 invariants obeyed:
  *   - ZERO writable .data/.bss in ROM; all mutable state lives in boot-cleared DRAM
  *     0x0A1171B880..0x0A1172B000 (61.875 KiB free after Z8SqRuntimeState @ 0x0A1171B800).
  *   - Natural alignment on every field (SCTLR_EL1.A == 1 strict-alignment safe).
@@ -25,7 +26,7 @@ extern "C" {
 #endif
 
 /* ============================================================================
- * 1. Fixed No-Fenestra Control & Boot-Cleared DRAM Allocation (C3.11 / V71.7)
+ * 1. Fixed Pure-EL1 Control & Boot-Cleared DRAM Allocation (C3.11 / V71.7)
  * ============================================================================ */
 
 #ifndef Z8_NF_CTRL_VA

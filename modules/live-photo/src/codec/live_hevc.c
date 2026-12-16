@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* HEVC access-unit handling for the Wave5 photo-mode Live encoder, see live_hevc.h.
  * V70 Opt C: single-pass AU parser with 64-bit SWAR start-code search (-mstrict-align safe). */
 #include "live_hevc.h"

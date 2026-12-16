@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent extended-slot text resources for the original Nikon renderer.
 
 The original row setter accepts bitmap IDs. Only the owned extension IDs are

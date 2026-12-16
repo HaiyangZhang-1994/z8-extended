@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_SYNC_H
 #define LIVE_SYNC_H
 #include <stddef.h>

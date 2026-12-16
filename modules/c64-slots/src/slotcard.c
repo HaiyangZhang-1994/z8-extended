@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* See slotcard.h. On-card form, one immutable file per generation:
  *   header 592 B, N entries {u16 slot,u16 0,u32 crc,1024 B}, footer 24 B.
  * A generation counts only when header, footer and whole-file CRC all check. Each

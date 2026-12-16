@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Face Priority Config Loader
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Face Priority Config Loader
  * & CPU1 prio-30 Async Face Re-ID Worker.
  *
  * Bare-metal build flags (exact v71r7-nofenestra Stage 1 scalar contract):
@@ -10,7 +10,7 @@
  *     -mgeneral-regs-only -mstrict-align -mno-outline -mno-outline-atomics \
  *     -Wall -Wextra -Werror
  *
- * Hard No-Fenestra Pure EL1 invariants:
+ * Hard Pure-EL1 invariants:
  *   - 0 writable .data / .bss in ROM (all state lives in boot-cleared DRAM
  *     0x0A1171B880..0x0A1172B000 + kernel heap Z8FacePrioWorkerCtx anchored in
  *     Z8FacePrioState.reserved[0..1]).

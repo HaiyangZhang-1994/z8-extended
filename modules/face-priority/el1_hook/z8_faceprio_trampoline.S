@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Hook Site A1 Trampoline
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Hook Site A1 Trampoline
  *
  * Hook Site A1:
  *   ROM VA:      0x40FEAEC0 (file offset 0x00E8AEC0 in z8-c311-main.bin)

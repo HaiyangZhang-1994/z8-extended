@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Strict portrait-only delta over the delivered v52 G geometry.
 
 The three edge labels are native groups 34 (resolution/FPS), 37 (image area),

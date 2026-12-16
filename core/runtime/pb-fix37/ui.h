@@ -1,6 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LP_UI_H
 #define LP_UI_H
-#include "fenestra_demo.h"
+#include "z8_display_scene.h"
 #define PB_SCENE_COMMANDS 8u
 #define PB_PREVIEW_WIDTH 1024u   /* largest accepted preview (Live clip size); 320x212 also plays */
 #define PB_PREVIEW_HEIGHT 682u

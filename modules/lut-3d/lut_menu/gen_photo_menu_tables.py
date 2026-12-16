@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """V71.7 Static RO Photo Shooting Menu Table Generator (LUT-Only, count=48).
 
-Adapted from Fenestra-Z8-C311-source host/build_z8_photo_menu.py for static
+Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only) host/build_z8_photo_menu.py for static
 unified EL1 integration into V71.7 Bank 2 RO (0x40981000..0x40990000).
 
 Key differences vs upstream dynamic WLM capsule:

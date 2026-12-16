@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / No-Fenestra Pure EL1) Tear-Free 1-Shot IPU Diagnostic Snapshot.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1) Tear-Free 1-Shot IPU Diagnostic Snapshot.
  */
 #ifndef Z8_IPU_ONESHOT_SNAP_H
 #define Z8_IPU_ONESHOT_SNAP_H

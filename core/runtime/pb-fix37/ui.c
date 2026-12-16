@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Emulation-only scene composition. PREV.LVP pixels are tightly packed I420,
  * BT.601 limited range. The conversion runs on the playback worker, never in
  * a native draw callback. Native image rendering performs viewport scaling. */
@@ -45,7 +46,7 @@ FxResult pb_scene_badge_bitmap(FxDemoScene *s,FxSceneCommand c[PB_SCENE_COMMANDS
 /* v61: the native movie page owns video rendering. */
 #include "runtime.h"
 #include "icon32_layout.h"
-#include "fenestra_memory.h"
+#include "z8_display_mem.h"
 /* Called under the owner GUI mutex, after viewport capture. Both canonical
  * worker storage and this GUI-owned command copy outlive native callbacks. */
 const FxDemoScene *pb_icon32_scene(FxNativeDisplay *display,const FxDemoScene *source) {

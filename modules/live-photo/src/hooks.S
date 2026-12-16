@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Preserve all integer registers and condition flags at non-call entry hooks.
  * C helpers compile -mgeneral-regs-only, so SIMD/FP state is untouched. */
 .text
@@ -132,7 +133,7 @@ live_shutter_fire_entry:
  restore_all
  b live_stock_shutter_fire
 
-/* Zero-Fenestra direct stock trampolines (replacing Fenestra 0x401cd3ec & 0x401cd788).
+/* Direct Pure-EL1 stock trampolines.
  *   0x4032e130 stock insn: mov x9, #0xac48  -> resumes at 0x4032e134
  *   0x40d60ec8 stock insn: stp x25, x24, [sp, #-0x40]! -> resumes at 0x40d60ecc (pb_system_entry) */
 .global live_old_menu_text

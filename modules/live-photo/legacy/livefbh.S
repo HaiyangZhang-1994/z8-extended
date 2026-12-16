@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Frame-buffer registration height for non-16-aligned coded heights (e.g. 1280x852 coded 856).
    Hook: 0x402f3c54 `and w8, w8, #0xfffffff0` (adapter: height = (plan height + 15) & ~15) -> bl cave.
    At that point w0 = decoder instance id (from 0x402f2b94). The stock check 0x40c347fc requires this height

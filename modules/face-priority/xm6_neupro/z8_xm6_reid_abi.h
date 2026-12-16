@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 (C3.11) ARM64 EL1 <-> CEVA-XM6 Core 2 (ELF#2) Slot 33
  * Face Re-ID & NeuPro-S CNNHA Hardware Offload Shared Descriptor ABI.
  *

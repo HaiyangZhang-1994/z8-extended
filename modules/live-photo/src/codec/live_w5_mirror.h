@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_W5_MIRROR_H
 #define LIVE_W5_MIRROR_H
 #include <stddef.h>

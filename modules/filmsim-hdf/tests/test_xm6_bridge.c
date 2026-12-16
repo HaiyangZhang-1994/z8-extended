@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Host ASan + UBSan Acceptance Test Suite for Nikon Z8 C3.11 EL1 ARM64 <-> CEVA-XM6 Bridge.
  *
  * Mocks Z8 C3.11 ROM entry points (0x40c909a8, 0x40c90bec, 0x40cb6d50, 0x40cb6d0c,

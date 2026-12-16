@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """Minimal approved LCD video portrait reordering. Long timecode keeps row 5."""
 from layout_data import rows,mapping
 REC={0x1d9e,0x1d9f,0x1dad,0x1dae,0x1daf,0x1db0,0x1db1}

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_RUNTIME_H
 #define LIVE_RUNTIME_H
 #include <stddef.h>

@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / Zero-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / Pure-EL1)
  * Hook B1 AF-ROI Optimizer, 37x25 PDAF Depth Shrink, DET<->TRK Bias Canceller,
  * L4 500ms Coast Coordinator, Wave 2 Seqlock Mailbox & Read-Only 'AFT1' Tracer ABI.
  *
  * All addresses & offsets disassembly-verified on z8-c311-main.bin (ROM_BASE = 0x40160000).
  * See HOOK_B1_AND_DEPTH_RING_SPEC.md for instruction-level proofs.
  *
- * Hard Zero-Fenestra Pure EL1 Invariants:
+ * Hard Pure-EL1 Invariants:
  *   - ZERO writable .data / .bss in ROM
  *   - ZERO FP, ZERO SIMD, ZERO Q-spills, ZERO ARMv8.2+, ZERO Split LL/SC
  *   - 100% AF-OSD decoupled (mutates 0x04150002 at 0x410EDCDC; OSD 0x04150003 @ 0x410EDD38 untouched)

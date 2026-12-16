@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // MainActor view model driving Z8 Extended Packager UI and packager.py subprocesses.
 
 import AppKit

@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1) Unified AI Hub & Hot-Loader ABI
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1) Unified AI Hub & Hot-Loader ABI
  * (r9-allmodels 04.16.p0 edition: ALL 5 IPU PCNNP models + FACENP/A1a/Land5 + Route B QData).
  */
 #ifndef Z8_AI_HUB_ABI_H
@@ -30,7 +30,7 @@ extern "C" {
 #define Z8_AI_EXT_SLOTS_MAGIC            0x31454941u     /* 'AIE1'                         */
 #define Z8_AI_EXT_SLOTS_VERSION          1u
 
-/* Shared No-Fenestra control & standby quiesce addresses */
+/* Shared Pure-EL1 control & standby quiesce addresses */
 #define Z8_AI_NF_CTRL_VA                 0x0A1171B090ULL /* Z8NfControlState (112 B)       */
 #define Z8_AI_NF_CTRL_MAGIC              0x31464E5Au     /* 'ZNF1'                         */
 #define Z8_AI_STANDBY_QUIESCE_VA         0x0A1171B050ULL /* uint32_t: !=0 when quiesced    */

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 Runtime NEON/SIMD Context & IRQ Corruption Sentinel (Hardening #2).
  *
- * Adapted from Fenestra-Z8-C311-source/modules/jpeg_lut/neon_sentinel.h.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/modules/jpeg_lut/neon_sentinel.h.
  * STRICT SCALAR vs NEON SPLIT:
  *   - neon_sentinel.c compiles with -mgeneral-regs-only (0 FP, 0 SIMD, 0 .data/.bss).
  *   - The naked AArch64 EL1 assembly probe macro V71R7_DEFINE_NEON_SENTINEL_ASM

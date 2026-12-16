@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Focused Host Concurrency & Stress Test for Nikon Z8 C 4.67 Async Background HDF ('HDA1').
  * Compiles against real z8_hdf_async.c + real Ricoh HDF / Zf Grain / Photo Source pipeline.
  *

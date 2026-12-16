@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent Nikon Z8 C3.11 firmware update container codec (stdlib-only)."""
 from .z8_package import (
     AUTH_APPEND,

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Standalone aspect_fix for pure z8-extended builds (without external NFP).
  * Forces 3:2 mode (w2=1) for 1024x682 / 1280x852 frames, executes the
  * displaced stock instruction at 0x407138D0, and resumes at 0x407138D4.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Pixel & multi-scale optical scatter kernels for z8_hdf.
  * Scalar C11 and AArch64 NEON produce 100% bit-for-bit identical results.
  */

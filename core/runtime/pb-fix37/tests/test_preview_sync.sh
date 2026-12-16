@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 set -eu
 cd "$(dirname "$0")/.."
 cc -std=c11 -Wall -Wextra -Werror -c preview_writer.c -o /tmp/live-playback-ui-preview-writer.o

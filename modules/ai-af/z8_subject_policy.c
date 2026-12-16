@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * Nikon Z8 (C3.11 / No-Fenestra Pure EL1) Universal Subject Policy Optimizer
+ * Nikon Z8 (C3.11 / Pure-EL1) Universal Subject Policy Optimizer
  *
  * Hook Site A1 (ROM 0x40FEAEC0: bl #0x40ff8174 -> CvAlgorithmService::commitSubjectSelection).
  *

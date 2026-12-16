@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 (C3.11 / V71.7 No-Fenestra Pure EL1)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 (C3.11 / V71.7 Pure-EL1)
  * Opt-In CEVA-XM6 Core 2 (ELF#2 Slot 35) + NeuPro-S CNNHA Real-Silicon Probe (r6-xm6-fix).
  *
  * Strictly freestanding C11, scalar-only (-mgeneral-regs-only -mstrict-align),

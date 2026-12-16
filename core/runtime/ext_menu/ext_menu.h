@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C3.11 Zero-Fenestra Native EL1 Extensions Menu (Page 0x5D5)
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C3.11 Native Pure-EL1 Extensions Menu (Page 0x5D5)
  * & Dual-Slot CRC32 Config / C64 Store Persistence Engine.
  *
  * Linked into freed RX bank 0x401B0000..0x401E2000 (200 KiB).
@@ -7,7 +7,7 @@
  *   - Zero writable .data/.bss globals in ROM (all state on kernel heap + DRAM 0xA1171B090).
  *   - Strict scalar (-mgeneral-regs-only, 0 FP/NEON, 0 Q-spills).
  *   - 0 Split LL/SC.
- *   - Zero Fenestra Core, zero EL0 .wlm, zero prio-28 threads.
+ *   - Pure-EL1 native runtime; zero external .wlm plugins or prio-28 threads.
  */
 #ifndef Z8_EXT_MENU_H
 #define Z8_EXT_MENU_H

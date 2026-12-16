@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Frozen Shared IPC Contract between EL0 livephoto.wlm and EL1 live_ui/runtime/pb-fix37.
  * Routed via slots.state ops 48..63 (magic 'LPI1') through filmsim_slots_svc_dispatch.
  */

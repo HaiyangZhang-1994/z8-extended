@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Stage 0 standalone patch module for z8-extended C 4.71:
 Apply full 4-group upstream NikonFirmwarePatch (NFP) v0.5.2 (b01d1a6:
 video-recording + log-colour + still-photo-tools + raw-precapture, omitting

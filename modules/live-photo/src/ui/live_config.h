@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_CONFIG_H
 #define LIVE_CONFIG_H
 #include <stdint.h>

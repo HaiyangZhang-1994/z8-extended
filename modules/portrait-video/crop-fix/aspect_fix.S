@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Preserve NFP's entry and all ordinary formats. The original helper uses
  * mode0=16:9 and mode1=3:2, irrespective of the supplied source ratio. */
 .text

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_EVF_DIAG_H
 #define LIVE_EVF_DIAG_H
 /* Four immutable samples, published once. No callback allocation or file IO. */

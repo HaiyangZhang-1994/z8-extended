@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.71r2 -> P0 Face Registration & Management UX Production Bridge
  *
  * Linked into .face_ux_grid (24 KiB @ 0x40AFA000..0x40B00000).

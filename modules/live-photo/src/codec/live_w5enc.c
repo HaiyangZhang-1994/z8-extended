@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Live photo-mode encoder on the Z8 Wave5 (C3.11 stock HEVC/AVC service).
  * Same contract as codec/live_encoder.c (minih264): I420 + PTS in, one Annex-B AU out,
  * extended in V70 with:

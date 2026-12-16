@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
 """The fresh control batch must isolate preview while preserving native inputs."""
 import ast,importlib.util,tempfile,struct,copy
 from pathlib import Path

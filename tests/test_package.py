@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Synthetic container round-trip & tamper tests for core/package/z8_package.py."""
 from __future__ import annotations
 

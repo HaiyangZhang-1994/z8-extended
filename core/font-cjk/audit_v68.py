@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Independent exact-byte, branch-target, dynamic ORIG_TEXT_VA, bootguard, and font-blob audit
 for the V68/V69 FontCJK-ZhUI stage."""
 import argparse

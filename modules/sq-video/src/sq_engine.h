@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: MIT
- * Nikon Z8 C 4.16 Zero-Fenestra Pure-EL1 Slow & Quick Motion (S&Q) Engine.
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Nikon Z8 C 4.16 Pure-EL1 Slow & Quick Motion (S&Q) Engine.
  *
  * Unified Native-UX Overcrank (Slow Motion) + Undercrank (Fast Motion) architecture:
  *   - Overcrank (Modes 1..5): overrides Pipeline A (H.264/H.265) + Pipeline B

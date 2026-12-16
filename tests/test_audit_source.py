@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Source tree cleanliness, secret guard, and cross-repo decoupling audit test."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef Z8_PBF_HEADER
 #define Z8_PBF_HEADER
 #include <stdint.h>

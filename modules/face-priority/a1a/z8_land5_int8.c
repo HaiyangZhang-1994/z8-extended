@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Nikon Z8 Z8Land5-INT8 Pure-Scalar Graph Orchestrator, Reference & Validator
  *

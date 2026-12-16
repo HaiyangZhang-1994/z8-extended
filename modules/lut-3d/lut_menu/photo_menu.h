@@ -29,9 +29,9 @@ int   memcmp(const void *a, const void *b, size_t n);
 #endif
 
 /* ============================================================================
- * 1. Result Codes (matching Fenestra FxResult ABI)
+ * 1. Result Codes (matching Z8 display FxResult ABI)
  * ============================================================================ */
-#if !defined(FENESTRA_H) && !defined(V71R7_FX_RESULT_DEFINED)
+#if !defined(Z8_DISPLAY_FX_RESULT_DEFINED) && !defined(V71R7_FX_RESULT_DEFINED)
 #define V71R7_FX_RESULT_DEFINED 1
 typedef enum {
     FX_OK = 0,

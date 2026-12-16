@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* QEMU-only best-effort integration. Snapshot group A is an assumption on
  * hardware and an emulator-defined observable in this private QEMU build. */
 #include <string.h>
@@ -684,7 +685,7 @@ int live_runtime_flag_park(int park){
 }
 static __attribute__((noinline,minsize)) void log_step(struct live_runtime *r,uint64_t now,int force);
 static __attribute__((noinline,minsize)) void flag_step(struct live_runtime *r,uint64_t now){
- /* Zero-Fenestra: BOOT-Z8.FLAG no longer exists -> zero standby/wake FAT I/O! */
+ /* Pure-EL1: no legacy boot flag file exists -> zero standby/wake FAT I/O! */
  uint32_t q=LOAD(&r->flag_req);
  (void)now;
  if(q==1u){STORE(&r->flag_req,2u);return;}

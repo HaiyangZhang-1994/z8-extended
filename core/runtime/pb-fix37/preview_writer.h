@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef LIVE_PREVIEW_WRITER_H
 #define LIVE_PREVIEW_WRITER_H
 #include <stddef.h>

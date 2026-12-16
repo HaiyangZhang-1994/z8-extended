@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* V71.7 Black-Box Lock-Free Flight Recorder + 2-Second Heartbeat Stall Watchdog (Hardening #4).
  *
- * Adapted from Fenestra-Z8-C311-source/nativepacks/z8_photo_menu/photo_flight.c.
+ * Adapted from PIPA's Fenestra-Z8-C311-source (GPL-3.0-only)/nativepacks/z8_photo_menu/photo_flight.c.
  * Anchored deterministically in verified-free DRAM 0xA11641000..0xA11643FFF:
  *   - 0xA11641000: 64 x 32 B FxZ8FlightRecord ring (2,048 B)
  *   - 0xA11641800: uint64_t atomic head counter (8 B)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef Z8_PHOTO_SOURCE_H
 #define Z8_PHOTO_SOURCE_H
 

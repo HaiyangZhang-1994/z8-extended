@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
 """Compile, link against EXACT shipped coexist_nikondma objects (zf_grain_nikondma.o
 & ricoh_hdf_nikondma.o), and execute the FULL dcli.exe 0-diff + NikonDMA alignment/bounds
 verification matrix for BOTH Slot 41 HDF (22 cases) and Slot 39/40 Zf FilmGrain (25 cases).

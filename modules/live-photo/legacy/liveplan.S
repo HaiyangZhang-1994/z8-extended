@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* v2: stock movie player plan for HEVC clips of a non-stock size (Live: 1024x682, 1280x852, ...) (C3.11).
    Hook: 0x402f3264 (plan selection, first insn `ldp w9,w11,[x0]`) -> b cave.
    Applies only when: config is HEVC with size class 0, the caller is one of the two playback call sites

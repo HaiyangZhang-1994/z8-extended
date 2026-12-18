@@ -20,6 +20,7 @@
 #include "z8_af_b1_abi.h"
 
 extern void z8_b1_test_set_pre_override_ptrs(const void *, const void *, const void *, const void *);
+extern void z8_faceprio_worker_set_host_rot_mode(uint8_t rot_mode);
 
 /* Start with a bystander packet in both VIP-only and full AF modes. */
 static uint32_t photo_area = Z8_SETDB_AF_AREA_AUTO;
@@ -856,10 +857,122 @@ static void test_dv_cut(void) {
     puts("[PASS] Direct-Vision overlay restore, miss, age and frozen frame rejection");
 }
 
+static void test_portrait_live_rotation_and_unrot_cv(void) {
+    int8_t vip_fn[128], vip_a1a[64];
+    hw463_make_unit_vec(vip_fn, 128u, 0u, 110, 1u, 63);
+    hw463_make_unit_vec(vip_a1a, 64u, 2u, 110, 3u, 63);
+
+    for (uint8_t rmode = 1u; rmode <= 2u; ++rmode) {
+        hw463_reset(640u, 426u);
+        z8_ai_ui_reset_dormant();
+        z8_ai_ui_ensure_init();
+        z8_ai_ui_state()->fp_blue_box_on = 1u;
+
+        z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
+        assert(ctx != NULL);
+        uint32_t fn_sz = 0u;
+        uint8_t *fn_blob = hw463_build_synth_facenp_v3(16u, 0, &fn_sz);
+        const uint32_t fn_fp = 0x50300010u + rmode;
+        hw463_mount_models(fn_blob, fn_sz, fn_fp, 1, 1);
+        seed_p0_vip_gallery(ctx, fn_fp, vip_fn, vip_a1a);
+        for (int tg = 0; tg < (int)HW463_MAX_TAGS; ++tg) {
+            memcpy(g_hw.fn_v3_embed[tg], vip_fn, 128u);
+            memcpy(g_hw.a1a_embed[tg], vip_a1a, 64u);
+        }
+
+        hook_rig_t rig;
+        init_hook_rig(&rig);
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 5, 50u, 192, 128, 36, 36, 0, 0);
+
+        /* Override painted face region with vertical gradient along sensor X:
+         * sensor +X half = bright (210), sensor -X half = dark (50).
+         * After CCW90 (rot=2), sensor +X must land on upright TOP (v < roi_h/3).
+         * After CW90  (rot=1), sensor -X must land on upright TOP (v < roi_h/3). */
+        int32_t lv_fcx = 320;
+        memset(g_hw.raw_y, 96, sizeof(g_hw.raw_y));
+        memset(g_hw.raw_uv, 128, sizeof(g_hw.raw_uv));
+        for (int32_t y = 100; y < 326; ++y) {
+            for (int32_t x = 200; x < 440; ++x) {
+                g_hw.raw_y[(size_t)y * 640u + (size_t)x] = (x >= lv_fcx) ? 210u : 50u;
+            }
+        }
+        hw463_poison_cached();
+
+        z8_faceprio_worker_set_host_rot_mode(rmode);
+        z8_faceprio_cpu1_worker_tick();
+        /* Rotated slot in ctx->rois[4] must have exact rot_mode and upright top polarity */
+        assert(ctx->rois[4].rot_mode == rmode);
+        assert(ctx->rois[4].roi_w >= 16u && ctx->rois[4].roi_h >= 16u);
+        uint32_t top_sum = 0u, bot_sum = 0u, cnt = 0u;
+        uint32_t rw = ctx->rois[4].roi_w, rh = ctx->rois[4].roi_h;
+        for (uint32_t u = rw / 4u; u < (rw * 3u) / 4u; ++u) {
+            top_sum += ctx->rois[4].y_buf[(rh / 6u) * rw + u];
+            bot_sum += ctx->rois[4].y_buf[((rh * 5u) / 6u) * rw + u];
+            cnt++;
+        }
+        assert(cnt > 0u);
+        if (rmode == 2u) {
+            assert(top_sum > bot_sum); /* EXIF 8: sensor +X (210) -> upright top */
+        } else {
+            assert(top_sum < bot_sum); /* EXIF 6: sensor -X (50)  -> upright top */
+        }
+        /* Unrotated CV face & eye coords in cand_cache must reflect true portrait axis in raw CV space */
+        const fp_cand_cache_entry_t *ce = &ctx->t463.cand_cache[0];
+        assert(ce->valid == 1u && ce->gid == 5 && ce->dv_has_eye == 1u);
+        if (rmode == 2u) {
+            assert(ce->dv_eye_cx > ce->cv_cx); /* upright eyes at top -> sensor +X in CV */
+        } else {
+            assert(ce->dv_eye_cx < ce->cv_cx); /* upright eyes at top -> sensor -X in CV */
+        }
+        assert(ce->cv_cx >= 160 && ce->cv_cx <= 224);
+        assert(ce->cv_cy >= 100 && ce->cv_cy <= 156);
+    }
+    z8_faceprio_worker_set_host_rot_mode(0u);
+    puts("[PASS] Portrait live rot_mode=1/2 NV12 rotation polarity & CV landmark inverse mapping");
+}
+
+static void test_portrait_fallback_edges(void) {
+    z8_face_coord_cfg_t cfg;
+    assert(z8_face_coord_init(&cfg, 384, 256, 1280, 852, 0, 0));
+    z8_fp_roi_slot_t in = {0}, rot = {0};
+    in.roi_w = 60; in.roi_h = 56;
+    in.roi_rx0 = 400; in.roi_ry0 = 180;
+    for (int step = 1; step <= 8; ++step) {
+        in.roi_step = step;
+        for (int edge = 0; edge < 2; ++edge) {
+            in.local_req.x0 = edge ? 0 : 10;
+            in.local_req.x1 = edge ? 60 : 49;
+            in.local_req.y0 = edge ? 0 : 8;
+            in.local_req.y1 = edge ? 56 : 48;
+            for (uint8_t m = 1; m <= 2; ++m) {
+                assert(fp_enroll_rotate_nv12_slot(&in, &rot, m));
+                int16_t cx, cy, w, h, x, y, u, v;
+                uint8_t eye;
+                fp_slot_to_cv_face_eye(&rot, &cfg, 0, NULL, NULL, 0, NULL,
+                                       &cx, &cy, &w, &h, &eye, &x, &y, &u, &v);
+                int32_t x0, y0, x1, y1;
+                fp_lv_q12_to_cv(&cfg, (400LL + step * in.local_req.x0) << 12,
+                                (180LL + step * in.local_req.y0) << 12, &x0, &y0);
+                fp_lv_q12_to_cv(&cfg, (400LL + step * in.local_req.x1) << 12,
+                                (180LL + step * in.local_req.y1) << 12, &x1, &y1);
+                int32_t bw = fp_clamp_i32(x1 - x0, 16, cfg.cv_w >> 1);
+                assert(!eye && w == bw && h == fp_clamp_i32(y1 - y0, 16, cfg.cv_h >> 1));
+                assert(cx == (x0 + x1) / 2 + (m == 1 ? 1 : -1) * ((bw * 14) / 100));
+                assert(cy == (y0 + y1) / 2);
+            }
+        }
+    }
+    puts("[PASS] Portrait fallback ROI edges, both rotations and steps 1..8");
+}
+
 int main(void) {
+    test_portrait_fallback_edges();
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
     test_wide_plane3();
     test_dv_cut();
+    test_portrait_live_rotation_and_unrot_cv();
     photo_area = Z8_SETDB_AF_AREA_WIDE_C1;
     test_p0_abi_and_end_to_end(0);
     photo_area = Z8_SETDB_AF_AREA_WIDE_C2;

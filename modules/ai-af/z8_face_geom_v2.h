@@ -31,8 +31,9 @@ typedef struct z8_face_coord_cfg {
     int32_t cv_crop_h;     /* Active CV vertical window height (auto-computed)    */
     int32_t lv_crop_y0;    /* Active LV vertical window start (e.g. 53 or 66 bar) */
     int32_t lv_crop_h;     /* Active LV vertical window height (e.g. 576 or 720)  */
-    uint8_t is_video_16_9; /* 1 if 16:9 video geometry (e.g. 384x216)             */
-    uint8_t _pad[3];
+    uint8_t is_video_16_9; /* 1 if 16:9 video geometry (e.g. 384x216)                    */
+    uint8_t rot_mode;      /* 0=landscape, 1=CW90 to upright (EXIF 6), 2=CCW90 (EXIF 8)  */
+    uint8_t _pad[2];
 } z8_face_coord_cfg_t;
 
 /* Integer rectangle [x0, y0, x1, y1) in LiveView Layer 0 pixel coordinates */
@@ -68,7 +69,8 @@ typedef struct z8_face_geom_result {
     z8_face_crop_req_t    crop_req;         /* Drop-in request for z8_nv12_crop_face_64x64 */
     uint8_t               eyes_filtered;    /* 1 if (0,0) or implausible eyes were dropped */
     uint8_t               has_head;         /* 1 if HeadInd was active & consistent        */
-    uint8_t               _pad[2];
+    uint8_t               rot_mode;         /* Effective rot_mode (0/1/2) used for crop    */
+    uint8_t               _pad[1];
 } z8_face_geom_result_t;
 
 /* Pure-integer check whether (cv_w, cv_h) represents a 16:9 video coordinate frame */

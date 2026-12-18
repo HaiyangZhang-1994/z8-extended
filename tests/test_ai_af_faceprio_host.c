@@ -180,6 +180,67 @@ static void test_coord_mapper_and_dual_anchor(void) {
     assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
     assert(res.anchor_mode == Z8_GEOM_ANCHOR_HEAD_DUAL);
     assert(res.has_head == 1u);
+    assert(res.rot_mode == 0u);
+
+    /* Giant beret/wig HeadInd (2.2x FaceInd) must clamp to 1.20x FaceInd while keeping HeadInd center */
+    face->det_cx = 131; face->det_cy = 104; face->det_w = 58; face->det_h = 54;
+    head->det_cx = 121; head->det_cy = 83;  head->det_w = 82; head->det_h = 112;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+    assert(res.anchor_mode == Z8_GEOM_ANCHOR_HEAD_DUAL);
+    int32_t fw_lv = res.face_lv.x1 - res.face_lv.x0;
+    int32_t fh_lv = res.face_lv.y1 - res.face_lv.y0;
+    int32_t fside = (fw_lv > fh_lv) ? fw_lv : fh_lv;
+    int32_t cw_lv = res.crop_req.x1 - res.crop_req.x0;
+    assert(cw_lv == (fside * 120 + 50) / 100);
+    assert((res.crop_req.y0 + res.crop_req.y1) / 2 < (res.face_lv.y0 + res.face_lv.y1) / 2);
+
+    /* Portrait rot_mode=2 (EXIF 8 / Rotate 270 CW: UP=+X): HEAD_DUAL and FACE_FALLBACK shift along +X */
+    z8_face_coord_cfg_t cfg_rot2 = cfg_photo;
+    cfg_rot2.rot_mode = 2u;
+    face->det_cx = 267; face->det_cy = 123; face->det_w = 31; face->det_h = 29;
+    head->det_cx = 280; head->det_cy = 123; head->det_w = 60; head->det_h = 43;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_rot2, &res, NULL) == Z8_GEOM_OK);
+    assert(res.rot_mode == 2u);
+    assert((res.crop_req.x0 + res.crop_req.x1) / 2 > (res.face_lv.x0 + res.face_lv.x1) / 2);
+    assert((res.crop_req.x1 - res.crop_req.x0) == (((res.face_lv.x1 - res.face_lv.x0) * 120 + 50) / 100));
+
+    db.groups[0].part_slot[Z8_CAT_HEAD_IND] = -1;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_rot2, &res, NULL) == Z8_GEOM_OK);
+    assert(res.anchor_mode == Z8_GEOM_ANCHOR_FACE_FALLBACK);
+    assert(res.crop_req.x0 > res.face_lv.x0 && res.crop_req.y0 == res.face_lv.y0);
+
+    /* Portrait rot_mode=1 (EXIF 6 / Rotate 90 CW: UP=-X): FACE_FALLBACK shifts along -X */
+    z8_face_coord_cfg_t cfg_rot1 = cfg_photo;
+    cfg_rot1.rot_mode = 1u;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_rot1, &res, NULL) == Z8_GEOM_OK);
+    assert(res.rot_mode == 1u);
+    assert(res.crop_req.x0 < res.face_lv.x0 && res.crop_req.y0 == res.face_lv.y0);
+
+    /* Landscape camera + strongly vertical eye pair auto-detects rot_mode=2 / 1; tilted horizontal stays 0 */
+    db.groups[0].part_slot[Z8_CAT_LEYE_IND] = 0;
+    db.groups[0].part_slot[Z8_CAT_REYE_IND] = 0;
+    z8_subject_part_t *le = &db.banks[Z8_CAT_LEYE_IND].parts[0];
+    z8_subject_part_t *re = &db.banks[Z8_CAT_REYE_IND].parts[0];
+    le->state = re->state = Z8_SUBJ_STATE_ACTIVE;
+    le->group_id = re->group_id = 3;
+    le->pos_src_mode = re->pos_src_mode = Z8_COORD_SRC_DETECTED;
+    le->size_src_mode = re->size_src_mode = Z8_COORD_SRC_DETECTED;
+    le->det_w = le->det_h = re->det_w = re->det_h = 6;
+    /* Vertical eyes on +X side of face -> rot_mode=2 */
+    le->det_cx = 272; le->det_cy = 117;
+    re->det_cx = 272; re->det_cy = 129;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+    assert(res.rot_mode == 2u);
+    /* Vertical eyes on -X side of face -> rot_mode=1 */
+    le->det_cx = 262; le->det_cy = 117;
+    re->det_cx = 262; re->det_cy = 129;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+    assert(res.rot_mode == 1u);
+    /* Normal tilted landscape eyes -> rot_mode=0 */
+    le->det_cx = 261; le->det_cy = 119;
+    re->det_cx = 273; re->det_cy = 122;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+    assert(res.rot_mode == 0u);
 }
 
 static void make_unit_vec(int8_t out[128], int sign_a, int sign_b) {

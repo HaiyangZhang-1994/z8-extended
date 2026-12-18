@@ -82,7 +82,9 @@ int z8_face_coord_init(
     cfg->cv_crop_h  = cv_h;
     cfg->lv_crop_y0 = 0;
     cfg->lv_crop_h  = lv_h;
-    cfg->_pad[0] = cfg->_pad[1] = cfg->_pad[2] = 0u;
+    cfg->rot_mode   = 0u;
+    cfg->_pad[0]    = 0u;
+    cfg->_pad[1]    = 0u;
 
     int is_vid = z8_face_is_video_cv_dims(cv_w, cv_h) || z8_face_is_video_cv_dims(lv_w, lv_h);
 
@@ -192,6 +194,112 @@ static z8_rect_i32_t gm_make_square_roi(
     return out;
 }
 
+#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(V71R7_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST)
+#define Z8_GEOM_AUX_SEC __attribute__((section(".pbf462.geom"), noinline, minsize))
+#else
+#define Z8_GEOM_AUX_SEC
+#endif
+
+/* Unified 1D HeadInd vertical anchor + encompassment guard for any portrait/landscape axis.
+ * up_is_pos: 0 when portrait UP is negative coord (-Y for rot=0, -X for rot=1);
+ *            1 when portrait UP is positive coord (+X for rot=2). */
+Z8_GEOM_AUX_SEC static int32_t gm_head_dual_vert_1d(
+    int32_t f0, int32_t f1, int32_t h0, int32_t h1, int32_t roi_half, int up_is_pos
+) {
+    int32_t hlen = h1 - h0;
+    int32_t hc   = (h0 + h1) / 2;
+    int32_t c;
+    if (!up_is_pos) {
+        c = hc + (hlen * 6) / 100;
+        if (f0 < c - roi_half) {
+            c -= gm_min_i32((c - roi_half) - f0, hlen / 4);
+        } else if (f1 > c + roi_half && f1 <= h1 + hlen / 12) {
+            c += gm_min_i32(f1 - (c + roi_half), hlen / 6);
+        }
+    } else {
+        c = hc - (hlen * 6) / 100;
+        if (f1 > c + roi_half) {
+            c += gm_min_i32(f1 - (c + roi_half), hlen / 4);
+        } else if (f0 < c - roi_half && f0 >= h0 - hlen / 12) {
+            c -= gm_min_i32((c - roi_half) - f0, hlen / 6);
+        }
+    }
+    return c;
+}
+
+Z8_GEOM_AUX_SEC static void gm_resolve_oriented_anchor(
+    const z8_face_coord_cfg_t *cfg,
+    z8_face_geom_result_t     *out,
+    int                        use_head_dual,
+    uint8_t                    eff_rot,
+    int32_t                    face_side,
+    volatile Z8AiHubState     *hub
+) {
+    int32_t fw    = out->face_lv.x1 - out->face_lv.x0;
+    int32_t fh    = out->face_lv.y1 - out->face_lv.y0;
+    int32_t fcx   = (out->face_lv.x0 + out->face_lv.x1) / 2;
+    int32_t fcy   = (out->face_lv.y0 + out->face_lv.y1) / 2;
+    int32_t y_min = cfg->lv_crop_y0;
+    int32_t y_max = cfg->lv_crop_y0 + cfg->lv_crop_h;
+
+    if (use_head_dual) {
+        int32_t hw = out->head_lv.x1 - out->head_lv.x0;
+        int32_t hh = out->head_lv.y1 - out->head_lv.y0;
+        int32_t head_vert  = (eff_rot != 0u) ? hw : hh;
+        int32_t head_scale = (head_vert * 92 + 50) / 100;
+        int32_t max_scale  = (face_side * 120 + 50) / 100;
+        int32_t anchor_side = gm_clamp_i32(head_scale, face_side, gm_max_i32(face_side, max_scale));
+        int32_t roi_half = (anchor_side * 60) / 100;
+        int32_t anchor_cx, anchor_cy;
+
+        if (eff_rot == 0u) {
+            anchor_cx = gm_clamp_i32(fcx, out->head_lv.x0 + hw / 6, out->head_lv.x1 - hw / 6);
+            anchor_cy = gm_head_dual_vert_1d(out->face_lv.y0, out->face_lv.y1,
+                                             out->head_lv.y0, out->head_lv.y1, roi_half, 0);
+        } else {
+            anchor_cy = gm_clamp_i32(fcy, out->head_lv.y0 + hh / 6, out->head_lv.y1 - hh / 6);
+            anchor_cx = gm_head_dual_vert_1d(out->face_lv.x0, out->face_lv.x1,
+                                             out->head_lv.x0, out->head_lv.x1, roi_half, (eff_rot == 2u) ? 1 : 0);
+        }
+
+        out->anchor_mode     = Z8_GEOM_ANCHOR_HEAD_DUAL;
+        out->align_roi_48    = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 125 + 50) / 100, cfg);
+        out->fallback_roi_64 = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 120 + 50) / 100, cfg);
+        z8_rect_i32_t core   = gm_make_square_roi(anchor_cx, anchor_cy, anchor_side, cfg);
+        out->crop_req.x0 = core.x0; out->crop_req.y0 = core.y0;
+        out->crop_req.x1 = core.x1; out->crop_req.y1 = core.y1;
+        if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
+            hub->geom_head_dual_hits++;
+        }
+        return;
+    }
+
+    int32_t sx0 = out->face_lv.x0, sy0 = out->face_lv.y0;
+    int32_t sx1 = out->face_lv.x1, sy1 = out->face_lv.y1;
+    if (eff_rot == 0u) {
+        int32_t d = gm_min_i32((fh * 16) / 100, gm_max_i32(0, sy0 - y_min));
+        sy0 -= d; sy1 = gm_clamp_i32(sy1 - d, sy0 + 4, y_max);
+    } else if (eff_rot == 2u) {
+        int32_t d = gm_min_i32((fw * 16) / 100, gm_max_i32(0, cfg->lv_w - sx1));
+        sx0 += d; sx1 = gm_clamp_i32(sx1 + d, sx0 + 4, cfg->lv_w);
+    } else {
+        int32_t d = gm_min_i32((fw * 16) / 100, gm_max_i32(0, sx0));
+        sx0 -= d; sx1 = gm_clamp_i32(sx1 - d, sx0 + 4, cfg->lv_w);
+    }
+
+    int32_t anchor_cx   = (sx0 + sx1) / 2;
+    int32_t anchor_cy   = (sy0 + sy1) / 2;
+    int32_t anchor_side = gm_max_i32(sx1 - sx0, sy1 - sy0);
+    out->anchor_mode     = Z8_GEOM_ANCHOR_FACE_FALLBACK;
+    out->align_roi_48    = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 135 + 50) / 100, cfg);
+    out->fallback_roi_64 = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 120 + 50) / 100, cfg);
+    out->crop_req.x0 = sx0; out->crop_req.y0 = sy0;
+    out->crop_req.x1 = sx1; out->crop_req.y1 = sy1;
+    if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
+        hub->geom_face_fallback_hits++;
+    }
+}
+
 /* ============================================================================
  * 3. v2.1 HeadInd / FaceInd 3.8x Dual-Anchor Resolver
  * ============================================================================ */
@@ -260,8 +368,6 @@ z8_geom_status_t z8_face_geom_resolve_group(
 
     int32_t fcx       = (out->face_lv.x0 + out->face_lv.x1) / 2;
     int32_t face_side = gm_max_i32(fw, fh);
-    int32_t y_min     = cfg->lv_crop_y0;
-    int32_t y_max     = cfg->lv_crop_y0 + cfg->lv_crop_h;
 
     /* Rule 2: Check whether same group_id ALSO has an active, consistent HeadInd (93.3% coverage) */
     int use_head_dual = 0;
@@ -282,87 +388,9 @@ z8_geom_status_t z8_face_geom_resolve_group(
         }
     }
 
-    int32_t anchor_cx = fcx;
-    int32_t anchor_cy = (out->face_lv.y0 + out->face_lv.y1) / 2;
-    int32_t anchor_side = face_side;
-
-    if (use_head_dual) {
-        /* v2.1 HeadInd dual anchor (3.8x vertical stability: 12.4% vs 46.5% drift!):
-         *   - Real-Z8 HeadInd places eye-line tightly at ~49% of height (center of HeadInd).
-         *   - Canonical MTCNN / Z8FaceNet places eyes at ~40% from top -> box center sits
-         *     ~8% of HeadInd height below HeadInd center.
-         *   - Scale tracks 85% of HeadInd clamped to [1.00x .. 1.65x] FaceInd (prevents
-         *     Red-Team P1-1 hat/hair bloat while staying rock-steady against FaceInd jitter).
-         *   - Horizontal center stays on FaceInd clamped within HeadInd interior so side
-         *     profiles stay centered on the facial plane rather than the back of the skull. */
-        int32_t hw  = out->head_lv.x1 - out->head_lv.x0;
-        int32_t hh  = out->head_lv.y1 - out->head_lv.y0;
-        int32_t hcy = (out->head_lv.y0 + out->head_lv.y1) / 2;
-
-        anchor_cx = gm_clamp_i32(fcx, out->head_lv.x0 + hw / 6, out->head_lv.x1 - hw / 6);
-        anchor_cy = hcy + (hh * 6) / 100;
-
-        int32_t head_scale = (gm_max_i32(hw, hh) * 92 + 50) / 100;
-        int32_t max_scale  = (face_side * 165 + 50) / 100;
-        anchor_side = gm_clamp_i32(head_scale, face_side, gm_max_i32(face_side, max_scale));
-
-        /* Encompassment guard: keep FaceInd safely inside the 1.20x fallback ROI without
-         * chasing normal Z8 FaceInd chin/collar vertical drift (preserving 3.8x HeadInd stability). */
-        int32_t roi_half = (anchor_side * 60) / 100;
-        if (out->face_lv.y0 < anchor_cy - roi_half) {
-            int32_t need_up = (anchor_cy - roi_half) - out->face_lv.y0;
-            anchor_cy -= gm_min_i32(need_up, hh / 4);
-        } else if (out->face_lv.y1 > anchor_cy + roi_half &&
-                   out->face_lv.y1 <= out->head_lv.y1 + hh / 12) {
-            int32_t need_dn = out->face_lv.y1 - (anchor_cy + roi_half);
-            anchor_cy += gm_min_i32(need_dn, hh / 6);
-        }
-
-        out->anchor_mode = Z8_GEOM_ANCHOR_HEAD_DUAL;
-        out->align_roi_48    = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 125 + 50) / 100, cfg);
-        out->fallback_roi_64 = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 120 + 50) / 100, cfg);
-
-        /* Drop-in crop_req (z8_nv12_crop_face_64x64_rgb0 adds its own +20% expansion) */
-        z8_rect_i32_t core = gm_make_square_roi(anchor_cx, anchor_cy, anchor_side, cfg);
-        out->crop_req.x0 = core.x0;
-        out->crop_req.y0 = core.y0;
-        out->crop_req.x1 = core.x1;
-        out->crop_req.y1 = core.y1;
-
-        if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
-            hub->geom_head_dual_hits++;
-        }
-    } else {
-        /* Rule 3: HeadInd absent (6.7%) -> FaceInd shifted -16% up (clamped >= active top) */
-        int32_t dy_up = (fh * 16) / 100;
-        int32_t avail_up = out->face_lv.y0 - y_min;
-        if (avail_up < 0) avail_up = 0;
-        if (dy_up > avail_up) dy_up = avail_up;
-
-        int32_t sy0 = out->face_lv.y0 - dy_up;
-        int32_t sy1 = gm_clamp_i32(out->face_lv.y1 - dy_up, sy0 + 4, y_max);
-
-        anchor_cx   = fcx;
-        anchor_cy   = (sy0 + sy1) / 2;
-        anchor_side = gm_max_i32(fw, sy1 - sy0);
-
-        out->anchor_mode = Z8_GEOM_ANCHOR_FACE_FALLBACK;
-        /* Tight 1.35x aligner ROI (Red-Team P1-1) & 1.20x fallback ROI */
-        out->align_roi_48    = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 135 + 50) / 100, cfg);
-        out->fallback_roi_64 = gm_make_square_roi(anchor_cx, anchor_cy, (anchor_side * 120 + 50) / 100, cfg);
-
-        out->crop_req.x0 = out->face_lv.x0;
-        out->crop_req.y0 = sy0;
-        out->crop_req.x1 = out->face_lv.x1;
-        out->crop_req.y1 = sy1;
-
-        if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
-            hub->geom_face_fallback_hits++;
-        }
-    }
-
-    /* Eye extraction with strict (0,0), bounds & geometric plausibility filtering */
-    out->crop_req.has_eyes = 0;
+    /* Single-pass LEyeInd/REyeInd read (used for both landscape-fallback rot_mode & eye output) */
+    int eyes_active = 0, eyes_valid_raw = 0;
+    int32_t lx = 0, ly = 0, rx = 0, ry = 0, edx = 0, edy = 0;
     int8_t le_slot = grp->part_slot[Z8_CAT_LEYE_IND];
     int8_t re_slot = grp->part_slot[Z8_CAT_REYE_IND];
     if (le_slot >= 0 && le_slot < (int8_t)Z8_MAX_PARTS_PER_CAT &&
@@ -371,41 +399,68 @@ z8_geom_status_t z8_face_geom_resolve_group(
         const z8_subject_part_t *re = &db->banks[Z8_CAT_REYE_IND].parts[(uint32_t)re_slot];
         if (le->state == Z8_SUBJ_STATE_ACTIVE && re->state == Z8_SUBJ_STATE_ACTIVE &&
             le->expired_flag == 0u && re->expired_flag == 0u) {
+            eyes_active = 1;
             z8_rect16_t lr = z8_part_get_rect(le);
             z8_rect16_t rr = z8_part_get_rect(re);
-            int valid_raw = (lr.x > 0 && lr.y > 0 && rr.x > 0 && rr.y > 0 &&
-                             lr.x < cfg->cv_w && lr.y < cfg->cv_h &&
-                             rr.x < cfg->cv_w && rr.y < cfg->cv_h);
-            if (valid_raw) {
-                int32_t lx = gm_map_x((int32_t)lr.x, cfg);
-                int32_t ly = gm_map_y((int32_t)lr.y, cfg);
-                int32_t rx = gm_map_x((int32_t)rr.x, cfg);
-                int32_t ry = gm_map_y((int32_t)rr.y, cfg);
-                int32_t dx = gm_abs_i32(rx - lx);
-                int32_t dy = gm_abs_i32(ry - ly);
-                int32_t eye_span = gm_max_i32(dx, dy);
-                int in_roi = (lx >= out->align_roi_48.x0 && lx <= out->align_roi_48.x1 &&
-                              ly >= out->align_roi_48.y0 && ly <= out->align_roi_48.y1 &&
-                              rx >= out->align_roi_48.x0 && rx <= out->align_roi_48.x1 &&
-                              ry >= out->align_roi_48.y0 && ry <= out->align_roi_48.y1);
-                /* r124: allow arbitrary roll including 90-deg vertical portrait (dy > dx) while still filtering collapsed/OOB eyes! */
-                if (in_roi && eye_span >= 4) {
-                    out->crop_req.leye_x   = lx;
-                    out->crop_req.leye_y   = ly;
-                    out->crop_req.reye_x   = rx;
-                    out->crop_req.reye_y   = ry;
-                    out->crop_req.has_eyes = 1;
-                } else {
-                    out->eyes_filtered = 1u;
-                    if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
-                        hub->geom_zero_eye_filters++;
-                    }
-                }
+            if (lr.x > 0 && lr.y > 0 && rr.x > 0 && rr.y > 0 &&
+                lr.x < cfg->cv_w && lr.y < cfg->cv_h &&
+                rr.x < cfg->cv_w && rr.y < cfg->cv_h) {
+                eyes_valid_raw = 1;
+                lx = gm_map_x((int32_t)lr.x, cfg);
+                ly = gm_map_y((int32_t)lr.y, cfg);
+                rx = gm_map_x((int32_t)rr.x, cfg);
+                ry = gm_map_y((int32_t)rr.y, cfg);
+                edx = gm_abs_i32(rx - lx);
+                edy = gm_abs_i32(ry - ly);
+            }
+        }
+    }
+
+    uint8_t eff_rot = (cfg->rot_mode <= 2u) ? cfg->rot_mode : 0u;
+    if (eff_rot == 0u && eyes_valid_raw && edy >= 4 && edy * 2 > edx * 3) {
+        int32_t pad = face_side / 2;
+        if (lx >= out->face_lv.x0 - pad && lx <= out->face_lv.x1 + pad &&
+            ly >= out->face_lv.y0 - pad && ly <= out->face_lv.y1 + pad &&
+            rx >= out->face_lv.x0 - pad && rx <= out->face_lv.x1 + pad &&
+            ry >= out->face_lv.y0 - pad && ry <= out->face_lv.y1 + pad) {
+            int32_t hcx_d = use_head_dual ? ((out->head_lv.x0 + out->head_lv.x1) / 2 - fcx) : 0;
+            if (use_head_dual && gm_abs_i32(hcx_d) >= 2) {
+                eff_rot = (hcx_d > 0) ? 2u : 1u;
+            } else {
+                eff_rot = (((lx + rx) / 2) > fcx) ? 2u : 1u;
+            }
+        }
+    }
+    out->rot_mode = eff_rot;
+
+    gm_resolve_oriented_anchor(cfg, out, use_head_dual, eff_rot, face_side, hub);
+
+    /* Eye extraction with strict (0,0), bounds & geometric plausibility filtering */
+    out->crop_req.has_eyes = 0;
+    if (eyes_active) {
+        if (eyes_valid_raw) {
+            int32_t eye_span = gm_max_i32(edx, edy);
+            int in_roi = (lx >= out->align_roi_48.x0 && lx <= out->align_roi_48.x1 &&
+                          ly >= out->align_roi_48.y0 && ly <= out->align_roi_48.y1 &&
+                          rx >= out->align_roi_48.x0 && rx <= out->align_roi_48.x1 &&
+                          ry >= out->align_roi_48.y0 && ry <= out->align_roi_48.y1);
+            /* r124: allow arbitrary roll including 90-deg vertical portrait (dy > dx) while still filtering collapsed/OOB eyes! */
+            if (in_roi && eye_span >= 4) {
+                out->crop_req.leye_x   = lx;
+                out->crop_req.leye_y   = ly;
+                out->crop_req.reye_x   = rx;
+                out->crop_req.reye_y   = ry;
+                out->crop_req.has_eyes = 1;
             } else {
                 out->eyes_filtered = 1u;
                 if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
                     hub->geom_zero_eye_filters++;
                 }
+            }
+        } else {
+            out->eyes_filtered = 1u;
+            if (hub && hub->magic == Z8_AI_HUB_MAGIC) {
+                hub->geom_zero_eye_filters++;
             }
         }
     }

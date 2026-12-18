@@ -168,7 +168,8 @@ typedef struct z8_fp_roi_slot {
     int32_t            roi_ry0;     /* Origin Y in Layer 0 NV12 frame */
     int32_t            roi_step;    /* Integer decimation step (>= 1) */
     uint8_t            tear_flag;   /* r108: 1 if l0_tap.seq advanced mid-copy (DMA tear risk!) */
-    uint8_t            _pad_tear[3];
+    uint8_t            rot_mode;    /* 0=raw, 1=CW90 upright, 2=CCW90 upright */
+    uint8_t            _pad_tear[2];
     z8_face_crop_req_t local_req;   /* Bbox & eyes remapped to [0..roi_w, 0..roi_h] */
     _Alignas(16) uint8_t y_buf[Z8_FP_ROI_Y_BYTES];
     _Alignas(16) uint8_t uv_buf[Z8_FP_ROI_UV_BYTES];
@@ -570,6 +571,11 @@ uint8_t  g_fp_host_ss_manual_active = 0u; /* r124 host override: 1 = user L/R ac
 int32_t  g_fp_host_ss_manual_gid    = -1; /* r124 host override: manual_lock_gid */
 uint32_t g_fp_host_ss_manual_reason = 0u; /* r124 host override: 2 = real manual L/R */
 uint32_t g_fp_host_af_area_mode     = Z8_SETDB_AF_AREA_AUTO; /* r124 host override: Photo AF-Area mode */
+uint8_t  g_fp_host_rot_mode         = 0u; /* 0=landscape, 1=CW90 (EXIF 6), 2=CCW90 (EXIF 8) */
+
+void z8_faceprio_worker_set_host_rot_mode(uint8_t rot_mode) {
+    g_fp_host_rot_mode = (rot_mode <= 2u) ? rot_mode : 0u;
+}
 
 void z8_faceprio_worker_set_host_env(const z8_fp_worker_host_env_t *env) {
     g_fp_worker_host_env = *env;
@@ -702,6 +708,9 @@ static inline int w_read_c0_submit(uint64_t *out_seq, uint64_t *out_us) {
 static inline uint32_t w_read_gyro_state(void) {
     return g_fp_host_gyro_state;
 }
+static inline uint8_t w_read_camera_rot_mode(void) {
+    return (g_fp_host_rot_mode <= 2u) ? g_fp_host_rot_mode : 0u;
+}
 
 #else /* Bare-metal Nikon Z8 C3.11 EL1 */
 
@@ -799,6 +808,17 @@ static inline uint32_t w_read_subj_detect_mode(uint32_t is_video) {
 
 static inline uint32_t w_read_gyro_state(void) {
     return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_CV_GYRO_STATE;
+}
+
+/* Native Z8 C3.11 orientation register (0x0A03228244):
+ *   pose == 1 -> EXIF 8 (Rotate 270 CW) -> CCW90 to upright (rot_mode = 2)
+ *   pose == 2 -> EXIF 6 (Rotate 90 CW)  -> CW90  to upright (rot_mode = 1)
+ *   else      -> landscape              -> rot_mode = 0 */
+static inline uint8_t w_read_camera_rot_mode(void) {
+    uint32_t pose = *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A03228244);
+    if (pose == 1u) return 2u;
+    if (pose == 2u) return 1u;
+    return 0u;
 }
 
 /* Lock-free seqlock read of live_runtime->capture.{irq_seq, irq_timestamp} (C0 0x41070030 IRQ) */
@@ -1834,6 +1854,7 @@ static FP_R116_SECTION int en_copy_planes(
     out_slot->roi_rx0  = rx0;
     out_slot->roi_ry0  = ry0;
     out_slot->roi_step = step;
+    out_slot->rot_mode = 0u;
     return 1;
 }
 static FP_R116_SECTION int fp_copy_nv12_roi_planes_locked(
@@ -3566,15 +3587,52 @@ static FP_R116_SECTION void fp_cv_to_lv_crop_req(
     if (lv_w < 24) lv_w = 24;
     if (lv_h < 24) lv_h = 24;
     int32_t side = (lv_w > lv_h) ? lv_w : lv_h;
-    int32_t cy_adj = lv_cy - ((lv_h * Z8_FP_FACEIND_UP_SHIFT_PCT) / 100);
+    int32_t cx_adj = lv_cx;
+    int32_t cy_adj = lv_cy;
+    if (cfg->rot_mode == 2u) {
+        cx_adj = lv_cx + ((lv_w * Z8_FP_FACEIND_UP_SHIFT_PCT) / 100);
+    } else if (cfg->rot_mode == 1u) {
+        cx_adj = lv_cx - ((lv_w * Z8_FP_FACEIND_UP_SHIFT_PCT) / 100);
+    } else {
+        cy_adj = lv_cy - ((lv_h * Z8_FP_FACEIND_UP_SHIFT_PCT) / 100);
+    }
     int32_t half = (side + 1) >> 1;
-    out_req->x0 = fp_clamp_i32(lv_cx - half, 0, cfg->lv_w - 16);
+    out_req->x0 = fp_clamp_i32(cx_adj - half, 0, cfg->lv_w - 16);
     out_req->y0 = fp_clamp_i32(cy_adj - half, 0, cfg->lv_h - 16);
-    out_req->x1 = fp_clamp_i32(lv_cx + half, out_req->x0 + 16, cfg->lv_w);
+    out_req->x1 = fp_clamp_i32(cx_adj + half, out_req->x0 + 16, cfg->lv_w);
     out_req->y1 = fp_clamp_i32(cy_adj + half, out_req->y0 + 16, cfg->lv_h);
     out_req->has_eyes = 0;
     out_req->leye_x = out_req->leye_y = 0;
     out_req->reye_x = out_req->reye_y = 0;
+}
+
+static FP_R124_HIL_FP_SEC int fp_enroll_rotate_nv12_slot(
+    const z8_fp_roi_slot_t *src,
+    z8_fp_roi_slot_t       *dst,
+    uint8_t                 rot_mode
+);
+
+#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+static __attribute__((section(".r463_ext"), noinline, minsize)) void fp_roi_unrot_q12(
+#else
+static void fp_roi_unrot_q12(
+#endif
+    const z8_fp_roi_slot_t *slot,
+    int64_t                 u_q12,
+    int64_t                 v_q12,
+    int64_t                *out_rx_q12,
+    int64_t                *out_ry_q12
+) {
+    if (slot->rot_mode == 1u) {
+        *out_rx_q12 = v_q12;
+        *out_ry_q12 = (((int64_t)slot->roi_w - 1LL) << 12) - u_q12;
+    } else if (slot->rot_mode == 2u) {
+        *out_rx_q12 = (((int64_t)slot->roi_h - 1LL) << 12) - v_q12;
+        *out_ry_q12 = u_q12;
+    } else {
+        *out_rx_q12 = u_q12;
+        *out_ry_q12 = v_q12;
+    }
 }
 
 static FP_463_FS void fp_umeyama_pts_to_cv(
@@ -3590,10 +3648,12 @@ static FP_463_FS void fp_umeyama_pts_to_cv(
     for (uint32_t p = 0u; p < npts; ++p) {
         int64_t ox_q12 = (int64_t)lm5_v2_q12[2u * p + 0u] * 96LL;
         int64_t oy_q12 = (int64_t)lm5_v2_q12[2u * p + 1u] * lm_h;
-        int64_t sx_q12 = (int64_t)xf->tx_q12 +
+        int64_t u_q12 = (int64_t)xf->tx_q12 +
             (((int64_t)xf->a_q12 * ox_q12 - (int64_t)xf->b_q12 * oy_q12) >> 12);
-        int64_t sy_q12 = (int64_t)xf->ty_q12 +
+        int64_t v_q12 = (int64_t)xf->ty_q12 +
             (((int64_t)xf->b_q12 * ox_q12 + (int64_t)xf->a_q12 * oy_q12) >> 12);
+        int64_t sx_q12 = u_q12, sy_q12 = v_q12;
+        fp_roi_unrot_q12(slot, u_q12, v_q12, &sx_q12, &sy_q12);
         int64_t lv_x_q12 = ((int64_t)slot->roi_rx0 << 12) + sx_q12 * (int64_t)slot->roi_step;
         int64_t lv_y_q12 = ((int64_t)slot->roi_ry0 << 12) + sy_q12 * (int64_t)slot->roi_step;
         fp_lv_q12_to_cv(cfg, lv_x_q12, lv_y_q12, &px[p], &py[p]);
@@ -3649,8 +3709,10 @@ static FP_R116_SECTION void fp_slot_to_cv_face_eye(
         have_5pt = 1;
     } else if (has_l5_lm) {
         for (uint32_t p = 0u; p < 5u; ++p) {
-            int64_t sx_q12 = (int64_t)lm_q8[2u * p + 0u] << 4;
-            int64_t sy_q12 = (int64_t)lm_q8[2u * p + 1u] << 4;
+            int64_t u_q12 = (int64_t)lm_q8[2u * p + 0u] << 4;
+            int64_t v_q12 = (int64_t)lm_q8[2u * p + 1u] << 4;
+            int64_t sx_q12 = u_q12, sy_q12 = v_q12;
+            fp_roi_unrot_q12(slot, u_q12, v_q12, &sx_q12, &sy_q12);
             int64_t lv_x_q12 = ((int64_t)slot->roi_rx0 << 12) + sx_q12 * (int64_t)slot->roi_step;
             int64_t lv_y_q12 = ((int64_t)slot->roi_ry0 << 12) + sy_q12 * (int64_t)slot->roi_step;
             fp_lv_q12_to_cv(cfg, lv_x_q12, lv_y_q12, &px[p], &py[p]);
@@ -3666,8 +3728,11 @@ static FP_R116_SECTION void fp_slot_to_cv_face_eye(
         int32_t dx = px[1] - px[0]; if (dx < 0) dx = -dx;
         int32_t dy = py[1] - py[0]; if (dy < 0) dy = -dy;
         int32_t iod = (dx >= dy) ? (dx + (dy >> 1)) : (dy + (dx >> 1));
-        int32_t em_h = mm_y - em_y;
-        if (iod >= 3 && em_h >= 2 && iod <= (cfg->cv_w >> 1) && em_h <= (cfg->cv_h >> 1)) {
+        int32_t em_h = (slot->rot_mode == 2u) ? (em_x - mm_x)
+                     : (slot->rot_mode == 1u) ? (mm_x - em_x)
+                                              : (mm_y - em_y);
+        int32_t em_lim = (slot->rot_mode != 0u) ? (cfg->cv_w >> 1) : (cfg->cv_h >> 1);
+        if (iod >= 3 && em_h >= 2 && iod <= (cfg->cv_w >> 1) && em_h <= em_lim) {
             int32_t s1 = (iod * 23 + 5) / 10;
             int32_t s2 = (em_h * 26 + 5) / 10;
             int32_t side = (s1 > s2) ? s1 : s2;
@@ -3677,8 +3742,10 @@ static FP_R116_SECTION void fp_slot_to_cv_face_eye(
             *out_w  = (int16_t)side;
             *out_h  = (int16_t)side;
 
-            int32_t d_le = px[2] - px[0]; if (d_le < 0) d_le = -d_le;
-            int32_t d_re = px[1] - px[2]; if (d_re < 0) d_re = -d_re;
+            int32_t d_le = (slot->rot_mode != 0u) ? (py[2] - py[0]) : (px[2] - px[0]);
+            int32_t d_re = (slot->rot_mode != 0u) ? (py[1] - py[2]) : (px[1] - px[2]);
+            if (d_le < 0) d_le = -d_le;
+            if (d_re < 0) d_re = -d_re;
             uint32_t pick_r = (d_re > d_le) ? 1u : 0u;
             int32_t fl_w = (cfg->cv_w * 3 + 63) >> 6;
             if (fl_w < 12) fl_w = 12;
@@ -3692,17 +3759,42 @@ static FP_R116_SECTION void fp_slot_to_cv_face_eye(
         }
     }
 
-    int64_t lvx0_q12 = ((int64_t)slot->roi_rx0 + (int64_t)slot->local_req.x0 * slot->roi_step) << 12;
-    int64_t lvy0_q12 = ((int64_t)slot->roi_ry0 + (int64_t)slot->local_req.y0 * slot->roi_step) << 12;
-    int64_t lvx1_q12 = ((int64_t)slot->roi_rx0 + (int64_t)slot->local_req.x1 * slot->roi_step) << 12;
-    int64_t lvy1_q12 = ((int64_t)slot->roi_ry0 + (int64_t)slot->local_req.y1 * slot->roi_step) << 12;
+    /* Rectangle endpoints are half-open. Reflect edges at N, pixel centers at N-1. */
+    int32_t x0 = slot->local_req.x0, x1 = slot->local_req.x1;
+    int32_t y0 = slot->local_req.y0, y1 = slot->local_req.y1;
+    if (slot->rot_mode == 1u) {
+        x0 = slot->local_req.y0;
+        x1 = slot->local_req.y1;
+        y0 = (int32_t)slot->roi_w - slot->local_req.x1;
+        y1 = (int32_t)slot->roi_w - slot->local_req.x0;
+    } else if (slot->rot_mode == 2u) {
+        x0 = (int32_t)slot->roi_h - slot->local_req.y1;
+        x1 = (int32_t)slot->roi_h - slot->local_req.y0;
+        y0 = slot->local_req.x0;
+        y1 = slot->local_req.x1;
+    }
+    int64_t rx0_q12 = (int64_t)x0 * 4096, rx1_q12 = (int64_t)x1 * 4096;
+    int64_t ry0_q12 = (int64_t)y0 * 4096, ry1_q12 = (int64_t)y1 * 4096;
+    int64_t lvx0_q12 = ((int64_t)slot->roi_rx0 << 12) + rx0_q12 * (int64_t)slot->roi_step;
+    int64_t lvy0_q12 = ((int64_t)slot->roi_ry0 << 12) + ry0_q12 * (int64_t)slot->roi_step;
+    int64_t lvx1_q12 = ((int64_t)slot->roi_rx0 << 12) + rx1_q12 * (int64_t)slot->roi_step;
+    int64_t lvy1_q12 = ((int64_t)slot->roi_ry0 << 12) + ry1_q12 * (int64_t)slot->roi_step;
     int32_t cx0, cy0, cx1, cy1;
     fp_lv_q12_to_cv(cfg, lvx0_q12, lvy0_q12, &cx0, &cy0);
     fp_lv_q12_to_cv(cfg, lvx1_q12, lvy1_q12, &cx1, &cy1);
     int32_t bw = fp_clamp_i32(cx1 - cx0, 16, cfg->cv_w >> 1);
     int32_t bh = fp_clamp_i32(cy1 - cy0, 16, cfg->cv_h >> 1);
-    *out_cx = (int16_t)fp_clamp_i32((cx0 + cx1) >> 1, 8, cfg->cv_w - 8);
-    *out_cy = (int16_t)fp_clamp_i32(((cy0 + cy1) >> 1) + ((bh * 14) / 100), 8, cfg->cv_h - 8);
+    int32_t f_cx = (cx0 + cx1) >> 1;
+    int32_t f_cy = (cy0 + cy1) >> 1;
+    if (slot->rot_mode == 2u) {
+        f_cx -= (bw * 14) / 100;
+    } else if (slot->rot_mode == 1u) {
+        f_cx += (bw * 14) / 100;
+    } else {
+        f_cy += (bh * 14) / 100;
+    }
+    *out_cx = (int16_t)fp_clamp_i32(f_cx, 8, cfg->cv_w - 8);
+    *out_cy = (int16_t)fp_clamp_i32(f_cy, 8, cfg->cv_h - 8);
     *out_w  = (int16_t)bw;
     *out_h  = (int16_t)bh;
 }
@@ -6130,6 +6222,7 @@ static int fp_cpu1_worker_tick_body(
     if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, 0)) {
         return -5;
     }
+    coord_cfg.rot_mode = w_read_camera_rot_mode();
 
     /* Wave 2 FACENP_V2 'FN96' eye refinement runs in Photo+People mode only */
     int is_video_mode = (w_read_photo_video_mode() != 0u) ? 1 : 0;
@@ -6351,6 +6444,7 @@ static int fp_cpu1_worker_tick_body(
     uint32_t roi_ok_count = 0u;
     uint32_t db_rois_copied = 0u;
     uint32_t roi_geom_idx[Z8_FP_MAX_ROIS_PER_TICK];
+    uint8_t  roi_want_rot[Z8_FP_MAX_ROIS_PER_TICK];
     int budget_aborted  = 0;
     int scout_copied    = 0;
     int dv_extra_copied = 0;
@@ -6410,6 +6504,7 @@ static int fp_cpu1_worker_tick_body(
                     ctx->rois[roi_ok_count].tear_flag = 1u;
                 }
                 roi_geom_idx[roi_ok_count] = gi;
+                roi_want_rot[roi_ok_count] = geom_res[gi].rot_mode;
                 roi_ok_count++;
                 db_rois_copied++;
             }
@@ -6449,6 +6544,7 @@ static int fp_cpu1_worker_tick_body(
                         ctx->rois[roi_ok_count].tear_flag = 1u;
                     }
                     roi_geom_idx[roi_ok_count] = 0xFFFFFFFFu;
+                    roi_want_rot[roi_ok_count] = coord_cfg.rot_mode;
                     roi_ok_count++;
                     dv_extra_copied = 1;
                 }
@@ -6626,6 +6722,10 @@ static int fp_cpu1_worker_tick_body(
 
     for (uint32_t i = 0u; i < roi_ok_count; ++i) {
         const z8_fp_roi_slot_t *slot = &ctx->rois[i];
+        if ((roi_want_rot[i] == 1u || roi_want_rot[i] == 2u) &&
+            fp_enroll_rotate_nv12_slot(slot, &ctx->rois[4], roi_want_rot[i])) {
+            slot = &ctx->rois[4];
+        }
         z8_nv12_frame_t roi_frame;
         roi_frame.y_plane   = slot->y_buf;
         roi_frame.uv_plane  = slot->uv_buf;
@@ -6703,8 +6803,8 @@ static int fp_cpu1_worker_tick_body(
                     int32_t ady = (dy < 0) ? -dy : dy;
                     int32_t iod = (adx >= ady) ? (adx + (ady >> 1)) : (ady + (adx >> 1));
 
-                    int32_t d_le = pts_cv_x[2] - pts_cv_x[0];
-                    int32_t d_re = pts_cv_x[1] - pts_cv_x[2];
+                    int32_t d_le = (slot->rot_mode != 0u) ? (pts_cv_y[2] - pts_cv_y[0]) : (pts_cv_x[2] - pts_cv_x[0]);
+                    int32_t d_re = (slot->rot_mode != 0u) ? (pts_cv_y[1] - pts_cv_y[2]) : (pts_cv_x[1] - pts_cv_x[2]);
                     if (d_le < 0) d_le = -d_le;
                     if (d_re < 0) d_re = -d_re;
                     uint8_t pick_r = (d_re > d_le) ? 1u : 0u;
@@ -9281,6 +9381,7 @@ static FP_R124_HIL_FP_SEC int fp_enroll_rotate_nv12_slot(
     dst->roi_ry0   = src->roi_ry0;
     dst->roi_step  = src->roi_step;
     dst->tear_flag = src->tear_flag;
+    dst->rot_mode  = rot_mode;
     int32_t bx0 = src->local_req.x0, by0 = src->local_req.y0;
     int32_t bx1 = src->local_req.x1, by1 = src->local_req.y1;
     if (rot_mode == 1u) {
@@ -11306,6 +11407,7 @@ static FP_ENROLL_SECTION int fp_enroll_tick_body(
     if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, 0)) {
         return -5;
     }
+    coord_cfg.rot_mode = w_read_camera_rot_mode();
 
     if (now<ctx->en_last_valid_us || now-ctx->en_last_valid_us>250000u) {
         sh->ux.steady_start_us=0; sh->ux.ready_latched=0;ctx->enroll_pose_valid=0;

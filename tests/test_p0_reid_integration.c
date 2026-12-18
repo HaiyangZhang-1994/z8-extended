@@ -967,6 +967,60 @@ static void test_portrait_fallback_edges(void) {
     puts("[PASS] Portrait fallback ROI edges, both rotations and steps 1..8");
 }
 
+static void test_loose_cold_acquisition(void) {
+    hw463_reset(640u, 426u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    g_hw.fp_state.sim_thresh_q15 = 13107;
+    g_hw.fp_state.margin_q15 = 1966;
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
+    assert(ctx);
+    uint32_t sz = 0;
+    uint8_t *blob = hw463_build_synth_facenp_v3(16u, 0, &sz);
+    hw463_mount_models(blob, sz, 0x50300001u, 1, 1);
+    int8_t fn[128], aux[64];
+    hw463_make_unit_vec(fn, 128u, 0u, 127, 1u, 0);
+    hw463_make_unit_vec(aux, 64u, 2u, 127, 3u, 0);
+    seed_p0_vip_gallery(ctx, 0x50300001u, fn, aux);
+    hook_rig_t rig;
+    init_hook_rig(&rig);
+    hw463_make_unit_vec(g_hw.fn_v3_embed[0], 128u, 0u, 53, 5u, 115);
+    hw463_make_unit_vec(g_hw.a1a_embed[0], 64u, 2u, 53, 6u, 115);
+    g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_LOOSE;
+    ctx->p0_reid.cfg.t_lock_q15 = 13107;
+    assert(fp_acquire_dual_floor(ctx, 0, 15072, 13107, 9830) == 15073);
+    assert(fp_acquire_dual_floor(ctx, 0, 15073, 13107, 9830) == 9830);
+    assert(fp_acquire_dual_floor(ctx, 0, 14000, 15073, 11796) == 11796);
+    assert(fp_acquire_dual_floor(ctx, 0, 14000, 17695, 13762) == 13762);
+    ctx->gallery_v2.persons[0].custom_thresh_q15 = 13500;
+    assert(fp_acquire_dual_floor(ctx, 0, 14000, 13107, 9830) == 9830);
+    ctx->gallery_v2.persons[0].custom_thresh_q15 = 0;
+    ctx->p0_reid.cfg.t_lock_q15 = 14000;
+    assert(fp_acquire_dual_floor(ctx, 0, 14000, 13107, 9830) == 9830);
+    ctx->p0_reid.cfg.t_lock_q15 = 13107;
+    /* Both scores near 0.42 for repeated ticks, then strong A1A only,
+     * then the same weak pair must sustain an existing lock. */
+    for (int tick = 0; tick < 18; ++tick) {
+        if (tick == 6) memcpy(g_hw.a1a_embed[0], aux, sizeof(aux));
+        if (tick == 12) hw463_make_unit_vec(g_hw.a1a_embed[0], 64u, 2u, 53, 6u, 115);
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 192, 128, 56, 56, 0, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (tick < 6) {
+            assert(ctx->p0_reid.state == P0_STATE_UNLOCKED);
+            assert(!rig.p0_mbox.out.blue_box_authorized);
+        }
+        if (tick == 5) assert(ctx->t463.telem_a1a_vetoes > 0);
+        if (tick >= 11) {
+            assert(ctx->p0_reid.state == P0_STATE_LOCKED);
+            assert(rig.p0_mbox.out.active_gid == 0);
+        }
+    }
+    hw463_free_all();
+    puts("[PASS] Loose dual verification rejects repeated weak acquisition, preserves hold");
+}
+
 int main(void) {
     test_portrait_fallback_edges();
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
@@ -981,6 +1035,7 @@ int main(void) {
     test_p0_abi_and_end_to_end(1);
     test_p0_abi_and_end_to_end(0);
     test_module_a_conflict_pause_hardening();
+    test_loose_cold_acquisition();
     printf("=== ALL PHASE 2A P0 INTEGRATION TESTS PASSED ===\n");
     return 0;
 }

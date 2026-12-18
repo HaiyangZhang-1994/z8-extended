@@ -5076,6 +5076,23 @@ static FP_463_CORE void fp_audit_gallery_facenp_trust(
     t->gal_audit_pcs_bad    = t->facenp_pcs_bad;
 }
 
+/* Loose cold acquisition needs at least one standard-strength score.
+ * Reuse A1A's normal veto and margin checks. Do not tighten tracking,
+ * reacquisition, explicit person thresholds or non-default lock levels. */
+static FP_P0_REID_SEC int32_t fp_acquire_dual_floor(
+    const z8_fp_worker_ctx_t *ctx, int32_t person, int32_t fn_sim,
+    int32_t fn_threshold, int32_t dual_floor
+) {
+    if (dual_floor == 9830 && fn_threshold == 13107 &&
+        ctx->p0_reid.state == (uint8_t)P0_STATE_UNLOCKED &&
+        ctx->p0_reid.cfg.t_lock_q15 == 13107 &&
+        ctx->gallery_v2.persons[person].custom_thresh_q15 <= 0 &&
+        fn_sim < Z8_FP_R8_DEFAULT_SIM_THRESH_Q15) {
+        return Z8_FP_R8_DEFAULT_SIM_THRESH_Q15;
+    }
+    return dual_floor;
+}
+
 static inline void fp_a1a_thresholds_for_sens(
     volatile Z8AiUiState *ui,
     int32_t              *out_dual_floor,
@@ -6880,7 +6897,8 @@ static int fp_cpu1_worker_tick_body(
                         roi_ft_flags |= (uint16_t)Z8_FP_FTF_A1A_CHECKED;
                         fp_a1a_probe_t ap;
                         ap.l5_lm_q8 = l5_lm_q8; ap.a1a_emb128 = a1a_emb;
-                        ap.dual_floor = a1a_dual_floor;
+                        ap.dual_floor = fp_acquire_dual_floor(
+                            ctx, m_person, roi_fn_sim, eff_fn_thr, a1a_dual_floor);
                         ap.have_l5_lm = (uint8_t)have_l5_lm; ap.have_a1a_emb = (uint8_t)have_a1a_emb;
                         int v_ok = fp_a1a_verify_candidate(
                             ctx, ui, land5_mdl, a1a_mdl, &roi_frame, slot, m_person, &ap

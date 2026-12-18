@@ -1505,7 +1505,7 @@ static FP_R116_SECTION int en_copy_planes(
     if (y_last_sx >= fw) y_last_sx = fw - 1;
     if (y_last_sx < rx0) y_last_sx = rx0;
     size_t y_row_span = (size_t)(y_last_sx - rx0 + 1);
-    int use_2d_box = (step >= 2 && y_row_span <= 384u) ? 1 : 0;
+    int use_2d_box = (step >= 2 && (y_row_span <= 384u || (out_w <= 64 && y_row_span <= 640u))) ? 1 : 0;
 
     int32_t uv_first_b  = (rx0 >> 1) * 2;
     int32_t uv_last_sux = (rx0 >> 1) + (uv_pairs - 1) * step + uv_tap;

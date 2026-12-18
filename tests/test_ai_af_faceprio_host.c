@@ -182,6 +182,31 @@ static void test_coord_mapper_and_dual_anchor(void) {
     assert(res.has_head == 1u);
     assert(res.rot_mode == 0u);
 
+    /* Small faces can use the full head context. Through the sampling
+     * transition the core grows monotonically and converges to 120%. */
+    head->det_w = head->det_h = 100;
+    int32_t prev = 0;
+    for (int size = 16; size <= 62; ++size) {
+        face->det_w = face->det_h = size;
+        assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+        int32_t side = res.face_lv.x1 - res.face_lv.x0;
+        if (res.face_lv.y1 - res.face_lv.y0 > side) side = res.face_lv.y1 - res.face_lv.y0;
+        int32_t core = res.crop_req.x1 - res.crop_req.x0;
+        assert(res.has_head && core >= prev);
+        if (side <= 100) assert(core == (side * 165 + 50) / 100);
+        if (side >= 104 && side <= 140) assert(core == 168);
+        if (side >= 140) assert(core == (side * 120 + 50) / 100);
+        prev = core;
+    }
+
+    /* A neighbouring head barely overlaps. It must not pull the crop
+     * away from this face, even when both occupy the same group. */
+    face->det_cx = 237; face->det_cy = 126; face->det_w = 50; face->det_h = 45;
+    head->det_cx = 175; head->det_cy = 73; head->det_w = 76; head->det_h = 91;
+    assert(z8_face_geom_resolve_group(&db, 0u, &cfg_photo, &res, NULL) == Z8_GEOM_OK);
+    assert(!res.has_head && res.anchor_mode == Z8_GEOM_ANCHOR_FACE_FALLBACK);
+    assert(res.crop_req.x0 == res.face_lv.x0 && res.crop_req.x1 == res.face_lv.x1);
+
     /* Giant beret/wig HeadInd (2.2x FaceInd) must clamp to 1.20x FaceInd while keeping HeadInd center */
     face->det_cx = 131; face->det_cy = 104; face->det_w = 58; face->det_h = 54;
     head->det_cx = 121; head->det_cy = 83;  head->det_w = 82; head->det_h = 112;

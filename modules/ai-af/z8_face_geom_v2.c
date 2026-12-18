@@ -248,7 +248,15 @@ Z8_GEOM_AUX_SEC static void gm_resolve_oriented_anchor(
         int32_t head_vert  = (eff_rot != 0u) ? hw : hh;
         int32_t head_scale = (head_vert * 92 + 50) / 100;
         int32_t max_scale  = (face_side * 120 + 50) / 100;
-        int32_t anchor_side = gm_clamp_i32(head_scale, face_side, gm_max_i32(face_side, max_scale));
+        /* Restore context for small upright faces. With 25% padding per
+         * edge, a 168 px core fits in four 64 px sampling steps even
+         * after chroma rounding. Taper to the close-up cap continuously.
+         * Keep rotated crops on the conservative branch. */
+        if (eff_rot == 0u) {
+            int32_t wide = (face_side * 165 + 50) / 100;
+            max_scale = gm_max_i32(max_scale, gm_min_i32(wide, 168));
+        }
+        int32_t anchor_side = gm_clamp_i32(head_scale, face_side, max_scale);
         int32_t roi_half = (anchor_side * 60) / 100;
         int32_t anchor_cx, anchor_cy;
 
@@ -375,13 +383,15 @@ z8_geom_status_t z8_face_geom_resolve_group(
         z8_face_map_part_rect(head, cfg, &out->head_lv);
         int32_t hw = out->head_lv.x1 - out->head_lv.x0;
         int32_t hh = out->head_lv.y1 - out->head_lv.y0;
-        int32_t ix0 = gm_max_i32(out->face_lv.x0, out->head_lv.x0);
-        int32_t iy0 = gm_max_i32(out->face_lv.y0, out->head_lv.y0);
-        int32_t ix1 = gm_min_i32(out->face_lv.x1, out->head_lv.x1);
-        int32_t iy1 = gm_min_i32(out->face_lv.y1, out->head_lv.y1);
+        /* A grazing overlap can belong to a neighbouring face. In that case
+         * retain FaceInd and let the face-only path position the crop. */
+        int32_t cx = (out->face_lv.x0 + out->face_lv.x1) / 2;
+        int32_t cy = (out->face_lv.y0 + out->face_lv.y1) / 2;
         int32_t head_side = gm_max_i32(hw, hh);
 
-        if (hw >= 4 && hh >= 4 && ix1 > ix0 && iy1 > iy0 &&
+        if (hw >= 4 && hh >= 4 &&
+            cx >= out->head_lv.x0 && cx < out->head_lv.x1 &&
+            cy >= out->head_lv.y0 && cy < out->head_lv.y1 &&
             head_side >= (face_side * 75) / 100) {
             use_head_dual = 1;
             out->has_head = 1u;

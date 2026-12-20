@@ -38,6 +38,7 @@
 #include "z8_hdf_async.h"
 #include "z8_photo_source.h"
 #include "z8_filmsim_pipeline.h"
+#include "z8_photo_perf_telem.h"
 
 /* ---- Synthetic Z8 Memory / Class 0x24 Reserve-Guarded Pool / Mock Hardware ---- */
 
@@ -106,6 +107,10 @@ typedef struct {
     _Atomic uint32_t rev_fast_started;
     _Atomic uint32_t rev_fast_last_fmt;
     _Atomic uint32_t rev_fast_last_layout;
+
+    /* V71.8 P1 IOMMU 512 MiB boundary spacer-retry & Playback abort injection */
+    _Atomic int      force_straddle_once;
+    _Atomic int      pb_on_read_once;
 } TestEnv;
 
 static uint64_t host_time_us(void *ctx)
@@ -206,7 +211,12 @@ static int host_alloc_slab(void *ctx, uint32_t req, uint32_t min_reserve,
     }
     memset(mem, 0, req);
     e->slabs[slot].cpu = (uint8_t *)mem;
-    e->slabs[slot].dma_base = TEST_DMA_BASE + (uint64_t)slot * UINT64_C(0x200000);
+    if (atomic_exchange(&e->force_straddle_once, 0) != 0) {
+        /* Place slab starting 8 KiB before 512 MiB boundary 0x8A0000000 (straddles Y!) */
+        e->slabs[slot].dma_base = UINT64_C(0x89FFFE000);
+    } else {
+        e->slabs[slot].dma_base = TEST_DMA_BASE + (uint64_t)slot * UINT64_C(0x200000);
+    }
     e->slabs[slot].size = req;
     e->slabs[slot].in_use = 1;
     e->c24_used += req;
@@ -300,7 +310,10 @@ static int h_create(void *ctx, const char *p, int *fd_out)
 
 static int h_read(void *ctx, int fd, void *buf, size_t len, size_t *got)
 {
-    (void)ctx;
+    TestEnv *e = (TestEnv *)ctx;
+    if (e && atomic_exchange(&e->pb_on_read_once, 0) != 0) {
+        atomic_store_explicit(&e->playback_view, 1, memory_order_release);
+    }
     ssize_t r = read(fd, buf, len);
     if (r < 0) return -1;
     *got = (size_t)r;
@@ -2096,6 +2109,66 @@ static void test_review_fast_post_grade_nv16_nv12_hif10_and_cancel(void)
     cleanup_env(&e);
 }
 
+/* ---- Scenario 10: V71.8 HDA1 P1 Spacer-Retry, Non-Straddling Slot Pick & Playback Match Abort ---- */
+static void test_p1_spacer_retry_non_straddle_and_pb_abort(void)
+{
+    TestEnv e;
+    Z8HdfAsyncEngine eng;
+    init_env(&e, &eng);
+    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+    uint32_t prev_spacer = fpt->hda_spacer_retries;
+    uint32_t prev_non_straddle = fpt->hda_non_straddle_picks;
+    uint32_t prev_pb_aborts = fpt->hda_pb_match_aborts;
+    Z8FilmSimConfig cfg = make_hdf_cfg();
+
+    /* 10a. First allocation straddles 0x8A0000000 -> spacer-retry MUST obtain non-straddling DMA,
+     *      release the straddling block cleanly (0 leak), preserve playback_reserve_bytes,
+     *      and increment FPT1 hda_spacer_retries! */
+    atomic_store(&e.force_straddle_once, 1);
+    assert(run_stock_shot(&e, 201u, &cfg, 0, 0, NULL) == 1);
+    assert(fpt->hda_spacer_retries == prev_spacer + 1u);
+    assert(eng.slots[0].blk.dma == TEST_DMA_BASE + UINT64_C(0x200000));
+    /* Drain Shot 201 while testing Playback-responsive abort inside hda_match_stock()! */
+    atomic_store(&e.pb_on_read_once, 1);
+    int stepped = z8_hdf_async_worker_step(&eng); /* grades Shot 201 */
+    assert(stepped == 1);
+    /* Next step attempts commit -> h_read triggers playback_view=1 mid-match_stock -> early abort! */
+    (void)z8_hdf_async_worker_step(&eng);
+    assert(fpt->hda_pb_match_aborts >= prev_pb_aborts + 1u);
+    /* Shot 201 must STILL be pending (NOT lost or corrupted!), and commits cleanly once Playback ends! */
+    JpgVerify v_mid = verify_nikon_pair(&e, 201u);
+    assert(v_mid.valid && v_mid.has_hdf == 0);
+    atomic_store(&e.playback_view, 0);
+    while (z8_hdf_async_worker_step(&eng) != 0) {}
+    JpgVerify v_done = verify_nikon_pair(&e, 201u);
+    assert(v_done.valid && v_done.mpf_valid && v_done.has_hdf == 1);
+
+    /* 10b. 2-pass non-straddling FREE-slot preference: mark Slot 0 as straddling 0x8A0000000
+     *      and allocate Slot 1 cleanly -> next capture MUST pick Slot 1 over Slot 0! */
+    assert(eng.slots[0].state == Z8_HDA_SLOT_FREE);
+    eng.slots[0].blk.dma = UINT64_C(0x89FFFE000);
+    assert(eng.slots[1].state == Z8_HDA_SLOT_UNALLOC);
+    /* Pre-populate Slot 1 with a non-straddling FREE slab */
+    assert(host_alloc_slab(&e, TEST_SLOT_SZ, TEST_PB_RES, &eng.slots[1].blk) == 1);
+    eng.slots[1].state = Z8_HDA_SLOT_FREE;
+    assert(run_stock_shot(&e, 202u, &cfg, 0, 0, NULL) == 1);
+    assert(fpt->hda_non_straddle_picks >= prev_non_straddle + 1u);
+    assert(fpt->hda_last_slot_idx == 1u);
+    /* Restore Slot 0 mock DMA so cleanup/suspend finds its original handle cleanly */
+    eng.slots[0].blk.dma = ((MockSlab *)eng.slots[0].blk.handle)->dma_base;
+
+    while (z8_hdf_async_worker_step(&eng) != 0) {}
+    JpgVerify v202 = verify_nikon_pair(&e, 202u);
+    assert(v202.valid && v202.has_hdf == 1);
+    assert(z8_hdf_async_hard_suspend(&eng, 1000u) == 0u);
+    assert(e.c24_used == 0u && e.c24_allocs == e.c24_frees);
+    printf("[PASS] V71.8 P1 Spacer-Retry (%u) + Non-Straddle Pick (%u) + Playback Match Abort (%u)\n",
+           fpt->hda_spacer_retries - prev_spacer,
+           fpt->hda_non_straddle_picks - prev_non_straddle,
+           fpt->hda_pb_match_aborts - prev_pb_aborts);
+    cleanup_env(&e);
+}
+
 int main(void)
 {
     test_burst10_immediate_playback();
@@ -2107,6 +2180,7 @@ int main(void)
     test_hda_auto_review_priority_and_pin_race();
     test_overflow_burst_flag_queue_and_pairq_barrier();
     test_review_fast_post_grade_nv16_nv12_hif10_and_cancel();
-    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION + 3-MPF + REVIEW + FLAG QUEUE TESTS PASSED!\n");
+    test_p1_spacer_retry_non_straddle_and_pb_abort();
+    printf("ALL ASYNC HDF BURST 10/20/50 + ISOLATION + 3-MPF + REVIEW + FLAG QUEUE + P1 TESTS PASSED!\n");
     return 0;
 }

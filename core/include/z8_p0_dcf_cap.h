@@ -2,7 +2,7 @@
  * Nikon Z8 C 4.71 P0 r4 — Independent Shoot-Photo DCF Write-Complete Mailbox ('P0DC')
  *
  * Placement inside verified boot-cleared static DRAM gap (0x0A1171FC00..0x0A1171FCFF, 256 B):
- *   - Clear of P0_A0_TELEM (0x0A1171FA00..FABF) AND clear of Core2 'C2L3' (0x0A1171FA00..FBFF).
+ *   - Clear of P0_A0_TELEM (0x0A1171FA00..FABF) AND clear of Core2 'C2L3' (0x0A1171FE00..FEFF).
  *   - Strictly 0 LL/SC (pure ldar/stlr + dmb), single-writer per 64 B cache line:
  *       Line 0 (+0x00..0x3F): Writer = CPU0/Menu (z8_fp_photo_session arm/disarm)
  *       Line 1 (+0x40..0x7F): Writer = DCF Writer Task (src-fix37 open/finalize/event/close)

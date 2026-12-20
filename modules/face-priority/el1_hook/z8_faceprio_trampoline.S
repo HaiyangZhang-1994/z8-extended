@@ -120,3 +120,90 @@ z8_faceprio_a0_post_sync_trampoline:
     ret
 
     .size   z8_faceprio_a0_post_sync_trampoline, . - z8_faceprio_a0_post_sync_trampoline
+
+/*
+ * Hook Site C2V-1 (j10 Conditional Video Core 2 Keep-On):
+ *   ROM VA:      0x40FEBC68 (only reached when cv_mode > 0x212 = Video mode!)
+ *   Original:    0x97F2933A (bl #0x40c90950 ; DspFramework_PowerOffCore(2, 0x40FEB41C))
+ *   Patched:     bl z8_c2_video_power_trampoline (direct -5.4 MiB BL into .menu_aux)
+ *   Contract:    x0 = 2 (core_id), x1 = 0x40FEB41C (cb); return value ignored.
+ *                z8_c2_video_hook1_decide_c() returns:
+ *                  > 0 : tail-branch to 0x40C908A0 (DspFramework_StartCore(2, cb))
+ *                 == 0 : tail-branch to 0x40C90950 (stock DspFramework_PowerOffCore(2, cb))
+ *                  < 0 : busy defer (return cleanly without disturbing inflight Slot 35)
+ *                0 FP, 0 SIMD, 0 Q-spills, 0 literal pools, 16-byte stack aligned.
+ */
+    .section .menu_aux.c2vid, "ax", @progbits
+    .align 2
+    .global z8_c2_video_power_trampoline
+    .type   z8_c2_video_power_trampoline, %function
+
+z8_c2_video_power_trampoline:
+    sub     sp, sp, #32
+    stp     x0,  x1,  [sp, #0]
+    stp     x29, x30, [sp, #16]
+    add     x29, sp,  #16
+
+    bl      z8_c2_video_hook1_decide_c
+    mov     w9, w0
+
+    ldp     x29, x30, [sp, #16]
+    ldp     x0,  x1,  [sp, #0]
+    add     sp, sp, #32
+
+    cmp     w9, #0
+    b.lt    .Lz8_c2v_hook1_defer
+    b.gt    .Lz8_c2v_hook1_start
+
+    /* Stock DspFramework_PowerOffCore(2, 0x40FEB41C) */
+    movz    x16, #0x0950
+    movk    x16, #0x40c9, lsl #16
+    br      x16
+
+.Lz8_c2v_hook1_start:
+    /* Keep Core 2 running in Video for Slot 35 FACENP V3: DspFramework_StartCore(2, 0x40FEB41C) */
+    movz    x16, #0x08a0
+    movk    x16, #0x40c9, lsl #16
+    br      x16
+
+.Lz8_c2v_hook1_defer:
+    ret
+
+    .size   z8_c2_video_power_trampoline, . - z8_c2_video_power_trampoline
+
+/*
+ * Hook Site C2V-2 (j10 Video Slot 31/32 Mask & Dynamic Core 2 Wake/Sleep):
+ *   ROM VA:      0x40FEBC88
+ *   Original:    0x97F50037 (bl #0x40d2bd64 ; pol_flg(x21+0x1d8, 0x200000, 0, 0))
+ *   Patched:     bl z8_c2_video_pol_flg_trampoline (direct -5.4 MiB BL into .menu_aux)
+ *   Contract:    x0..x3 = args to 0x40D2BD64; x19 = req struct; x21 = CvAlgorithmService (0x0A03BD25D0).
+ *                Calls stock 0x40D2BD64 first, then z8_c2_video_hook2_pol_flg_c(x19, x21, w0):
+ *                  - Photo (cv_mode <= 0x212): returns stock w0 untouched.
+ *                  - Video (cv_mode >  0x212): ALWAYS returns 0 (so 0x40FEBC90 -> 0x40FEBCB0 clears
+ *                    bits 2 & 4 of [x19,#0x28], keeping Slot 31/32 100% disabled), AND clears
+ *                    *(u8*)(x21+0x15C8) on live VIP/subject toggles so next CV frame runs Hook 1.
+ *                0 FP, 0 SIMD, 0 Q-spills, 0 literal pools, 16-byte stack aligned.
+ */
+    .align 2
+    .global z8_c2_video_pol_flg_trampoline
+    .type   z8_c2_video_pol_flg_trampoline, %function
+
+z8_c2_video_pol_flg_trampoline:
+    sub     sp, sp, #16
+    stp     x29, x30, [sp, #0]
+    mov     x29, sp
+
+    movz    x16, #0xbd64
+    movk    x16, #0x40d2, lsl #16
+    blr     x16
+
+    mov     w2, w0
+    mov     x0, x19
+    mov     x1, x21
+    bl      z8_c2_video_hook2_pol_flg_c
+
+    ldp     x29, x30, [sp, #0]
+    add     sp, sp, #16
+    ret
+
+    .size   z8_c2_video_pol_flg_trampoline, . - z8_c2_video_pol_flg_trampoline

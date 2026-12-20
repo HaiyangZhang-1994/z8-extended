@@ -5,6 +5,7 @@
  * zero writable .data/.bss, zero libc heap calls.
  */
 #include "z8_xm6_bridge.h"
+#include "z8_photo_perf_telem.h"
 #include "z8_native_photo_platform.h"
 #include "z8_filmsim_stages.h"
 #include <string.h>
@@ -678,15 +679,12 @@ static int xm6_try_acquire_core0_live(struct z8_xm6_bridge *b, uint32_t wait_ms)
             }
             __atomic_store_n(&b->xm6_busy, 0U, __ATOMIC_RELEASE);
         }
-        /* V71.7-r19: Still strips yield Core 0 every ~19 ms; wait up to 26 ms when a Still
-         * is active so Live/Layer 0 grabs its 5.5 ms slot cleanly instead of instant-skipping!
-         * Still fast-skip immediately on pool_suspend or tripped hard breaker. */
-        uint32_t eff_wait = (__atomic_load_n(&b->still_in_flight, __ATOMIC_ACQUIRE) != 0U &&
-                             wait_ms > 0U && wait_ms < 26U)
-                                ? 26U
-                                : wait_ms;
-        uint64_t limit_us = (uint64_t)eff_wait * 1000ULL;
-        if (eff_wait == 0U || t >= eff_wait ||
+        /* Caller chooses wait_ms explicitly: Live Photo (is_preview==0) passes 26 ms
+         * during still_in_flight to interleave cleanly; EVF/LCD preview (is_preview!=0)
+         * passes 0 ms during still_in_flight so Still finishes without Core 0 yields.
+         * Always fast-skip immediately on pool_suspend or tripped hard breaker. */
+        uint64_t limit_us = (uint64_t)wait_ms * 1000ULL;
+        if (wait_ms == 0U || t >= wait_ms ||
             __atomic_load_n(&b->pool_suspended, __ATOMIC_ACQUIRE) != 0U ||
             __atomic_load_n(&b->breaker_tripped, __ATOMIC_ACQUIRE) != 0U) {
             if (counted_waiter) {
@@ -1539,14 +1537,14 @@ static uint32_t xm6_max_rows_in_win(const struct z8_xm6_bridge *b,
 }
 
 /* Cap Stage 3 HDF / Fused HDF+Grain row strip [r0 .. r0 + want_rows) so src_y, src_c,
- * dst_y, dst_c (including 1-row bottom halo when fused_grain && blur==3) each translate
- * contiguously inside one Core 0 IOMMU window without straddling 512 MiB. */
+ * dst_y, dst_c (including 0..4 bottom halo rows when fused_grain blur in {3,5,7,9}) each
+ * translate contiguously inside one Core 0 IOMMU window without straddling 512 MiB. */
 static uint32_t xm6_cap_strip_for_512m(const struct z8_xm6_bridge *b,
                                        uint64_t src_y_dma, uint64_t src_c_dma,
                                        uint64_t dst_y_dma, uint64_t dst_c_dma,
                                        uint32_t width, uint32_t height,
                                        uint32_t y_stride, uint32_t c_stride,
-                                       int is_nv12, int need_bottom_halo,
+                                       int is_nv12, uint32_t bottom_halo_rows,
                                        uint32_t r0, uint32_t want_rows,
                                        uint32_t *sy_dsp_out, uint32_t *sc_dsp_out,
                                        uint32_t *dy_dsp_out, uint32_t *dc_dsp_out)
@@ -1575,20 +1573,23 @@ static uint32_t xm6_cap_strip_for_512m(const struct z8_xm6_bridge *b,
                             ? ((c_r0 + dc_max >= ch) ? (height - r0) : (dc_max * 2U))
                             : dc_max;
 
-    /* Source Y & C (with optional +1 bottom halo row for fused blur == 3) */
-    uint32_t y_last_excl = (need_bottom_halo && r0 + want_rows < height)
-                               ? (r0 + want_rows + 1U)
-                               : (r0 + want_rows);
+    /* Source Y & C (with optional +bottom_halo_rows for fused blur in {3,5,7,9}) */
+    uint32_t y_last_excl = r0 + want_rows;
+    if (bottom_halo_rows > 0U && y_last_excl < height) {
+        y_last_excl = (y_last_excl + bottom_halo_rows < height)
+                          ? (y_last_excl + bottom_halo_rows)
+                          : height;
+    }
     uint32_t sy_want = y_last_excl - r0;
     uint32_t sy_max  = xm6_max_rows_in_win(b, src_y_dma, y_stride, width, r0, sy_want, &sy_dsp);
     if (!sy_max) {
         return 0U;
     }
     uint32_t sy_allow;
-    if (!need_bottom_halo || r0 + sy_max >= height) {
+    if (bottom_halo_rows == 0U || r0 + sy_max >= height) {
         sy_allow = (r0 + sy_max >= height) ? (height - r0) : sy_max;
     } else {
-        sy_allow = (sy_max > 1U) ? (sy_max - 1U) : 0U;
+        sy_allow = (sy_max > bottom_halo_rows) ? (sy_max - bottom_halo_rows) : 0U;
     }
 
     uint32_t c_last_excl = is_nv12 ? ((y_last_excl + 1U) >> 1) : y_last_excl;
@@ -1598,14 +1599,15 @@ static uint32_t xm6_cap_strip_for_512m(const struct z8_xm6_bridge *b,
         return 0U;
     }
     uint32_t sc_allow;
-    if (!need_bottom_halo || c_r0 + sc_max >= ch) {
+    if (bottom_halo_rows == 0U || c_r0 + sc_max >= ch) {
         sc_allow = is_nv12
                        ? ((c_r0 + sc_max >= ch) ? (height - r0) : (sc_max * 2U))
                        : sc_max;
     } else if (is_nv12) {
-        sc_allow = (sc_max > 1U) ? ((sc_max - 1U) * 2U) : 0U;
+        uint32_t y_span_c = sc_max * 2U;
+        sc_allow = (y_span_c > bottom_halo_rows) ? (y_span_c - bottom_halo_rows) : 0U;
     } else {
-        sc_allow = (sc_max > 1U) ? (sc_max - 1U) : 0U;
+        sc_allow = (sc_max > bottom_halo_rows) ? (sc_max - bottom_halo_rows) : 0U;
     }
 
     uint32_t cap = want_rows;
@@ -1867,7 +1869,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
 
     Z8Xm6GrainIn gpreset;
     memset(&gpreset, 0, sizeof(gpreset));
-    int need_bottom_halo = 0;
+    uint32_t bottom_halo_rows = 0U;
     if (fused_grain) {
         if (!xm6_validate_zfg1_header(zf_raw_buf) ||
             intensity == 0U || intensity > Z8_ZF_INTENSITY_MAX ||
@@ -1877,10 +1879,12 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         z8_xm6_fill_grain_preset(&gpreset, intensity, size, reduced_res,
                                  blur_mode, prng_seed, 0U, 0U);
         if (gpreset.bypass_flag != 0 ||
-            (gpreset.blur_kernel_size != 0U && gpreset.blur_kernel_size != 3U)) {
+            (is_10bit && gpreset.blur_kernel_size != 0U) ||
+            gpreset.blur_kernel_size >= 10U ||
+            (((0x2A9U >> gpreset.blur_kernel_size) & 1U) == 0U)) {
             return Z8_XM6_STILL_FALLBACK_CLEAN;
         }
-        need_bottom_halo = (gpreset.blur_kernel_size == 3U) ? 1 : 0;
+        bottom_halo_rows = xm6_grain_blur_rtot(gpreset.blur_kernel_size);
     }
 
     int in_place = (xm6_strip_cpu_alias(src_y_dma) == xm6_strip_cpu_alias(dst_y_dma) &&
@@ -1922,7 +1926,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
             uint32_t rcnt = xm6_cap_strip_for_512m(b, src_y_dma, src_c_dma,
                                                    dst_y_dma, dst_c_dma,
                                                    row_bytes, height, y_stride, c_stride,
-                                                   is_nv12, need_bottom_halo,
+                                                   is_nv12, bottom_halo_rows,
                                                    r0, want, 0, 0, 0, 0);
             if (!rcnt) {
                 z8_xm6_record_fallback(b, Z8_XM6_ERR_IOMMU_OOB);
@@ -1987,6 +1991,11 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
             *elapsed_us_out = dt_us;
         }
         if (err == Z8_XM6_ERR_OK) {
+            if (fused_grain && gpreset.blur_kernel_size >= 5U) {
+                volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+                z8_fpt_inc(&fpt->fused_med_large_ok);
+                z8_fpt_touch(fpt);
+            }
             return Z8_XM6_STILL_OK;
         }
         return xm6_map_still_step_err(b, err, dsp_st, hung_dma, 0);
@@ -2130,7 +2139,7 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         uint32_t rcnt = xm6_cap_strip_for_512m(b, src_y_dma, src_c_dma,
                                                dst_y_dma, dst_c_dma,
                                                row_bytes, height, y_stride, c_stride,
-                                               is_nv12, need_bottom_halo,
+                                               is_nv12, bottom_halo_rows,
                                                r0, want,
                                                &sy_dsp, &sc_dsp, &dy_dsp, &dc_dsp);
         if (!rcnt) {
@@ -2211,6 +2220,11 @@ static int xm6_still_hdf_exec(struct z8_xm6_bridge *b, uint8_t xm6_mode,
         xm6_release_core0(b);
     }
     __atomic_fetch_sub(&b->still_in_flight, 1U, __ATOMIC_RELEASE);
+    if (fused_grain && gpreset.blur_kernel_size >= 5U) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        z8_fpt_inc(&fpt->fused_med_large_ok);
+        z8_fpt_touch(fpt);
+    }
     if (elapsed_us_out) {
         *elapsed_us_out = (total_dt_us > UINT32_MAX) ? UINT32_MAX : (uint32_t)total_dt_us;
     }
@@ -2534,13 +2548,20 @@ int xm6_live_or_preview_hdf_begin_internal(struct z8_xm6_bridge *b, uint8_t xm6_
         return Z8_XM6_LIVE_FALLBACK;
     }
 
-    /* V71.7-r19: Still strips yield Core 0 every ~19 ms; wait up to 26 ms when a Still
-     * is in flight so Live/Layer 0 grabs its 5.5 ms slot cleanly instead of instant-skipping!
-     * Still fast-skip immediately (0 ms) whenever pool_suspend is active. */
+    /* Live Photo (is_preview==0) waits up to 26 ms during still_in_flight to grab an
+     * interleaved slot cleanly; EVF/LCD WYSIWYG preview (is_preview!=0) uses 0 ms non-blocking
+     * try-lock during still_in_flight so Still finishes ~340 ms/shot faster with 0 yields
+     * (layer0_provider.c skips slow ARM NEON HDF on busy frames so EVF stays 60 fps fluid). */
     if (__atomic_load_n(&b->pool_suspended, __ATOMIC_ACQUIRE) != 0U) {
         return Z8_XM6_LIVE_FALLBACK;
     }
     uint32_t still_busy = __atomic_load_n(&b->still_in_flight, __ATOMIC_ACQUIRE);
+    if (is_preview && still_busy != 0U) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        z8_fpt_inc(&fpt->wysiwyg_burst_skips);
+        z8_fpt_touch(fpt);
+        return Z8_XM6_LIVE_FALLBACK;
+    }
 
     /* Hoist pre-submit D-Cache clean+invalidate BEFORE xm6_busy (buffers are caller-private),
      * overlapping 0.2 ms cache flush with any active peer XM6 job and shortening lock hold! */
@@ -2551,10 +2572,16 @@ int xm6_live_or_preview_hdf_begin_internal(struct z8_xm6_bridge *b, uint8_t xm6_
     }
 
     uint32_t wait_ms = (still_busy != 0U)
-                           ? (is_preview ? 6U : 26U)
+                           ? (is_preview ? 0U : 26U)
                            : (is_preview ? Z8_XM6_PREVIEW_WAIT_MS : Z8_XM6_LIVE_WAIT_MS);
     if (!xm6_try_acquire_core0_live(b, wait_ms)) {
-        z8_xm6_record_fallback(b, Z8_XM6_ERR_BUSY);
+        if (is_preview && still_busy != 0U) {
+            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+            z8_fpt_inc(&fpt->wysiwyg_burst_skips);
+            z8_fpt_touch(fpt);
+        } else {
+            z8_xm6_record_fallback(b, Z8_XM6_ERR_BUSY);
+        }
         return Z8_XM6_LIVE_FALLBACK;
     }
     if (!xm6_core0_hw_present_ready(b, xm6_mode) ||

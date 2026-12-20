@@ -595,6 +595,171 @@ def load_ttf_source(path, wght=380.0, ttc_index=0):
     return TtfSource(raw, ttc_index=ttc_index), applied_wght
 
 
+def rotate_closed(contours):
+    """Choose an on-curve origin per closed contour, preserving path and winding.
+
+    Keep a cost for every possible last point and width pair. This proxy
+    ignores the 64-point run limit. shorter_record enforces it exactly.
+    """
+    states = [((0, 0), (1, 1, 1, 1), [])]
+    for contour in contours:
+        next_states = []
+        for k, (x, y, on) in enumerate(contour):
+            if not on:
+                continue
+
+            def join(state):
+                (u, v), costs, _ = state
+                return (
+                    min(costs),
+                    costs[0],
+                    costs[1] if -128 <= x - u <= 127 else 99999,
+                    costs[2] if -128 <= y - v <= 127 else 99999,
+                    costs[3]
+                    if -128 <= x - u <= 127 and -128 <= y - v <= 127
+                    else 99999,
+                )
+
+            scores = [join(s) for s in states]
+            # Include both opening a new span and extending an equal-width span.
+            costs = []
+            origins = []
+            for kind, width in enumerate((4, 3, 3, 2)):
+                vals = []
+                for i, ((u, v), _, _) in enumerate(states):
+                    if kind & 1 and not -128 <= x - u <= 127:
+                        continue
+                    if kind & 2 and not -128 <= y - v <= 127:
+                        continue
+                    j = (
+                        states[i][1].index(scores[i][0])
+                        if scores[i][0] + 1 < scores[i][kind + 1]
+                        else kind
+                    )
+                    vals.append(
+                        (min(scores[i][0] + 1, scores[i][kind + 1]) + width, (i, j))
+                    )
+                value, origin = min(vals, default=(99999, (0, 0)))
+                costs.append(value)
+                origins.append(origin)
+            path = contour[k:] + contour[:k]
+            for u, v, _ in path[1:]:
+                smallx = -128 <= u - x <= 127
+                smally = -128 <= v - y <= 127
+                least = min(costs)
+                index = origins[costs.index(least)]
+                for kind, width in enumerate((4, 3, 3, 2)):
+                    if (kind & 1 and not smallx) or (kind & 2 and not smally):
+                        costs[kind] = 99999
+                        continue
+                    if costs[kind] > least + 1:
+                        costs[kind] = least + 1
+                        origins[kind] = index
+                    costs[kind] += width
+                x, y = u, v
+            # Store all four backpointers for this possible ending coordinate.
+            next_states.append(
+                (
+                    (x, y),
+                    costs,
+                    [
+                        (states[i][2][j] if states[i][2] else []) + [path]
+                        for i, j in origins
+                    ],
+                )
+            )
+        states = next_states
+    _, _, _, result = min(
+        (cost, i, j, paths[j])
+        for i, (_, costs, paths) in enumerate(states)
+        for j, cost in enumerate(costs)
+    )
+    return result
+
+
+def canonical(g):
+    contours = []
+    for c in g["contours"]:
+        contours.append(min(c[k:] + c[:k] for k in range(len(c))))
+    return dict(g, contours=contours)
+
+
+def shorter_record(record, contours):
+    """Minimize serialized width + descriptor cost with 1..64 points per span."""
+    points = [p for contour in contours for p in contour]
+    start = (
+        18
+        + (len(contours) - 1) * (1 if len(points) <= 255 else 2)
+        + (len(points) + 7) // 8
+    )
+    deltas = [
+        (x - u, y - v) for (x, y, _), (u, v, _) in zip(points, [(0, 0, 1)] + points)
+    ]
+    options = [(0, 4, "<hh"), (64, 3, "<hb"), (128, 3, "<bh"), (192, 2, "<bb")]
+    from collections import deque
+
+    windows = [deque() for _ in options]
+    best = [(0, None, None)]
+    for i, (dx, dy) in enumerate(deltas):
+        candidate = (10**9,)
+        for q, (flag, width, fmt) in zip(windows, options):
+            if (flag & 128 and not -128 <= dx <= 127) or (
+                flag & 64 and not -128 <= dy <= 127
+            ):
+                q.clear()
+                continue
+            score = best[i][0] - i * width
+            while q and q[-1][0] > score:
+                q.pop()
+            q.append((score, i))
+            if q[0][1] <= i - 64:
+                q.popleft()
+            cost, j = q[0]
+            candidate = min(candidate, (cost + 1 + width * (i + 1), j, (flag, fmt)))
+        best.append(candidate)
+    assert best[-1][0] <= len(record) - start - 2
+    if best[-1][0] == len(record) - start - 2:
+        return record
+    spans = []
+    end = len(points)
+    while end:
+        _, j, (flag, fmt) = best[end]
+        spans.append(
+            (flag + end - j - 1, b"".join(struct.pack(fmt, *d) for d in deltas[j:end]))
+        )
+        end = j
+    spans.reverse()
+    return (
+        record[:start]
+        + struct.pack("<H", len(spans))
+        + bytes(x for x, _ in spans)
+        + b"".join(b for _, b in spans)
+    )
+
+
+def compact(blob):
+    cmap, offs = parse_stock_hif_cmap_and_glyphs(blob)
+    records = {}
+    for cp, gid in cmap.items():
+        glyph, end = decode_hif_glyph(blob, offs[gid])
+        assert glyph["flags"] in (FULL_WIDTH, HALF_WIDTH) and glyph["contours"]
+        original = shorter_record(blob[offs[gid] : end], glyph["contours"])
+        rotated = rotate_closed(glyph["contours"])
+        encoded = encode_hif_glyph(
+            rotated, glyph["flags"], 2048 if glyph["flags"] == FULL_WIDTH else 1024
+        )
+        alternative = shorter_record(encoded, rotated)
+        records[cp] = min((original, alternative), key=len)
+    result = build_hif_blob(records, blob[offs[0] : offs[1]])
+    new, where = parse_stock_hif_cmap_and_glyphs(result[0])
+    assert new == cmap and set(where) == set(offs)
+    for gid in offs:
+        assert canonical(decode_hif_glyph(blob, offs[gid])[0]) == canonical(
+            decode_hif_glyph(result[0], where[gid])[0]
+        )
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--stock-main', type=Path, required=True)
@@ -714,6 +879,11 @@ def main():
     chosen1, blob_ext1, runs1, ranges1, rest = pack_into_budget(ordered_cps, MAX_BLOB_1)
     chosen2, blob_ext2, runs2, ranges2, leftover = pack_into_budget(rest, MAX_BLOB_2)
 
+    # Preserve the original glyph selection, including all optional characters.
+    blob_ext1, runs1, ranges1 = compact(blob_ext1)
+    blob_ext2, runs2, ranges2 = compact(blob_ext2)
+    limit1, limit2 = 0x4094B000 - 0x408C6000, 0x40BFB000 - 0x40B8A000
+    assert len(blob_ext1) <= limit1 and len(blob_ext2) <= limit2
     # Verify zero overlap between CJK_EXT_1 and CJK_EXT_2
     assert not (set(chosen1.keys()) & set(chosen2.keys()))
 
@@ -727,11 +897,11 @@ def main():
     missing_punct = [c for c in CJK_PUNCTUATION if ord(c) not in covered_zh_cn and encode_cp(ord(c)) is not None]
 
     print(f"\n=== PACKED RESULTS ===")
-    print(f"CJK_EXT_1: {len(chosen1)} glyphs, {len(blob_ext1):,} / {MAX_BLOB_1:,} B "
-          f"({len(blob_ext1)/1024:.1f} KiB, free={MAX_BLOB_1-len(blob_ext1):,} B), "
+    print(f"CJK_EXT_1: {len(chosen1)} glyphs, {len(blob_ext1):,} / {limit1:,} B "
+          f"({len(blob_ext1)/1024:.1f} KiB, free={limit1-len(blob_ext1):,} B), "
           f"cmap_runs={runs1}, index_ranges={ranges1}")
-    print(f"CJK_EXT_2: {len(chosen2)} glyphs, {len(blob_ext2):,} / {MAX_BLOB_2:,} B "
-          f"({len(blob_ext2)/1024:.1f} KiB, free={MAX_BLOB_2-len(blob_ext2):,} B), "
+    print(f"CJK_EXT_2: {len(chosen2)} glyphs, {len(blob_ext2):,} / {limit2:,} B "
+          f"({len(blob_ext2)/1024:.1f} KiB, free={limit2-len(blob_ext2):,} B), "
           f"cmap_runs={runs2}, index_ranges={ranges2}")
     print(f"Total new glyphs in ROM: {len(chosen1) + len(chosen2):,}")
     print(f"GB2312 Level-1 coverage (zh-CN): {len(gb1) - len(missing_gb1)} / {len(gb1)} (missing={len(missing_gb1)})")
@@ -757,11 +927,11 @@ def main():
         'simplify_tol': args.simplify_tol,
         'fit': dict(xscale=xscale, yscale=yscale, dx=dx, dy=dy, shared_han=nfit),
         'cjk_ext_1': dict(
-            address='0x408c6000', max_bytes=MAX_BLOB_1, bytes=len(blob_ext1),
+            address='0x408c6000', max_bytes=limit1, bytes=len(blob_ext1),
             glyphs=len(chosen1), cmap_runs=runs1, index_ranges=ranges1,
         ),
         'cjk_ext_2': dict(
-            address='0x40b8a000', max_bytes=MAX_BLOB_2, bytes=len(blob_ext2),
+            address='0x40b8a000', max_bytes=limit2, bytes=len(blob_ext2),
             glyphs=len(chosen2), cmap_runs=runs2, index_ranges=ranges2,
         ),
         'total_new_glyphs': len(chosen1) + len(chosen2),

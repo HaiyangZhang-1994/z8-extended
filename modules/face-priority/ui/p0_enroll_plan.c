@@ -196,6 +196,64 @@ static int32_t ep_rank_backend(const P0GalleryLite *g,
     return best;
 }
 
+/* Track 5 Tier-3: Same-template dual-model co-support gate.
+ * Requires AT LEAST ONE single stored pose slot (0..3) of person `p` to satisfy
+ * BOTH FACENP >= thresh AND A1A >= thresh simultaneously.
+ * Rejects 100% of cross-template-split impostors (e.g., FN >= 0.55 only on slot #1,
+ * A1A >= 0.55 only on slot #3). */
+static int ep_same_template_dual_ok(const P0GalleryLite *g,
+                                    uint32_t             person_idx,
+                                    const int8_t        *fn_emb,
+                                    uint32_t             fn_dim,
+                                    const int8_t        *a1a_emb,
+                                    int32_t              thresh_q15,
+                                    int32_t             *out_fn_sim,
+                                    int32_t             *out_a1a_sim) {
+    if (!g || person_idx >= g->person_count || person_idx >= P0_GAL_MAX_PERSONS) return 0;
+    const P0GalPerson *per = &g->persons[person_idx];
+    if (!per->enabled || per->template_count == 0u) return 0;
+    uint32_t tcnt = (per->template_count <= P0_GAL_MAX_TEMPLATES)
+                  ? (uint32_t)per->template_count : P0_GAL_MAX_TEMPLATES;
+
+    int     found = 0;
+    int32_t best_min = -32768;
+    int32_t best_fn  = -32768;
+    int32_t best_a1a = -32768;
+
+    for (uint32_t slot = 0u; slot < 4u; ++slot) {
+        int     has_fn = 0, has_a1a = 0;
+        int32_t s_fn = -32768, s_a1a = -32768;
+        for (uint32_t j = 0u; j < tcnt; ++j) {
+            uint8_t tag = per->pose_tags[j];
+            if ((uint32_t)(tag & P0_TAG_POSE_MASK) != slot) continue;
+            uint8_t btag = (uint8_t)(tag & P0_TAG_BACKEND_MASK);
+            if (btag == P0_TAG_BACKEND_FACENP) {
+                int32_t s = p0_cosine_q7_to_q15(fn_emb, per->templates[j], fn_dim);
+                if (!has_fn || s > s_fn) { s_fn = s; has_fn = 1; }
+            } else if (btag == P0_TAG_BACKEND_A1A) {
+                int32_t s = p0_cosine_q7_to_q15(a1a_emb, per->templates[j], P0_GAL_EMBED_DIM);
+                if (!has_a1a || s > s_a1a) { s_a1a = s; has_a1a = 1; }
+            }
+        }
+        if (has_fn && has_a1a && s_fn >= thresh_q15 && s_a1a >= thresh_q15) {
+            int32_t pmin = (s_fn < s_a1a) ? s_fn : s_a1a;
+            if (!found || pmin > best_min) {
+                found    = 1;
+                best_min = pmin;
+                best_fn  = s_fn;
+                best_a1a = s_a1a;
+            }
+        }
+    }
+
+    if (found) {
+        if (out_fn_sim)  *out_fn_sim  = best_fn;
+        if (out_a1a_sim) *out_a1a_sim = best_a1a;
+        return 1;
+    }
+    return 0;
+}
+
 int32_t p0_dual_model_match(const P0GalleryLite *gal,
                             const int8_t        *fn_emb,
                             uint32_t             fn_dim,
@@ -252,8 +310,21 @@ int32_t p0_dual_model_match(const P0GalleryLite *gal,
         return -1;
     }
 
-    /* Both models agree on existing VIP pf (== pa)! */
-    int32_t sim = (sf < sa) ? sf : sa;
+    /* Tier-3 Same-Template Dual-Model Co-Support Gate:
+     * Both models must agree on the SAME stored pose template slot (0..3)! */
+    int32_t st_fn = -32768, st_a1a = -32768;
+    if (!ep_same_template_dual_ok(gal, (uint32_t)pf, fn_emb, fn_dim, a1a_emb,
+                                  P0_DUP_THRESH_Q15, &st_fn, &st_a1a)) {
+        d.fused_sim_q15 = 0;
+        d.result = -2;
+        if (out_detail) *out_detail = d;
+        return -2;
+    }
+
+    /* Both models agree on existing VIP pf (== pa) on the SAME stored template! */
+    int32_t sim = (st_fn < st_a1a) ? st_fn : st_a1a;
+    d.fn_sim_q15    = st_fn;
+    d.a1a_sim_q15   = st_a1a;
     d.fused_sim_q15 = sim;
     d.result = pf;
     if (out_sim_q15) *out_sim_q15 = sim;

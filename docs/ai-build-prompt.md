@@ -11,19 +11,19 @@ You do not need to memorize `clang` flags, LLVM tool paths, or NFP relocation op
 ### Option A: Pure `z8-extended` `C 4.71` (Full Native Modules, Zero USB Hooks)
 
 ```text
-Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a pure z8-extended C 4.71 (04.71.p1, --profile full) Z_8_0471.bin for my Nikon Z8, then tell me the exact output path, SHA-256, and memory-card copy steps.
+Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a pure z8-extended C 4.71 (04.71.p2, --profile full) Z_8_0471.bin for my Nikon Z8, then tell me the exact output path, SHA-256, and memory-card copy steps.
 ```
 
 ### Option B: `z8-extended` `C 4.71` + External Upstream `NikonFirmwarePatch v0.5.2` (Recommended All-in-One)
 
 ```text
-Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a composed z8-extended C 4.71 (04.71.p1, --profile full) + external upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2 Z_8_0471.bin for my Nikon Z8, then give me the output path, SHA-256, and SD/CFexpress setup checklist.
+Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a composed z8-extended C 4.71 (04.71.p2, --profile full) + external upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2 Z_8_0471.bin for my Nikon Z8, then give me the output path, SHA-256, and SD/CFexpress setup checklist.
 ```
 
 ### Option C: High-Framerate `60 fps` Build Without 3D LUT (`--profile core-no-lut`)
 
 ```text
-Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and verify a z8-extended C 4.71 (04.71.p1) --profile core-no-lut Z_8_0471.bin (optionally with external upstream NikonFirmwarePatch v0.5.2), keeping AI AF, VIP Face Priority, 3-Style Optical HDF, Zf Film Grain, S&Q, Live Photo, C64, and 9:16 Portrait Video while omitting 3D LUT for maximum 60 fps EVF/AF-C stability.
+Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and verify a z8-extended C 4.71 (04.71.p2) --profile core-no-lut Z_8_0471.bin (optionally with external upstream NikonFirmwarePatch v0.5.2), keeping Core 2 HD Sub-NPU (Photo & Video People), Bird Radar, VIP Face Priority, multi-line ? Help, 3-Style Optical HDF, Zf Film Grain, S&Q, Live Photo, C64, and 9:16 Portrait Video while omitting 3D LUT for maximum 60 fps EVF/AF-C stability.
 ```
 
 > [!TIP]
@@ -117,7 +117,7 @@ git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwa
 git -C /tmp/NikonFirmwarePatch log -1 --oneline
 ```
 
-Verify the combined catalog and ROM bank plan (zero byte/alias collisions, all relocated NFP segments strictly `< 0x40B50000`, `.fp_f2_menu` at `0x40B6B000..0x40B70000`, `About NFP` cleanly omitted so Setup Menu Row 0 remains `Z8 Extended Settings`):
+Verify the combined catalog and ROM bank plan (zero byte/alias collisions across the `+118.75 KiB` 9-bank `reserve_*` expansion, all relocated NFP segments strictly `< 0x40B50000`, `.fp_f2_menu` at `0x40B6B000..0x40B70000`, `.auto_hd_aux` at `0x401E1000..0x401E2000` so the `0x40B0E000..0x40B10000` NFP Log workspace stays 100% zero/protected, and `About NFP` cleanly omitted so Setup Menu Row 0 remains `Z8 Extended Settings`):
 
 ```bash
 python3 -B compat/nfp/packager.py --list --with-nfp /tmp/NikonFirmwarePatch
@@ -126,7 +126,7 @@ python3 -B build.py --plan --profile full --with-nfp /tmp/NikonFirmwarePatch
 
 ---
 
-### Step 5: Build `Z_8_0471.bin` (`C 4.71`, Tag `p1`)
+### Step 5: Build `Z_8_0471.bin` (`C 4.71`, Tag `p2`)
 
 Choose the exact profile requested by the user (`full` vs `core-no-lut`, pure vs `--with-nfp`, optional `--enable usb-diag`, optional `--skip-fontzh`). Both `build.py` and the NFP-compatible CLI `compat/nfp/packager.py` invoke the identical Stage 0–3 compiler and safety-gate pipeline.
 
@@ -137,7 +137,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1 \
+  --version 04.71 --tag p2 \
   --dry-run
 ```
 
@@ -148,7 +148,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 ```
 
 *(Replace `--profile full` with `--profile core-no-lut` to omit 3D LUT and maximize 60 fps EVF/AF-C headroom; append `--enable usb-diag` only if the user explicitly requested read-only USB diagnostics; append `--skip-fontzh` if no CJK UI is needed.)*
@@ -162,7 +162,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 ```
 
 *(Pass `--nfp-clean-dir` with a directory `--output /tmp/z8-out-clean` if you want the exact 3-file NFP layout: `Z_8_0471.bin`, `manifest.json`, and `SHA256SUMS.txt`.)*
@@ -198,8 +198,8 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 Confirm in the verification output:
 - Outer container size is **`99,051,117` bytes** (exact match to stock).
 - Inner `MAIN` size is **`81,807,709` bytes** (exact match to stock).
-- Outer SHA-1 trailer, all inner CRC-16 checksums, non-`MAIN` firmware partitions (byte-for-byte identical to stock), camera identity (`Z 8`), and build ID (`04.71.p1`) all pass.
-- Build log reports **0 ROM bank collisions** across all 29 regions, **0 physical-alias collisions** (with `.ai_ext` strictly `< 0x4097F000`), and **0 USB PTP ROM hooks** (unless `--enable usb-diag` was explicitly requested).
+- Outer SHA-1 trailer, all inner CRC-16 checksums, non-`MAIN` firmware partitions (byte-for-byte identical to stock), camera identity (`Z 8`), and build ID (`04.71.p2`) all pass.
+- Build log reports **0 ROM bank collisions** across all `z8-extended` ROM banks (including the `+118.75 KiB` 9-bank `reserve_*` expansion and 6 shared language tables), **0 physical-alias collisions** (with `.ai_ext` strictly `< 0x4097F000`), **`0x40B0E000..0x40B10000` NFP Log workspace 100% zero/protected** (`.auto_hd_aux` at `0x401E1000..0x401E2000`), and **0 USB PTP ROM hooks** (unless `--enable usb-diag` was explicitly requested).
 
 ---
 
@@ -211,12 +211,14 @@ When reporting the completed build back to the user, include:
 3. Memory card steps:
    - Copy `Z_8_0471.bin` to the **root** of a camera-formatted CFexpress Type B or SD card, update via **Setup Menu -> Firmware version** (battery >= 70%), then **delete `Z_8_0471.bin`** from the card after reboot.
    - Create an **empty `FWEXT/` folder** at the card root to activate Pure-EL1 extensions.
-   - *(Optional — VIP Face Priority & AI AF models)* Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the required runtime filenames into `FWEXT/`:
-     - `FACENP_V3_PCS16.BIN` -> **`FWEXT/FACENP.BIN`** (required for VIP Face Priority Re-ID)
-     - `FACEMDL_A1A.BIN` -> **`FWEXT/FACEMDL_A1A.BIN`** (optional dual-model verification)
-     - `LAND5MDL.BIN` -> **`FWEXT/LAND5MDL.BIN`** (optional 5-point landmark alignment)
-     - `BIRDNP_V2.BIN` -> **`FWEXT/BIRDNP.BIN`** (optional BirdNP v2 refinement)
-     - `PCNNP744_V4.BIN` -> **`FWEXT/PCNNP744.BIN`** (optional Bird detector override; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full model table)
+   - *(Optional — Core 2 HD Sub-NPU, Bird Radar & VIP Face Priority models)* Core 2 HD Sub-NPU defaults to **`On (Auto)`** under **Setup Menu -> Z8 Extended Settings -> AI AF Optimization** (Row 7 `Core 2 HD Sub-NPU`: `On (Auto)` / `Birds Only` / `People Only` / `Auto HD 480` / `Off`; Row 8 `Bird Main Model`: `Balanced (V4)` vs `Radar (High-Recall)` with live `(RD)`/`(FB)` status badges, instant menu hot-reload, and safe auto-pairing). Press the physical `?` key (`Page 0x7`) on any of the 91 extended menu items for wrapped 4-language (`EN/zh-CN/zh-TW/JA`) help. Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the runtime filenames into `FWEXT/`:
+     - **`FWEXT/PCNNP744.BIN`** — Balanced (`V4`) bird main detector
+     - **`FWEXT/PCNNP74R.BIN`** — High-recall Bird Radar main detector (`Bird Main Model -> Radar (High-Recall)`)
+     - **`FWEXT/BIRD_C2.BIN`** — Core 2 bird local-zoom HD verifier (Photo mode; Dual-NPU Asymmetric Gate + Case B pure-integer veto)
+     - **`FWEXT/M1U480.BIN`** — Core 2 `Auto HD 480` full-frame detector (Photo mode, 30 Hz full-frame HD)
+     - **`FWEXT/FACE_C2.BIN`** — Core 2 distant/small-face/RC1/crossing HD zoom (Photo & Video People; 24 Hz cadence in Video with automatic `16:9` letterbox vs Open Gate `3:2` alignment)
+     - **`FWEXT/BODYNP.BIN`** — Body ReID continuity (Photo & Video People)
+     - **`FWEXT/FACENP.BIN`** (`FACENP_V3_PCS16`), **`FWEXT/FACEA1A.BIN`** (`FACEMDL_A1A`), **`FWEXT/LAND5.BIN`** (`LAND5MDL`) — VIP Face Priority (3-tier dual-model VIP verification, `Z8FaceVault` zero-reenroll automatic feature migration, and fixed album photo face registration; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full details)
    - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FWEXT/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FWEXT/ZF_GRAIN.BIN`.
    - **Safe Bypass**: Booting without `FWEXT/` or placing an empty `SAFE.FLAG` in the card root or `FWEXT/` enters 0-byte Safe Bypass (stock behavior).
    - **Mandatory Rollback Reminder (if built with `--with-nfp`)**: Before ever flashing stock `Z_8_0311.bin` again, set **Photo Shooting Menu -> Choose image area** back to **`FX`**.

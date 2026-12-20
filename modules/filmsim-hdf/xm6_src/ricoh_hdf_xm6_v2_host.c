@@ -1359,20 +1359,24 @@ static int32_t run_live_256_yc(const Z8Xm6HdfParams *in,
 #define HDF_STILL_GRAIN_M_MAX       83U
 #define HDF_STILL_GRAIN_MAP_CAP     6912U /* >= 83*83 = 6889 */
 #define HDF_STILL_GRAIN_IDX_LEN     1472U
+#define HDF_STILL_GRAIN_TILE_W      1024U
 #define HDF_STILL_GRAIN_ROW_PAD     32U
-#define HDF_STILL_GRAIN_ROW_STRIDE  (Z8_XM6_HDF_MAX_WIDTH + 64U) /* 8,320 */
+#define HDF_STILL_GRAIN_RING_STRIDE 1088U /* 32 + 1024 + 32 */
+#define HDF_STILL_GRAIN_IN_STRIDE   1120U /* 32 + 1056 + 32 */
+#define HDF_STILL_GRAIN_HALO_MAX_H  2048U
 
 typedef struct {
-    uint32_t magic;        /* Z8_XM6_HDF_STILL_EXT_MAGIC ("S12P") */
+    uint32_t magic;            /* Z8_XM6_HDF_STILL_EXT_MAGIC ("S12P") */
     uint32_t width;
     uint32_t height;
     uint32_t gw;
     uint32_t gh;
     uint32_t gws;
     uint32_t ch_nz[3];
-    uint32_t level_mono;   /* level | (mono << 8) | (is_nv12 << 16) */
-    uint32_t grain_prev_y; /* 0xFFFFFFFFU or last saved fused-grain row index */
-    uint32_t reserved[5];  /* pad to 64 B */
+    uint32_t level_mono;       /* level | (mono << 8) | (is_nv12 << 16) */
+    uint32_t grain_halo_y_end; /* 0xFFFFFFFFU or y_end of saved top-halo rows */
+    uint32_t grain_halo_bank;  /* 0 or 1: ext->grain_top_halo ping-pong bank */
+    uint32_t reserved[4];      /* pad to 64 B */
 } Xm6StillPersistHdr;
 
 typedef char z8_hdf_v2_chk_shdr[(sizeof(Xm6StillPersistHdr) == 64U) ? 1 : -1];
@@ -1382,9 +1386,8 @@ typedef struct {
     uint16_t           grid_g[HDF_GRID_N0_CAP];                  /* 137,216 B */
     uint16_t           grid_b[HDF_GRID_N0_CAP];                  /* 137,216 B */
     Xm6StillPersistHdr hdr;                                      /*      64 B */
-    int16_t            grain_prev_row[HDF_STILL_GRAIN_ROW_STRIDE];     /* 16,640 B */
-    int16_t            grain_ring_s16[3][HDF_STILL_GRAIN_ROW_STRIDE];  /* 49,920 B */
-} Xm6StillV2ExtWs; /* 478,272 B <= 512 KiB FW_EXT_WORKBUF */
+    uint8_t            grain_top_halo[2][4][Z8_XM6_HDF_MAX_WIDTH]; /* 66,048 B */
+} Xm6StillV2ExtWs; /* 477,760 B <= 512 KiB FW_EXT_WORKBUF */
 
 typedef union {
     struct {
@@ -1429,8 +1432,24 @@ typedef union {
     } s2; /* 195,728 B <= 196,608 B (192 KiB FW_APP_WORKBUF!) */
 
     struct {
-        uint8_t  y_strip[2][2][Z8_XM6_HDF_MAX_WIDTH];  /* 33,024 B ping-pong 2-row 2D strips */
-        uint8_t  c_strip[2][2][Z8_XM6_HDF_MAX_WIDTH];  /* 33,024 B ping-pong 2-row 2D strips */
+        union {
+            uint8_t y_strip[2][2][Z8_XM6_HDF_MAX_WIDTH];  /* 33,024 B ping-pong 2-row 2D strips */
+            struct {
+                uint8_t hy_ring[8][HDF_STILL_GRAIN_TILE_W];
+                uint8_t in_y[2][HDF_STILL_GRAIN_IN_STRIDE];
+                uint8_t out_y[2][HDF_STILL_GRAIN_TILE_W];
+                uint8_t left_halo[HDF_STILL_GRAIN_HALO_MAX_H][4];
+                int16_t ring1[5][HDF_STILL_GRAIN_RING_STRIDE];
+            } fg; /* 31,552 B <= 33,024 B */
+        };
+        union {
+            uint8_t c_strip[2][2][Z8_XM6_HDF_MAX_WIDTH];  /* 33,024 B ping-pong 2-row 2D strips */
+            struct {
+                uint8_t in_c[2][HDF_STILL_GRAIN_IN_STRIDE];
+                uint8_t out_c[2][HDF_STILL_GRAIN_TILE_W];
+                int16_t ring2[5][HDF_STILL_GRAIN_RING_STRIDE];
+            } fg1; /* 15,168 B <= 33,024 B */
+        };
         uint16_t gx_arr[Z8_XM6_HDF_MAX_WIDTH];         /* 16,512 B */
         uint8_t  fx_arr[Z8_XM6_HDF_MAX_WIDTH];         /*  8,256 B */
         uint16_t gr_r0[HDF_GRID_MAX_STRIDE];           /*    704 B cached DMA grid rows */
@@ -1447,7 +1466,6 @@ typedef union {
         uint8_t  tile_rgb_out[3][HDF_STILL_TILE_PX];   /*  1,536 B */
         int16_t  dcb_stash[Z8_XM6_HDF_MAX_WIDTH / 2U]; /*  8,256 B */
         int16_t  dcr_stash[Z8_XM6_HDF_MAX_WIDTH / 2U]; /*  8,256 B */
-        /* V71.7-r19 Fused Stage 3 Zf Grain scratch (~40.8 KiB -> total 160,880 B <= 192 KiB!) */
         int16_t  grain_map[HDF_STILL_GRAIN_MAP_CAP];   /* 13,824 B */
         uint8_t  g_idx_lut[HDF_STILL_GRAIN_IDX_LEN];   /*  1,472 B */
         uint8_t  g_tone_lut[256];                      /*    256 B */
@@ -1455,8 +1473,7 @@ typedef union {
         uint32_t g_gf2_a[32];                          /*    128 B */
         uint32_t g_gf2_b[32];                          /*    128 B */
         uint8_t  g_out_row[Z8_XM6_HDF_MAX_WIDTH];      /*  8,256 B */
-        int16_t  g_row_tmp[HDF_STILL_GRAIN_ROW_STRIDE];/* 16,640 B */
-    } s3; /* 160,880 B <= 192 KiB */
+    } s3; /* ~144 KiB <= 192 KiB */
 } Xm6StillV2IdmWs;
 
 typedef char z8_hdf_v2_chk_still_ext[(sizeof(Xm6StillV2ExtWs) <= Z8_XM6_HDF_EXT_BYTES) ? 1 : -1];
@@ -1748,16 +1765,18 @@ static uint32_t still_tile_is_black(const uint8_t *y_row, const uint8_t *c_row,
  * Returns 1 if any pixel/chroma in the row was modified (or needed commit), 0 if entire row
  * took the dark zero-halo fast-path with zero output changes.
  */
-static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
-                                             Xm6StillV2IdmWs *idm,
-                                             uint32_t width, uint32_t lvl_idx,
-                                             uint32_t mono, uint32_t cmode,
-                                             Z8Xm6HdfProfile *prof)
+static uint32_t still_s3_composite_row_tiled_slice(uint8_t *y_row, uint8_t *c_row,
+                                                   Xm6StillV2IdmWs *idm,
+                                                   uint32_t x_start, uint32_t span_w,
+                                                   uint32_t lvl_idx,
+                                                   uint32_t mono, uint32_t cmode,
+                                                   Z8Xm6HdfProfile *prof)
 {
     uint32_t row_modified = 0U;
 
-    for (uint32_t x = 0U; x < width; ) {
-        uint32_t rem = width - x;
+    for (uint32_t off = 0U; off < span_w; ) {
+        uint32_t x   = x_start + off;
+        uint32_t rem = span_w - off;
         uint32_t tn  = (rem > HDF_STILL_TILE_PX) ? HDF_STILL_TILE_PX : rem;
         if (prof) prof->total_s3_tiles += 1U;
 
@@ -1767,13 +1786,13 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
                                              tn, mono);
 
         if (!s_nz && (mono || cmode != HDF_CHROMA_420_ODD) &&
-            still_tile_is_black(y_row + x, c_row + x, tn, mono)) {
+            still_tile_is_black(y_row + off, c_row + off, tn, mono)) {
             if (!mono && cmode == HDF_CHROMA_420_EVEN) {
                 memset(idm->s3.dcb_stash + (x >> 1), 0, (size_t)(tn >> 1) * sizeof(int16_t));
                 memset(idm->s3.dcr_stash + (x >> 1), 0, (size_t)(tn >> 1) * sizeof(int16_t));
             }
             if (prof) prof->dark_fastpath_tiles += 1U;
-            x += tn;
+            off += tn;
             continue;
         }
 
@@ -1781,19 +1800,18 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
 
         if (mono) {
             for (uint32_t i = 0U; i < tn; ++i) {
-                y_row[x + i] = hdf_comp_px_q15(y_row[x + i], idm->s3.tile_s[0][i], lvl_idx);
+                y_row[off + i] = hdf_comp_px_q15(y_row[off + i], idm->s3.tile_s[0][i], lvl_idx);
             }
         } else {
-            /* Sub-pass 1: BT.601 sqrdmulh YCbCr -> planar RGB inside 512-px IDM tile */
             for (uint32_t i = 0U; i + 2U <= tn; i += 2U) {
-                int16_t cb  = (int16_t)((int32_t)c_row[x + i] - 128);
-                int16_t crv = (int16_t)((int32_t)c_row[x + i + 1U] - 128);
+                int16_t cb  = (int16_t)((int32_t)c_row[off + i] - 128);
+                int16_t crv = (int16_t)((int32_t)c_row[off + i + 1U] - 128);
                 int32_t off_r = (int32_t)crv + sqrdmulh_s16(crv, (int16_t)(103 << 7));
                 int32_t off_b = (int32_t)cb  + sqrdmulh_s16(cb,  (int16_t)(198 << 7));
                 int32_t off_g = -(sqrdmulh_s16(cb, (int16_t)(88 << 7)) +
                                   sqrdmulh_s16(crv, (int16_t)(183 << 7)));
-                int32_t y0 = (int32_t)y_row[x + i];
-                int32_t y1 = (int32_t)y_row[x + i + 1U];
+                int32_t y0 = (int32_t)y_row[off + i];
+                int32_t y1 = (int32_t)y_row[off + i + 1U];
                 idm->s3.tile_rgb_in[0][i]      = clamp_u8(y0 + off_r);
                 idm->s3.tile_rgb_in[1][i]      = clamp_u8(y0 + off_g);
                 idm->s3.tile_rgb_in[2][i]      = clamp_u8(y0 + off_b);
@@ -1802,7 +1820,6 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
                 idm->s3.tile_rgb_in[2][i + 1U] = clamp_u8(y1 + off_b);
             }
 
-            /* Sub-pass 2: Flat knot16 + cold shoulder + CLZ Lin->sRGB (XM6 16-lane VPU hot loop!) */
             for (uint32_t ch = 0U; ch < 3U; ++ch) {
                 const uint8_t  *src_p = idm->s3.tile_rgb_in[ch];
                 const uint16_t *sk_p  = idm->s3.tile_s[ch];
@@ -1812,7 +1829,6 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
                 }
             }
 
-            /* Sub-pass 3: Exact RGB delta -> YCbCr update + 4:2:0 chroma stash */
             for (uint32_t i = 0U; i + 2U <= tn; i += 2U) {
                 int16_t dR0 = (int16_t)((int32_t)idm->s3.tile_rgb_out[0][i]      - (int32_t)idm->s3.tile_rgb_in[0][i]);
                 int16_t dG0 = (int16_t)((int32_t)idm->s3.tile_rgb_out[1][i]      - (int32_t)idm->s3.tile_rgb_in[1][i]);
@@ -1827,8 +1843,8 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
                 int32_t dy1 = (int32_t)sqrdmulh_s16(dR1, (int16_t)(77 << 7)) +
                               (int32_t)sqrdmulh_s16(dG1, (int16_t)(150 << 7)) +
                               (int32_t)sqrdmulh_s16(dB1, (int16_t)(29 << 7));
-                y_row[x + i]      = clamp_u8((int32_t)y_row[x + i]      + dy0);
-                y_row[x + i + 1U] = clamp_u8((int32_t)y_row[x + i + 1U] + dy1);
+                y_row[off + i]      = clamp_u8((int32_t)y_row[off + i]      + dy0);
+                y_row[off + i + 1U] = clamp_u8((int32_t)y_row[off + i + 1U] + dy1);
 
                 int16_t pR = (int16_t)(dR0 + dR1);
                 int16_t pG = (int16_t)(dG0 + dG1);
@@ -1851,18 +1867,27 @@ static uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
                         cb_d = srshr1_s16((int16_t)(idm->s3.dcb_stash[pair_idx] + cb_d));
                         cr_d = srshr1_s16((int16_t)(idm->s3.dcr_stash[pair_idx] + cr_d));
                     }
-                    c_row[x + i]      = clamp_u8((int32_t)c_row[x + i]      + (int32_t)cb_d);
-                    c_row[x + i + 1U] = clamp_u8((int32_t)c_row[x + i + 1U] + (int32_t)cr_d);
+                    c_row[off + i]      = clamp_u8((int32_t)c_row[off + i]      + (int32_t)cb_d);
+                    c_row[off + i + 1U] = clamp_u8((int32_t)c_row[off + i + 1U] + (int32_t)cr_d);
                 }
             }
         }
-        x += tn;
+        off += tn;
     }
 
     if (!row_modified && prof) {
         prof->dark_skipped_rows += 1U;
     }
     return row_modified;
+}
+
+static inline uint32_t still_s3_composite_row_tiled(uint8_t *y_row, uint8_t *c_row,
+                                                    Xm6StillV2IdmWs *idm,
+                                                    uint32_t width, uint32_t lvl_idx,
+                                                    uint32_t mono, uint32_t cmode,
+                                                    Z8Xm6HdfProfile *prof)
+{
+    return still_s3_composite_row_tiled_slice(y_row, c_row, idm, 0U, width, lvl_idx, mono, cmode, prof);
 }
 
 /* ---- V71.7-r19 Fused Stage 3 Zf Grain Helpers (Bit-Exact vs Slot 39 & ARM) ---- */
@@ -2004,13 +2029,13 @@ static void still_grain_prepare_tables(Xm6StillV2IdmWs *idm,
     }
 }
 
-static uint32_t still_grain_apply_row(const uint8_t *src_y,
-                                      int16_t *dst_s16,
-                                      uint8_t *dst_u8,
-                                      const Xm6StillV2IdmWs *idm,
-                                      const Z8Xm6StillSubParam *sub,
-                                      uint32_t width, uint32_t y,
-                                      uint32_t prng_state)
+static uint32_t still_grain_apply_row_slice(const uint8_t *src_y,
+                                            int16_t *dst_s16,
+                                            uint8_t *dst_u8,
+                                            const Xm6StillV2IdmWs *idm,
+                                            const Z8Xm6StillSubParam *sub,
+                                            uint32_t x_start, uint32_t len, uint32_t y,
+                                            uint32_t prng_state, uint32_t bit_off)
 {
     uint32_t M = sub->map_dim;
     uint32_t P = sub->tile_period;
@@ -2024,38 +2049,97 @@ static uint32_t still_grain_apply_row(const uint8_t *src_y,
     const uint8_t *tone_lut = idm->s3.g_tone_lut;
 
     uint32_t x = 0U;
-    uint32_t x_per = 0U;
     uint32_t state = prng_state;
-    while (x < width) {
+    uint32_t b_start = bit_off;
+    while (x < len) {
         state = g_xorshift32_step(state);
         uint32_t bits = state;
-        uint32_t n = width - x;
-        if (n > 32U) n = 32U;
-        for (uint32_t b = 0U; b < n; ++b) {
-            uint32_t px = x + b;
-            uint32_t xi;
-            if (fast_idx) {
-                xi = idm->s3.g_idx_lut[x_per];
-                if (++x_per == period) x_per = 0U;
-            } else {
-                xi = (((px / P) * S + (px % P)) % M);
-            }
-            uint8_t yv = src_y[px];
+        for (uint32_t b = b_start; b < 32U && x < len; ++b, ++x) {
+            uint32_t gx = x_start + x;
+            uint32_t xi = fast_idx ? idm->s3.g_idx_lut[gx % period]
+                                   : (((gx / P) * S + (gx % P)) % M);
+            uint8_t yv = src_y[x];
             int16_t sg = g_apply_sign_s16(gm_row[xi], (bits >> b) & 1U);
             if (!sharp) {
                 int32_t delta = g_asr_s32((int32_t)sg * (int32_t)tone_lut[yv], 6U);
                 uint8_t nv = clamp_u8((int32_t)yv + delta);
-                if (dst_u8)  dst_u8[px]  = nv;
-                if (dst_s16) dst_s16[px] = (int16_t)nv;
+                if (dst_u8)  dst_u8[x]  = nv;
+                if (dst_s16) dst_s16[x] = (int16_t)nv;
             } else {
                 int16_t delta = g_clamp_s16(g_round_sym_s32((int32_t)sg * (int32_t)tone_lut[yv], 6U));
-                if (dst_u8)  dst_u8[px]  = clamp_u8((int32_t)yv + (int32_t)delta);
-                if (dst_s16) dst_s16[px] = delta;
+                if (dst_u8)  dst_u8[x]  = clamp_u8((int32_t)yv + (int32_t)delta);
+                if (dst_s16) dst_s16[x] = delta;
             }
         }
-        x += n;
+        b_start = 0U;
     }
     return state;
+}
+
+static inline uint32_t still_grain_apply_row(const uint8_t *src_y,
+                                             int16_t *dst_s16,
+                                             uint8_t *dst_u8,
+                                             const Xm6StillV2IdmWs *idm,
+                                             const Z8Xm6StillSubParam *sub,
+                                             uint32_t width, uint32_t y,
+                                             uint32_t prng_state)
+{
+    return still_grain_apply_row_slice(src_y, dst_s16, dst_u8, idm, sub, 0U, width, y, prng_state, 0U);
+}
+
+static void g_pad_row_s16(int16_t *row, uint32_t len, uint32_t r, int pad_l, int pad_r)
+{
+    if (pad_l) {
+        for (uint32_t k = 1U; k <= r; ++k) row[-(int32_t)k] = row[g_reflect101(-(int32_t)k, len)];
+    }
+    if (pad_r) {
+        for (uint32_t k = 0U; k < r; ++k) row[len + k] = row[g_reflect101((int32_t)(len + k), len)];
+    }
+}
+
+static void g_blur5_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                            const int16_t *r3, const int16_t *r4,
+                            int16_t *out_s16, uint8_t *out_u8,
+                            const uint8_t *orig_y, uint32_t len, int sharp)
+{
+    for (uint32_t x = 0U; x < len; ++x) {
+        ptrdiff_t i = (ptrdiff_t)x;
+        int32_t acc = 40 * (int32_t)r2[i]
+                    + 26 * ((int32_t)r2[i - 1] + r2[i + 1] + r1[i] + r3[i])
+                    + 15 * ((int32_t)r1[i - 1] + r3[i - 1] + r1[i + 1] + r3[i + 1])
+                    +  7 * ((int32_t)r2[i - 2] + r2[i + 2] + r0[i] + r4[i])
+                    +  3 * ((int32_t)r1[i - 2] + r3[i - 2] + r1[i + 2] + r3[i + 2] +
+                            r0[i - 1] + r4[i - 1] + r0[i + 1] + r4[i + 1]);
+        if (!sharp) {
+            uint8_t v = (uint8_t)((uint32_t)acc >> 8);
+            if (out_s16) out_s16[x] = (int16_t)v;
+            if (out_u8)  out_u8[x]  = v;
+        } else {
+            int16_t bd = g_clamp_s16(g_round_sym_s32(acc, 8U));
+            if (out_s16) out_s16[x] = bd;
+            if (out_u8)  out_u8[x]  = clamp_u8((int32_t)orig_y[x] + (int32_t)bd);
+        }
+    }
+}
+
+static void g_blur3_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                            uint8_t *out_u8, const uint8_t *orig_y, uint32_t len, int sharp)
+{
+    for (uint32_t x = 0U; x < len; ++x) {
+        ptrdiff_t i = (ptrdiff_t)x;
+        if (!sharp) {
+            uint32_t vl = (uint32_t)r0[i - 1] + ((uint32_t)r1[i - 1] << 1) + (uint32_t)r2[i - 1];
+            uint32_t vc = (uint32_t)r0[i]     + ((uint32_t)r1[i]     << 1) + (uint32_t)r2[i];
+            uint32_t vr = (uint32_t)r0[i + 1] + ((uint32_t)r1[i + 1] << 1) + (uint32_t)r2[i + 1];
+            out_u8[x] = (uint8_t)((vl + (vc << 1) + vr) >> 4);
+        } else {
+            int32_t vl = (int32_t)r0[i - 1] + 2 * (int32_t)r1[i - 1] + (int32_t)r2[i - 1];
+            int32_t vc = (int32_t)r0[i]     + 2 * (int32_t)r1[i]     + (int32_t)r2[i];
+            int32_t vr = (int32_t)r0[i + 1] + 2 * (int32_t)r1[i + 1] + (int32_t)r2[i + 1];
+            int16_t bd = g_clamp_s16(g_round_sym_s32(vl + 2 * vc + vr, 4U));
+            out_u8[x] = clamp_u8((int32_t)orig_y[x] + (int32_t)bd);
+        }
+    }
 }
 
 static int32_t run_still_general(const Z8Xm6HdfParams *in,
@@ -2134,7 +2218,7 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
         explicit_in_place = (sub.grain_flags & Z8_XM6_HDF_STILL_IN_PLACE) ? 1U : 0U;
         fused_grain       = (sub.grain_flags & Z8_XM6_HDF_STILL_GRAIN_ENABLE) ? 1U : 0U;
         if (fused_grain) {
-            if ((sub.blur_kernel_size != 0U && sub.blur_kernel_size != 3U) ||
+            if (sub.blur_kernel_size >= 10U || (((0x2A9U >> sub.blur_kernel_size) & 1U) == 0U) ||
                 sub.map_dim == 0U || sub.map_dim > HDF_STILL_GRAIN_M_MAX ||
                 sub.tile_period == 0U || sub.map_blend_weight > 16U ||
                 sub.mapA_addr == 0ULL || sub.z8_mode_flags > 1U) {
@@ -2174,7 +2258,8 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
 
     uint32_t sc_orig = is_nv12 ? (sy_orig >> 1) : sy_orig;
     uint32_t dc_orig = is_nv12 ? (dy_orig >> 1) : dy_orig;
-    uint32_t prev_grain_y = 0xFFFFFFFFU;
+    uint32_t grain_halo_y_end = 0xFFFFFFFFU;
+    uint32_t grain_halo_bank  = 0U;
     uint32_t lm_tag = level | (mono << 8) | (is_nv12 << 16) | ((uint32_t)in->style << 24);
 
     if (((stage_mask & Z8_XM6_HDF_STILL_STAGE_1) == 0U) || (s1_gy_start > 0U)) {
@@ -2186,7 +2271,8 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
             hdr.level_mono != lm_tag) {
             return Z8_XM6_DSP_ERR_INVALID_PARAM;
         }
-        prev_grain_y = hdr.grain_prev_y;
+        grain_halo_y_end = hdr.grain_halo_y_end;
+        grain_halo_bank  = hdr.grain_halo_bank;
     }
 
     if (prof) {
@@ -2449,8 +2535,9 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
             hdr.gw           = gw;
             hdr.gh           = gh;
             hdr.gws          = gws;
-            hdr.level_mono   = lm_tag;
-            hdr.grain_prev_y = 0xFFFFFFFFU;
+            hdr.level_mono       = lm_tag;
+            hdr.grain_halo_y_end = 0xFFFFFFFFU;
+            hdr.grain_halo_bank  = 0U;
             hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)&ext->hdr, &hdr, (uint32_t)sizeof(hdr));
         }
     }
@@ -2473,14 +2560,15 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
         if (has_sub && (stage_mask & Z8_XM6_HDF_STILL_STAGE_3) == 0U) {
             Xm6StillPersistHdr hdr;
             memset(&hdr, 0, sizeof(hdr));
-            hdr.magic        = Z8_XM6_HDF_STILL_EXT_MAGIC;
-            hdr.width        = width;
-            hdr.height       = height;
-            hdr.gw           = gw;
-            hdr.gh           = gh;
-            hdr.gws          = gws;
-            hdr.level_mono   = lm_tag;
-            hdr.grain_prev_y = 0xFFFFFFFFU;
+            hdr.magic            = Z8_XM6_HDF_STILL_EXT_MAGIC;
+            hdr.width            = width;
+            hdr.height           = height;
+            hdr.gw               = gw;
+            hdr.gh               = gh;
+            hdr.gws              = gws;
+            hdr.level_mono       = lm_tag;
+            hdr.grain_halo_y_end = 0xFFFFFFFFU;
+            hdr.grain_halo_bank  = 0U;
             hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)&ext->hdr, &hdr, (uint32_t)sizeof(hdr));
         }
     }
@@ -2683,158 +2771,265 @@ static int32_t run_still_general(const Z8Xm6HdfParams *in,
                     hdf_dma_1d_w(dma, dy_base + (uint64_t)(y - dy_orig) * dy_st, idm->s3.g_out_row, width);
                 }
             } else {
-                /* blur == 3: 3-row sliding window persisted in ext->grain_prev_row across strips */
-                uint32_t row_dma_bytes = (HDF_STILL_GRAIN_ROW_PAD + width + 2U) * (uint32_t)sizeof(int16_t);
-                if (row_dma_bytes > (uint32_t)sizeof(ext->grain_prev_row)) {
-                    row_dma_bytes = (uint32_t)sizeof(ext->grain_prev_row);
-                }
+                /* Unified 100%-IDM column-tiled fused HDF + Zf Grain for blur in {3, 5, 7, 9} */
+                uint32_t gr1 = (blur >= 7U) ? 2U : 0U;
+                uint32_t gr2 = (blur == 3U || blur == 7U) ? 1U : 2U;
+                uint32_t r_tot = gr1 + gr2;
+                uint32_t multi_col = (width > HDF_STILL_GRAIN_TILE_W) ? 1U : 0U;
+                uint32_t cur_halo_y_end = grain_halo_y_end;
+                uint32_t cur_halo_bank  = grain_halo_bank & 1U;
 
-                uint32_t y_first;
-                if (s3_row_start > 0U && prev_grain_y == s3_row_start - 1U) {
-                    uint32_t pm = (s3_row_start - 1U) % 3U;
-                    hdf_dma_1d_r(dma, idm->s3.g_row_tmp,
-                                 (uint64_t)(uintptr_t)ext->grain_prev_row, row_dma_bytes);
-                    hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)ext->grain_ring_s16[pm],
-                                 idm->s3.g_row_tmp, row_dma_bytes);
-                    y_first = s3_row_start;
-                } else {
-                    y_first = (s3_row_start > 0U) ? (s3_row_start - 1U) : 0U;
-                }
-                uint32_t y_last_excl = (s3_row_end < height) ? (s3_row_end + 1U) : height;
+                for (uint32_t band_y0 = s3_row_start; band_y0 < s3_row_end; ) {
+                    uint32_t band_y1 = band_y0 + 2000U;
+                    if (band_y1 > s3_row_end) band_y1 = s3_row_end;
+                    if (is_nv12 && band_y1 < s3_row_end && (band_y1 & 1U) != 0U) band_y1 -= 1U;
 
-                uint32_t s_row = seed0;
-                if (y_first > 0U) {
-                    g_build_xorshift_jump_matrix(b32 * y_first,
-                                                 idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
-                    s_row = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
-                }
+                    uint32_t have_top_halo = (band_y0 > 0U && cur_halo_y_end == band_y0) ? 1U : 0U;
+                    uint32_t in_hbank      = cur_halo_bank;
+                    uint32_t out_hbank     = in_hbank ^ 1U;
+                    uint32_t need_save_bot = (band_y1 < height) ? 1U : 0U;
+                    uint32_t y_in_start    = (band_y0 > r_tot) ? (band_y0 - r_tot) : 0U;
+                    uint32_t y_in_end      = (band_y1 + r_tot < height) ? (band_y1 + r_tot) : height;
+                    uint32_t p1_start      = (band_y0 > gr2) ? (band_y0 - gr2) : 0U;
+                    uint32_t p1_end        = (band_y1 + gr2 < height) ? (band_y1 + gr2) : height;
+                    uint32_t save_y0       = (band_y1 > r_tot) ? (band_y1 - r_tot) : 0U;
+                    uint32_t y_raw_start   = have_top_halo ? band_y0 : y_in_start;
 
-                uint32_t oy = s3_row_start;
-                for (uint32_t y = y_first; y < y_last_excl; ++y) {
-                    uint32_t slot  = y & 3U;
-                    uint8_t *y_ptr = idm->s3.y_strip[slot >> 1][slot & 1U];
-                    uint8_t *c_ptr = idm->s3.c_strip[0][0];
-                    uint32_t cy    = is_nv12 ? (y >> 1) : y;
-
-                    hdf_dma_1d_r(dma, y_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st, width);
-                    if (!mono || copy_c_mono) {
-                        hdf_dma_1d_r(dma, c_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st, width);
+                    uint32_t seed_y0 = seed0;
+                    if (y_in_start > 0U) {
+                        g_build_xorshift_jump_matrix(b32 * y_in_start,
+                                                     idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
+                        seed_y0 = g_gf2_mat_vec(idm->s3.g_seed_jump, seed0);
+                    }
+                    if (multi_col) {
+                        g_build_xorshift_jump_matrix(b32, idm->s3.g_seed_jump, idm->s3.g_gf2_a, idm->s3.g_gf2_b);
                     }
 
-                    uint32_t gy0, gy1, fy_q8;
-                    still_vcoord_map(y, height, gh, &gy0, &gy1, &fy_q8);
-                    if (gy0 != cached_gy0) {
-                        hdf_dma_1d_r(dma, idm->s3.gr_r0, (uint64_t)(uintptr_t)(ext->grid_r + (size_t)gy0 * gws), gw * 2U);
-                        if (!mono) {
-                            hdf_dma_1d_r(dma, idm->s3.gg_r0, (uint64_t)(uintptr_t)(ext->grid_g + (size_t)gy0 * gws), gw * 2U);
-                            hdf_dma_1d_r(dma, idm->s3.gb_r0, (uint64_t)(uintptr_t)(ext->grid_b + (size_t)gy0 * gws), gw * 2U);
-                        }
-                        cached_gy0 = gy0;
-                    }
-                    if (gy1 != cached_gy1) {
-                        if (gy1 == gy0) {
-                            memcpy(idm->s3.gr_r1, idm->s3.gr_r0, (size_t)gw * 2U);
-                            if (!mono) {
-                                memcpy(idm->s3.gg_r1, idm->s3.gg_r0, (size_t)gw * 2U);
-                                memcpy(idm->s3.gb_r1, idm->s3.gb_r0, (size_t)gw * 2U);
-                            }
-                        } else {
-                            hdf_dma_1d_r(dma, idm->s3.gr_r1, (uint64_t)(uintptr_t)(ext->grid_r + (size_t)gy1 * gws), gw * 2U);
-                            if (!mono) {
-                                hdf_dma_1d_r(dma, idm->s3.gg_r1, (uint64_t)(uintptr_t)(ext->grid_g + (size_t)gy1 * gws), gw * 2U);
-                                hdf_dma_1d_r(dma, idm->s3.gb_r1, (uint64_t)(uintptr_t)(ext->grid_b + (size_t)gy1 * gws), gw * 2U);
-                            }
-                        }
-                        cached_gy1 = gy1;
-                    }
-                    still_vlerp_row(idm->s3.gr_r0, idm->s3.gr_r1, idm->s3.vrow_r, gw, fy_q8, HDF_VROW_PAD);
-                    if (!mono) {
-                        still_vlerp_row(idm->s3.gg_r0, idm->s3.gg_r1, idm->s3.vrow_g, gw, fy_q8, HDF_VROW_PAD);
-                        still_vlerp_row(idm->s3.gb_r0, idm->s3.gb_r1, idm->s3.vrow_b, gw, fy_q8, HDF_VROW_PAD);
-                    }
+                    uint32_t x0 = 0U;
+                    while (x0 < width) {
+                        uint32_t rem = width - x0;
+                        uint32_t strip_w;
+                        if (rem <= HDF_STILL_GRAIN_TILE_W) strip_w = rem;
+                        else if (rem < HDF_STILL_GRAIN_TILE_W + 32U) strip_w = (rem - 32U) & ~31U;
+                        else strip_w = HDF_STILL_GRAIN_TILE_W;
+                        uint32_t x1      = x0 + strip_w;
+                        uint32_t hx0     = (x0 > 0U) ? (x0 - r_tot) : 0U;
+                        uint32_t hx1     = (x1 < width) ? (x1 + r_tot) : width;
+                        uint32_t noisy_len = hx1 - hx0;
+                        uint32_t p1_x0   = (x0 > 0U) ? (x0 - gr2) : 0U;
+                        uint32_t p1_x1   = (x1 < width) ? (x1 + gr2) : width;
+                        uint32_t p1_len  = p1_x1 - p1_x0;
+                        uint32_t x1_hdf  = (x1 < width) ? ((hx1 + 31U) & ~31U) : width;
+                        if (x1_hdf > width) x1_hdf = width;
+                        uint32_t hdf_len = x1_hdf - x0;
 
-                    uint32_t is_halo = (y < s3_row_start || y >= s3_row_end) ? 1U : 0U;
-                    uint32_t cmode = HDF_CHROMA_422_DIRECT;
-                    if (is_nv12 && !is_halo) {
-                        if ((y & 1U) == 0U) cmode = (y + 1U < height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT;
-                        else                cmode = HDF_CHROMA_420_ODD;
-                    }
+                        uint32_t th_ax0  = hx0 & ~15U;
+                        uint32_t th_ax1  = (hx1 + 15U) & ~15U;
+                        if (th_ax1 > Z8_XM6_HDF_MAX_WIDTH) th_ax1 = Z8_XM6_HDF_MAX_WIDTH;
+                        uint32_t th_len  = th_ax1 - th_ax0;
 
-                    uint32_t mod = still_s3_composite_row_tiled(y_ptr, c_ptr, idm,
-                                                                width, lvl_idx, mono, cmode, prof);
-                    if (!is_halo) {
-                        if (!mono) {
-                            if ((!is_nv12 || cmode != HDF_CHROMA_420_EVEN) && (!in_place || mod)) {
-                                hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st, c_ptr, width);
-                            }
-                        } else if (copy_c_mono && (!is_nv12 || (y & 1U) == 0U)) {
-                            hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st, c_ptr, width);
-                        }
-                    }
+                        uint32_t start_blk = hx0 >> 5;
+                        uint32_t bit_off   = hx0 & 31U;
+                        uint32_t s_row     = seed_y0;
+                        for (uint32_t bi = 0U; bi < start_blk; ++bi) s_row = g_xorshift32_step(s_row);
 
-                    int16_t *gr = idm->s3.g_row_tmp + HDF_STILL_GRAIN_ROW_PAD;
-                    s_row = still_grain_apply_row(y_ptr, gr, NULL, idm, &sub, width, y, s_row);
-                    gr[-1]    = gr[g_reflect101(-1, width)];
-                    gr[width] = gr[g_reflect101((int32_t)width, width)];
+                        int pad_l = (x0 == 0U) ? 1 : 0;
+                        int pad_r = (x1 == width) ? 1 : 0;
+                        uint32_t ring_base = HDF_STILL_GRAIN_ROW_PAD - (x0 - hx0);
+                        uint32_t off1      = HDF_STILL_GRAIN_ROW_PAD - (x0 - p1_x0);
+                        uint32_t p2_base   = off1;
+                        uint32_t p1_out_y  = p1_start;
+                        uint32_t p2_out_y  = band_y0;
+                        uint32_t p2_in_last = (gr1 > 0U) ? (p1_end - 1U) : (y_in_end - 1U);
+                        uint32_t c_mod_acc = 0U;
 
-                    uint32_t ym3 = y % 3U;
-                    hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)ext->grain_ring_s16[ym3],
-                                 idm->s3.g_row_tmp, row_dma_bytes);
-                    if (s3_row_end < height && y == s3_row_end - 1U) {
-                        hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)ext->grain_prev_row,
-                                     idm->s3.g_row_tmp, row_dma_bytes);
-                    }
-
-                    while (oy < s3_row_end && (oy + 1U <= y || y == height - 1U)) {
-                        uint32_t r0i = g_reflect101((int32_t)oy - 1, height) % 3U;
-                        uint32_t r1i = oy % 3U;
-                        uint32_t r2i = g_reflect101((int32_t)oy + 1, height) % 3U;
-                        uint32_t oslot = oy & 3U;
-                        const uint8_t *oy_buf = idm->s3.y_strip[oslot >> 1][oslot & 1U];
-
-                        int16_t t0[HDF_STILL_TILE_PX + 2U];
-                        int16_t t1[HDF_STILL_TILE_PX + 2U];
-                        int16_t t2[HDF_STILL_TILE_PX + 2U];
-                        for (uint32_t x = 0U; x < width; x += HDF_STILL_TILE_PX) {
-                            uint32_t tn = width - x;
-                            if (tn > HDF_STILL_TILE_PX) tn = HDF_STILL_TILE_PX;
-                            uint32_t rd_off = (HDF_STILL_GRAIN_ROW_PAD + x - 1U) * (uint32_t)sizeof(int16_t);
-                            uint32_t rd_len = (tn + 2U) * (uint32_t)sizeof(int16_t);
-                            hdf_dma_1d_r(dma, t0, (uint64_t)(uintptr_t)ext->grain_ring_s16[r0i] + rd_off, rd_len);
-                            hdf_dma_1d_r(dma, t1, (uint64_t)(uintptr_t)ext->grain_ring_s16[r1i] + rd_off, rd_len);
-                            hdf_dma_1d_r(dma, t2, (uint64_t)(uintptr_t)ext->grain_ring_s16[r2i] + rd_off, rd_len);
-                            if (!sharp) {
-                                for (uint32_t i = 0U; i < tn; ++i) {
-                                    uint32_t vl = (uint32_t)t0[i]     + ((uint32_t)t1[i]     << 1) + (uint32_t)t2[i];
-                                    uint32_t vc = (uint32_t)t0[i + 1] + ((uint32_t)t1[i + 1] << 1) + (uint32_t)t2[i + 1];
-                                    uint32_t vr = (uint32_t)t0[i + 2] + ((uint32_t)t1[i + 2] << 1) + (uint32_t)t2[i + 2];
-                                    idm->s3.g_out_row[x + i] = (uint8_t)((vl + (vc << 1) + vr) >> 4);
+                        for (uint32_t y = y_in_start; y < y_in_end; ++y) {
+                            const uint8_t *grain_in_ptr;
+                            if (have_top_halo && y < band_y0) {
+                                uint64_t th_addr = (uint64_t)(uintptr_t)ext->grain_top_halo[in_hbank][y - y_in_start];
+                                hdf_dma_1d_r(dma, idm->s3.fg.in_y[0], th_addr + th_ax0, th_len);
+                                grain_in_ptr = idm->s3.fg.in_y[0] + (hx0 - th_ax0);
+                                if (need_save_bot && y >= save_y0) {
+                                    hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)ext->grain_top_halo[out_hbank][y - save_y0] + x0,
+                                                 idm->s3.fg.in_y[0] + (x0 - th_ax0), strip_w);
                                 }
                             } else {
-                                for (uint32_t i = 0U; i < tn; ++i) {
-                                    int32_t vl = (int32_t)t0[i]     + 2 * (int32_t)t1[i]     + (int32_t)t2[i];
-                                    int32_t vc = (int32_t)t0[i + 1] + 2 * (int32_t)t1[i + 1] + (int32_t)t2[i + 1];
-                                    int32_t vr = (int32_t)t0[i + 2] + 2 * (int32_t)t1[i + 2] + (int32_t)t2[i + 2];
-                                    int16_t bd = g_clamp_s16(g_round_sym_s32(vl + 2 * vc + vr, 4U));
-                                    idm->s3.g_out_row[x + i] = clamp_u8((int32_t)oy_buf[x + i] + (int32_t)bd);
+                                uint32_t yslot = y & 1U;
+                                uint32_t cslot = is_nv12 ? ((y >> 1) & 1U) : yslot;
+                                uint32_t cy    = is_nv12 ? (y >> 1) : y;
+                                uint8_t *y_in_ptr = idm->s3.fg.in_y[yslot] + HDF_STILL_GRAIN_ROW_PAD;
+                                uint8_t *c_in_ptr = idm->s3.fg1.in_c[cslot] + HDF_STILL_GRAIN_ROW_PAD;
+                                hdf_dma_1d_r(dma, y_in_ptr, sy_base + (uint64_t)(y - sy_orig) * sy_st + x0, hdf_len);
+                                if ((!mono || copy_c_mono) && (!is_nv12 || y == y_raw_start || (y & 1U) == 0U)) {
+                                    hdf_dma_1d_r(dma, c_in_ptr, sc_base + (uint64_t)(cy - sc_orig) * sc_st + x0, hdf_len);
+                                }
+
+                                uint32_t gy0, gy1, fy_q8;
+                                still_vcoord_map(y, height, gh, &gy0, &gy1, &fy_q8);
+                                if (gy0 != cached_gy0) {
+                                    hdf_dma_1d_r(dma, idm->s3.gr_r0, (uint64_t)(uintptr_t)(ext->grid_r + (size_t)gy0 * gws), gw * 2U);
+                                    if (!mono) {
+                                        hdf_dma_1d_r(dma, idm->s3.gg_r0, (uint64_t)(uintptr_t)(ext->grid_g + (size_t)gy0 * gws), gw * 2U);
+                                        hdf_dma_1d_r(dma, idm->s3.gb_r0, (uint64_t)(uintptr_t)(ext->grid_b + (size_t)gy0 * gws), gw * 2U);
+                                    }
+                                    cached_gy0 = gy0;
+                                }
+                                if (gy1 != cached_gy1) {
+                                    if (gy1 == gy0) {
+                                        memcpy(idm->s3.gr_r1, idm->s3.gr_r0, (size_t)gw * 2U);
+                                        if (!mono) {
+                                            memcpy(idm->s3.gg_r1, idm->s3.gg_r0, (size_t)gw * 2U);
+                                            memcpy(idm->s3.gb_r1, idm->s3.gb_r0, (size_t)gw * 2U);
+                                        }
+                                    } else {
+                                        hdf_dma_1d_r(dma, idm->s3.gr_r1, (uint64_t)(uintptr_t)(ext->grid_r + (size_t)gy1 * gws), gw * 2U);
+                                        if (!mono) {
+                                            hdf_dma_1d_r(dma, idm->s3.gg_r1, (uint64_t)(uintptr_t)(ext->grid_g + (size_t)gy1 * gws), gw * 2U);
+                                            hdf_dma_1d_r(dma, idm->s3.gb_r1, (uint64_t)(uintptr_t)(ext->grid_b + (size_t)gy1 * gws), gw * 2U);
+                                        }
+                                    }
+                                    cached_gy1 = gy1;
+                                }
+                                still_vlerp_row(idm->s3.gr_r0, idm->s3.gr_r1, idm->s3.vrow_r, gw, fy_q8, HDF_VROW_PAD);
+                                if (!mono) {
+                                    still_vlerp_row(idm->s3.gg_r0, idm->s3.gg_r1, idm->s3.vrow_g, gw, fy_q8, HDF_VROW_PAD);
+                                    still_vlerp_row(idm->s3.gb_r0, idm->s3.gb_r1, idm->s3.vrow_b, gw, fy_q8, HDF_VROW_PAD);
+                                }
+
+                                uint32_t is_halo = (y < band_y0 || y >= band_y1) ? 1U : 0U;
+                                uint32_t cmode = HDF_CHROMA_422_DIRECT;
+                                if (is_nv12) {
+                                    if (is_halo) cmode = HDF_CHROMA_420_EVEN;
+                                    else if ((y & 1U) == 0U) cmode = (y + 1U < height) ? HDF_CHROMA_420_EVEN : HDF_CHROMA_422_DIRECT;
+                                    else cmode = HDF_CHROMA_420_ODD;
+                                }
+
+                                uint32_t mod = still_s3_composite_row_tiled_slice(y_in_ptr, c_in_ptr, idm,
+                                                                                  x0, hdf_len, lvl_idx, mono, cmode, prof);
+                                if (!is_halo) {
+                                    if (is_nv12 && cmode == HDF_CHROMA_420_EVEN) c_mod_acc = mod;
+                                    else if (is_nv12 && cmode == HDF_CHROMA_420_ODD) c_mod_acc |= mod;
+                                    else c_mod_acc = mod;
+                                    if (!mono) {
+                                        if ((!is_nv12 || cmode != HDF_CHROMA_420_EVEN) && (!in_place || c_mod_acc)) {
+                                            hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st + x0, c_in_ptr, strip_w);
+                                        }
+                                    } else if (copy_c_mono && (!is_nv12 || (y & 1U) == 0U)) {
+                                        hdf_dma_1d_w(dma, dc_base + (uint64_t)(cy - dc_orig) * dc_st + x0, c_in_ptr, strip_w);
+                                    }
+                                    if (sharp) memcpy(idm->s3.fg.hy_ring[y & 7U], y_in_ptr, strip_w);
+                                    if (need_save_bot && y >= save_y0) {
+                                        hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)ext->grain_top_halo[out_hbank][y - save_y0] + x0,
+                                                     y_in_ptr, strip_w);
+                                    }
+                                }
+
+                                uint32_t hy_idx = y - y_in_start;
+                                if (x0 > 0U) {
+                                    for (uint32_t k = 0U; k < r_tot; ++k) {
+                                        y_in_ptr[-(int32_t)r_tot + (int32_t)k] = idm->s3.fg.left_halo[hy_idx][k];
+                                    }
+                                    grain_in_ptr = y_in_ptr - r_tot;
+                                } else {
+                                    grain_in_ptr = y_in_ptr;
+                                }
+                                if (x1 < width) {
+                                    for (uint32_t k = 0U; k < r_tot; ++k) {
+                                        idm->s3.fg.left_halo[hy_idx][k] = y_in_ptr[strip_w - r_tot + k];
+                                    }
+                                }
+                            }
+
+                            uint32_t ym5 = y % 5U;
+                            int16_t *dst_slot = (gr1 > 0U)
+                                ? (idm->s3.fg.ring1[ym5] + ring_base)
+                                : (idm->s3.fg1.ring2[ym5] + ring_base);
+                            uint32_t s_after = still_grain_apply_row_slice(grain_in_ptr, dst_slot, NULL, idm, &sub,
+                                                                           hx0, noisy_len, y, s_row, bit_off);
+                            g_pad_row_s16(dst_slot, noisy_len, (gr1 > 0U) ? gr1 : gr2, pad_l, pad_r);
+                            s_row = multi_col ? g_gf2_mat_vec(idm->s3.g_seed_jump, s_row) : s_after;
+
+                            if (gr1 > 0U) {
+                                while (p1_out_y < p1_end && (y == y_in_end - 1U || p1_out_y + gr1 <= y)) {
+                                    uint32_t oy1 = p1_out_y;
+                                    uint32_t j_m2 = g_reflect101((int32_t)oy1 - 2, height) % 5U;
+                                    uint32_t j_m1 = g_reflect101((int32_t)oy1 - 1, height) % 5U;
+                                    uint32_t j_0  = oy1 % 5U;
+                                    uint32_t j_p1 = g_reflect101((int32_t)oy1 + 1, height) % 5U;
+                                    uint32_t j_p2 = g_reflect101((int32_t)oy1 + 2, height) % 5U;
+                                    int16_t *p2_slot = idm->s3.fg1.ring2[j_0] + p2_base;
+                                    g_blur5_s16_row(idm->s3.fg.ring1[j_m2] + off1, idm->s3.fg.ring1[j_m1] + off1,
+                                                    idm->s3.fg.ring1[j_0]  + off1, idm->s3.fg.ring1[j_p1] + off1,
+                                                    idm->s3.fg.ring1[j_p2] + off1, p2_slot, NULL, NULL, p1_len, sharp);
+                                    g_pad_row_s16(p2_slot, p1_len, gr2, pad_l, pad_r);
+                                    while (p2_out_y < band_y1 && (oy1 == p2_in_last || p2_out_y + gr2 <= oy1)) {
+                                        uint32_t oy = p2_out_y;
+                                        uint32_t k_m2 = g_reflect101((int32_t)oy - 2, height) % 5U;
+                                        uint32_t k_m1 = g_reflect101((int32_t)oy - 1, height) % 5U;
+                                        uint32_t k_0  = oy % 5U;
+                                        uint32_t k_p1 = g_reflect101((int32_t)oy + 1, height) % 5U;
+                                        uint32_t k_p2 = g_reflect101((int32_t)oy + 2, height) % 5U;
+                                        uint32_t off2 = HDF_STILL_GRAIN_ROW_PAD;
+                                        if (gr2 == 1U) {
+                                            g_blur3_s16_row(idm->s3.fg1.ring2[k_m1] + off2, idm->s3.fg1.ring2[k_0] + off2,
+                                                            idm->s3.fg1.ring2[k_p1] + off2, idm->s3.fg.out_y[0],
+                                                            idm->s3.fg.hy_ring[oy & 7U], strip_w, sharp);
+                                        } else {
+                                            g_blur5_s16_row(idm->s3.fg1.ring2[k_m2] + off2, idm->s3.fg1.ring2[k_m1] + off2,
+                                                            idm->s3.fg1.ring2[k_0]  + off2, idm->s3.fg1.ring2[k_p1] + off2,
+                                                            idm->s3.fg1.ring2[k_p2] + off2, NULL, idm->s3.fg.out_y[0],
+                                                            idm->s3.fg.hy_ring[oy & 7U], strip_w, sharp);
+                                        }
+                                        hdf_dma_1d_w(dma, dy_base + (uint64_t)(oy - dy_orig) * dy_st + x0,
+                                                     idm->s3.fg.out_y[0], strip_w);
+                                        p2_out_y++;
+                                    }
+                                    p1_out_y++;
+                                }
+                            } else {
+                                while (p2_out_y < band_y1 && (y == p2_in_last || p2_out_y + gr2 <= y)) {
+                                    uint32_t oy = p2_out_y;
+                                    uint32_t k_m2 = g_reflect101((int32_t)oy - 2, height) % 5U;
+                                    uint32_t k_m1 = g_reflect101((int32_t)oy - 1, height) % 5U;
+                                    uint32_t k_0  = oy % 5U;
+                                    uint32_t k_p1 = g_reflect101((int32_t)oy + 1, height) % 5U;
+                                    uint32_t k_p2 = g_reflect101((int32_t)oy + 2, height) % 5U;
+                                    uint32_t off2 = HDF_STILL_GRAIN_ROW_PAD;
+                                    if (gr2 == 1U) {
+                                        g_blur3_s16_row(idm->s3.fg1.ring2[k_m1] + off2, idm->s3.fg1.ring2[k_0] + off2,
+                                                        idm->s3.fg1.ring2[k_p1] + off2, idm->s3.fg.out_y[0],
+                                                        idm->s3.fg.hy_ring[oy & 7U], strip_w, sharp);
+                                    } else {
+                                        g_blur5_s16_row(idm->s3.fg1.ring2[k_m2] + off2, idm->s3.fg1.ring2[k_m1] + off2,
+                                                        idm->s3.fg1.ring2[k_0]  + off2, idm->s3.fg1.ring2[k_p1] + off2,
+                                                        idm->s3.fg1.ring2[k_p2] + off2, NULL, idm->s3.fg.out_y[0],
+                                                        idm->s3.fg.hy_ring[oy & 7U], strip_w, sharp);
+                                    }
+                                    hdf_dma_1d_w(dma, dy_base + (uint64_t)(oy - dy_orig) * dy_st + x0,
+                                                 idm->s3.fg.out_y[0], strip_w);
+                                    p2_out_y++;
                                 }
                             }
                         }
-                        hdf_dma_1d_w(dma, dy_base + (uint64_t)(oy - dy_orig) * dy_st, idm->s3.g_out_row, width);
-                        ++oy;
+                        x0 = x1;
                     }
+
+                    cur_halo_y_end = band_y1;
+                    cur_halo_bank  = out_hbank;
+                    band_y0        = band_y1;
                 }
                 if (s3_row_end < height) {
                     Xm6StillPersistHdr hdr;
                     memset(&hdr, 0, sizeof(hdr));
-                    hdr.magic        = Z8_XM6_HDF_STILL_EXT_MAGIC;
-                    hdr.width        = width;
-                    hdr.height       = height;
-                    hdr.gw           = gw;
-                    hdr.gh           = gh;
-                    hdr.gws          = gws;
-                    hdr.level_mono   = lm_tag;
-                    hdr.grain_prev_y = s3_row_end - 1U;
+                    hdr.magic            = Z8_XM6_HDF_STILL_EXT_MAGIC;
+                    hdr.width            = width;
+                    hdr.height           = height;
+                    hdr.gw               = gw;
+                    hdr.gh               = gh;
+                    hdr.gws              = gws;
+                    hdr.level_mono       = lm_tag;
+                    hdr.grain_halo_y_end = cur_halo_y_end;
+                    hdr.grain_halo_bank  = cur_halo_bank;
                     hdf_dma_1d_w(dma, (uint64_t)(uintptr_t)&ext->hdr, &hdr, (uint32_t)sizeof(hdr));
                 }
             }

@@ -6,8 +6,8 @@ Generates pure-const `.rodata` tables (`sq_native_ro_tables.c`) + JSON receipt
 (`sq_native_tables.json`) + `build_ram_init_patches()` for 8 RAM init patches:
 
   1. Video Shooting Menu (`Page 0x0FE` @ 0xA028FAC00):
-       - Patch `0xA028FAC50` (8 B) -> `&v71nf_video_parent_desc` (46 rows: 45 stock cloned
-         verbatim from `0x40A30000`/`0x40A31000` + Row 45 `0x2DE9` S&Q -> `Page 0x551`).
+       - Clone the selected Stage 0 rows and events, then append S&Q.
+       - Plain C3.11 has 44 rows. The optional relocated NFP layout has 45.
        - Leaves stock descriptor `0xA028C12B0` (NFP contract `0x4BCC2C0`) 100% untouched!
   2. Video S&Q Child Page (`Page 0x551` @ 0xA02914B20, 96 B all-zero in stock):
        - Sidebar-preserving chrome cloned from Video subpage `Page 0x14E` (`0x43C1DA00`).
@@ -71,10 +71,9 @@ VIDEO_PAGE_VA = PAGE_ROOT + VIDEO_PAGE * 96              # 0xA028FAC00
 VIDEO_DESC_PTR = VIDEO_PAGE_VA + 0x50                    # 0xA028FAC50
 VIDEO_ORIG_DESC = 0xA028C12B0
 VIDEO_ORIG_LAYOUT = 0x43C04648
-VIDEO_ORIG_ROWS = 0x40A30000
-VIDEO_ORIG_EVENTS = 0x40A31000
-VIDEO_ORIG_COUNT = 45
-VIDEO_TEMPLATE_EVENT = 0x43C36B50                        # Row 44 (47 entries -> 0x163)
+VIDEO_STOCK = (0x43C04758, 0x43C04EE8, 44)
+VIDEO_NFP = (0x40A30000, 0x40A31000, 45)
+VIDEO_TEMPLATE_EVENT = 0x43C36B50                        # Last row (47 entries -> 0x163)
 VIDEO_TEMPLATE_ENTRIES = 47
 VIDEO_TEMPLATE_TARGET = 0x163
 
@@ -249,6 +248,51 @@ def audit_stage3_cjk_glyphs(main_bytes: bytes, ui_source: str,
     }
 
 
+def video_source(image: bytes, with_nfp: bool | None = None) -> Tuple[int, int, int]:
+    desc = read_main(image, VIDEO_ORIG_DESC, 80)
+    require(unpack("I", desc)[0] == 0x80001003 and unpack("Q", desc, 8)[0] == VIDEO_ORIG_LAYOUT,
+            "Unexpected video menu descriptor")
+    table = unpack("QQH", desc, 16)
+    require(table in (VIDEO_STOCK, VIDEO_NFP), f"Unknown video menu layout: {table}")
+    if with_nfp is not None:
+        require(table == (VIDEO_NFP if with_nfp else VIDEO_STOCK),
+                "Video menu layout disagrees with NFP configuration")
+    return table
+
+
+def check_video_program(image: bytes, ptr: int, index: int) -> None:
+    require(BASE <= ptr and ptr % 8 == 0, f"Video row {index}: bad event address {ptr:#x}")
+    first = unpack("4Q", read_main(image, ptr, EVENT_BYTES))
+    require(first == (0x27E, 0x403B1BAC, 0, 1),
+            f"Video row {index}: invalid first event at {ptr:#x}")
+    for j in range(1, 64):
+        entry = unpack("4Q", read_main(image, ptr + j * EVENT_BYTES, EVENT_BYTES))
+        require(entry[0] != 0, f"Video row {index}: empty event {j}")
+        if entry[0] == 0x3BB:
+            require(entry == (0x3BB, 0, 0, 0x68C), f"Video row {index}: bad event terminator")
+            return
+    raise ValueError(f"Video row {index}: missing event terminator")
+
+
+def verify_video_parent(image: bytes, stage0: bytes, with_nfp: bool) -> None:
+    """Verify the linked descriptor, including the event targets in the packed image."""
+    src_rows, src_events, count = video_source(stage0, with_nfp)
+    ptr, = unpack("Q", read_main(image, VIDEO_DESC_PTR, 8))
+    desc = read_main(image, ptr, 80)
+    rows, events, total = unpack("QQH", desc, 16)
+    require(total == count + 1, f"Video menu has {total} rows, expected {count + 1}")
+    require(read_main(image, rows, count * ROW_BYTES) == read_main(stage0, src_rows, count * ROW_BYTES),
+            "Video row order or labels differ from Stage 0")
+    require(read_main(image, events, count * 8) == read_main(stage0, src_events, count * 8),
+            "Video event pointers differ from Stage 0")
+    require(unpack("I", read_main(image, rows + count * ROW_BYTES + 24, 4))[0] == SQ_VIDEO_ITEM,
+            "Missing final S&Q row")
+    for i, target in enumerate(unpack(f"{total}Q", read_main(image, events, total * 8))):
+        check_video_program(image, target, i)
+    expected = b"".join(struct.pack("<4Q", *e) for e in build_video_parent_event_prog(stage0))
+    require(read_main(image, target, len(expected)) == expected, "Incorrect S&Q activation program")
+
+
 def verify_preimages(main_bytes: bytes) -> Dict:
     checks = [
         ("video_0x0fe_desc_ptr", VIDEO_DESC_PTR, VIDEO_ORIG_DESC),
@@ -267,10 +311,7 @@ def verify_preimages(main_bytes: bytes) -> Dict:
     st551 = read_main(main_bytes, SQ_CHILD_STATE, 96)
     require(st551 == bytes(96), f"Page 0x551 state @ {SQ_CHILD_STATE:#x} not zero!")
 
-    vdesc = read_main(main_bytes, VIDEO_ORIG_DESC, 80)
-    require(unpack("I", vdesc, 0)[0] == 0x80001003 and
-            unpack("3QH", vdesc, 8) == (VIDEO_ORIG_LAYOUT, VIDEO_ORIG_ROWS, VIDEO_ORIG_EVENTS, VIDEO_ORIG_COUNT),
-            "Video Shooting Menu 0x0FE orig desc mismatch")
+    video_source(main_bytes)
 
     g2desc = read_main(main_bytes, G2_PICK_ORIG_DESC, 80)
     require(unpack("3QH", g2desc, 8) == (G2_PICK_ORIG_LAYOUT, G2_PICK_ORIG_ROWS, G2_PICK_ORIG_EVENTS, G2_PICK_ORIG_COUNT),
@@ -296,7 +337,7 @@ def build_video_parent_event_prog(main_bytes: bytes) -> List[Tuple[int, int, int
     raw = read_main(main_bytes, VIDEO_TEMPLATE_EVENT, VIDEO_TEMPLATE_ENTRIES * EVENT_BYTES)
     entries = list(struct.iter_unpack("<4Q", raw))
     require(len(entries) == VIDEO_TEMPLATE_ENTRIES and entries[-1] == (0x3BB, 0, 0, 0x68C),
-            "Video Row 44 event program terminal differs")
+            "Video last row event program terminal differs")
     out = []
     hits = 0
     for ev, cb, gd, tgt in entries:
@@ -305,7 +346,7 @@ def build_video_parent_event_prog(main_bytes: bytes) -> List[Tuple[int, int, int
             tgt = SQ_CHILD_PAGE
             hits += 1
         out.append((ev, cb, gd, tgt))
-    require(hits == 4, f"Expected 4 activation entries in Video Row 44, got {hits}")
+    require(hits == 4, f"Expected 4 activation entries in Video last row, got {hits}")
     return out
 
 
@@ -461,20 +502,20 @@ def emit_event_array(L: List[str], sym: str, entries: List[Tuple[int, str, int, 
 
 
 def generate_c(main_bytes: bytes) -> str:
-    # 1. Video Shooting Menu (Page 0x0FE, 45 -> 46 rows)
+    rows, events, count = video_source(main_bytes)
     vorig = read_main(main_bytes, VIDEO_ORIG_DESC, 80)
     vvp = unpack("4h", vorig, 0x22)
     vtail = vorig[0x2A:0x50]
-    vrows_raw = read_main(main_bytes, VIDEO_ORIG_ROWS, VIDEO_ORIG_COUNT * ROW_BYTES)
-    vevs_raw = read_main(main_bytes, VIDEO_ORIG_EVENTS, VIDEO_ORIG_COUNT * 8)
-    vrows = [list(unpack("11I", vrows_raw, i * ROW_BYTES)) for i in range(VIDEO_ORIG_COUNT)]
-    vrow45 = list(vrows[44])  # Clean submenu row template (0x3140)
-    vrow45[0] = SQ_TITLE_TEXT
-    vrow45[1] = SQ_HELP_TEXT
-    vrow45[2] = SQ_TITLE_TEXT
-    vrow45[6] = SQ_VIDEO_ITEM
-    vrows.append(vrow45)
-    vevs = list(unpack(f"{VIDEO_ORIG_COUNT}Q", vevs_raw, 0))
+    vrows_raw = read_main(main_bytes, rows, count * ROW_BYTES)
+    vevs_raw = read_main(main_bytes, events, count * 8)
+    vrows = [list(unpack("11I", vrows_raw, i * ROW_BYTES)) for i in range(count)]
+    sq_row = list(vrows[-1])  # Clean submenu row template (0x3140)
+    sq_row[0] = SQ_TITLE_TEXT
+    sq_row[1] = SQ_HELP_TEXT
+    sq_row[2] = SQ_TITLE_TEXT
+    sq_row[6] = SQ_VIDEO_ITEM
+    vrows.append(sq_row)
+    vevs = list(unpack(f"{count}Q", vevs_raw, 0))
     vprog = build_video_parent_event_prog(main_bytes)
 
     # 2. Video S&Q Child Page 0x551
@@ -533,19 +574,19 @@ def generate_c(main_bytes: bytes) -> str:
 
     L = [
         "/* SPDX-License-Identifier: GPL-3.0-only */",
-        "/* AUTO-GENERATED by work/ext_menu/gen_sq_native_tables.py from final/stage0-base.main.",
+        "/* AUTO-GENERATED by gen_sq_native_tables.py from Stage 0.",
         " * Pure const .rodata for Native S&Q Integration (Video Menu 0x0FE/0x551 + g2 + g1).",
         " * ZERO .data, ZERO .bss, STRICT SCALAR.",
         " */",
         '#include "ext_menu.h"',
         "",
         "/* ============================================================================",
-        " * 1. Video Shooting Menu (Page 0x0FE: 45 stock + Row 45 S&Q 0x2DE9 -> Page 0x551)",
+        f" * 1. Video Shooting Menu (Page 0x0FE: {count} base rows + S&Q -> Page 0x551)",
         " * ============================================================================ */",
-        "static const ExtMenuRow k_video_parent_rows[Z8_SQ_VIDEO_PARENT_ROWS] = {",
+        "static const ExtMenuRow k_video_parent_rows[] = {",
     ]
     for i, w in enumerate(vrows):
-        tag = " /* Row 45: Slow & Quick (0x2DE9) */" if i == 45 else f" /* Stock Video Row {i} */"
+        tag = " /* Last row: Slow & Quick (0x2DE9) */" if i == count else f" /* Stock Video Row {i} */"
         L.append("    { { " + ", ".join(f"0x{x:08x}u" for x in w) + " } }," + tag)
     L.append("};\n")
 
@@ -555,10 +596,10 @@ def generate_c(main_bytes: bytes) -> str:
         L.append(f"    {{ UINT64_C({ev:#x}), {cb_s}, UINT64_C({gd:#x}), UINT64_C({tgt:#x}) }},")
     L.append("};\n")
 
-    L.append("static const void *const k_video_parent_events[Z8_SQ_VIDEO_PARENT_ROWS] = {")
+    L.append("static const void *const k_video_parent_events[] = {")
     for i, ptr in enumerate(vevs):
         L.append(f"    (const void *)(uintptr_t)UINT64_C({ptr:#x}), /* Stock Video Row {i} */")
-    L.append("    &k_video_parent_sq_prog[0] /* Row 45: Slow & Quick */")
+    L.append("    &k_video_parent_sq_prog[0] /* Last row: Slow & Quick */")
     L.append("};\n")
 
     L.append("const ExtMenuDescriptor v71nf_video_parent_desc = {")
@@ -567,7 +608,7 @@ def generate_c(main_bytes: bytes) -> str:
     L.append(f"    .layout   = (const void *)(uintptr_t)UINT64_C({VIDEO_ORIG_LAYOUT:#x}),")
     L.append("    .rows     = &k_video_parent_rows[0],")
     L.append("    .events   = &k_video_parent_events[0],")
-    L.append("    .count    = Z8_SQ_VIDEO_PARENT_ROWS,")
+    L.append("    .count    = sizeof(k_video_parent_rows) / sizeof(k_video_parent_rows[0]),")
     L.append(f"    .viewport = {{ {vvp[0]}, {vvp[1]}, {vvp[2]}, {vvp[3]} }},")
     L.append("    .tail     = {\n" + fmt_bytes(vtail) + "\n    }")
     L.append("};\n")

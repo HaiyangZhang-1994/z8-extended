@@ -8,6 +8,70 @@ from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, collect_banks
 
 
 class CompatNfpTests(unittest.TestCase):
+    def test_language_interning_preserves_each_offset_and_rejects_overrun(self):
+        import struct
+        from compat.nfp import apply_nfp as n
+        image = bytearray(0x387af58 + 36 * 8)
+        cursor = n.STRING_TEXT_LO
+        for i in range(36):
+            table = n.STRING_TABLES + i * n.STRING_ENTRIES * 4
+            blob = n.BASE + 8 * i
+            struct.pack_into('<Q', image, 0x311c5a0 + i * 8, table)
+            struct.pack_into('<Q', image, 0x387af58 + i * 8, blob)
+            offsets = [cursor - blob + 4 * j for j in range(127)]
+            struct.pack_into('<127i', image, table - n.BASE + 3137 * 4, *offsets)
+            for j in range(126):
+                struct.pack_into('<HH', image, cursor - n.BASE, 1 + j + 128 * (i % 2), 0)
+                cursor += 4
+        image[cursor - n.BASE] = 1
+        with self.assertRaises(ValueError):
+            n.compact_language_blocks(image)
+        image[cursor - n.BASE] = 0
+        self.assertEqual(n.compact_language_blocks(image), n.STRING_TEXT_LO + 2 * 504)
+        for i in range(36):
+            t = n.STRING_TABLES + i * n.STRING_ENTRIES * 4 - n.BASE
+            offsets = struct.unpack_from('<127i', image, t + 3137 * 4)
+            self.assertEqual(offsets[-1] - offsets[0], 504)
+            for j, off in enumerate(offsets[:-1]):
+                self.assertEqual(struct.unpack_from('<HH', image, 8 * i + off), (1 + j + 128 * (i % 2), 0))
+
+    def test_share_tables_deduplicates_duplicate_languages_and_zeroes_reserve_spans(self):
+        import struct
+        from core.pipeline import share_tables as st
+
+        image = bytearray(st.DATA + 36 * 8)
+        native_base = 0x43280000
+        other_base = 0x43290000
+        # Write 2 distinct UTF-16LE blobs (native vs non-duplicate) cleanly outside SPANS
+        native_native_blob = b'A\x00\x00\x00'
+        native_ext_blob = b'B\x00\x00\x00'
+        other_native_blob = b'C\x00\x00\x00'
+        other_ext_blob = b'D\x00\x00\x00'
+        image[native_base - st.BASE:native_base - st.BASE + 8] = native_native_blob + native_ext_blob
+        image[other_base - st.BASE:other_base - st.BASE + 8] = other_native_blob + other_ext_blob
+
+        offsets_native = [0] * 3136 + [4] + [4] * 126 + [8]
+        for i in range(36):
+            t = 0x40A80000 + 13056 * i
+            b = native_base if (i == 0 or i in st.DUP) else other_base
+            struct.pack_into('<Q', image, st.TABLE + 8 * i, t)
+            struct.pack_into('<Q', image, st.DATA + 8 * i, b)
+            struct.pack_into('<3264i', image, t - st.BASE, *offsets_native)
+
+        # Verify mismatch in a DUP language is rejected
+        bad = bytearray(image)
+        struct.pack_into('<Q', bad, st.DATA + 8 * st.DUP[0], other_base)
+        with self.assertRaises(ValueError):
+            st.share(bad)
+
+        # Run share() on valid image
+        st.share(image)
+        t0, b0 = st.pair(image, 0)
+        for i in st.DUP:
+            self.assertEqual(st.pair(image, i), (t0, b0))
+        for lo, hi in st.SPANS:
+            self.assertFalse(any(image[lo - st.BASE:hi - st.BASE]))
+
     def test_no_vendored_upstream_nfp_tree(self):
         # Guarantee z8-extended is NOT a fork of NikonFirmwarePatch
         for upstream_pkg in (

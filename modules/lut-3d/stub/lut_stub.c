@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Zero-overhead scalar stub for modules/lut-3d when built with --disable lut-3d
+ * Scalar stub and shared boot worker for modules/lut-3d when built with --disable lut-3d
  * (e.g. --profile core-no-lut).
  *
  * Preserves full core/layer0 WYSIWYG preview (3-Style Optical HDF + Dynamic Zf Grain)
- * and Live Photo reverse sharing while freeing Bank 1 (.v71r7_lut_core) and
- * Bank 2 (.v71r7_lut_menu) and leaving Photo Shooting Menu Row 47 unmodified.
+ * and Live Photo reverse sharing while leaving Photo Shooting Menu Row 47 unmodified.
  *
  * Strictly freestanding scalar C11 (-mgeneral-regs-only), zero .data/.bss.
  */
@@ -228,8 +227,86 @@ void v71r7_lut_runtime_shutdown_for_test(void)
 
 /* --- Disabled Photo Menu Row 47 & LUT IPC stubs --- */
 
+/* The extension boot probe and preview pump must run even without the
+ * optional browser. Keep the anchor sentinel opaque to menu consumers. */
+#ifndef V71R7_HOST_TEST
+#define FN(address, type) ((type)(uintptr_t)UINT64_C(address))
+#define ROM_HEAP_ALLOC  FN(0x40d2c408, void *(*)(uint32_t, uint32_t))
+#define ROM_HEAP_FREE   FN(0x40d2c448, void (*)(void *))
+#define ROM_CRE_TSK     FN(0x40185064, int32_t (*)(const void *))
+#define ROM_STA_TSK     FN(0x401855e0, int32_t (*)(int32_t))
+#define ROM_DLY_TSK     FN(0x40187b00, int32_t (*)(uint32_t))
+
+typedef struct {
+    uint32_t  attributes;
+    uint32_t  reserved;
+    uintptr_t context;
+    uintptr_t entry;
+    uint32_t  priority;
+    uint32_t  reserved2;
+    uint64_t  stack_bytes;
+    uintptr_t stack;
+    uint32_t  processor;
+    uint32_t  affinity;
+} PhotoRtosTaskRecord;
+_Static_assert(sizeof(PhotoRtosTaskRecord) == 56u, "C3.11 task ABI");
+_Static_assert(offsetof(PhotoRtosTaskRecord, processor) == 48u, "processor ABI");
+
+extern void v71nf_ext_cfg_worker_step(void);
+
+static void layer0_task(void *unused)
+{
+    (void)unused;
+    uint64_t last = 0;
+    for (;;) {
+        v71nf_ext_cfg_worker_step();
+        uint32_t delay = 20u;
+        if (!v71r7_standby_quiesced() && fx_z8_lut_io_epoch(v71r7_io_gate())) {
+            uint64_t now;
+            __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(now));
+            if (!last || now - last >= 100u * FX_Z8_TICKS_PER_MS) {
+                last = now;
+                (void)v71r7_watchdog_poll(now);
+            }
+            (void)v71r7_layer0_worker_step();
+            if (__atomic_load_n(&v71r7_anchor()->flags, __ATOMIC_ACQUIRE) &
+                V71R7_ANCHOR_FLAG_WYSIWYG_ACTIVE) delay = 2u;
+        }
+        (void)ROM_DLY_TSK(delay);
+    }
+}
+#endif
+
 void v71r7_photo_menu_boot_once(void)
 {
+#ifndef V71R7_HOST_TEST
+    v71r7_anchor_init_once();
+    V71r7DramAnchor *a = v71r7_anchor();
+    void *expected = NULL;
+    if (__atomic_load_n(&a->magic, __ATOMIC_ACQUIRE) != V71R7_ANCHOR_MAGIC ||
+        !__atomic_compare_exchange_n(&a->menu_ctx, &expected, (void *)(uintptr_t)1u,
+                                     0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    enum { STACK_BYTES = 32768u };
+    void *raw = ROM_HEAP_ALLOC(STACK_BYTES + 16u, 0u);
+    if (raw) {
+        v71r7_flight_init();
+        if (!fx_z8_lut_io_epoch(v71r7_io_gate())) fx_z8_lut_io_reopen(v71r7_io_gate(), 0);
+        (void)v71r7_layer0_init();
+        PhotoRtosTaskRecord rec = {
+            .entry = (uintptr_t)layer0_task, .priority = 30u,
+            .stack_bytes = STACK_BYTES, .stack = ((uintptr_t)raw + 15u) & ~(uintptr_t)15u,
+            .processor = 3u, .affinity = 4u,
+        };
+        int32_t id = ROM_CRE_TSK(&rec);
+        if (id > 0) {
+            /* The RTOS owns the stack once created, including on start error. */
+            (void)ROM_STA_TSK(id);
+            return;
+        }
+        ROM_HEAP_FREE(raw);
+    }
+    __atomic_store_n(&a->menu_ctx, NULL, __ATOMIC_RELEASE);
+#endif
 }
 
 int v71r7_photo_menu_resolve_text(uint32_t text_id, uint16_t *dst_utf16, uint32_t max_chars)
@@ -253,6 +330,9 @@ void v71r7_photo_menu_on_card_change(void)
 
 void photo_worker_shutdown(void)
 {
+#ifndef V71R7_HOST_TEST
+    fx_z8_lut_io_close(v71r7_io_gate(), 1);
+#endif
 }
 
 int v71r7_lut_ipc_service_call(uint32_t op, const void *req, uint32_t req_bytes,

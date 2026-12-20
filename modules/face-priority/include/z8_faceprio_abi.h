@@ -245,6 +245,14 @@ _Static_assert(offsetof(z8_fp_face_telem_t, slots) == 0x40u, "z8_fp_face_telem_t
 /* Verified Nikon Z8 C3.11 / C4.20 Subject Detection live RAM addresses */
 #define Z8_DRAM_PHOTO_VIDEO_SW_VA      0x0A03D7C94CULL /* u32: 0=Photo, 1=Video             */
 #define Z8_DRAM_PHOTO_SUBJ_DETECT_VA   0x0A03D48520ULL /* u32: 0=Off,1=Auto,2=People,3..6   */
+/* Both movie recording latches must be clear before borrowing an idle DSP. */
+#define Z8_FP_MOVIE_LIVE_VA  UINT64_C(0xA03BD062C)
+#define Z8_FP_REC_A_VA       UINT64_C(0xA031B6038)
+#define Z8_FP_REC_B_VA       UINT64_C(0xA031C1818)
+static inline int z8_fp_recording(void) {
+    return *(const volatile uint32_t *)(uintptr_t)Z8_FP_REC_A_VA ||
+           *(const volatile uint32_t *)(uintptr_t)Z8_FP_REC_B_VA;
+}
 #define Z8_DRAM_VIDEO_SUBJ_DETECT_VA   0x0A03D5C25CULL /* u32: 0=Off,1=Auto,2=People,3..6   */
 
 /* Silicon-verified Nikon Z8 C3.11 / C4.37 Photo AF-Area Mode SettingDB (PTP 0xD05D)
@@ -525,6 +533,7 @@ _Static_assert(sizeof(((z8_faceprio_state_t *)0)->reserved) == 64u, "reserved 16
 #define Z8_FP_FLAG_RESPECT_MANUAL      (1u << 2) /* Yield immediately on manual L/R override   */
 #define Z8_FP_FLAG_BIRDNP_TAP          (1u << 4) /* r10: Layer 0 tap + CPU1 worker for BIRDNP  */
 #define Z8_FP_FLAG_FACENP_V2_TAP       (1u << 5) /* r10: Layer 0 tap + CPU1 worker for FN96    */
+#define Z8_FP_FLAG_M1_AUTO_HD_TAP      (1u << 6) /* Auto HD M1U480 v5 independent Layer 0 tap  */
 #define Z8_FP_FLAG_DEFAULT_MASK        (Z8_FP_FLAG_SYNC_SS_CACHE | Z8_FP_FLAG_RESPECT_MANUAL)
 
 /* ============================================================================
@@ -568,6 +577,34 @@ void z8_faceprio_hook_set_host_mailboxes(z8_fp_a0_state_t *a0, z8_fp_dv_mbox_t *
 void z8_faceprio_worker_set_host_dv_mbox(z8_fp_dv_mbox_t *dv);
 void z8_faceprio_worker_set_host_face_telem(z8_fp_face_telem_t *ft);
 #endif
+
+struct z8_c2_video_state;
+struct z8_ai_hub_state;
+struct z8_ai_res_guard_state;
+
+typedef struct z8_c2_video_env {
+    volatile struct z8_c2_video_state    *c2v;
+    const volatile z8_nf_ctrl_view_t     *ctrl;
+    const volatile z8_faceprio_state_t   *fp;
+    const volatile struct z8_ai_hub_state *hub;
+    const volatile struct z8_ai_res_guard_state *rg;
+    uint32_t standby_quiesce;
+    uint32_t vid_subj;
+    uint32_t c2_state;
+    uint8_t  fw2;
+    uint8_t  fault;
+    uint8_t  mb_idle;
+    uint8_t  _pad;
+} z8_c2_video_env_t;
+
+int z8_c2_video_eval_hook1_with_env(const z8_c2_video_env_t *e);
+uint32_t z8_c2_video_eval_hook2_with_env(
+    const z8_c2_video_env_t *e,
+    uint32_t                 cv_mode,
+    volatile uint8_t        *cv_applied,
+    uint8_t                  slot29_busy,
+    uint32_t                 stock_ret
+);
 
 #ifdef __cplusplus
 }

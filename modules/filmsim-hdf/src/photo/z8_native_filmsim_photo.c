@@ -6,15 +6,18 @@
 #include "z8_native_filmsim_photo.h"
 #include "z8_zf_grain_kernels.h"
 #include "z8_xm6_bridge.h"
+#include "z8_photo_perf_telem.h"
 #include <string.h>
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(FILMSIM_HOST_TEST) && !defined(V71R7_HOST_TEST)
 #define Z8_NFSP_COLD_SECT __attribute__((section(".r463_ext")))
+#define Z8_NFSP_FV_SECT   __attribute__((section(".ext_menu.nfsp")))
 extern void filmsim_runtime_record_hif_tap(uint16_t width, uint16_t height,
                                            const uint8_t y32[32], const uint8_t uv32[32]);
 #define Z8_NFSP_HAS_HIF_TAP 1
 #else
 #define Z8_NFSP_COLD_SECT
+#define Z8_NFSP_FV_SECT
 #define Z8_NFSP_HAS_HIF_TAP 0
 #endif
 
@@ -500,7 +503,7 @@ Z8_NFSP_COLD_SECT int z8_nfsp_begin(struct z8_native_filmsim_photo *p, uint64_t 
     return 1;
 }
 
-void z8_nfsp_wait_return(struct z8_native_filmsim_photo *p, uint64_t outer,
+Z8_NFSP_FV_SECT void z8_nfsp_wait_return(struct z8_native_filmsim_photo *p, uint64_t outer,
                          uint32_t event, uint64_t result)
 {
     uint32_t bit = event == 0x80000u ? 1u :
@@ -520,7 +523,7 @@ void z8_nfsp_wait_return(struct z8_native_filmsim_photo *p, uint64_t outer,
     unlock_shot(p);
 }
 
-void z8_nfsp_thumbnail_return(struct z8_native_filmsim_photo *p, uint64_t outer,
+Z8_NFSP_FV_SECT void z8_nfsp_thumbnail_return(struct z8_native_filmsim_photo *p, uint64_t outer,
                               uint64_t result)
 {
     if (!p) {
@@ -768,7 +771,7 @@ static inline uint64_t nfsp_win_straddle_pad(uint64_t dma, uint32_t n)
     return 0u;
 }
 
-static uint8_t *arena_alloc(struct z8_native_filmsim_photo *p,
+static Z8_NFSP_FV_SECT uint8_t *arena_alloc(struct z8_native_filmsim_photo *p,
                             uint32_t n, uint32_t requested, uint64_t *dma_out)
 {
     for (unsigned attempt = 0u; attempt < 2u; ++attempt) {
@@ -888,19 +891,23 @@ static int copy_rows(struct z8_native_filmsim_photo *p, uint8_t *dest,
     return 1;
 }
 
+static inline uint64_t nfsp_perf_now_us(const struct z8_native_filmsim_photo *p)
+{
+    return (p && p->ops.time_us) ? p->ops.time_us(p->ops.context) : 0u;
+}
+
 static inline int nfsp_can_fuse_hdf_grain(const Z8Xm6BridgeOps *xops,
                                           int want_hdf, int can_grain_xm6,
                                           uint8_t zf_size, uint8_t reduced_res,
                                           int is_hif10)
 {
-    /* Matches z8_xm6_fill_grain_preset blur mapping:
-     *   reduced_res != 0 -> blur 3 (fusable for all sizes 1..3)
-     *   reduced_res == 0 -> size 1 => blur 3 (fusable), size 2 => blur 5, size 3 => blur 9
-     * Disable fused Stage 3 on 10-bit HIF10: XM6 fused Stage 3 drops grain when
-     * (is_10bit && blur==3 && !is_s16); unfused Stage 1 HDF (HIF10_420) +
-     * Stage 2 Slot 39 Grain (Y10_3IN4) applies both HDF and Grain cleanly! */
+    /* V71.8: Unified 100%-IDM column-tiled fused Stage 3 supports ALL Zf Grain
+     * sizes 1..3 (Small blur=3, Medium blur=5, Large blur=9, EXACT & SHARP s8/s16).
+     * Keep 10-bit HIF10 unfused: Stage 1 HDF (HIF10_420) + Stage 2 Slot 39 Grain
+     * (Y10_3IN4) applies both HDF and Grain cleanly. */
+    (void)reduced_res;
     return !is_hif10 && want_hdf && can_grain_xm6 && xops && xops->still_hdf_fused != 0 &&
-           (reduced_res != 0u || zf_size <= 1u);
+           zf_size >= 1u && zf_size <= 3u;
 }
 
 #if Z8_NFSP_HAS_HIF_TAP
@@ -1156,7 +1163,12 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
     memset(plane_grain_done, 0, sizeof(plane_grain_done));
     memset(plane_cpu_dirty, 0, sizeof(plane_cpu_dirty));
 
+    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
     uint64_t xm6_total_us = 0u;
+    uint64_t copy_total_us = 0u;
+    uint64_t clean_total_us = 0u;
+    uint64_t arm_total_us = 0u;
+    uint32_t main_fpt_flags = 0u;
     int any_xm6_ok = 0;
 
 #if Z8_NFSP_HAS_HIF_TAP
@@ -1193,14 +1205,21 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
 
             if (is_full_frame) {
                 /* Site 1: Full-frame zero-copy out-of-place: src=source.dma -> out=shadow.dma
-                 * (skips ~90 MiB copy_rows AND ~90 MiB D-Cache clean!). */
+                 * (skips ~90 MiB copy_rows AND ~90 MiB D-Cache clean!).
+                 * Pre-check 64B start window on source so OOB source planes (e.g. 0x8D9...
+                 * SMALL/MEDIUM) jump directly to shadow copy + in-place XM6 without
+                 * incrementing xm6->fallback_cnt. */
                 if (want_hdf) {
-                    if (!source_enter(p, gen_load(p))) {
-                        abort_reason = Z8_NFSP_CANCELLED;
-                        abort_count_fail = 1;
-                        goto abort_shot;
-                    }
-                    int hrc = can_fuse
+                    int hrc = Z8_XM6_STILL_FALLBACK_CLEAN;
+                    int src_in_win = xops->check_iommu(xm6, d->source.y_address, 64u) &&
+                                     xops->check_iommu(xm6, d->source.uv_address, 64u);
+                    if (src_in_win) {
+                        if (!source_enter(p, gen_load(p))) {
+                            abort_reason = Z8_NFSP_CANCELLED;
+                            abort_count_fail = 1;
+                            goto abort_shot;
+                        }
+                        hrc = can_fuse
                                   ? xops->still_hdf_fused(xm6, p->cfg.xm6_mode,
                                                           d->source.y_address, d->source.uv_address,
                                                           d->y_dma, d->uv_dma,
@@ -1218,33 +1237,45 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                                                     d->source.y_stride, d->source.uv_stride,
                                                     d->y_bytes, d->uv_bytes,
                                                     Z8_HDF_SPEC_PACK(p->cfg.hdf_level, p->cfg.hdf_style), hdf_fmt, &dt_us);
-                    source_leave(p);
+                        source_leave(p);
 
-                    if (nfsp_xm6_is_hung_dma(hrc, xm6)) {
-                        hung_dma_abort = 1;
-                        abort_reason = Z8_NFSP_TIMEOUT;
-                        abort_count_fail = 1;
-                        goto abort_shot;
+                        if (nfsp_xm6_is_hung_dma(hrc, xm6)) {
+                            hung_dma_abort = 1;
+                            abort_reason = Z8_NFSP_TIMEOUT;
+                            abort_count_fail = 1;
+                            goto abort_shot;
+                        }
+                    } else {
+                        z8_fpt_inc(&fpt->nfsp_oob_direct_copy);
                     }
                     if (hrc == Z8_XM6_STILL_FALLBACK_CLEAN &&
                         xops->hw_ready(xm6, p->cfg.xm6_mode) &&
-                        (!xops->check_iommu(xm6, d->source.y_address, d->y_bytes) ||
+                        (!src_in_win ||
+                         !xops->check_iommu(xm6, d->source.y_address, d->y_bytes) ||
                          !xops->check_iommu(xm6, d->source.uv_address, d->uv_bytes)) &&
-                        xops->check_iommu(xm6, d->y_dma, d->y_bytes) &&
-                        xops->check_iommu(xm6, d->uv_dma, d->uv_bytes)) {
-                        /* V71.7-r19 Source-OOB in-place retry: copy source -> shadow once,
+                        xops->check_iommu(xm6, d->y_dma, 64u) &&
+                        xops->check_iommu(xm6, d->uv_dma, 64u)) {
+                        /* V71.7-r19 / V71.8 Source-OOB in-place retry: copy source -> shadow once,
                          * clean shadow, and execute XM6 in-place on IOMMU-mapped shadow! */
+                        uint64_t t_cp0 = nfsp_perf_now_us(p);
                         if (!copy_rows(p, d->y, d->source.y_address, d->source.y_stride, d->source.storage_height) ||
                             !copy_rows(p, d->uv, d->source.uv_address, d->source.uv_stride, uv_rows)) {
                             abort_reason = Z8_NFSP_CANCELLED;
                             abort_count_fail = 1;
                             goto abort_shot;
                         }
+                        copy_total_us += nfsp_perf_now_us(p) - t_cp0;
                         plane_copied[j] = 1u;
                         plane_cpu_dirty[j] = 1u;
-                        if (p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
-                            p->ops.clean(p->ops.context, d->uv, d->uv_bytes)) {
+                        uint64_t t_cl0 = nfsp_perf_now_us(p);
+                        int cl_ok = p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
+                                    p->ops.clean(p->ops.context, d->uv, d->uv_bytes);
+                        clean_total_us += nfsp_perf_now_us(p) - t_cl0;
+                        if (cl_ok) {
                             plane_cpu_dirty[j] = 0u;
+                            if (j == main_idx) {
+                                main_fpt_flags |= Z8_FPT_FLAG_MAIN_COPY_RETRY;
+                            }
                             hrc = can_fuse
                                       ? xops->still_hdf_fused(xm6, p->cfg.xm6_mode,
                                                               d->y_dma, d->uv_dma,
@@ -1281,8 +1312,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         plane_cpu_dirty[j] = 0u;
                         any_xm6_ok = 1;
                         xm6_total_us += dt_us;
+                        if (j == main_idx) {
+                            main_fpt_flags |= Z8_FPT_FLAG_MAIN_HDF_XM6;
+                        }
                         if (can_fuse) {
                             plane_grain_done[j] = 1u;
+                            if (j == main_idx) {
+                                main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6 | Z8_FPT_FLAG_MAIN_FUSED;
+                            }
                         }
 
                         if (run_grain && !plane_grain_done[j]) {
@@ -1306,9 +1343,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                             if (grc == Z8_XM6_STILL_OK) {
                                 plane_grain_done[j] = 1u;
                                 xm6_total_us += dt_us;
+                                if (j == main_idx) {
+                                    main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6;
+                                }
                             } else if (grc == Z8_XM6_STILL_FALLBACK_CLEAN) {
                                 /* Shadow DRAM holds clean Stage 1 HDF; invalidate CPU cache before ARM Grain */
+                                uint64_t t_cl0 = nfsp_perf_now_us(p);
                                 (void)p->ops.clean(p->ops.context, d->y, d->y_bytes);
+                                clean_total_us += nfsp_perf_now_us(p) - t_cl0;
                             } else {
                                 /* Mid-execution timeout on Stage 2: source.dma is still 100% pristine */
                                 plane_copied[j] = 0u;
@@ -1319,39 +1361,53 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                     }
                 } else if (can_grain_xm6) {
                     /* Grain-only out-of-place: src=source.y_address -> out=shadow.y_dma */
-                    if (!source_enter(p, gen_load(p))) {
-                        abort_reason = Z8_NFSP_CANCELLED;
-                        abort_count_fail = 1;
-                        goto abort_shot;
-                    }
-                    int grc = xops->still_grain(xm6, p->cfg.xm6_mode,
+                    int grc = Z8_XM6_STILL_FALLBACK_CLEAN;
+                    int src_in_win = xops->check_iommu(xm6, d->source.y_address, 64u);
+                    if (src_in_win) {
+                        if (!source_enter(p, gen_load(p))) {
+                            abort_reason = Z8_NFSP_CANCELLED;
+                            abort_count_fail = 1;
+                            goto abort_shot;
+                        }
+                        grc = xops->still_grain(xm6, p->cfg.xm6_mode,
                                                 d->source.y_address, d->y_dma,
                                                 d->roi_w, d->roi_h,
                                                 d->source.y_stride, d->y_bytes,
                                                 p->cfg.zf_intensity, p->cfg.zf_size,
                                                 p->cfg.zf_blur_mode, grain_red,
                                                 grain_seed, assets.xm6_zf_raw_buf, &dt_us);
-                    source_leave(p);
+                        source_leave(p);
 
-                    if (nfsp_xm6_is_hung_dma(grc, xm6)) {
-                        hung_dma_abort = 1;
-                        abort_reason = Z8_NFSP_TIMEOUT;
-                        abort_count_fail = 1;
-                        goto abort_shot;
+                        if (nfsp_xm6_is_hung_dma(grc, xm6)) {
+                            hung_dma_abort = 1;
+                            abort_reason = Z8_NFSP_TIMEOUT;
+                            abort_count_fail = 1;
+                            goto abort_shot;
+                        }
+                    } else {
+                        z8_fpt_inc(&fpt->nfsp_oob_direct_copy);
                     }
                     if (grc == Z8_XM6_STILL_FALLBACK_CLEAN &&
                         xops->hw_ready(xm6, p->cfg.xm6_mode) &&
-                        !xops->check_iommu(xm6, d->source.y_address, d->y_bytes) &&
-                        xops->check_iommu(xm6, d->y_dma, d->y_bytes)) {
+                        (!src_in_win || !xops->check_iommu(xm6, d->source.y_address, d->y_bytes)) &&
+                        xops->check_iommu(xm6, d->y_dma, 64u)) {
+                        uint64_t t_cp0 = nfsp_perf_now_us(p);
                         if (!copy_rows(p, d->y, d->source.y_address, d->source.y_stride, d->source.storage_height)) {
                             abort_reason = Z8_NFSP_CANCELLED;
                             abort_count_fail = 1;
                             goto abort_shot;
                         }
+                        copy_total_us += nfsp_perf_now_us(p) - t_cp0;
                         plane_copied[j] = 1u;
                         plane_cpu_dirty[j] = 1u;
-                        if (p->ops.clean(p->ops.context, d->y, d->y_bytes)) {
+                        uint64_t t_cl0 = nfsp_perf_now_us(p);
+                        int cl_ok = p->ops.clean(p->ops.context, d->y, d->y_bytes);
+                        clean_total_us += nfsp_perf_now_us(p) - t_cl0;
+                        if (cl_ok) {
                             plane_cpu_dirty[j] = 0u;
+                            if (j == main_idx) {
+                                main_fpt_flags |= Z8_FPT_FLAG_MAIN_COPY_RETRY;
+                            }
                             grc = xops->still_grain(xm6, p->cfg.xm6_mode,
                                                     d->y_dma, d->y_dma,
                                                     d->roi_w, d->roi_h,
@@ -1376,17 +1432,22 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         plane_cpu_dirty[j] = 0u;
                         any_xm6_ok = 1;
                         xm6_total_us += dt_us;
+                        if (j == main_idx) {
+                            main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6;
+                        }
                     }
                 }
             } else {
                 /* Site 2: Cropped ROI / letterboxed thumbnail: preserve borders via copy_rows first,
-                 * then chunked clean + in-place XM6 if ROI lies inside Core 0 IOMMU. */
+                 * then chunked clean + in-place XM6 if ROI start lies inside Core 0 IOMMU. */
+                uint64_t t_cp0 = nfsp_perf_now_us(p);
                 if (!copy_rows(p, d->y, d->source.y_address, d->source.y_stride, d->source.storage_height) ||
                     (d->uv && !copy_rows(p, d->uv, d->source.uv_address, d->source.uv_stride, uv_rows))) {
                     abort_reason = Z8_NFSP_CANCELLED;
                     abort_count_fail = 1;
                     goto abort_shot;
                 }
+                copy_total_us += nfsp_perf_now_us(p) - t_cp0;
                 plane_copied[j] = 1u;
                 plane_cpu_dirty[j] = 1u;
 
@@ -1395,11 +1456,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                 size_t co = (size_t)(is_hif10 ? (d->roi_y >> 1) : d->roi_y) * d->source.uv_stride + x_off_b;
                 uint32_t y_roi_span = (uint32_t)(d->y_bytes - yo);
                 uint32_t c_roi_span = d->uv ? (uint32_t)(d->uv_bytes - co) : 0u;
-                int iommu_ok = xops->check_iommu(xm6, d->y_dma + yo, y_roi_span) &&
-                               (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, c_roi_span));
+                int iommu_ok = xops->check_iommu(xm6, d->y_dma + yo, 64u) &&
+                               (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, 64u));
                 if (iommu_ok) {
-                    if (p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
-                        (!d->uv || p->ops.clean(p->ops.context, d->uv, d->uv_bytes))) {
+                    uint64_t t_cl0 = nfsp_perf_now_us(p);
+                    int cl_ok = p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
+                                (!d->uv || p->ops.clean(p->ops.context, d->uv, d->uv_bytes));
+                    clean_total_us += nfsp_perf_now_us(p) - t_cl0;
+                    if (cl_ok) {
                         plane_cpu_dirty[j] = 0u;
                         int dirty_abort = 0;
                         if (want_hdf) {
@@ -1429,8 +1493,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                             }
                             if (hrc == Z8_XM6_STILL_OK) {
                                 plane_hdf_done[j] = 1u;
+                                if (j == main_idx) {
+                                    main_fpt_flags |= Z8_FPT_FLAG_MAIN_HDF_XM6;
+                                }
                                 if (can_fuse) {
                                     plane_grain_done[j] = 1u;
+                                    if (j == main_idx) {
+                                        main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6 | Z8_FPT_FLAG_MAIN_FUSED;
+                                    }
                                 }
                                 any_xm6_ok = 1;
                                 xm6_total_us += dt_us;
@@ -1460,10 +1530,15 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                                 plane_grain_done[j] = 1u;
                                 any_xm6_ok = 1;
                                 xm6_total_us += dt_us;
+                                if (j == main_idx) {
+                                    main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6;
+                                }
                             } else if (grc == Z8_XM6_STILL_FALLBACK_DIRTY) {
                                 dirty_abort = 1;
                             } else if (plane_hdf_done[j]) {
+                                uint64_t t_cl1 = nfsp_perf_now_us(p);
                                 (void)p->ops.clean(p->ops.context, d->y, d->y_bytes);
+                                clean_total_us += nfsp_perf_now_us(p) - t_cl1;
                             }
                         }
                         if (dirty_abort) {
@@ -1606,12 +1681,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
         }
 
         if (!plane_copied[j]) {
+            uint64_t t_cp0 = nfsp_perf_now_us(p);
             if (!copy_rows(p, d->y, d->source.y_address, d->source.y_stride, d->source.storage_height) ||
                 (d->uv && !copy_rows(p, d->uv, d->source.uv_address, d->source.uv_stride, uv_rows))) {
                 abort_reason = Z8_NFSP_CANCELLED;
                 abort_count_fail = 1;
                 goto abort_shot;
             }
+            copy_total_us += nfsp_perf_now_us(p) - t_cp0;
             plane_copied[j] = 1u;
             plane_cpu_dirty[j] = 1u;
         }
@@ -1678,11 +1755,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
             if ((want_hdf || run_grain) && try_xm6 && xops->hw_ready(xm6, p->cfg.xm6_mode)) {
                 uint32_t y_roi_span = (uint32_t)(d->y_bytes - yo);
                 uint32_t c_roi_span = (uint32_t)(d->uv_bytes - co);
-                int iommu_ok = xops->check_iommu(xm6, d->y_dma + yo, y_roi_span) &&
-                               (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, c_roi_span));
-                if (iommu_ok &&
-                    p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
-                    p->ops.clean(p->ops.context, d->uv, d->uv_bytes)) {
+                int iommu_ok = xops->check_iommu(xm6, d->y_dma + yo, 64u) &&
+                               (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, 64u));
+                if (iommu_ok) {
+                    uint64_t t_cl0 = nfsp_perf_now_us(p);
+                    int cl_ok = p->ops.clean(p->ops.context, d->y, d->y_bytes) &&
+                                p->ops.clean(p->ops.context, d->uv, d->uv_bytes);
+                    clean_total_us += nfsp_perf_now_us(p) - t_cl0;
+                    if (cl_ok) {
                     uint8_t reduced_res = (j == main_idx) ? 0u : 1u;
                     uint32_t grain_seed = xops->fold_grain_seed(
                         p->job.shot_id ^ ((uint64_t)j * UINT64_C(0x9E3779B97F4A7C15)));
@@ -1719,8 +1799,14 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         }
                         if (hrc == Z8_XM6_STILL_OK) {
                             plane_hdf_done[j] = 1u;
+                            if (j == main_idx) {
+                                main_fpt_flags |= Z8_FPT_FLAG_MAIN_HDF_XM6;
+                            }
                             if (can_fuse) {
                                 plane_grain_done[j] = 1u;
+                                if (j == main_idx) {
+                                    main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6 | Z8_FPT_FLAG_MAIN_FUSED;
+                                }
                             }
                             any_xm6_ok = 1;
                             xm6_total_us += dt_us;
@@ -1751,12 +1837,18 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                             plane_grain_done[j] = 1u;
                             any_xm6_ok = 1;
                             xm6_total_us += dt_us;
+                            if (j == main_idx) {
+                                main_fpt_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6;
+                            }
                         } else if (grc == Z8_XM6_STILL_FALLBACK_DIRTY) {
                             p->kernel_result = Z8_FS_E_INTERNAL;
                             goto process_done;
                         } else if (plane_hdf_done[j]) {
+                            uint64_t t_cl1 = nfsp_perf_now_us(p);
                             (void)p->ops.clean(p->ops.context, d->y, d->y_bytes);
+                            clean_total_us += nfsp_perf_now_us(p) - t_cl1;
                         }
+                    }
                     }
                 }
             }
@@ -1830,7 +1922,9 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
             }
         }
         if (!any_filmsim_xm6) {
+            uint64_t t_arm0 = nfsp_perf_now_us(p);
             p->kernel_result = z8_filmsim_apply_group(&p->job, p->workspace, ws_bytes);
+            arm_total_us += nfsp_perf_now_us(p) - t_arm0;
             if (want_lut && p->kernel_result == Z8_FS_OK) {
                 p->last_stages_applied |= Z8_FS_STAGE_LUT;
             }
@@ -1877,7 +1971,9 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                 }
                 if (hjob.count > 0u) {
                     ws_cpu_dirty = 1;
+                    uint64_t t_arm0 = nfsp_perf_now_us(p);
                     rc = z8_filmsim_apply_group(&hjob, p->workspace, ws_bytes);
+                    arm_total_us += nfsp_perf_now_us(p) - t_arm0;
                     combined_stages |= hstages;
                 }
             }
@@ -1896,7 +1992,9 @@ void z8_nfsp_worker(struct z8_native_filmsim_photo *p)
                         gjob.stages_applied_out = &gstages;
                         ws_cpu_dirty = 1;
                         plane_cpu_dirty[j] = 1u;
+                        uint64_t t_arm0 = nfsp_perf_now_us(p);
                         rc = z8_filmsim_apply_group(&gjob, p->workspace, ws_bytes);
+                        arm_total_us += nfsp_perf_now_us(p) - t_arm0;
                         combined_stages |= gstages;
                         if (rc != Z8_FS_OK) {
                             break;
@@ -1937,6 +2035,7 @@ process_done:
      * workspace, and LUT cache dirtied by CPU (planes processed 100% on XM6 in DRAM skip
      * the 90 MiB clean!), then tag blocks with Z8_NFSP_USED_CLEANED_BIT. */
     nfsp_hb_enter(FX_Z8_STAGE_JPEG_CACHE_MAINT, p->shot_seq, p->last_stages_applied);
+    uint64_t t_pub_cl0 = nfsp_perf_now_us(p);
     for (uint32_t j = 0u; j < p->count; ++j) {
         if (!plane_cpu_dirty[j]) {
             continue;
@@ -1968,6 +2067,7 @@ process_done:
         abort_count_fail = 1;
         goto abort_shot;
     }
+    clean_total_us += nfsp_perf_now_us(p) - t_pub_cl0;
     for (uint32_t i = 0u; i < p->block_count; ++i) {
         p->blocks[i].used |= Z8_NFSP_USED_CLEANED_BIT;
     }
@@ -1983,6 +2083,36 @@ process_done:
 
     if (p->ops.time_us) {
         p->finish_us = p->ops.time_us(p->ops.context);
+    }
+    {
+        int main_needs_xm6 = (want_hdf || run_grain) && !main_is_hif10;
+        int main_all_xm6 = (!want_hdf || plane_hdf_done[main_idx]) &&
+                           (!run_grain || plane_grain_done[main_idx]);
+        if (main_needs_xm6 && main_all_xm6 && (main_fpt_flags & (Z8_FPT_FLAG_MAIN_HDF_XM6 | Z8_FPT_FLAG_MAIN_GRAIN_XM6))) {
+            z8_fpt_inc(&fpt->nfsp_xm6_main_ok);
+            if (main_fpt_flags & Z8_FPT_FLAG_MAIN_FUSED) {
+                z8_fpt_inc(&fpt->nfsp_xm6_main_fused);
+            }
+        } else if (main_needs_xm6 && !main_all_xm6) {
+            main_fpt_flags |= Z8_FPT_FLAG_MAIN_ARM_FB;
+            z8_fpt_inc(&fpt->nfsp_arm_main_fb);
+        }
+        uint64_t shot_tot = (p->finish_us >= p->stage_start_us)
+                                ? (p->finish_us - p->stage_start_us)
+                                : 0u;
+        uint32_t shot_tot_u32 = z8_fpt_clamp_us(shot_tot);
+        uint64_t main_src_y = p->planes[main_idx].source.y_address;
+        z8_fpt_set(&fpt->nfsp_last_main_flags, main_fpt_flags);
+        z8_fpt_set(&fpt->nfsp_last_xm6_err, (xm6 && (main_fpt_flags & Z8_FPT_FLAG_MAIN_ARM_FB)) ? xm6->last_err : 0u);
+        z8_fpt_set(&fpt->nfsp_last_copy_us, z8_fpt_clamp_us(copy_total_us));
+        z8_fpt_set(&fpt->nfsp_last_clean_us, z8_fpt_clamp_us(clean_total_us));
+        z8_fpt_set(&fpt->nfsp_last_xm6_us, z8_fpt_clamp_us(xm6_total_us));
+        z8_fpt_set(&fpt->nfsp_last_arm_us, z8_fpt_clamp_us(arm_total_us));
+        z8_fpt_set(&fpt->nfsp_last_total_us, shot_tot_u32);
+        z8_fpt_max(&fpt->nfsp_max_total_us, shot_tot_u32);
+        z8_fpt_set(&fpt->nfsp_last_src_y_hi, (uint32_t)(main_src_y >> 32));
+        z8_fpt_set(&fpt->nfsp_last_src_y_lo, (uint32_t)(main_src_y & UINT32_C(0xffffffff)));
+        z8_fpt_touch(fpt);
     }
     nfsp_flight(FX_Z8_FLIGHT_JPEG_GRADE_DONE, 0u, p->shot_seq,
                 p->last_stages_applied, (uint32_t)any_xm6_ok);
@@ -2016,7 +2146,7 @@ abort_shot:
     }
 }
 
-static __attribute__((noinline, minsize)) void nfsp_cancel_mode(struct z8_native_filmsim_photo *p,
+static Z8_NFSP_FV_SECT __attribute__((noinline, minsize)) void nfsp_cancel_mode(struct z8_native_filmsim_photo *p,
                                                                 uint32_t level)
 {
     if (!p) {
@@ -2047,7 +2177,7 @@ void z8_nfsp_cancel_pool(struct z8_native_filmsim_photo *p)
  * (can_free_quar != 0: no hung/in-flight XM6 DMA and all SMP helpers drained).
  * Active-engine fence guarantees reap() and z8_nfsp_class24_busy() wait until
  * every detached block handle has finished p->ops.release(). */
-__attribute__((minsize))
+Z8_NFSP_FV_SECT __attribute__((minsize))
 void z8_nfsp_reclaim_cancelled(struct z8_native_filmsim_photo *p, int can_free_quar)
 {
     if (!p) {
@@ -2292,7 +2422,7 @@ unchanged:
     return 0;
 }
 
-int z8_nfsp_engine_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
+Z8_NFSP_FV_SECT int z8_nfsp_engine_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
                          const void *original, void *local, void *desc)
 {
     return z8_nfsp_engine_begin_ex(p, outer, original, local, desc, Z8_NFSP_SLOT_DEFAULT);
@@ -2361,7 +2491,7 @@ int z8_nfsp_has_review_priority(const struct z8_native_filmsim_photo *p)
     return (__atomic_load_n(&p->hif_flags, __ATOMIC_ACQUIRE) & Z8_NFSP_FLAG_REVIEW_PRIO) != 0u;
 }
 
-int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
+Z8_NFSP_FV_SECT int z8_nfsp_review_begin(struct z8_native_filmsim_photo *p, uint64_t outer,
                          const void *original_params, void *local_params)
 {
     uint64_t m = 0u;
@@ -2522,7 +2652,7 @@ int z8_nfsp_hevc_end(struct z8_native_filmsim_photo *p, uint64_t outer,
     return 1;
 }
 
-void z8_nfsp_retire(struct z8_native_filmsim_photo *p, uint64_t outer)
+Z8_NFSP_FV_SECT void z8_nfsp_retire(struct z8_native_filmsim_photo *p, uint64_t outer)
 {
     if (!p) {
         return;

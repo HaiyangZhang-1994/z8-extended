@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "z8_photo_perf_telem.h"
 
 /* Include filmsim_runtime.c directly under FILMSIM_HOST_TEST so we exercise the exact
  * production runtime context, service calls, and Live Mode 2 worker step with zero edits
@@ -1713,7 +1714,7 @@ static void test_group_c_timeout_cancel_breaker_reset(const uint8_t *zf_raw,
     psim_build_shot(&psim, &sp, 1U);
     struct z8_native_filmsim_photo ph_async;
     run_nfsp_shot(&ph_async, &psim, &cfg, 99U);
-    assert(env.submit_calls == 2U && env.sleep_calls >= 6U);
+    assert(env.submit_calls == 1U && env.sleep_calls >= 3U); /* V71.8: size=2 blur=5 fused in 1 submit! */
     assert(rt->xm6.still_ok == 1U && rt->xm6.breaker_tripped == 0U);
     assert(memcmp(ph_async.planes[0].y, gold_y, y_b) == 0);
     assert(memcmp(ph_async.planes[0].uv, gold_c, c_b) == 0);
@@ -1788,17 +1789,21 @@ static void test_group_c_timeout_cancel_breaker_reset(const uint8_t *zf_raw,
     assert((st.xm6_runtime_flags & Z8_XM6_FLAG_BREAKER_TRIPPED) == 0U);
     assert(st.xm6_last_err == Z8_XM6_ERR_OK);
 
-    /* Shot after reset resumes XM6 hardware acceleration cleanly */
+    /* Shot after reset resumes XM6 hardware acceleration cleanly (1 fused submit) */
     env.submit_calls = 0U;
     struct z8_native_filmsim_photo ph_recovered;
     run_nfsp_shot(&ph_recovered, &psim, &cfg, 99U);
-    assert(env.submit_calls == 2U && rt->xm6.still_ok == 1U);
+    assert(env.submit_calls == 1U && rt->xm6.still_ok == 1U);
     assert(memcmp(ph_recovered.planes[0].y, gold_y, y_b) == 0);
     assert(memcmp(ph_recovered.planes[0].uv, gold_c, c_b) == 0);
     z8_nfsp_retire(&ph_recovered, psim.outer_addr);
 
-    /* (c5) Stage 1 HDF OK -> Stage 2 Grain Timeout (dirty rollback):
+    /* (c5) Stage 1 HDF OK -> Stage 2 Grain Timeout (dirty rollback, via 2-pass unfused ops):
      *      source pristine, 0-diff ARM NEON fallback, and still_ok NOT falsely incremented! */
+    const Z8Xm6BridgeOps *saved_ops_c5 = rt->xm6.ops;
+    Z8Xm6BridgeOps unfused_ops_c5 = *saved_ops_c5;
+    unfused_ops_c5.still_hdf_fused = NULL;
+    rt->xm6.ops = &unfused_ops_c5;
     env.behavior = MOCK_DSP_RUN_REAL;
     env.use_slot39_override = 1;
     env.slot39_override = MOCK_DSP_TIMEOUT_CANCEL_OK;
@@ -1809,6 +1814,7 @@ static void test_group_c_timeout_cancel_breaker_reset(const uint8_t *zf_raw,
 
     struct z8_native_filmsim_photo ph_s2_to;
     run_nfsp_shot(&ph_s2_to, &psim, &cfg, 99U);
+    rt->xm6.ops = saved_ops_c5;
     assert(env.submit_calls == 2U && env.cancel_calls == 1U);
     assert(rt->xm6.breaker_tripped == 1U && rt->xm6.last_err == Z8_XM6_ERR_TIMEOUT);
     assert(rt->xm6.still_ok == 0U); /* Audit Fix #3 verified! */
@@ -2247,26 +2253,48 @@ static void test_group_e_live_mode2_hdf_0diff(void)
         uint64_t y_alias = HOST_DRAM_DMA_BASE + UINT64_C(0x400000000);
         uint64_t c_alias = y_alias + uv_off;
 
-        /* V71.7-r19: Busy Core 0 WITH still_in_flight==1 -> waits up to 26 ms (no instant-skip!):
-         *   - Succeeds cleanly when Still yields Core 0 mid-wait (e.g., at 19 ms)
-         *   - Falls back cleanly after 26 ms if Core 0 stays held
-         *   - Busy Core 0 WITH still_in_flight==0 -> waits up to Z8_XM6_PREVIEW_WAIT_MS (16 ms) */
-        __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
+        /* V71.8 WYSIWYG burst arbitration:
+         *   - is_preview (z8_xm6_preview_hdf_nv12) during still_in_flight==1 -> 0 ms fast-skip
+         *     (0 sleeps, 0 submits, 0 waiters, bumps FPT1 wysiwyg_burst_skips) so Still never stalls!
+         *   - Live Photo (z8_xm6_live_hdf_nv12, is_preview==0) during still_in_flight==1 ->
+         *     waits up to Z8_XM6_LIVE_WAIT_MS (26 ms), succeeds on mid-wait Still yield at 19 ms,
+         *     and falls back cleanly after 26 ms with 0 waiter leak if held!
+         *   - Busy Core 0 WITH still_in_flight==0 -> preview waits up to Z8_XM6_PREVIEW_WAIT_MS (16 ms). */
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        uint32_t prev_skips = fpt->wysiwyg_burst_skips;
+        __atomic_store_n(&rt->xm6.xm6_busy, 0U, __ATOMIC_RELEASE);
         __atomic_store_n(&rt->xm6.still_in_flight, 1U, __ATOMIC_RELEASE);
-        env.release_busy_bridge = &rt->xm6;
-        env.release_busy_after_sleeps = 19U;
         uint32_t prev_sleeps = env.sleep_calls;
         env.submit_calls = 0U;
         assert(z8_xm6_preview_hdf_nv12(&rt->xm6, Z8_XM6_MODE_AUTO,
                                        xm6_y, xm6_c, y_alias, c_alias,
-                                       w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_OK);
+                                       w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
+        assert(env.submit_calls == 0U && env.sleep_calls == prev_sleeps && rt->xm6.waiters == 0U);
+        assert(fpt->wysiwyg_burst_skips == prev_skips + 1U);
+
+        /* Also fast-skips in 0 ms when BOTH xm6_busy==1 and still_in_flight==1 */
+        __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
+        assert(z8_xm6_preview_hdf_nv12(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                       xm6_y, xm6_c, y_alias, c_alias,
+                                       w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
+        assert(env.submit_calls == 0U && env.sleep_calls == prev_sleeps && rt->xm6.waiters == 0U);
+        assert(fpt->wysiwyg_burst_skips == prev_skips + 2U);
+
+        /* Live Photo (is_preview==0) while still_in_flight==1: waits up to 26 ms and succeeds on yield at 19 ms */
+        env.release_busy_bridge = &rt->xm6;
+        env.release_busy_after_sleeps = 19U;
+        prev_sleeps = env.sleep_calls;
+        env.submit_calls = 0U;
+        assert(z8_xm6_live_hdf_nv12(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                    xm6_y, xm6_c, y_alias, c_alias,
+                                    w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_OK);
         assert(env.submit_calls == 1U && env.sleep_calls == prev_sleeps + 19U);
         assert(rt->xm6.waiters == 0U);
         assert(z8_hdf_live_nv12_1024(arm_y, w, arm_c, w, h, Z8_HDF_MEDIUM, 0U,
                                      NULL, NULL, arm_ws, Z8_FILMSIM_WORKSPACE_BYTES) == 0);
         assert(memcmp(xm6_y, arm_y, y_bytes) == 0 && memcmp(xm6_c, arm_c, c_bytes) == 0);
 
-        /* Held past 26 ms while still_in_flight==1 -> bounded 26 ms fallback with 0 waiter leak */
+        /* Live Photo held past 26 ms while still_in_flight==1 -> bounded 26 ms fallback with 0 waiter leak */
         fill_scene_nv(xm6_y, xm6_c, w, h, w, w, 1, 77U);
         memcpy(arm_y, xm6_y, y_bytes);
         memcpy(arm_c, xm6_c, c_bytes);
@@ -2274,9 +2302,9 @@ static void test_group_e_live_mode2_hdf_0diff(void)
         __atomic_store_n(&rt->xm6.still_in_flight, 1U, __ATOMIC_RELEASE);
         prev_sleeps = env.sleep_calls;
         env.submit_calls = 0U;
-        assert(z8_xm6_preview_hdf_nv12(&rt->xm6, Z8_XM6_MODE_AUTO,
-                                       xm6_y, xm6_c, y_alias, c_alias,
-                                       w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
+        assert(z8_xm6_live_hdf_nv12(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                    xm6_y, xm6_c, y_alias, c_alias,
+                                    w, h, w, w, Z8_HDF_MEDIUM) == Z8_XM6_LIVE_FALLBACK);
         assert(env.submit_calls == 0U && env.sleep_calls == prev_sleeps + 26U && rt->xm6.waiters == 0U);
 
         __atomic_store_n(&rt->xm6.still_in_flight, 0U, __ATOMIC_RELEASE);
@@ -2894,7 +2922,12 @@ static void test_group_h_v71r7_r4_deliverables(const uint8_t *zf_raw,
         z8_nfsp_thumbnail_return(&ph_q, psim.outer_addr, 1U);
         uint64_t g = z8_nfsp_context_generation(&ph_q, psim.ctx_addr);
         assert(z8_nfsp_prepare_generation(&ph_q, psim.ctx_addr, g, 100000U, 5000000U) == 1);
+        const Z8Xm6BridgeOps *saved_ops_h = rt->xm6.ops;
+        Z8Xm6BridgeOps unfused_ops_h = *saved_ops_h;
+        unfused_ops_h.still_hdf_fused = NULL;
+        rt->xm6.ops = &unfused_ops_h;
         z8_nfsp_worker(&ph_q);
+        rt->xm6.ops = saved_ops_h;
 
         assert(ph_q.phase == Z8_NFSP_QUARANTINE);
         assert(ph_q.poisoned >= Z8_NFSP_QUARANTINE_THRESHOLD);
@@ -3532,10 +3565,19 @@ static void test_group_j_v71r8_async_xm6_and_fused_tee(const uint8_t *zf_raw)
         env.behavior = MOCK_DSP_RUN_REAL;
         z8_xm6_reset_breaker(&rt->xm6);
 
-        /* 1g. V71.7-r19: still_in_flight waits up to 26 ms (succeeds on mid-wait release, falls back if held),
+        /* 1g. V71.8: preview_begin during still_in_flight==1 fast-skips in 0 ms (0 sleeps, 0 waiter leaks);
+         *     when still_in_flight==0 it still waits up to Z8_XM6_PREVIEW_WAIT_MS and succeeds on release;
          *     pool_suspended fast-skips with 0 sleeps and zero xm6_busy/waiter leaks */
         __atomic_store_n(&rt->xm6.still_in_flight, 1U, __ATOMIC_RELEASE);
         __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
+        uint32_t j_prev_sleeps = env.sleep_calls;
+        assert(z8_xm6_preview_hdf_nv12_begin(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                             l_y, l_c, y_alias, y_alias + luv_off,
+                                             lw, lh, lw, lw, Z8_HDF_MEDIUM, &tok) == Z8_XM6_LIVE_FALLBACK);
+        assert(tok.active == 0U && rt->xm6.xm6_busy == 1U && rt->xm6.waiters == 0U &&
+               env.sleep_calls == j_prev_sleeps);
+
+        __atomic_store_n(&rt->xm6.still_in_flight, 0U, __ATOMIC_RELEASE);
         env.release_busy_bridge = &rt->xm6;
         env.release_busy_after_sleeps = 10U;
         assert(z8_xm6_preview_hdf_nv12_begin(&rt->xm6, Z8_XM6_MODE_AUTO,
@@ -3543,14 +3585,6 @@ static void test_group_j_v71r8_async_xm6_and_fused_tee(const uint8_t *zf_raw)
                                              lw, lh, lw, lw, Z8_HDF_MEDIUM, &tok) == Z8_XM6_LIVE_OK);
         assert(z8_xm6_preview_hdf_nv12_finish(&rt->xm6, &tok) == Z8_XM6_LIVE_OK);
         assert(tok.active == 0U && rt->xm6.xm6_busy == 0U && rt->xm6.waiters == 0U);
-
-        __atomic_store_n(&rt->xm6.xm6_busy, 1U, __ATOMIC_RELEASE);
-        assert(z8_xm6_preview_hdf_nv12_begin(&rt->xm6, Z8_XM6_MODE_AUTO,
-                                             l_y, l_c, y_alias, y_alias + luv_off,
-                                             lw, lh, lw, lw, Z8_HDF_MEDIUM, &tok) == Z8_XM6_LIVE_FALLBACK);
-        assert(tok.active == 0U && rt->xm6.xm6_busy == 1U && rt->xm6.waiters == 0U);
-        __atomic_store_n(&rt->xm6.still_in_flight, 0U, __ATOMIC_RELEASE);
-        __atomic_store_n(&rt->xm6.xm6_busy, 0U, __ATOMIC_RELEASE);
 
         z8_xm6_set_pool_suspended(&rt->xm6, 1U);
         assert(z8_xm6_preview_hdf_nv12_begin(&rt->xm6, Z8_XM6_MODE_AUTO,
@@ -5533,7 +5567,12 @@ static void test_group_o_v71r17_pool_suspend_and_quarantine(const uint8_t *zf_ra
         z8_nfsp_thumbnail_return(&rt->photo, psim.outer_addr, 1U);
         uint64_t g = z8_nfsp_context_generation(&rt->photo, psim.ctx_addr);
         assert(z8_nfsp_prepare_generation(&rt->photo, psim.ctx_addr, g, 100000U, 5000000U) == 1);
+        const Z8Xm6BridgeOps *saved_ops_o6 = rt->xm6.ops;
+        Z8Xm6BridgeOps unfused_ops_o6 = *saved_ops_o6;
+        unfused_ops_o6.still_hdf_fused = NULL;
+        rt->xm6.ops = &unfused_ops_o6;
         z8_nfsp_worker(&rt->photo);
+        rt->xm6.ops = saved_ops_o6;
 
         assert(rt->photo.phase == Z8_NFSP_QUARANTINE);
         assert(rt->photo.block_count > 0U);
@@ -5602,9 +5641,9 @@ static void p2_on_still_yield(void *user_ctx)
     memcpy(ic->lv_arm_y, ic->lv_y, ly_b);
     memcpy(ic->lv_arm_c, ic->lv_c, lc_b);
 
-    int rc = z8_xm6_preview_hdf_nv12(ic->b, Z8_XM6_MODE_AUTO,
-                                     ic->lv_y, ic->lv_c, ic->lv_y_dma, ic->lv_c_dma,
-                                     lw, lh, lw, lw, Z8_HDF_STRONG);
+    int rc = z8_xm6_live_hdf_nv12(ic->b, Z8_XM6_MODE_AUTO,
+                                  ic->lv_y, ic->lv_c, ic->lv_y_dma, ic->lv_c_dma,
+                                  lw, lh, lw, lw, Z8_HDF_STRONG);
     assert(rc == Z8_XM6_LIVE_OK);
     assert(z8_hdf_live_nv12_1024(ic->lv_arm_y, lw, ic->lv_arm_c, lw, lh,
                                  Z8_HDF_STRONG, 0U, NULL, NULL,
@@ -5692,13 +5731,68 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
             assert(memcmp(f_c, s_c, cb) == 0);
         }
 
-        /* Unsupported blur=5 (reduced_res=0, size=2) -> CLEAN fallback with 0 submits & 0 breaker */
+        /* V71.8: Full-res Medium (size=2, blur=5) & Large (size=3, blur=9) fused 0-diff
+         * across EXACT & SHARP s8/s16, multi-column width 1280, NV16 & NV12! */
+        {
+            const struct {
+                uint32_t w, h; uint8_t hdf, fmt, inten, size, blur, red;
+            } ml_cases[] = {
+                { 1280U, 96U, Z8_HDF_STRONG, Z8_XM6_FMT_NV16, 6U, 2U, Z8_ZF_BLUR_SHARP, 0U }, /* blur=5 s16 multi-col */
+                { 1280U, 96U, Z8_HDF_STRONG, Z8_XM6_FMT_NV16, 6U, 3U, Z8_ZF_BLUR_SHARP, 0U }, /* blur=9 s16 multi-col */
+                { 1280U, 96U, Z8_HDF_MEDIUM, Z8_XM6_FMT_NV16, 3U, 2U, Z8_ZF_BLUR_EXACT, 0U }, /* blur=5 exact */
+                { 1280U, 96U, Z8_HDF_MEDIUM, Z8_XM6_FMT_NV12, 3U, 3U, Z8_ZF_BLUR_EXACT, 0U }, /* blur=9 exact NV12 */
+                { 1280U, 96U, Z8_HDF_STRONG, Z8_XM6_FMT_NV16, 2U, 3U, Z8_ZF_BLUR_SHARP, 0U }, /* blur=9 sharp s8 */
+            };
+            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+            uint32_t prev_ml = fpt->fused_med_large_ok;
+            for (size_t ci = 0U; ci < sizeof(ml_cases) / sizeof(ml_cases[0]); ++ci) {
+                uint32_t mw = ml_cases[ci].w, mh = ml_cases[ci].h;
+                uint32_t myb = mw * mh;
+                uint32_t mcb = (ml_cases[ci].fmt == Z8_XM6_FMT_NV12) ? (mw * (mh >> 1)) : myb;
+                uint32_t mspan = ((myb + mcb) + 63U) & ~63U;
+                reset_host_dram_bump(&rt->xm6, 3U * mspan + 4096U);
+                uint8_t *msy = g_host_dram, *msc = g_host_dram + myb;
+                uint8_t *mfy = g_host_dram + mspan, *mfc = mfy + myb;
+                uint8_t *mry = g_host_dram + 2U * mspan, *mrc = mry + myb;
+                fill_scene_nv(msy, msc, mw, mh, mw, mw, ml_cases[ci].fmt == Z8_XM6_FMT_NV12, 200U + (uint32_t)ci);
+                memset(mfy, 0xAA, myb + mcb);
+                memset(mry, 0x55, myb + mcb);
+                uint64_t msy_d = HOST_DRAM_DMA_BASE, msc_d = msy_d + myb;
+                uint64_t mfy_d = HOST_DRAM_DMA_BASE + mspan, mfc_d = mfy_d + myb;
+                uint64_t mry_d = HOST_DRAM_DMA_BASE + 2U * mspan, mrc_d = mry_d + myb;
+                uint32_t mseed = z8_xm6_fold_grain_seed(5000ULL + ci);
+
+                env.slot41_calls = 0U; env.slot39_calls = 0U; rt->xm6.fallback_cnt = 0U;
+                assert(z8_xm6_still_hdf_fused(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                              msy_d, msc_d, mfy_d, mfc_d,
+                                              mw, mh, mw, mw, myb, mcb,
+                                              ml_cases[ci].hdf, ml_cases[ci].fmt,
+                                              ml_cases[ci].inten, ml_cases[ci].size,
+                                              ml_cases[ci].blur, ml_cases[ci].red,
+                                              mseed, zf_raw, NULL) == Z8_XM6_STILL_OK);
+                assert(env.slot41_calls == 1U && env.slot39_calls == 0U && rt->xm6.fallback_cnt == 0U);
+                assert(z8_xm6_still_hdf(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                        msy_d, msc_d, mry_d, mrc_d,
+                                        mw, mh, mw, mw, myb, mcb,
+                                        ml_cases[ci].hdf, ml_cases[ci].fmt, NULL) == Z8_XM6_STILL_OK);
+                assert(z8_xm6_still_grain(&rt->xm6, Z8_XM6_MODE_AUTO,
+                                          mry_d, mry_d, mw, mh, mw, myb,
+                                          ml_cases[ci].inten, ml_cases[ci].size,
+                                          ml_cases[ci].blur, ml_cases[ci].red,
+                                          mseed, zf_raw, NULL) == Z8_XM6_STILL_OK);
+                assert(memcmp(mfy, mry, myb) == 0);
+                assert(memcmp(mfc, mrc, mcb) == 0);
+            }
+            assert(fpt->fused_med_large_ok == prev_ml + 5U);
+        }
+
+        /* 10-bit HIF10 with blur != 0 -> CLEAN fallback with 0 submits & 0 breaker */
         env.submit_calls = 0U;
         assert(z8_xm6_still_hdf_fused(&rt->xm6, Z8_XM6_MODE_AUTO,
                                       HOST_DRAM_DMA_BASE, HOST_DRAM_DMA_BASE + 65536U,
                                       HOST_DRAM_DMA_BASE + 131072U, HOST_DRAM_DMA_BASE + 196608U,
-                                      256U, 192U, 256U, 256U, 49152U, 49152U,
-                                      Z8_HDF_MEDIUM, Z8_XM6_FMT_NV16,
+                                      256U, 192U, 384U, 384U, 73728U, 36864U,
+                                      Z8_HDF_MEDIUM, Z8_XM6_FMT_HIF10_420,
                                       3U, 2U, Z8_ZF_BLUR_SHARP, 0U,
                                       1234U, zf_raw, NULL) == Z8_XM6_STILL_FALLBACK_CLEAN);
         assert(env.submit_calls == 0U && rt->xm6.breaker_tripped == 0U);
@@ -5953,7 +6047,7 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
 
         env.slot41_calls = 0U; env.slot39_calls = 0U;
         run_nfsp_shot(&ph_x, &px, &cfg_x, 702U);
-        assert(env.slot41_calls == 4U && env.slot39_calls == 1U); /* MAIN=S41+S39, 3 reduced planes=fused S41 only! */
+        assert(env.slot41_calls == 4U && env.slot39_calls == 0U); /* V71.8: ALL 4 planes (incl. MAIN size=2 blur=5) fused in S41! */
         /* Compare 0-diff against 2-pass XM6 (still_hdf_fused=NULL) across ALL 4 planes! */
         const Z8Xm6BridgeOps *orig_ops = rt->xm6.ops;
         Z8Xm6BridgeOps ops_2pass = *orig_ops;
@@ -6079,6 +6173,38 @@ static void test_group_p_v71r19_interleave_fused_mirror(const uint8_t *zf_raw,
                                   w, h, w, yb, 3U, 1U, Z8_ZF_BLUR_SHARP, 0U,
                                   1234U, zf_raw, NULL) == Z8_XM6_STILL_FALLBACK_CLEAN);
         assert(senv.slot39_calls == 0U && sb->last_err == Z8_XM6_ERR_IOMMU_OOB && sb->breaker_tripped == 0U);
+
+        /* Real Z8 Slot 0 mid-row 2658 straddle regression (stride=8256, rem = 6080 B before 512 MiB):
+         * Mirrors exact silicon Slot 0 Y=0x89EB13000 -> (0x8A0000000 - 0x89EB13000) % 8256 == 6080!
+         * Row 2 starts 6080 B before 0x0860000000 -> xm6_max_rows_in_win returns 0 ->
+         * BOTH still_hdf and still_hdf_fused MUST cleanly pre-flight reject with 0 submits! */
+        {
+            const uint32_t sw = 8256U, sh = 16U, syb = sw * sh;
+            const uint32_t pre_bytes = 2U * sw + 6080U; /* 22592 = 0x5840 (64B aligned!) */
+            const uint64_t slot0_dma = UINT64_C(0x0860000000) - pre_bytes;
+            uint8_t *slot0_y = (uint8_t *)filmsim_host_alloc(syb);
+            assert(slot0_y);
+            memset(slot0_y, 0x60, syb);
+            senv.wins[4] = (MockWin){ slot0_dma, pre_bytes, 0x80000000U, slot0_y, pre_bytes };
+            senv.wins[5] = (MockWin){ UINT64_C(0x0860000000), syb - pre_bytes, 0xa0000000U,
+                                      slot0_y + pre_bytes, syb - pre_bytes };
+            senv.slot41_calls = 0U;
+            assert(z8_xm6_still_hdf(sb, Z8_XM6_MODE_AUTO,
+                                    slot0_dma, HOST_DRAM_DMA_BASE,
+                                    HOST_DRAM_DMA_BASE + syb, HOST_DRAM_DMA_BASE + 2U * syb,
+                                    sw, sh, sw, sw, syb, syb,
+                                    Z8_HDF_STRONG, Z8_XM6_FMT_NV16, NULL) == Z8_XM6_STILL_FALLBACK_CLEAN);
+            assert(senv.slot41_calls == 0U && sb->last_err == Z8_XM6_ERR_IOMMU_OOB && sb->breaker_tripped == 0U);
+            assert(z8_xm6_still_hdf_fused(sb, Z8_XM6_MODE_AUTO,
+                                          slot0_dma, HOST_DRAM_DMA_BASE,
+                                          HOST_DRAM_DMA_BASE + syb, HOST_DRAM_DMA_BASE + 2U * syb,
+                                          sw, sh, sw, sw, syb, syb,
+                                          Z8_HDF_STRONG, Z8_XM6_FMT_NV16,
+                                          6U, 3U, Z8_ZF_BLUR_SHARP, 0U,
+                                          1234U, zf_raw, NULL) == Z8_XM6_STILL_FALLBACK_CLEAN);
+            assert(senv.slot41_calls == 0U && sb->last_err == Z8_XM6_ERR_IOMMU_OOB && sb->breaker_tripped == 0U);
+            filmsim_host_free(slot0_y);
+        }
 
         (void)z8_xm6_release_ext_ws(sb);
         filmsim_host_free(straddle_y);

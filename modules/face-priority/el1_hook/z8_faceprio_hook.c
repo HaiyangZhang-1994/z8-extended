@@ -20,6 +20,7 @@
 
 #include "z8_subject_select_abi.h"
 #include "z8_ai_hub_abi.h"
+#include "z8_ai_res_guard.h"
 #include "z8_faceprio_abi.h"
 #include "z8_p0_mbox_abi.h"
 #include "z8_ai_ui_abi.h"
@@ -34,6 +35,7 @@
 #define FP_R124_HIL_SECTION    __attribute__((section(".af_r113.r116.r124"), noinline))
 #define FP_R126_RC_SECTION     __attribute__((section(".af_r113.r116.r126"), noinline))
 #define FP_P0_REID_HOOK_SEC    __attribute__((section(".face_reid_p0.text.hook"), noinline, minsize))
+#define FP_C2VID_HOOK_SEC      __attribute__((section(".menu_aux.c2vid"), minsize))
 #else
 #define FP_R110_SECTION
 #define FP_ENROLL_R111_SECTION
@@ -43,6 +45,7 @@
 #define FP_R124_HIL_SECTION    __attribute__((noinline))
 #define FP_R126_RC_SECTION     __attribute__((noinline))
 #define FP_P0_REID_HOOK_SEC    __attribute__((noinline))
+#define FP_C2VID_HOOK_SEC
 #endif
 
 /* r124 live-ablation diagnostic bits in zfp1.flags (+0x0C, bits 6..8 are unused by
@@ -3145,13 +3148,26 @@ void z8_faceprio_layer0_tap_c(uint32_t route, const void *pkt) {
     if (st->magic != Z8_FACEPRIO_STATE_MAGIC) {
         return;
     }
-    if (!fp_nf_allowed_tap(st)) {
-        return;
-    }
-    if (st->mode != Z8_FP_MODE_REID &&
-        (st->flags & (Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP)) == 0u &&
-        st->reserved[Z8_FP_RES_ENROLL_ACTIVE_FLAG] == 0u) {
-        return;
+    if ((st->flags & Z8_FP_FLAG_M1_AUTO_HD_TAP) != 0u) {
+        volatile z8_nf_ctrl_view_t *ctrl = fp_nf_ctrl();
+        if (ctrl && ctrl->magic == Z8_NF_CTRL_MAGIC && ctrl->safe_bypass != 0u) {
+            return;
+        }
+    } else {
+        volatile z8_nf_ctrl_view_t *ctrl = fp_nf_ctrl();
+        uint32_t c2_cm = (ctrl && ctrl->magic == Z8_NF_CTRL_MAGIC && ctrl->safe_bypass == 0u)
+                       ? (__atomic_load_n(&ctrl->reserved[2], __ATOMIC_ACQUIRE) & 0x0Fu)
+                       : 0u;
+        if (c2_cm == 0u) {
+            if (!fp_nf_allowed_tap(st)) {
+                return;
+            }
+            if (st->mode != Z8_FP_MODE_REID &&
+                (st->flags & (Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP)) == 0u &&
+                st->reserved[Z8_FP_RES_ENROLL_ACTIVE_FLAG] == 0u) {
+                return;
+            }
+        }
     }
 
     /* Read Layer 0 enqueue pkt fields strictly aligned (layer0_provider.c:1161-1168) */
@@ -3272,3 +3288,261 @@ void z8_faceprio_layer0_tap_sync_c(uint32_t route, const void *pkt,
     (void)route; (void)pkt; (void)has_stamp; (void)source_stamp; (void)enqueue_us;
 #endif
 }
+
+/* ============================================================================
+ * j10 Video Core 2 Conditional Unlock & Slot 31/32 Masking (0x40FEBC68 / 88)
+ *
+ * Keeps XM6 Core 2 running in Video mode (Preview + REC) EXCLUSIVELY for
+ * Slot 35 FACENP V3 when VIP Face Priority is active and Video Subject Detect
+ * is Auto (1) or People (2), while:
+ *   - NEVER touching 0x41033BD8/BE4/BF0 (system sleep/playback/shutdown).
+ *   - ALWAYS forcing Hook 2 (0x40FEBC88) pol_flg return to 0 in Video mode
+ *     (cv_mode > 0x212) so stock 0x40FEBC90 -> 0x40FEBCB0 clears bits 2 & 4
+ *     of [x19,#0x28] (Slot 31 Animal & Slot 32 Vehicle 100% disabled).
+ *   - Dynamically waking/powering-off Core 2 via *(u8*)(cv+0x15C8) = 0 when
+ *     VIP or Subject Detect toggles live in Video mode, with atomic Core 2
+ *     busy guards (active CORE2_HW readers, Slot 35/36 inflight, mailbox,
+ *     loader, quarantine) + 4-frame idle debounce before requesting poweroff.
+ * ============================================================================ */
+
+#define Z8_C2V_CV_MODE_PHOTO_MAX   0x212u
+#define Z8_C2V_CV_OFF_APPLIED      0x15C8u
+#define Z8_C2V_CV_OFF_SLOT29_BUSY  0x1D50u
+#define Z8_C2V_OFF_IDLE_DEBOUNCE   4u
+#define Z8_C2V_TRANSITION_CD       15u
+
+static FP_C2VID_HOOK_SEC void c2v_ensure_init(volatile Z8C2VideoState *c2v) {
+    if (!c2v || c2v->magic == Z8_C2_VIDEO_MAGIC) return;
+    volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)c2v;
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(Z8C2VideoState) >> 2); ++i) {
+        w[i] = 0u;
+    }
+    c2v->version = Z8_C2_VIDEO_VERSION;
+    c2v->magic   = Z8_C2_VIDEO_MAGIC;
+}
+
+static FP_C2VID_HOOK_SEC int c2v_is_safe_bypass(const z8_c2_video_env_t *e) {
+    if (!e || e->standby_quiesce != 0u) return 1;
+    if (!e->ctrl || e->ctrl->magic != Z8_NF_CTRL_MAGIC || e->ctrl->safe_bypass != 0u) {
+        return 1;
+    }
+    return 0;
+}
+
+static FP_C2VID_HOOK_SEC int c2v_want_keep_on(const z8_c2_video_env_t *e) {
+    if (c2v_is_safe_bypass(e)) return 0;
+    uint32_t em = __atomic_load_n(&e->ctrl->enabled_mask, __ATOMIC_ACQUIRE);
+    uint32_t sd = e->vid_subj & 0x0Fu;
+    int want_vip = ((em & Z8_NF_MOD_FACEPRIO) != 0u &&
+                    e->fp && e->fp->magic == Z8_FACEPRIO_STATE_MAGIC &&
+                    e->fp->mode == Z8_FP_MODE_REID &&
+                    (sd == 1u /* Auto */ || sd == 2u /* People */)) ? 1 : 0;
+    uint32_t c2w = __atomic_load_n(&e->ctrl->reserved[2], __ATOMIC_ACQUIRE);
+    uint32_t cm  = c2w & 0x0Fu;
+    int want_c2_ppl = ((cm == Z8_AF_C2_AUTO || cm == Z8_AF_C2_PEOPLE) &&
+                       sd == 2u /* People */) ? 1 : 0;
+    if (!want_vip && !want_c2_ppl) {
+        return 0;
+    }
+    if (!e->hub || e->hub->magic != Z8_AI_HUB_MAGIC) return 0;
+    if (__atomic_load_n(&e->hub->router_breaker_tripped, __ATOMIC_ACQUIRE) != 0u) return 0;
+    if (e->rg && __atomic_load_n(&e->rg->c2_quarantine_active, __ATOMIC_SEQ_CST) != 0u) {
+        return 0;
+    }
+    return 1;
+}
+
+static FP_C2VID_HOOK_SEC int c2v_core2_hw_busy(const z8_c2_video_env_t *e) {
+    if (!e) return 1;
+    if (!e->mb_idle) return 1;
+    if (e->hub && e->hub->magic == Z8_AI_HUB_MAGIC) {
+        if (__atomic_load_n(&e->hub->loader_state, __ATOMIC_ACQUIRE) != Z8_AI_LDR_IDLE ||
+            __atomic_load_n(&e->hub->router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_ACQUIRE) != 0u ||
+            __atomic_load_n(&e->hub->router_reserved[Z8_AI_ROUTER_RES_C2_LEASE], __ATOMIC_SEQ_CST) != 0u) {
+            return 1;
+        }
+    }
+    if (e->rg && e->rg->magic == Z8_AI_RES_GUARD_MAGIC) {
+        if (__atomic_load_n(&e->rg->c2_active_slot35_seq, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&e->rg->m1_inflight_seq, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&e->rg->c2_quarantine_active, __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&e->rg->m1_quarantine_active, __ATOMIC_SEQ_CST) != 0u) {
+            return 1;
+        }
+        for (uint32_t i = 0u; i < (uint32_t)Z8_AI_OWN_COUNT; ++i) {
+            if (__atomic_load_n(&e->rg->owner_lease[i], __ATOMIC_SEQ_CST) != 0u &&
+                (__atomic_load_n(&e->rg->owner_rflags[i], __ATOMIC_ACQUIRE) & Z8_AI_RFLAG_CORE2_HW) != 0u) {
+                return 1;
+            }
+        }
+        for (uint32_t i = 0u; i < (uint32_t)Z8_AI_C2_PART_COUNT; ++i) {
+            if (__atomic_load_n(&e->rg->c2_entering[i], __ATOMIC_SEQ_CST) != 0u ||
+                __atomic_load_n(&e->rg->c2_ticket[i], __ATOMIC_SEQ_CST) != 0u) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+FP_C2VID_HOOK_SEC int z8_c2_video_eval_hook1_with_env(const z8_c2_video_env_t *e) {
+    if (!e) return 0;
+    volatile Z8C2VideoState *c2v = e->c2v;
+    c2v_ensure_init(c2v);
+    int want = c2v_want_keep_on(e);
+    int busy = (e->c2_state == 2u) ? c2v_core2_hw_busy(e) : 0;
+
+    if (c2v) {
+        c2v->hook1_calls++;
+        c2v->last_want_on  = (uint32_t)want;
+        c2v->last_c2_state = e->c2_state;
+        c2v->last_vid_subj = e->vid_subj & 0x0Fu;
+        c2v->off_idle_streak = 0u;
+    }
+
+    if (want) {
+        if (e->c2_state == 2u && e->fw2 == 1u && e->fault == 0u && busy) {
+            if (c2v) c2v->hook1_busy_defers++;
+            return -1;
+        }
+        if (c2v) {
+            c2v->hook1_start_core++;
+            c2v->transition_cd = Z8_C2V_TRANSITION_CD;
+        }
+        return 1;
+    }
+
+    if (e->c2_state == 2u && busy) {
+        if (c2v) c2v->hook1_busy_defers++;
+        return -1;
+    }
+    if (c2v) {
+        c2v->hook1_poweroff_core++;
+        c2v->transition_cd = Z8_C2V_TRANSITION_CD;
+    }
+    return 0;
+}
+
+FP_C2VID_HOOK_SEC uint32_t z8_c2_video_eval_hook2_with_env(
+    const z8_c2_video_env_t *e,
+    uint32_t                 cv_mode,
+    volatile uint8_t        *cv_applied,
+    uint8_t                  slot29_busy,
+    uint32_t                 stock_ret
+) {
+    if (!e) return stock_ret;
+    volatile Z8C2VideoState *c2v = e->c2v;
+
+    if (cv_mode <= Z8_C2V_CV_MODE_PHOTO_MAX) {
+        if (c2v && c2v->magic == Z8_C2_VIDEO_MAGIC) {
+            c2v->hook2_photo_passthrough++;
+            c2v->off_idle_streak = 0u;
+            c2v->last_cv_mode    = cv_mode;
+        }
+        return stock_ret;
+    }
+
+    /* SAFE.FLAG / standby passthrough: zero DRAM mutation to CvAlgorithmService */
+    if (c2v_is_safe_bypass(e)) {
+        if (e->c2_state == 0u) return stock_ret;
+        return 0u;
+    }
+
+    c2v_ensure_init(c2v);
+    int want = c2v_want_keep_on(e);
+    if (c2v) {
+        c2v->hook2_video_frames++;
+        c2v->last_want_on  = (uint32_t)want;
+        c2v->last_c2_state = e->c2_state;
+        c2v->last_cv_mode  = cv_mode;
+        c2v->last_vid_subj = e->vid_subj & 0x0Fu;
+    }
+
+    if (c2v && c2v->transition_cd > 0u) {
+        c2v->transition_cd--;
+        return 0u;
+    }
+
+    if (cv_applied && *cv_applied == 1u && slot29_busy == 0u) {
+        if (want && e->c2_state == 0u) {
+            if (c2v) {
+                c2v->off_idle_streak = 0u;
+                c2v->hook2_wake_triggers++;
+                c2v->transition_cd = Z8_C2V_TRANSITION_CD;
+            }
+            *cv_applied = 0u;
+        } else if (!want && e->c2_state == 2u) {
+            if (!c2v_core2_hw_busy(e)) {
+                uint32_t st = c2v ? (c2v->off_idle_streak + 1u) : Z8_C2V_OFF_IDLE_DEBOUNCE;
+                if (st >= Z8_C2V_OFF_IDLE_DEBOUNCE) {
+                    if (c2v) {
+                        c2v->off_idle_streak = 0u;
+                        c2v->hook2_sleep_triggers++;
+                        c2v->transition_cd = Z8_C2V_TRANSITION_CD;
+                    }
+                    *cv_applied = 0u;
+                } else if (c2v) {
+                    c2v->off_idle_streak = st;
+                }
+            } else if (c2v) {
+                c2v->off_idle_streak = 0u;
+            }
+        } else if (c2v) {
+            c2v->off_idle_streak = 0u;
+        }
+    }
+
+    /* ALWAYS return 0 in Video mode so stock 0x40FEBC90 -> 0x40FEBCB0 masks Slot 31 & Slot 32! */
+    return 0u;
+}
+
+#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(V71R7_HOST_TEST)
+static FP_C2VID_HOOK_SEC void c2v_fill_baremetal_env(z8_c2_video_env_t *e) {
+    e->c2v             = (volatile Z8C2VideoState *)(uintptr_t)Z8_C2_VIDEO_STATE_VA;
+    e->ctrl            = fp_nf_ctrl();
+    e->fp              = fp_state();
+    e->hub             = (const volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA;
+    e->rg              = (const volatile Z8AiResGuardState *)(uintptr_t)Z8_AI_RES_GUARD_VA;
+    e->standby_quiesce = __atomic_load_n((const volatile uint32_t *)(uintptr_t)Z8_AI_STANDBY_QUIESCE_VA,
+                                         __ATOMIC_ACQUIRE);
+    e->vid_subj        = *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_VIDEO_SUBJ_DETECT_VA;
+    e->c2_state        = *(const volatile uint32_t *)(uintptr_t)Z8_DSP_CORE2_STATE_VA;
+    e->fw2             = *(const volatile uint8_t  *)(uintptr_t)Z8_DSP_CORE2_FW_LOADED_VA;
+    e->fault           = *(const volatile uint8_t  *)(uintptr_t)Z8_DSP_LOADER_FAULT_VA;
+    const volatile uint32_t *mb = (const volatile uint32_t *)(uintptr_t)Z8_DSP_CORE2_MAILBOX_VA;
+    e->mb_idle         = (mb[0] == Z8_DSP_C2_MB_IDLE_W0 &&
+                          mb[1] == Z8_DSP_C2_MB_IDLE_W1 &&
+                          mb[2] == Z8_DSP_C2_MB_IDLE_W2 &&
+                          mb[3] == Z8_DSP_C2_MB_IDLE_W3) ? 1u : 0u;
+    e->_pad            = 0u;
+}
+
+FP_C2VID_HOOK_SEC int z8_c2_video_hook1_decide_c(void) {
+    z8_c2_video_env_t env;
+    c2v_fill_baremetal_env(&env);
+    return z8_c2_video_eval_hook1_with_env(&env);
+}
+
+FP_C2VID_HOOK_SEC uint32_t z8_c2_video_hook2_pol_flg_c(
+    void    *req_x19,
+    void    *cv_x21,
+    uint32_t stock_ret
+) {
+    uint32_t cv_mode = 0u;
+    if (req_x19) {
+        uintptr_t mptr = *(const volatile uintptr_t *)((const uint8_t *)req_x19 + 0x10u);
+        if (mptr >= UINT64_C(0x0A00000000) && (mptr & 3u) == 0u) {
+            cv_mode = *(const volatile uint32_t *)(mptr + 4u);
+        }
+    }
+    volatile uint8_t *cv_applied = (volatile uint8_t *)0;
+    uint8_t slot29_busy = 1u;
+    if (cv_x21) {
+        cv_applied  = (volatile uint8_t *)cv_x21 + Z8_C2V_CV_OFF_APPLIED;
+        slot29_busy = *((const volatile uint8_t *)cv_x21 + Z8_C2V_CV_OFF_SLOT29_BUSY);
+    }
+    z8_c2_video_env_t env;
+    c2v_fill_baremetal_env(&env);
+    return z8_c2_video_eval_hook2_with_env(&env, cv_mode, cv_applied, slot29_busy, stock_ret);
+}
+#endif

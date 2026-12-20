@@ -13,8 +13,10 @@ ASAN_FLAGS=(
   -Wall -Wextra -Wno-unused-function -Wno-unused-parameter
 )
 DARWIN_SEC_FLAG=()
+DEAD_STRIP_FLAG=("-Wl,--gc-sections")
 if [[ "$(uname -s)" == "Darwin" ]]; then
   DARWIN_SEC_FLAG=("-Dsection(x)=unused")
+  DEAD_STRIP_FLAG=("-Wl,-dead_strip")
 fi
 
 echo "Host ASan+UBSan: card directory and model group selection"
@@ -26,6 +28,23 @@ echo "Host ASan+UBSan: landscape S&Q badge clearance"
 "$CC" "${ASAN_FLAGS[@]}" -I"$ROOT/modules/live-photo/src/ui" \
   "$ROOT/tests/test_sq_layout.c" -o "$TMPDIR_TESTS/test_sq_layout"
 "$TMPDIR_TESTS/test_sq_layout"
+
+echo "Host ASan+UBSan: dormant FilmSim config snapshot preservation (ext_cfg.c)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_filmsim_dormant_cfg_host.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  -o "$TMPDIR_TESTS/test_filmsim_dormant_cfg_host"
+"$TMPDIR_TESTS/test_filmsim_dormant_cfg_host"
 
 echo "Host ASan+UBSan: S&Q playback reorder group fix (Hook 22 + Hook 19)"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 \
@@ -80,6 +99,17 @@ echo "Host ASan+UBSan: Nikon MakerNote Tag 0x006B Film Grain metadata (photo_hoo
   "$ROOT/modules/filmsim-hdf/src/photo/photo_hooks.c" \
   -o "$TMPDIR_TESTS/test_mn_film_grain_host"
 "$TMPDIR_TESTS/test_mn_film_grain_host"
+
+HDF_ROOT="$ROOT/modules/filmsim-hdf"
+for mode in 0 1; do
+  extra=()
+  if [ "$mode" = 1 ]; then extra=(-DHDF_SCALAR); fi
+  "$CC" "${ASAN_FLAGS[@]}" ${extra[@]+"${extra[@]}"} \
+    -I"$HDF_ROOT/src/hdf" -I"$HDF_ROOT/xm6_src/tests" \
+    "$ROOT/tests/test_hdf_reference.c" "$HDF_ROOT/src/hdf/z8_hdf.c" \
+    "$HDF_ROOT/src/hdf/z8_hdf_kernels.c" -o "$TMPDIR_TESTS/test_hdf_reference"
+  "$TMPDIR_TESTS/test_hdf_reference"
+done
 
 echo "[1/9] Host ASan+UBSan: modules/lut-3d/stub + core/layer0 symbol contract (--disable lut-3d)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
@@ -249,6 +279,7 @@ echo "[6/9] Host ASan+UBSan: modules/ai-af + modules/face-priority + core/runtim
   "$ROOT/modules/face-priority/ui/p0_face_grid.c" \
   "$ROOT/modules/face-priority/ui/p0_strict_enroll.c" \
   "$ROOT/modules/face-priority/ui/p0_enroll_plan.c" \
+  "$ROOT/modules/face-priority/ui/p0_vault_auto_migrate.c" \
   "$ROOT/modules/face-priority/ui/z8_p0_ux_bridge.c" \
   "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
   -o "$TMPDIR_TESTS/test_ai_af_faceprio_host"
@@ -295,7 +326,7 @@ echo "Host ASan+UBSan: C1/C2 native primary and AF packets"
 
 echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + A0/A1/B1 Integration"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
-  -DZ8_FACEPRIO_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 \
+  -DZ8_FACEPRIO_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 -DZ8_BODYNP_HOST_TEST=1 \
   -I"$ROOT/tests" \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
@@ -312,13 +343,16 @@ echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + A0/A1/B1 Integration"
   -I"$ROOT/modules/face-priority/el1_hook" \
   -I"$ROOT/modules/face-priority/integration" \
   -I"$ROOT/modules/face-priority/xm6_neupro" \
+  -I"$ROOT/modules/face-priority/bodynp" \
   -I"$ROOT/modules/face-priority/ui" \
   -I"$ROOT/modules/live-photo/src/ui" \
   -I"$ROOT/modules/filmsim-hdf/src/include" \
   -DZ8_AF_B1_HOST_TEST=1 -DZ8_SILICON_EXACT_REPLAY=1 \
   "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c" \
   "$ROOT/tests/test_p0_reid_integration.c" \
-  "$ROOT/modules/face-priority/p0_reid_fsm.c" \
+  "$ROOT/modules/face-priority/p0_reid_body_fsm.c" \
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c" \
   "$ROOT/modules/face-priority/el1_hook/z8_faceprio_hook.c" \
   "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
   "$ROOT/modules/face-priority/ui/z8_ai_bluebox.c" \
@@ -330,6 +364,7 @@ echo "[8/9] Host ASan+UBSan: P0 Re-ID FSM + Worker + A0/A1/B1 Integration"
   "$ROOT/modules/face-priority/ui/p0_face_grid.c" \
   "$ROOT/modules/face-priority/ui/p0_strict_enroll.c" \
   "$ROOT/modules/face-priority/ui/p0_enroll_plan.c" \
+  "$ROOT/modules/face-priority/ui/p0_vault_auto_migrate.c" \
   "$ROOT/modules/face-priority/ui/z8_p0_ux_bridge.c" \
   "$ROOT/modules/face-priority/reid_engine/z8_nv12_crop.c" \
   -o "$TMPDIR_TESTS/test_p0_reid_integration"
@@ -342,7 +377,7 @@ CONC_COMMON=(
   -DZ8_CONC_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_XM6_C2_HOST_TEST=1
   -DZ8_M1_ARM64_HOST_TEST=1 -DZ8_FACEPRIO_HOST_TEST=1 -DZ8_AF_B1_HOST_TEST=1 -DZ8_SUBJ_POLICY_HOST_TEST=1
   -DZ8_CV_THRESH_HOST_TEST=1 -DZ8_VOICE_HOST_TEST=1 -DZ8_ENROLL_HOST_TEST=1 -DZ8_FACE_VAULT_HOST_TEST=1
-  -DZ8_BIRDNP_HOST_TEST=1 -DZ8_FACENP_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 -DPB_SETTINGS_DISABLED=1 -DLIVE_HOST_TEST=1
+  -DZ8_BIRDNP_HOST_TEST=1 -DZ8_FACENP_HOST_TEST=1 -DZ8_BODYNP_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 -DPB_SETTINGS_DISABLED=1 -DLIVE_HOST_TEST=1
   -I"$ROOT/tests"
   -I"$ROOT/core/include"
   -I"$ROOT/core/display/include"
@@ -364,6 +399,7 @@ CONC_COMMON=(
   -I"$ROOT/modules/face-priority/el1_hook"
   -I"$ROOT/modules/face-priority/integration"
   -I"$ROOT/modules/face-priority/xm6_neupro"
+  -I"$ROOT/modules/face-priority/bodynp"
   -I"$ROOT/modules/face-priority/ui"
   -I"$ROOT/modules/live-photo/src/codec"
   -I"$ROOT/modules/live-photo/src/ui"
@@ -371,11 +407,14 @@ CONC_COMMON=(
 CONC_SRCS=(
   "$ROOT/modules/ai-af/z8_ai_async_loader.c"
   "$ROOT/modules/face-priority/integration/z8_xm6_c2_probe.c"
+  "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c"
   "$ROOT/modules/ai-af/m1/z8_m1_u384_arm64.c"
   "$ROOT/modules/face-priority/integration/z8_faceprio_worker.c"
   "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c"
   "$ROOT/modules/ai-af/z8_face_geom_v2.c"
-  "$ROOT/modules/face-priority/p0_reid_fsm.c"
+  "$ROOT/modules/face-priority/p0_reid_body_fsm.c"
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c"
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c"
   "$ROOT/modules/face-priority/el1_hook/z8_faceprio_hook.c"
   "$ROOT/modules/face-priority/ui/z8_ai_bluebox.c"
   "$ROOT/modules/face-priority/ui/fp_f2_ui.c"
@@ -386,6 +425,7 @@ CONC_SRCS=(
   "$ROOT/modules/face-priority/ui/p0_face_grid.c"
   "$ROOT/modules/face-priority/ui/p0_strict_enroll.c"
   "$ROOT/modules/face-priority/ui/p0_enroll_plan.c"
+  "$ROOT/modules/face-priority/ui/p0_vault_auto_migrate.c"
   "$ROOT/modules/face-priority/ui/z8_p0_ux_bridge.c"
   "$ROOT/modules/face-priority/reid_engine/z8_nv12_crop.c"
   "$ROOT/tests/conc_prod_harness.c"
@@ -428,4 +468,148 @@ EOF
   -o "$TMPDIR_TESTS/test_pb_native_restore"
 "$TMPDIR_TESTS/test_pb_native_restore"
 
-echo "ALL 11 HOST C11 ASAN+UBSAN+TSAN TESTS PASSED!"
+echo "Host ASan+UBSan: Phases 1-4 Production AF/HD/Re-ID/Auto suite"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -DZ8_BHAF_HOST_TEST=1 -DZ8_FC2Z_HOST_TEST=1 -DZ8_BODYNP_HOST_TEST=1 -DZ8_FACENP_V3_STEM_HOST_TEST=1 \
+  -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/integration" \
+  -I"$ROOT/modules/face-priority/xm6_neupro" \
+  -I"$ROOT/modules/face-priority/bodynp" \
+  "$ROOT/tests/test_prod_phase1_to_4_host.c" \
+  "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
+  "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/modules/ai-af/z8_bird_c2_hybrid.c" \
+  "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
+  "$ROOT/modules/face-priority/reid_engine/z8_facenp_v3_stem_neon.c" \
+  "$ROOT/modules/face-priority/p0_reid_body_fsm.c" \
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \
+  "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c" \
+  "$ROOT/modules/face-priority/integration/z8_face_c2_zoom.c" \
+  -o "$TMPDIR_TESTS/test_prod_phase1_to_4_host"
+"$TMPDIR_TESTS/test_prod_phase1_to_4_host"
+
+echo "[Track 1/5] Host ASan+UBSan: Case B Subject-Level Authoritative Veto (0 Backdoor Bypass)"
+"$CC" "${ASAN_FLAGS[@]}" \
+  -I"$ROOT/modules/ai-af" \
+  "$ROOT/tests/test_track1_caseb_veto_host.c" \
+  -o "$TMPDIR_TESTS/test_track1_caseb_veto_host"
+"$TMPDIR_TESTS/test_track1_caseb_veto_host"
+
+echo "[Track 2/5] Host ASan+UBSan + TSan: Bird HD 480/576 Decoupled L1-NEON Cropper (30 Hz)"
+"$CC" "${ASAN_FLAGS[@]}" -pthread -DZ8_BHC_STANDALONE_NEON=1 \
+  -I"$ROOT/modules/ai-af" \
+  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  -o "$TMPDIR_TESTS/test_track2_asan"
+"$TMPDIR_TESTS/test_track2_asan"
+"$CC" -std=c11 -O1 -g -pthread -fsanitize=thread -DZ8_BHC_STANDALONE_NEON=1 \
+  -I"$ROOT/modules/ai-af" \
+  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  -o "$TMPDIR_TESTS/test_track2_tsan"
+"$TMPDIR_TESTS/test_track2_tsan"
+
+echo "[Track 3/5] Host ASan+UBSan + TSan: Auto HD 480 Fake-Tear Fix & 30 Hz Active Scheduler"
+"$CC" -std=gnu11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all \
+  ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -DZ8_CONC_HOST_TEST=1 -DZ8_M1_ARM64_HOST_TEST=1 -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" -I"$ROOT/modules/ai-af" -I"$ROOT/modules/ai-af/include" -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority/include" \
+  "$ROOT/tests/test_track3_autohd_retry_and_pace_host.c" \
+  "$ROOT/modules/ai-af/m1/z8_m1_u384_arm64.c" \
+  "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
+  -o "$TMPDIR_TESTS/test_track3_asan"
+"$TMPDIR_TESTS/test_track3_asan"
+"$CC" -std=gnu11 -O1 -g -pthread -fsanitize=thread \
+  ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -DZ8_CONC_HOST_TEST=1 -DZ8_M1_ARM64_HOST_TEST=1 -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/include" -I"$ROOT/modules/ai-af" -I"$ROOT/modules/ai-af/include" -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority/include" \
+  "$ROOT/tests/test_track3_autohd_retry_and_pace_host.c" \
+  "$ROOT/modules/ai-af/m1/z8_m1_u384_arm64.c" \
+  "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
+  -o "$TMPDIR_TESTS/test_track3_tsan"
+"$TMPDIR_TESTS/test_track3_tsan"
+
+echo "[Track 4/5] Host ASan+UBSan: Asymmetric Dual-NPU Bird AF FSM (128B ABI)"
+"$CC" "${ASAN_FLAGS[@]}" \
+  -I"$ROOT/modules/ai-af" \
+  "$ROOT/tests/test_track4_bafsm_host.c" \
+  "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
+  -o "$TMPDIR_TESTS/test_track4_bafsm_host"
+"$TMPDIR_TESTS/test_track4_bafsm_host"
+
+echo "[Track 5/5] Host ASan+UBSan + TSan: Z8FaceVault Auto-Migration & VIP 3-Tier Permissions"
+for san_mode in asan tsan; do
+  if [[ "$san_mode" == "asan" ]]; then
+    SFLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  else
+    SFLAGS=(-fsanitize=thread)
+  fi
+  "$CC" -std=gnu11 -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+    -DTRACK5_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_FACE_VAULT_HOST_TEST=1 -DZ8_BODYNP_HOST_TEST=1 \
+    -I"$ROOT/core/include" -I"$ROOT/core/display/include" -I"$ROOT/modules/ai-af" -I"$ROOT/modules/ai-af/include" \
+    -I"$ROOT/modules/live-photo/src/ui" \
+    -I"$ROOT/modules/face-priority" -I"$ROOT/modules/face-priority/include" -I"$ROOT/modules/face-priority/reid_engine" \
+    -I"$ROOT/modules/face-priority/bodynp" -I"$ROOT/modules/face-priority/ui" \
+    "$ROOT/tests/test_track5_vip_host.c" \
+    "$ROOT/modules/face-priority/ui/p0_vault_auto_migrate.c" \
+    "$ROOT/modules/face-priority/ui/z8_face_vault.c" \
+    "$ROOT/modules/face-priority/ui/p0_enroll_plan.c" \
+    "$ROOT/modules/face-priority/p0_reid_body_fsm.c" \
+    "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \
+    "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c" \
+    "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
+    "${DEAD_STRIP_FLAG[@]}" -lm -o "$TMPDIR_TESTS/test_track5_${san_mode}"
+  "$TMPDIR_TESTS/test_track5_${san_mode}"
+done
+
+echo "[k1 Menu] Host ASan+UBSan: Page 0x5D5 Core 2 HD Sub-NPU & Bird Radar Menu + Fallback + Video/SAFE Lockout"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_M1_ARM64_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/integration" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_k1_c2_radar_menu_host.c" \
+  "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
+  "$ROOT/modules/face-priority/ui/z8_ai_bluebox.c" \
+  "$ROOT/modules/face-priority/ui/z8_enroll_hud_card.c" \
+  "$ROOT/modules/face-priority/ui/z8_face_vault.c" \
+  "$ROOT/modules/face-priority/ui/z8_face_inspector.c" \
+  "$ROOT/modules/face-priority/ui/fp_f2_ui.c" \
+  "$ROOT/modules/face-priority/ui/p0_face_grid.c" \
+  "$ROOT/modules/face-priority/ui/p0_strict_enroll.c" \
+  "$ROOT/modules/face-priority/ui/p0_enroll_plan.c" \
+  "$ROOT/modules/face-priority/ui/z8_p0_ux_bridge.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  "$ROOT/modules/ai-af/z8_ai_async_loader.c" \
+  "$ROOT/modules/ai-af/m1/z8_m1_u384_arm64.c" \
+  "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
+  -o "$TMPDIR_TESTS/test_k1_c2_radar_menu_host"
+"$TMPDIR_TESTS/test_k1_c2_radar_menu_host"
+
+echo "ALL 18 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU) PASSED!"

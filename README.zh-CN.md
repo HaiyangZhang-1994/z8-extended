@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文** · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md)
 
-`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p1`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
+`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p2`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
 
 ---
 
@@ -11,7 +11,7 @@
 不想手动折腾工具链和编译命令？把下面这一句话复制发给任意带终端执行能力的 AI 编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），把 `/path/to/Z_8_0311.bin` 换成你本机的官方固件路径即可（**macOS 原生**与 **Linux / WSL2** 均支持）：
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p1，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p2，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
 ```
 
 > 需要纯净版（不含 NFP）、`--profile core-no-lut`（移除 3D LUT 保 60 fps 稳帧）、可选 `--enable usb-diag`，或使用原生 macOS SwiftUI **`Z8 Extended Packager.app`**？详见 [AI 一句话打包提示词与完整执行指引](docs/ai-build-prompt.zh-CN.md) 或 [macOS 图形打包器说明](compat/nfp/macos/README.zh-CN.md)。
@@ -22,7 +22,7 @@
 
 - **独立内置纯 EL1 运行时与 0 字节安全旁路**：全部扩展原生编译进固件，无需任何外部加载器或插件文件。在存储卡根目录新建空文件夹 **`FWEXT/`**（或在机内 `设定 → Z8 扩展设置` 一键创建）即可启用全部扩展；同时移除 `FWEXT/` 和旧目录 `FENESTRA/`，或在卡根或任一目录放入空文件 `SAFE.FLAG` 即进入 **0 字节安全旁路**（100% 原厂行为）。
 - **深度原生菜单与按键融合**：
-  - **设定菜单第 0 行**：`Z8 扩展设置`（`Page 0x5D5`，10 行统一总控菜单）
+  - **设定菜单第 0 行**：`Z8 扩展设置`（`Page 0x5D5`，10 行统一总控菜单），内置完整多行可滚动 **`?` 帮助查看页（`Page 0x7`）**，覆盖四语（`EN / zh-CN / zh-TW / JA`）共 91 项条目且 Stage 3 中文字形零缺失
   - **照片 `f2` 自定义控制**：`注册人脸优先`（`Page 0x1D1` / `0x221` 第 119 行，支持 A–D 拍摄库 × 16 颗按键 — 短按一键开/关，长按 `600 ms` 直达全屏 2×4 头像网格）
   - **视频拍摄菜单第 45 行**：`慢动作与快动作 (S&Q)`（`Page 0x551`，13 档速率），同步接入 **`g2` 自定义控制第 94 行**与 **`g1` 视频 `i` 菜单第 39 行**
   - **照片拍摄菜单第 47 行** *（可选 `lut-3d`）*：`选择 LUT`（`Page 0x5D6`）
@@ -35,27 +35,27 @@
 | 仓库 | 定位 | 许可证 |
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓库） | 模块化纯 EL1 固件扩展（`C 4.71`）+ 非 Fork `compat/nfp/`（`v0.5.2`）与 macOS 图形打包器 | `GPL-3.0-only`（[LICENSE](LICENSE)、[NOTICE.md](NOTICE.md)） |
-| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`FACENP_V3_PCS16`、`FACEMDL_A1A`、`LAND5MDL`、`BIRDNP_V2`、`PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`PCNNP744`、`PCNNP74R`、`BIRD_C2`、`M1U480`、`FACE_C2`、`BODYNP`、`FACENP_V3_PCS16`、`FACEA1A` / `FACEMDL_A1A`、`LAND5`、`BIRDNP_V2`、`PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | 统一 QEMU 11.1.1 Nikon Z8 硬件模拟器与交互式 `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
 > **合规与安全声明**
 > - **不含任何专有文件**：本仓库不含任何尼康官方固件（`.bin` / `.main`）、密钥、`ZF_GRAIN.BIN`、NeuPro-S 模型权重（单独托管于 `YCX81/expeed7-models`）或用户 `.cube` 文件。请自备官方 Nikon Z8 `C 3.11` `Z_8_0311.bin`（`99,051,117` 字节，SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`）。
-> - **刷机前全套安全门禁**：每次 `C 4.71`（`04.71.p1`）构建均强制执行 29 个不重叠 ROM 区域 0 碰撞检查、双模式物理地址别名门禁（同时扫描 64 位字面量与 ARM64 `MOVZ+MOVK` 指令对，硬锁 `.ai_ext` 严格 `< 0x4097F000`）、公开版零实验室/写 USB Hook 审计、主机 C11 ASan+UBSan+TSan（含 19-TU RG45 并发压力测试）以及 4 阶段 QEMU 验证。严禁在不可替代的重要商业拍摄任务中使用实验性固件。
+> - **刷机前全套安全门禁**：每次 `C 4.71`（`04.71.p2`）构建均强制执行全部不重叠 ROM 区域 0 碰撞检查（含 `+118.75 KiB` 9 个零碰撞 `reserve_*` 扩展区与 100% 零填充守卫的 `0x40B0E000..0x40B10000` NFP Log 录影工作区）、双模式物理地址别名门禁（同时扫描 64 位字面量与 ARM64 `MOVZ+MOVK` 指令对，硬锁 `.ai_ext` 严格 `< 0x4097F000`）、公开版零实验室/写 USB Hook 审计、主机 C11 ASan+UBSan+TSan（含 19-TU RG45 并发压力测试）以及 4 阶段 QEMU 验证。严禁在不可替代的重要商业拍摄任务中使用实验性固件。
 
 ---
 
-## 功能模块总览（`C 4.71` / `04.71.p1`）
+## 功能模块总览（`C 4.71` / `04.71.p2`）
 
 每个菜单项的详细操作步骤、快捷键、存卡目录与排障方法，请阅读 **[完整功能与菜单使用手册](docs/features-and-usage.zh-CN.md)**。
 
 | 模块 | 可选开关 | 核心亮点 |
 | :--- | :---: | :--- |
-| **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、0 字节安全旁路（`SAFE.FLAG` / 新旧目录均不存在）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
-| **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）、`FACENP_V3_PCS16` + `A1A` 双模型复核、Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理人物/样本）；暗化遮罩 + 白转绿引导框（动态提示多人/过小/过大/稳住）；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行）。 |
+| **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、完整多行可滚动 `?` 帮助查看页（`Page 0x7`，91 项 × 4 语言）、0 字节安全旁路（`SAFE.FLAG` / 新旧目录均不存在）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
+| **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：全面支持照片与**视频模式** VIP 识别（**Core 2 `Slot 35 FACENP V3 + A1A`** + **`BODYNP.BIN`** 人体续追，自动适配 `16:9` 黑边与 Open Gate `3:2` 坐标映射并保持平滑 24 Hz 节拍）；P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）；**`Z8FaceVault`** 免重录自动特征迁移 + 三级双模型复核；Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**，已修复相册注册黑屏问题）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理）；暗化遮罩 + 白转绿引导框；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行）。 |
 | **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档扭曲环面胶片颗粒（**固件内置洁净室算法合成，免外置文件开箱即用**；亦支持卡上自定义 `ZF_GRAIN.BIN` 自动优先覆盖）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
 | **`modules/lut-3d`** | **可选** | 流式 `.cube` 解析器、照片拍摄菜单第 47 行（`Page 0x5D6`）、528 KiB L2 常驻实时预览、静态 JPEG 调色（`.NEF` 零差异）。使用 `--disable lut-3d` / `--profile core-no-lut` 关闭可释放 128 KiB ROM 并保证 EVF/AF-C 稳帧 60 fps（同时完整保留光学 HDF + Zf 颗粒）。 |
-| **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.71`）**：RG45 无锁跨核资源保护与 Core 2 Slot 35/36 隔离、精简 **8+5 对焦菜单**（`策略开关` + 4 种追踪风格，与人脸注册彻底解耦）、Hook B1 眼部领航 + `37×25` PDAF 景深收敛、CVT1 分模式 CV 阈值表、Route B 模型热加载、BirdNP v2 + FaceNP v3（`pcs <= 16`）。 |
+| **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.71`）**：**10+5 对焦策略菜单**，新增**第 7 行「副路高清加速」**（默认 **`开启 (自动联动)`**；照片模式支持 `自动` `M1U480.BIN` 480p 30 Hz 全幅高清、`飞鸟` `BIRD_C2.BIN` 局部放大与双 NPU 非对称门控 + 纯整数 Case B 误报剔除、`人物` `FACE_C2.BIN` + `BODYNP.BIN`；视频模式全面支持人物 Core 2 `Slot 35` VIP 与 `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN`，即便 VIP 关闭仍可工作，自动对齐 `16:9` / Open Gate `3:2` 并以 24 Hz 平滑运行；飞鸟与自动高清仅限照片）与**第 8 行「飞鸟主路模型」**（机内菜单实时切换 `稳健单路` `PCNNP744.BIN` ↔ `高召回雷达` `PCNNP74R.BIN`，带 `(RD)`/`(FB)` 角标与安全联锁），配合 RG45 无锁跨核保护、Hook B1 眼部领航 + `37×25` PDAF 景深收敛、CVT1 分模式阈值、Route B 热加载、BirdNP v2 + FaceNP v3（`pcs <= 16`）。 |
 | **`modules/sq-video`** | 必选 | **双通道慢动作与快动作（S&Q）**：A 通道（H.265/H.264/代理）+ B 通道（ProRes 422 HQ / ProRes RAW HQ / N-RAW）、双 VPS+SPS VUI 与 `NCTG` Tag `0x0016`/`0x0017` 改写、慢动作回放净化器、视频菜单第 45 行（`Page 0x551`）、`g2` 第 94 行、`g1` 视频 `i` 菜单第 39 行。 |
 | **`modules/live-photo`** | 必选 | **连续实况照片**：12 Mbps HEVC 环形缓存（`DCIM/100LIVE_` 原生兼容苹果 iOS / macOS 实况导入）、`PAIRQ.BIN/.BAK` 掉电续传、AF-S `EV_C0` 真实曝光门控、`REC` 键机内直播桥。 |
 | **`modules/c64-slots`** | 必选 | **64 槽位自定义优化校准**：`[FC]C-10..C-64` 双卡持久化、`i` 菜单摘要与 `Fn` + 拨盘快切。 |
@@ -65,13 +65,16 @@
 
 ---
 
-## 对焦场景联动与菜单帮助
+## 副路高清加速、飞鸟雷达、对焦场景联动与 `?` 帮助页
 
-在「Z8 扩展设置 → 对焦策略」中，「跟随主体识别」默认关闭。开启后，人物对应人像活动，动物和鸟类对应飞鸟生态，交通工具和飞机对应交通赛车。选择自动或关闭主体识别时，沿用手动预设。照片和视频分别读取当前的主体识别设置。
+在 **「设定 → Z8 扩展设置 → 对焦策略」**（现为主页 **10 行** + **高级设置 >** 5 行）：
 
-联动期间，场景预设显示为灰色并标注 A。关闭联动后，原来的手动设置会恢复并可编辑。策略总开关和对焦风格始终由你选择。联动时单独调整的追焦选项在切换主体模式或关闭联动后失效。
-
-选中菜单项，点右上角 **?** 查看说明。下方截图展示较早的菜单布局。
+- **第 7 行「副路高清加速」（默认：`开启 (自动联动)`）**：提供 5 档模式——**`开启 (自动联动)`**、`仅飞鸟双路`、`仅人像放大`、`仅自动高清`、`关闭`。
+  - **照片模式**：`自动` 启用 `M1U480.BIN` 480p 30 Hz 全幅高清检测；`飞鸟` 启用 `BIRD_C2.BIN` 局部高清放大与双 NPU 非对称门控及纯整数 Case B 误报剔除；`人物` 启用 `FACE_C2.BIN` 远景/小脸/单人/交错高清放大与 `BODYNP.BIN` 人体 Re-ID。
+  - **视频模式**：完整支持人物 Core 2——同时覆盖 `Slot 35` VIP 人脸识别（`FACENP V3 + A1A`）与 `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN`（只要「副路高清加速」设为 `开启 (自动联动)` 或 `仅人像放大`，即便 VIP 关闭，视频人物模式也会自动启用高清放大与人体续追），自动处理 `16:9` 上下黑边与 Open Gate `3:2` 坐标对齐，保持平滑 24 Hz 节拍。关闭「副路高清加速」不影响视频 `Slot 35` VIP 识别。`BIRD_C2.BIN` 与 `M1U480.BIN` 严格仅限照片模式。
+- **第 8 行「飞鸟主路模型」**：机内菜单实时切换 **`稳健单路`**（`PCNNP744.BIN`）与 **`高召回雷达`**（`PCNNP74R.BIN`），带 `(RD)`（雷达已生效）与 `(FB)`（缺文件安全回退 V4）角标。当「副路高清加速」为 `关闭` 时选择 `高召回雷达`，系统自动将副路切回 `开启 (自动联动)`；若雷达开启状态下手动关闭副路，主路模型自动安全回退为 `稳健单路`。
+- **第 2 行「跟随主体识别」（默认：`关闭`）**：开启后，人物对应人像活动，动物和鸟类对应飞鸟生态，交通工具和飞机对应交通赛车；自动或关闭沿用手动预设。联动期间场景预设显示为灰色并标注 `A`，关闭联动即恢复手动设置；策略总开关与对焦风格始终独立。
+- **完整多行可滚动 `?` 帮助页（`Page 0x7`）**：在 `Z8 扩展设置`（`Page 0x5D5`）任意行按机身 **`?`** 实体键或点击右上角 **`?`** 图标，即可呼出四语（`EN / zh-CN / zh-TW / JA`、91 项完整条目、Stage 3 中文字形零缺失）多行可滚动帮助说明。下方截图展示较早的菜单布局。
 
 ## 实机 / QEMU 界面一览（`C 4.71`）
 
@@ -125,14 +128,14 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-full/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # B. 高帧率 60 fps 无 3D LUT 版（释放 128 KiB ROM，完整保留 VIP 人脸优先 + AI 对焦 + 三风格 HDF + Zf 颗粒）
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-nolut/Z_8_0471.bin \
   --profile core-no-lut \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # C. 组合 z8-extended C 4.71 + 外部原版 NikonFirmwarePatch v0.5.2（非 Fork）
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
@@ -142,7 +145,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # 校验成品固件包（CRC-16、外层 SHA-1、非 MAIN 原厂区一致性、机型标识与 build_id）
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
@@ -173,17 +176,22 @@ open "out/macos/Z8 Extended Packager.app"
 
 在卡根目录新建一个空的 `FWEXT/` 文件夹即可激活全部纯 EL1 扩展；只保留旧目录 `FENESTRA/` 也可以正常使用。要进入安全旁路，可在卡根或任一目录放入空文件 `SAFE.FLAG`，也可以移除所有卡上的新旧目录。
 
-所选卡上两个目录并存时，配置和人脸库继续使用 `FWEXT/`。人脸注册优先从 `FWEXT/` 读取整组模型。只有该目录缺文件且同一张卡的 `FENESTRA/` 能打开整组文件时，才整组回退。模型包括 `FACENP.BIN`、`LAND5MDL.BIN` 和 `FACEMDL_A1A.BIN`（也支持短文件名 `FACEA1A.BIN`）。模型内容仍由加载器校验。固件不会迁移文件，也不会跨目录或跨卡拼凑模型。
+所选卡上两个目录并存时，配置和人脸库继续使用 `FWEXT/`。人脸注册优先从 `FWEXT/` 读取整组模型。只有该目录缺文件且同一张卡的 `FENESTRA/` 能打开整组文件时，才整组回退。模型包括 `FACENP.BIN`、`LAND5.BIN`（也兼容 `LAND5MDL.BIN`）和 `FACEA1A.BIN`（也兼容 `FACEMDL_A1A.BIN`）。已有人脸库可通过 `Z8FaceVault` 自动无感迁移特征，无需重新注册。模型内容仍由加载器校验；固件不会跨目录或跨卡拼凑模型。
 
 ```text
 <存储卡根目录>/
 ├── Z_8_0471.bin             # 固件升级完成后请立即删除
 ├── FWEXT/                   # 空文件夹即激活全部纯 EL1 扩展
-│   ├── FACENP.BIN           # [可选] VIP 人脸优先 96x96 模型（将 expeed7-models 中的 FACENP_V3_PCS16.BIN 复制重命名）
-│   ├── FACEMDL_A1A.BIN      # [可选] 双模型交叉复核权重（来自 expeed7-models）
-│   ├── LAND5MDL.BIN         # [可选] 5 点人脸关键点对齐模型（来自 expeed7-models）
-│   ├── BIRDNP.BIN           # [可选] 飞鸟 96x96 二次复核（将 expeed7-models 中的 BIRDNP_V2.BIN 复制重命名）
-│   ├── PCNNP744.BIN         # [可选] 飞鸟检测器覆写（将 expeed7-models 中的 PCNNP744_V4.BIN 复制重命名）
+│   ├── PCNNP744.BIN         # [可选] 飞鸟主路稳健单路（V4）检测器（将 expeed7-models 中的 PCNNP744_V4.BIN 复制重命名）
+│   ├── PCNNP74R.BIN         # [可选] 飞鸟主路高召回雷达检测器（来自 expeed7-models，与 BIRD_C2.BIN 联动）
+│   ├── BIRD_C2.BIN          # [可选] Core 2 Slot 36 飞鸟高清局部放大与双 NPU 复核（仅照片模式）
+│   ├── M1U480.BIN           # [可选] Core 2 Slot 36 自动模式 480p 30 Hz 全幅高清检测器（仅照片模式）
+│   ├── FACE_C2.BIN          # [可选] Core 2 Slot 36 人物远景/小脸/交错高清放大（照片 + 视频）
+│   ├── BODYNP.BIN           # [可选] 人体 Re-ID 续追模型（照片 + 视频）
+│   ├── FACENP.BIN           # [可选] VIP 人脸优先 96x96 模型（将 FACENP_V3_PCS16.BIN 复制重命名；照片 + 视频）
+│   ├── FACEA1A.BIN          # [可选] ARM64 INT8 双模型交叉复核权重（同时兼容 FACEMDL_A1A.BIN）
+│   ├── LAND5.BIN            # [可选] 5 点人脸关键点对齐模型（同时兼容 LAND5MDL.BIN）
+│   ├── BIRDNP.BIN           # [可选] Wave 2 飞鸟 96x96 眼部/防树枝精修（将 BIRDNP_V2.BIN 复制重命名）
 │   ├── ZF_GRAIN.BIN         # [可选] 自定义 27,588 字节 ZFG1 颗粒表覆盖（非必需——固件内置默认颗粒开箱即用）
 │   ├── LUTS/<分类名>/*.cube  # [可选] 3D/1D .cube LUT（启用 lut-3d 模块时生效）
 │   └── SAFE.FLAG            # [可选] 空文件触发 0 字节安全旁路

@@ -219,7 +219,8 @@ static void test_coord_mapper_and_dual_anchor(void) {
     assert(cw_lv == (fside * 120 + 50) / 100);
     assert((res.crop_req.y0 + res.crop_req.y1) / 2 < (res.face_lv.y0 + res.face_lv.y1) / 2);
 
-    /* Portrait rot_mode=2 (EXIF 8 / Rotate 270 CW: UP=+X): HEAD_DUAL and FACE_FALLBACK shift along +X */
+    /* Portrait rot_mode=2 (EXIF 8 / Rotate 270 CW: UP=+X): HEAD_DUAL and FACE_FALLBACK shift along +X
+     * and small portrait faces share the 165% (cap 168 px) context expansion with upright faces. */
     z8_face_coord_cfg_t cfg_rot2 = cfg_photo;
     cfg_rot2.rot_mode = 2u;
     face->det_cx = 267; face->det_cy = 123; face->det_w = 31; face->det_h = 29;
@@ -227,7 +228,36 @@ static void test_coord_mapper_and_dual_anchor(void) {
     assert(z8_face_geom_resolve_group(&db, 0u, &cfg_rot2, &res, NULL) == Z8_GEOM_OK);
     assert(res.rot_mode == 2u);
     assert((res.crop_req.x0 + res.crop_req.x1) / 2 > (res.face_lv.x0 + res.face_lv.x1) / 2);
-    assert((res.crop_req.x1 - res.crop_req.x0) == (((res.face_lv.x1 - res.face_lv.x0) * 120 + 50) / 100));
+    {
+        int32_t fside2 = res.face_lv.x1 - res.face_lv.x0;
+        int32_t wide2  = (fside2 * 165 + 50) / 100;
+        if (wide2 > 168) wide2 = 168;
+        assert((res.crop_req.x1 - res.crop_req.x0) == wide2);
+    }
+
+    /* Portrait rot_mode=1/2 small-face monotonic sweep (165% -> 168 px cap -> 120%) */
+    for (uint8_t rm = 1u; rm <= 2u; ++rm) {
+        z8_face_coord_cfg_t cfg_pr = cfg_photo;
+        cfg_pr.rot_mode = rm;
+        face->det_cx = 192; face->det_cy = 128;
+        head->det_cx = (rm == 2u) ? 200 : 184; head->det_cy = 128;
+        head->det_w = head->det_h = 100;
+        int32_t pprev = 0;
+        for (int size = 16; size <= 62; ++size) {
+            face->det_w = face->det_h = size;
+            assert(z8_face_geom_resolve_group(&db, 0u, &cfg_pr, &res, NULL) == Z8_GEOM_OK);
+            int32_t side = res.face_lv.x1 - res.face_lv.x0;
+            if (res.face_lv.y1 - res.face_lv.y0 > side) side = res.face_lv.y1 - res.face_lv.y0;
+            int32_t core = res.crop_req.x1 - res.crop_req.x0;
+            assert(res.has_head && res.rot_mode == rm && core >= pprev);
+            if (side <= 100) assert(core == (side * 165 + 50) / 100);
+            if (side >= 104 && side <= 140) assert(core == 168);
+            if (side >= 140) assert(core == (side * 120 + 50) / 100);
+            pprev = core;
+        }
+    }
+    face->det_cx = 267; face->det_cy = 123; face->det_w = 31; face->det_h = 29;
+    head->det_cx = 280; head->det_cy = 123; head->det_w = 60; head->det_h = 43;
 
     db.groups[0].part_slot[Z8_CAT_HEAD_IND] = -1;
     assert(z8_face_geom_resolve_group(&db, 0u, &cfg_rot2, &res, NULL) == Z8_GEOM_OK);
@@ -987,6 +1017,208 @@ static void test_album_face_fit(void) {
     assert(rgba[45][100][0]==251 && rgba[120][225][0]==0);
 }
 
+static void test_f2_physical_edge_long_press_and_grid_sync(void) {
+    memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
+    memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+    memset(&z8_fp_f2_host_state, 0, sizeof(z8_fp_f2_host_state));
+    memset(&z8_p0_grid_host_state, 0, sizeof(z8_p0_grid_host_state));
+    memset(&z8_p0_ux_host_mbox, 0, sizeof(z8_p0_ux_host_mbox));
+    memset(&z8_enroll_shared_host_block, 0, sizeof(z8_enroll_shared_host_block));
+    memset(&z8_face_vault_host_ctrl, 0, sizeof(z8_face_vault_host_ctrl));
+
+    z8_nf_host_ctrl.magic = Z8_NF_CTRL_MAGIC;
+    z8_nf_host_ctrl.enabled_mask = Z8_NF_MOD_FACEPRIO;
+    z8_ai_ui_host_state.magic = Z8_AI_UI_STATE_MAGIC;
+    z8_ai_ui_host_state.version = Z8_AI_UI_STATE_VERSION;
+    z8_fp_f2_host_state.magic = Z8_FP_F2_STATE_MAGIC;
+    z8_fp_f2_host_state.active_bank = 0u;
+    z8_fp_f2_host_state.f2_btn_mask[0] = (UINT32_C(1) << Z8_FP_F2_BIT_FN2);
+
+    z8_faceprio_state_t fp;
+    memset(&fp, 0, sizeof(fp));
+    fp.magic = Z8_FACEPRIO_STATE_MAGIC;
+    fp.mode = Z8_FP_MODE_OFF;
+    z8_ai_host_fp_state = &fp;
+    z8_sq_host_movie_mode = 0u;
+    z8_sq_host_liveview_ok = 1u;
+    z8_sq_host_imenu_open = 0u;
+    z8_ai_host_now_us = UINT64_C(10000000);
+
+    uint8_t raw[96];
+    uint32_t dec[8];
+    memset(raw, 0, sizeof(raw));
+
+    /* 1. True physical edge-driven long press (ONLY 1 press packet, 0 packets while held,
+     * even when Face Priority is OFF!): 200 Hz z8_ai_hud_status() must open 2x4 Grid at 600 ms. */
+    memset(dec, 0, sizeof(dec));
+    dec[2] = UINT32_C(0x00004000); /* Fn2 down */
+    z8_fp_on_key_decode(raw, dec);
+    assert((dec[2] & UINT32_C(0x00004000)) == 0u); /* stripped while in Photo LV */
+    assert(z8_ai_ui_host_state.hotkey_state == 1u);
+    assert(z8_p0_grid_is_active() == 0);
+
+    z8_ai_host_now_us += UINT64_C(595000);
+    assert(z8_ai_hud_status() == 0u); /* 595 ms < 600 ms -> still closed */
+    assert(z8_p0_grid_is_active() == 0);
+
+    z8_ai_host_now_us += UINT64_C(5000); /* exact 600 ms */
+    uint32_t hud = z8_ai_hud_status();
+    assert((hud & (UINT32_C(0x40000000) | Z8_AI_HUD_INSPECTOR_BIT)) ==
+           (UINT32_C(0x40000000) | Z8_AI_HUD_INSPECTOR_BIT));
+    assert(z8_p0_grid_is_active() == 1);
+    assert(z8_ai_ui_host_state.hotkey_state == 2u);
+    assert(z8_ai_ui_host_state.fp_hotkey_enrolls == 1u);
+    assert(z8_ai_ui_host_state.fp_hotkey_toggles == 0u);
+    assert(fp.mode == Z8_FP_MODE_OFF); /* must NOT toggle ON/OFF */
+
+    /* 2. Physical release while grid is open: grid stays open, hotkey_state/prev reset to 0! */
+    z8_ai_host_now_us += UINT64_C(200000);
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 1);
+    assert(z8_ai_ui_host_state.hotkey_state == 0u);
+    assert(z8_ai_ui_host_state.hotkey_prev_down == 0u);
+    assert(fp.mode == Z8_FP_MODE_OFF);
+
+    /* 3. Close grid directly (e.g. without a trailing non-f2 release packet), then verify
+     * the very next short press (150 ms) immediately toggles OFF -> ON (Bug B regression)! */
+    z8_p0_grid_close();
+    assert(z8_p0_grid_is_active() == 0);
+    z8_ai_host_now_us += UINT64_C(50000);
+    memset(dec, 0, sizeof(dec));
+    dec[2] = UINT32_C(0x00004000); /* Fn2 down */
+    z8_fp_on_key_decode(raw, dec);
+    z8_ai_host_now_us += UINT64_C(150000);
+    memset(dec, 0, sizeof(dec)); /* Fn2 up */
+    z8_fp_on_key_decode(raw, dec);
+    assert(fp.mode == Z8_FP_MODE_REID);
+    assert(z8_ai_ui_host_state.fp_hotkey_toggles == 1u);
+    assert(z8_p0_grid_is_active() == 0);
+
+    /* 4. Release arrives at >= 600 ms BEFORE any poll tick ran: release fallback still opens grid,
+     * and the very first MENU press immediately closes it (no swallowed first key from nav_prev=0xFF)! */
+    z8_ai_host_now_us += UINT64_C(50000);
+    memset(dec, 0, sizeof(dec));
+    dec[2] = UINT32_C(0x00004000);
+    z8_fp_on_key_decode(raw, dec);
+    z8_ai_host_now_us += UINT64_C(620000);
+    memset(dec, 0, sizeof(dec)); /* released before poll tick */
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 1);
+    assert(z8_ai_ui_host_state.fp_hotkey_enrolls == 2u);
+    assert(z8_ai_ui_host_state.fp_hotkey_toggles == 1u);
+    assert(fp.mode == Z8_FP_MODE_REID);
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00008000); /* immediate MENU tap without intermediate idle packet */
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 0);
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+
+    /* 5. Leaving Photo LV while held cancels pending long-press so grid never pops in Menu/Video. */
+    z8_ai_host_now_us += UINT64_C(50000);
+    memset(dec, 0, sizeof(dec));
+    dec[2] = UINT32_C(0x00004000);
+    z8_fp_on_key_decode(raw, dec);
+    z8_sq_host_liveview_ok = 0u;
+    z8_ai_host_now_us += UINT64_C(700000);
+    (void)z8_ai_hud_status();
+    assert(z8_p0_grid_is_active() == 0);
+    assert(z8_ai_ui_host_state.hotkey_state == 0u);
+    z8_sq_host_liveview_ok = 1u;
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+
+    /* 6. Binding Play (bit 7 = w1 & 0x2, which is also P0_KEY_MENU inside grid!):
+     * holding Play >= 600 ms must open grid, keep it open while still held + on release,
+     * and allow a fresh Play press AFTER release to close the grid cleanly! */
+    z8_fp_f2_host_state.f2_btn_mask[0] = (UINT32_C(1) << 7u); /* Play */
+    z8_ai_host_now_us += UINT64_C(50000);
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000002); /* Play down */
+    z8_fp_on_key_decode(raw, dec);
+    assert((dec[1] & UINT32_C(0x00000002)) == 0u);
+    z8_ai_host_now_us += UINT64_C(610000);
+    assert((z8_ai_hud_status() & Z8_AI_HUD_INSPECTOR_BIT) != 0u);
+    assert(z8_p0_grid_is_active() == 1);
+    /* Still holding Play + pressing Right -> Play must NOT close grid! */
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000002);
+    dec[0] = UINT32_C(0x00000080); /* Right */
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 1);
+    /* Release Play + Right -> grid stays open, hotkey resets to 0 */
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 1);
+    assert(z8_ai_ui_host_state.hotkey_state == 0u);
+    /* Fresh Play tap inside grid -> closes grid cleanly! */
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000002);
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 0);
+
+    /* 7. 2x4 Avatar Grid -> empty slot -> Source Pick -> P0_SRC_ALBUM regression:
+     * must inject native PLAY bit (dec[1] & 0x2) with OK stripped so Nikon's LiveView GUI
+     * runs 0x404bf520(0x40000) (lv_stream 2->4) instead of calling Menu-only 0x403b1bb0! */
+    z8_fp_f2_host_state.f2_btn_mask[0] = 0u;
+    Z8Pbf mock_pbf;
+    memset(&mock_pbf, 0, sizeof(mock_pbf));
+    uint32_t mock_media = 1u;
+    mock_pbf.media = &mock_media;
+    mock_pbf.available = 0x10001u;
+    Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
+    sh->magic = Z8_ENROLL_SHARED_MAGIC;
+    sh->version = Z8_ENROLL_SHARED_VERSION;
+    sh->pbf = (uint64_t)(uintptr_t)&mock_pbf;
+    uint32_t req_before = sh->pb_req_seq;
+
+    z8_p0_grid_open(0u);
+    assert(z8_p0_grid_is_active() == 1);
+    /* Idle frame clears nav_prev=0xFF */
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    /* OK on empty slot 0 -> opens Source Pick (cursor 0 = Shoot) */
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000001); /* OK */
+    z8_fp_on_key_decode(raw, dec);
+    assert((dec[1] & UINT32_C(0x00000003)) == 0u);
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    /* DOWN -> selects P0_SRC_ALBUM (cursor 1) */
+    memset(dec, 0, sizeof(dec));
+    dec[0] = UINT32_C(0x00000010); /* Down */
+    z8_fp_on_key_decode(raw, dec);
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    /* OK on P0_SRC_ALBUM -> closes grid, arms Album session, injects PLAY (w1 & 0x2), strips OK! */
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000001); /* OK */
+    z8_fp_on_key_decode(raw, dec);
+    assert(z8_p0_grid_is_active() == 0);
+    assert(sh->pb_req_seq == req_before + 1u);
+    assert(sh->photo_capture == 0u);
+    assert((dec[1] & UINT32_C(0x00000001)) == 0u); /* OK stripped */
+    assert((dec[1] & UINT32_C(0x00000002)) == UINT32_C(0x00000002)); /* native PLAY injected! */
+    assert((mock_pbf.held & 264u) == 264u);
+    /* Held OK frame 2 (50 Hz HIL): OK stripped, PLAY=0 (clean release), session NOT aborted */
+    memset(dec, 0, sizeof(dec));
+    dec[1] = UINT32_C(0x00000001);
+    z8_fp_on_key_decode(raw, dec);
+    assert((dec[1] & UINT32_C(0x00000003)) == 0u);
+    assert(sh->pb_abort_seq != sh->pb_req_seq);
+    /* OK release frame: sets pb_ok_rel_seq and clears mock_pbf.held without aborting */
+    memset(dec, 0, sizeof(dec));
+    z8_fp_on_key_decode(raw, dec);
+    assert(sh->pb_ok_rel_seq == sh->pb_req_seq);
+    assert(mock_pbf.held == 0u);
+    assert(sh->pb_abort_seq != sh->pb_req_seq);
+    /* Clean up mock pointer before leaving stack frame */
+    sh->pbf = 0u;
+    sh->pb_stage = 0u;
+    sh->pb_abort_seq = sh->pb_req_seq;
+}
+
 int main(void) {
     test_album_face_fit();
     test_supplement_pages();
@@ -999,6 +1231,7 @@ int main(void) {
     test_coord_mapper_and_dual_anchor();
     test_gallery_v2_dual_backend_and_conflict();
     test_persistent_fp_hud_and_60x60_badge();
-    printf("test_ai_af_faceprio_host: ALL 4 SUITES PASSED (0 ASan/UBSan issues)\n");
+    test_f2_physical_edge_long_press_and_grid_sync();
+    printf("test_ai_af_faceprio_host: ALL 5 SUITES PASSED (0 ASan/UBSan issues)\n");
     return 0;
 }

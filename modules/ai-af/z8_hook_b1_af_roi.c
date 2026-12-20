@@ -28,6 +28,7 @@
 #define B1_R118_FS_SECTION   __attribute__((section(".filmsim.r118"), noinline))
 #define B1_R124_HIL_SECTION  __attribute__((section(".af_r113.r116.r124"), noinline))
 #define B1_R137_FV_SECTION   __attribute__((section(".face_vault.r137"), noinline))
+#define B1_AHD_AUX_SECTION   __attribute__((section(".auto_hd_aux.text.b1"), noinline))
 #else
 #define B1_R117_AUX_SECTION  __attribute__((noinline))
 #define B1_R117_LUT_SECTION  __attribute__((noinline))
@@ -35,6 +36,7 @@
 #define B1_R118_FS_SECTION   __attribute__((noinline))
 #define B1_R124_HIL_SECTION  __attribute__((noinline))
 #define B1_R137_FV_SECTION   __attribute__((noinline))
+#define B1_AHD_AUX_SECTION   __attribute__((noinline))
 #endif
 
 /* r124 runtime toggle in Z8AfB1State.flags (+0x10): bit 3 = 0 (default ON) enforces
@@ -237,6 +239,21 @@ static void b1_zero_words(void *dst, uint32_t n) {
     while (n--) *d++ = 0u;
 }
 
+#ifndef Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK
+#define Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK (1u << 4)
+#endif
+#ifndef Z8_AF_B1_HOST_TEST
+extern uint32_t z8_bhaf_b1_apply(
+    void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
+    uint32_t ref_fid, int pan_now, uint32_t gyro_state
+);
+extern uint32_t z8_fc2z_b1_apply(
+    void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
+    uint32_t ref_fid, int pan_now
+);
+extern void z8_asy1_bump_b1_funnel(int non_shadow);
+#endif
+
 static void b1_copy_words(void *dst, const void *src, uint32_t n) {
     uint32_t *d = (uint32_t *)dst;
     const uint32_t *s = (const uint32_t *)src;
@@ -268,7 +285,7 @@ static void b1_clear_all_parts(z8_af_subject_entry_t *e) {
     for (uint32_t s = 0u; s < 6u; ++s) b1_part(e, s)->detect_status = 8u;
 }
 
-static void b1_clamp_part_box(z8_af_subject_part_t *p, int32_t fw, int32_t fh) {
+B1_R124_HIL_SECTION static void b1_clamp_part_box(z8_af_subject_part_t *p, int32_t fw, int32_t fh) {
     int32_t w = b1_clamp32(p->w, 1, fw), h = b1_clamp32(p->h, 1, fh);
     p->cx = (int16_t)b1_clamp32(p->cx, w >> 1, fw - (w >> 1));
     p->cy = (int16_t)b1_clamp32(p->cy, h >> 1, fh - (h >> 1));
@@ -2161,7 +2178,7 @@ static int b1_find_reemerged_same_depth_group(
  * 5. Exact Per-Slot SubjectDb Lookup & Read-Only Opt-In 'AFT1' Tracer
  * ============================================================================ */
 
-static const z8_subject_part_t *b1_find_db_part_for_slot(
+static B1_AHD_AUX_SECTION const z8_subject_part_t *b1_find_db_part_for_slot(
     const z8_subject_db_t *db, int32_t gid, int32_t slot
 ) {
     if (!db || gid < 0 || slot < 0 || slot >= 6) return NULL;
@@ -3547,6 +3564,18 @@ B1_R117_AUX_SECTION static void b1_vip_passthrough_only(
         *io_pos_src = vp ? (uint8_t)(vp->pos_src_mode & 0x0Fu) : (uint8_t)Z8_COORD_SRC_DETECTED;
         b1_dmb_ish();
     }
+#ifndef Z8_AF_B1_HOST_TEST
+    {
+        const z8_subject_db_t *fc_db = b1_subject_db();
+        uint32_t fc_fid = (fc_db != NULL && fc_db->frame_id != 0u) ? fc_db->frame_id : pkt->frame_id;
+        uint32_t fc_gyro = b1_read_gyro_state();
+        int fc_pan = (fc_gyro == Z8_GYRO_STATE_PAN || st->pol_pan_active != 0u);
+        if (z8_fc2z_b1_apply(pkt, io_final_slot, fw, fh, fc_fid, fc_pan) != 0u) {
+            *io_b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+            *io_pos_src = (uint8_t)Z8_COORD_SRC_DETECTED;
+        }
+    }
+#endif
 }
 #endif
 
@@ -3627,6 +3656,9 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     if (custom) vip_passthrough = 0;
     int shadow = (!eff_en || (flg & Z8_B1_FLAG_SHADOW_ONLY) || manual_yield);
     if (shadow && eff_en && !manual_yield) st->shadow_only_calls++;
+#ifndef Z8_AF_B1_HOST_TEST
+    z8_asy1_bump_b1_funnel((!shadow || (!eff_en && vip_passthrough && !manual_yield)) ? 1 : 0);
+#endif
 
     uint32_t feat = st->feature_mask;
     uint32_t gap = st->depth_gap_bins ? (uint32_t)st->depth_gap_bins : 3u;
@@ -3900,6 +3932,18 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             if (pan_now && !st->pol_coast_active) {
                 st->coast_cache.valid = 0u; st->filt_inited = 0u; st->reserved[7] &= ~1u;
             }
+#ifndef Z8_AF_B1_HOST_TEST
+            {
+                const z8_subject_db_t *bh_db = b1_subject_db();
+                uint32_t bh_fid = (bh_db != NULL && bh_db->frame_id != 0u) ? bh_db->frame_id : pkt->frame_id;
+                if (z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now, gyro) != 0u) {
+                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+                } else if (z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now) != 0u) {
+                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+                    pos_src = (uint8_t)Z8_COORD_SRC_DETECTED;
+                }
+            }
+#endif
         } else {
             if (!synth_turn_promo) st->coast_start_us = 0ULL;
             z8_af_subject_entry_t *e0 = &pkt->entries[0];
@@ -3994,6 +4038,27 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     }
                 }
             }
+
+            int bh_skip_shrink = 0;
+#ifndef Z8_AF_B1_HOST_TEST
+            {
+                const z8_subject_db_t *bh_db2 = b1_subject_db();
+                uint32_t bh_fid2 = (bh_db2 != NULL && bh_db2->frame_id != 0u) ? bh_db2->frame_id : pkt->frame_id;
+                uint32_t bh_ret = z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now, gyro);
+                if (bh_ret != 0u) {
+                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+                    if ((bh_ret & Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK) != 0u) {
+                        bh_skip_shrink = 1;
+                    }
+                } else {
+                    uint32_t fc_ret = z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now);
+                    if (fc_ret != 0u) {
+                        b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+                        if ((fc_ret & 0x10u) != 0u) bh_skip_shrink = 1;
+                    }
+                }
+            }
+#endif
 
             if (final_slot >= 0) {
                 uint32_t s = (uint32_t)final_slot;
@@ -4131,7 +4196,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 }
 
                 /* (D) Servo-Aware 1D/2D Tracked-Depth Lobe Isolation + Nearest-Cell Occluder Rescue + Turn-Around Core */
-                int do_t = ((feat & Z8_B1_FEAT_PART_TIGHTEN) != 0u);
+                int do_t = ((feat & Z8_B1_FEAT_PART_TIGHTEN) != 0u) && !bh_skip_shrink;
                 int do_d = ((feat & Z8_B1_FEAT_DEPTH_SHRINK) != 0u && grid != NULL);
                 if (do_t || do_d) {
                     if (do_t && is_prec_slot) st->eye_floor_guards++;
@@ -4151,7 +4216,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                         if (b1_rescue_occluded_prec_roi(st, grid, cur_db, e0, &orig_head, s, sp, fw, fh, dg, min_roi,
                                                         prior_bin, subj_vstk, af_lock)) {
                             d_hit = 1;
-                        } else if (b1_stabilize_subbox_aperture(grid, e0, &orig_head, s, sp, fw, fh, dg, prior_bin, subj_vstk)) {
+                        } else if (!bh_skip_shrink && b1_stabilize_subbox_aperture(grid, e0, &orig_head, s, sp, fw, fh, dg, prior_bin, subj_vstk)) {
                             d_hit = 1;
                         }
                     } else if (do_d && !is_prec_slot && b1_part_valid(sp)) {

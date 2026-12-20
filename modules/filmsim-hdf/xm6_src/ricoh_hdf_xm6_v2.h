@@ -71,7 +71,7 @@ extern "C" {
 #define Z8_XM6_HDF_STILL_STAGE_2        0x02U
 #define Z8_XM6_HDF_STILL_STAGE_3        0x04U
 #define Z8_XM6_HDF_STILL_STAGE_ALL      0x07U
-#define Z8_XM6_HDF_STILL_GRAIN_ENABLE   0x01U /* Fuse Zf Grain (blur 0 or 3) directly into Still Stage 3 */
+#define Z8_XM6_HDF_STILL_GRAIN_ENABLE   0x01U /* Fuse Zf Grain (blur 0/3/5/7/9) directly into Still Stage 3 */
 #define Z8_XM6_HDF_STILL_BUF_SHIFTED    0x02U /* src/out plane_addr[] shifted to strip origin rows */
 #define Z8_XM6_HDF_STILL_IN_PLACE       0x04U /* Explicit in-place hint when BUF_SHIFTED is set */
 #define Z8_XM6_HDF_STILL_SUBPARAM_MAGIC UINT32_C(0x53544731) /* "STG1" */
@@ -88,7 +88,7 @@ typedef struct {
     uint8_t  stage_mask;       /* +0x04: non-zero subset of STAGE_1|STAGE_2|STAGE_3 */
     uint8_t  grain_flags;      /* +0x05: STILL_GRAIN_ENABLE | STILL_BUF_SHIFTED | STILL_IN_PLACE */
     uint8_t  map_blend_weight; /* +0x06: Q4 [0..16] */
-    uint8_t  blur_kernel_size; /* +0x07: {0, 3} when STILL_GRAIN_ENABLE */
+    uint8_t  blur_kernel_size; /* +0x07: {0, 3, 5, 7, 9} when STILL_GRAIN_ENABLE */
     uint16_t row_start;        /* +0x08: Stage 3 global start row [0..height-1] (even for NV12) */
     uint16_t row_count;        /* +0x0a: Stage 3 rows to write (0 = height - row_start) */
     uint8_t  map_dim;          /* +0x0c: 83 (<= 83 for fused IDM fit) */

@@ -732,7 +732,7 @@ def _validate_version_tag(version: str, tag: str) -> None:
     if not VERSION_RE.match(version):
         raise ValueError(f'Invalid version {version!r}; expected NN.NN (e.g. 04.71)')
     if not TAG_RE.match(tag):
-        raise ValueError(f'Invalid tag {tag!r}; expected [a-z][0-9] (e.g. p1)')
+        raise ValueError(f'Invalid tag {tag!r}; expected [a-z][0-9] (e.g. p2)')
 
 
 def build_packager_plan(
@@ -745,7 +745,7 @@ def build_packager_plan(
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
-    tag: str = 'p1',
+    tag: str = 'p2',
     stock: Path | None = None,
     output: Path | None = None,
     font: Path | None = None,
@@ -900,7 +900,7 @@ def execute_patch(
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
-    tag: str = 'p1',
+    tag: str = 'p2',
     font: Path | None = None,
     skip_fontzh: bool = False,
     no_xm6: bool = False,
@@ -1126,7 +1126,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
     # Firmware identity & build options
     ap.add_argument('--version', default='04.71', help='Public firmware version NN.NN (default: 04.71)')
-    ap.add_argument('--tag', default='p1', help='Internal 2-char build tag [a-z][0-9] (default: p1)')
+    ap.add_argument('--tag', default='p2', help='Internal 2-char build tag [a-z][0-9] (default: p2)')
     ap.add_argument('--font', type=Path, default=None, help='CJK TrueType font (.ttc/.ttf) for Stage 3')
     ap.add_argument('--skip-fontzh', action='store_true', help='Skip Stage 3 CJK font overlay (English UI only)')
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')

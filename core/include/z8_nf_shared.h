@@ -26,6 +26,7 @@
  *   0xA1171CF80..0xA1171D07F : Z8FpFaceTelem (256 B, 'FPST' per-face score telemetry)
  *   0xA1171D200..0xA1171D2FF : Z8AiResGuardState (256 B, 'RG45' zero-LL/SC resource guard)
  *   0xA1171D300..0xA1171D33F : Z8AiLoaderStageMeta (64 B, pending loader slot shadow metadata)
+ *   0xA1171D340..0xA1171D37F : Z8C2VideoState (64 B, 'C2V1' Video Core 2 unlock telemetry & debounce)
  *   0xA1171D800..0xA1171DBFF : Z8CvThreshState (1,024 B, 'CVT1' ARM CV threshold & admission hook)
  *   0xA1171DC00..0xA1171E3FF : C2T timing (2,048 B)
  *   0xA1171E400..0xA1171E7FF : M1 ARM (1,024 B)
@@ -37,10 +38,12 @@
  *   0xA1171F600..0xA1171F6FF : Z8FaceP0UxMbox (256 B, 'P0UX' P0 UX bridge mailbox)
  *   0xA1171F700..0xA1171F8FF : Z8FaceP0ReidMbox (512 B, 'P0RD' P0 Re-ID FSM mailbox)
  *   0xA1171F900..0xA1171F9FF : Z8FaceP0GridState (256 B, 'P0GD' P0 2x4 Avatar Grid state)
- *   0xA1171FA00..0xA1171FBFF : Z8FaceP0A0Telem (192 B, 'P0A0') / Core2 'C2L3' (512 B slot)
+ *   0xA1171FA00..0xA1171FBFF : Z8FaceP0A0Telem (192 B, 'P0A0') (512 B slot)
  *   0xA1171FC00..0xA1171FCFF : Z8P0DcfCapMbox (256 B, 'P0DC' Shoot-Photo DCF write-complete mbox)
  *   0xA1171FD00..0xA1171FD3F : Z8FpF2State (64 B, 256 B slot -> FDFF, 'FPF2' Native Photo f2 bindings)
- *   0xA1171FE00..0xA117243FF : Free gap (17,920 B)
+ *   0xA1171FE00..0xA1171FEFF : Core 2 loader (C2L3)
+ *   0xA1171FF00..0xA1171FFFF : Photo performance (FPT1)
+ *   0xA11720000..0xA117243FF : AF mailboxes and rings, not general scratch
  *   0xA11724400..0xA117244FF : Z8HilCtrlState (256 B, 'HIL1' USB HIL controller)
  *   0xA11724800..0xA11724BFF : ZFV1 + Z8EnrollSharedBlock + Z8_VOICE_ACTIVE_CTX_VA (1,024 B)
  *   0xA11724C00..0xA11724FFF : Z8AiHubState (1,024 B, 'AIH1' async loader + C2 async slot)
@@ -75,11 +78,14 @@
 #define Z8_NF_AF_B1_STATE_VA       UINT64_C(0xA1171CE00) /* 256 B (-> CEFF)                */
 #define Z8_NF_AI_RES_GUARD_VA      UINT64_C(0xA1171D200) /* 256 B (-> D2FF, 'RG45')        */
 #define Z8_NF_AI_LDR_STAGE_META_VA UINT64_C(0xA1171D300) /* 64 B  (-> D33F, shadow meta)   */
+#define Z8_NF_C2_VIDEO_STATE_VA    UINT64_C(0xA1171D340) /* 64 B  (-> D37F, 'C2V1' C2 vid) */
 #define Z8_NF_CV_THRESH_STATE_VA   UINT64_C(0xA1171D800) /* 1,024 B (-> DBFF)              */
 #define Z8_NF_HDF_ASYNC_TELEM_VA   UINT64_C(0xA1171F400) /* 256 B (-> F4FF), 'HDA1' RO     */
 #define Z8_NF_HIF_TAP_VA           UINT64_C(0xA1171F500) /* 256 B (-> F5FF), 'HIF1' RO     */
 /* 0xA1171F600..0xA1171FCFF: P0UX (F600), P0RD (F700), P0GD (F900), P0A0 (FA00), P0DC (FC00) */
 #define Z8_NF_FP_F2_STATE_VA       UINT64_C(0xA1171FD00) /* 64 B (-> FD3F, 256 B slot), 'FPF2', 0 LL/SC */
+#include "z8_af_photo_layout.h"
+_Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlaps C2L3");
 #define Z8_NF_AI_HUB_STATE_VA      UINT64_C(0xA11724C00) /* 1,024 B (-> 4FFF)              */
 #define Z8_NF_SUBJ_POLICY_STATE_VA UINT64_C(0xA11725000) /* 384 B (-> 517F)                */
 #define Z8_NF_ROUTE_B_STATE_VA     UINT64_C(0xA11725180) /* 128 B (-> 51FF)                */
@@ -177,11 +183,34 @@ typedef struct {
     uintptr_t ext_cfg_ctx;      /* +0x50: ExtCfgCtx * (heap) */
     uintptr_t ext_ui_ctx;       /* +0x58: ExtUiCtx * (heap) */
     uint32_t  init_dir_err;     /* +0x60: last mkdir error (0=ok) */
-    uint32_t  reserved[3];      /* +0x64..+0x6F: [0]=FacePrio mode (0xA1171B0F4), [1]=AF reset epoch (0xA1171B0F8) */
+    uint32_t  reserved[3];      /* +0x64..+0x6F: [0]=FacePrio mode (0xA1171B0F4), [1]=AF reset epoch (0xA1171B0F8), [2]=Core2/Bird menu word (0xA1171B0FC) */
 } Z8NfControlState;
 
 #define Z8_NF_RES_FP_MODE_MIRROR   0u
 #define Z8_NF_RES_AF_RESET_EPOCH   1u
+#define Z8_NF_RES_C2_MENU_WORD     2u
+
+/* Packed atomic Core 2 HD Sub-NPU & Bird Radar menu word (VA 0x0A1171B0FC):
+ *   [3:0]   c2_hd_mode      (0=Off, 1=Auto[All], 2=Birds, 3=People, 4=Auto480)
+ *   [7:4]   bird_model_mode (0=Balanced V4 PCNNP744.BIN, 1=Radar PCNNP74R.BIN)
+ *   [8]     radar_fallback  (1=PCNNP74R.BIN missing -> fell back to PCNNP744.BIN)
+ *   [9]     radar_loaded    (1=PCNNP74R.BIN active in IPU0 Bird744 slot)
+ *   [10]    req_override    (1=card M1DIAG.REQ lab override active)
+ *   [11]    bird_reload_req (1=pending live hot-reload of Z8_AI_SLOT_BIRD744)
+ *   [23:16] menu_epoch      (8-bit monotonic counter bumped on every menu toggle) */
+#define Z8_NF_C2_MODE_MASK         0x0000000Fu
+#define Z8_NF_C2_BIRD_MDL_SHIFT    4u
+#define Z8_NF_C2_BIRD_MDL_MASK     0x000000F0u
+#define Z8_NF_C2_BIT_RADAR_FB      (1u << 8)
+#define Z8_NF_C2_BIT_RADAR_LIVE    (1u << 9)
+#define Z8_NF_C2_BIT_REQ_OVRD      (1u << 10)
+#define Z8_NF_C2_BIT_BIRD_RELOAD   (1u << 11)
+#define Z8_NF_C2_EPOCH_SHIFT       16u
+#define Z8_NF_C2_EPOCH_MASK        0x00FF0000u
+
+static inline uint32_t z8_nf_c2_word_mode(uint32_t w)      { return w & Z8_NF_C2_MODE_MASK; }
+static inline uint32_t z8_nf_c2_word_bird_mdl(uint32_t w)  { return (w & Z8_NF_C2_BIRD_MDL_MASK) >> Z8_NF_C2_BIRD_MDL_SHIFT; }
+static inline uint32_t z8_nf_c2_word_epoch(uint32_t w)     { return (w & Z8_NF_C2_EPOCH_MASK) >> Z8_NF_C2_EPOCH_SHIFT; }
 
 _Static_assert(sizeof(Z8NfControlState) == 112u, "Z8NfControlState must be 112 B");
 _Static_assert(offsetof(Z8NfControlState, ext_cfg_ctx) == 0x50u, "ext_cfg_ctx offset");

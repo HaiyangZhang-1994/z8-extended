@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 C 4.16 Native Pure-EL1 S&Q UI Integration:
- *   1. Video Shooting Menu (Page 0x0FE Row 45 -> Child Page 0x551):
+ *   1. Video Shooting Menu (Page 0x0FE last row -> Child Page 0x551):
  *        Native S&Q mode picker (Off, 5 Slow, 6 Fast, Back; audio always muted).
  *   2. g2 Custom Controls (Page 0x1F6 + Page 0x235 Row 94):
  *        Native Press+Command Dial assignment for all 16 dial-capable body

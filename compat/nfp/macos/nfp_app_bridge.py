@@ -397,7 +397,7 @@ def translate_nfp_patch_args(
     ap.add_argument('firmware', type=Path)
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--version', default='04.71')
-    ap.add_argument('--tag', default='p0')
+    ap.add_argument('--tag', default='p2')
     ap.add_argument('--features', nargs='+', choices=NFP_CANONICAL_GROUPS, default=None)
     ap.add_argument('--interactive', action='store_true')
     ap.add_argument('--code-source', choices=('prebuilt', 'source'), default='prebuilt')

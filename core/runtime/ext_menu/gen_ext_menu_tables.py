@@ -277,6 +277,8 @@ def build_child_events(main_bytes: bytes) -> List[Tuple[int, str, int, int]]:
         elif ev in (0x285, 0x2A0, 0x306):
             cb_expr = "ext_menu_back_action"
             tgt = SETUP_PAGE
+        elif ev == 0x3BB:
+            out.append((0x2B0, "ext_menu_help_action", 0x403B1D0C, 0x7))
         out.append((ev, cb_expr, guard, tgt))
     return out
 
@@ -411,7 +413,7 @@ def generate_c(main_bytes: bytes) -> str:
         L.append("    { { " + ", ".join(f"0x{x:08x}u" for x in w) + f" }} }}, /* 0x{EXT_ROW_BASE_ITEM + i:04x} */")
     L.append("};\n")
 
-    L.append("const ExtMenuEventEntry v71nf_ext_child_event_table[15] = {")
+    L.append("const ExtMenuEventEntry v71nf_ext_child_event_table[16] = {")
     for ev, cb_expr, gd, tgt in child_evts:
         L.append(f"    {{ UINT64_C({ev:#x}), {cb_expr}, UINT64_C({gd:#x}), UINT64_C({tgt:#x}) }},")
     L.append("};\n")

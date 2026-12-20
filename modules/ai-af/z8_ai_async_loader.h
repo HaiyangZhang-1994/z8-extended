@@ -100,6 +100,9 @@ z8_ai_step_rc_t z8_ai_loader_step(
     const z8_ai_loader_ops_t *ops
 );
 
+/* Only the face worker can opt into preview after verifying recording state.
+ * Legacy boolean callers continue to request unconditional video fallback. */
+#define Z8_FACE_VIDEO_PREVIEW 2
 z8_face_backend_choice_t z8_ai_select_face_backend(
     volatile Z8AiHubState    *hub,
     const z8_ai_loader_ops_t *ops,

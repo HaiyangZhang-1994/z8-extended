@@ -268,10 +268,69 @@ static void fs_cfg_default(Z8FilmSimConfig *c) {
     fs_cfg_finalize(c, 0u);
 }
 
+static int fs_cfg_is_dormant_global_auto(const Z8FilmSimConfig *c) {
+    if (!c) return 0;
+    int needs_grain = ((c->film_style == Z8_STYLE_NIKON_ZF ||
+                        c->film_style == Z8_STYLE_FUJI_ZF) &&
+                       c->zf_intensity > 0u);
+    int needs_hdf = (c->hdf_level >= Z8_HDF_WEAK &&
+                     c->hdf_level <= Z8_HDF_STRONG);
+    return !needs_grain && !needs_hdf &&
+           c->apply_mode == Z8_FS_APPLY_GLOBAL &&
+           c->xm6_mode == Z8_XM6_MODE_AUTO;
+}
+
+static int fs_cfg_is_exact_default(const Z8FilmSimConfig *c) {
+    if (!c || c->seq != 0u) return 0;
+    Z8FilmSimConfig def;
+    fs_cfg_default(&def);
+    return memcmp(c, &def, sizeof(def)) == 0;
+}
+
+static void fs_cfg_resolve_snapshot(Z8FilmSimConfig *out,
+                                    int get_rc,
+                                    const Z8FilmSimConfig *rt_cfg,
+                                    uint32_t rt_status_flags,
+                                    const Z8FilmSimConfig *cached_cfg) {
+    if (!out) return;
+    int cached_ok = (cached_cfg && fs_cfg_valid(cached_cfg));
+    if (get_rc != 0 || !rt_cfg || !fs_cfg_valid(rt_cfg)) {
+        if (cached_ok) {
+            *out = *cached_cfg;
+        } else {
+            fs_cfg_default(out);
+        }
+        return;
+    }
+    /* When filmsim_runtime_context is still NULL (0-byte cold-boot dormant invariant),
+     * Z8_FS_OP_GET returns exact z8_filmsim_cfg_default (seq==0) and Z8_FS_OP_STATUS
+     * reports Z8_FS_FLAG_DORMANT. Preserve the authoritative cached dormant config
+     * (raw_apply, zf_size, zf_blur_mode, hdf_style, live_link, wysiwyg_preview, or
+     * saved inactive grain intensity) from ExtCfgCtx so menu edits and FLMSIM0/1.CFG
+     * loads are never clobbered before FilmSim wakes up. */
+    if (cached_ok &&
+        (rt_status_flags & Z8_FS_FLAG_DORMANT) != 0u &&
+        fs_cfg_is_exact_default(rt_cfg) &&
+        fs_cfg_is_dormant_global_auto(cached_cfg)) {
+        *out = *cached_cfg;
+        return;
+    }
+    if (out != rt_cfg) {
+        *out = *rt_cfg;
+    }
+}
+
 #ifdef V71R7_HOST_TEST
 void ext_fs_cfg_finalize_host(Z8FilmSimConfig *c, uint32_t seq) { fs_cfg_finalize(c, seq); }
 int  ext_fs_cfg_valid_host(const Z8FilmSimConfig *c)            { return fs_cfg_valid(c); }
 void ext_fs_cfg_default_host(Z8FilmSimConfig *c)                { fs_cfg_default(c); }
+void ext_fs_cfg_resolve_snapshot_host(Z8FilmSimConfig *out,
+                                      int get_rc,
+                                      const Z8FilmSimConfig *rt_cfg,
+                                      uint32_t rt_status_flags,
+                                      const Z8FilmSimConfig *cached_cfg) {
+    fs_cfg_resolve_snapshot(out, get_rc, rt_cfg, rt_status_flags, cached_cfg);
+}
 #endif
 
 /* ============================================================================
@@ -1272,6 +1331,30 @@ static uint32_t af_mode(void) {
 
 /* Worker only. Preserve the card profile and both crop settings before a
  * linked scene can replace them. A mode transition never reloads the card. */
+static void ext_cfg_publish_c2_word(uint32_t c2_mode, uint32_t bird_mode,
+                                    int bump_epoch, int req_bird_reload) {
+    volatile Z8NfControlState *c = z8_nf_ctrl();
+    if (c2_mode >= Z8_AF_C2_COUNT) c2_mode = Z8_AF_C2_OFF;
+    if (bird_mode >= Z8_AF_BIRD_MDL_COUNT) bird_mode = Z8_AF_BIRD_MDL_BALANCED;
+    uint32_t old = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
+    uint32_t ep = z8_nf_c2_word_epoch(old);
+    if (bump_epoch) {
+        ep = (ep + 1u) & 0xFFu;
+        if (ep == 0u) ep = 1u;
+    }
+    uint32_t keep = old & (Z8_NF_C2_BIT_REQ_OVRD | Z8_NF_C2_BIT_BIRD_RELOAD);
+    if (!req_bird_reload) {
+        keep |= old & (Z8_NF_C2_BIT_RADAR_FB | Z8_NF_C2_BIT_RADAR_LIVE);
+    } else {
+        keep |= Z8_NF_C2_BIT_BIRD_RELOAD;
+    }
+    uint32_t nw = (c2_mode & Z8_NF_C2_MODE_MASK) |
+                  ((bird_mode << Z8_NF_C2_BIRD_MDL_SHIFT) & Z8_NF_C2_BIRD_MDL_MASK) |
+                  keep |
+                  ((ep << Z8_NF_C2_EPOCH_SHIFT) & Z8_NF_C2_EPOCH_MASK);
+    __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], nw, __ATOMIC_RELEASE);
+}
+
 static void af_load_card(ExtCfgCtx *ctx, char drv) {
     z8_ai_ui_state()->af_cfg_override_active = 0;
     z8_allinone_cfg_load(drv, read_small_file);
@@ -1587,6 +1670,11 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
                              best.b1_feat_mask, best.wave2_on);
         __atomic_store_n(&ctx->af_request, v | (best.follow_subject ? AF_LINK : 0u), __ATOMIC_RELEASE);
         af_update(ctx);
+        if (best.bird_model_mode == Z8_AF_BIRD_MDL_RADAR && best.c2_hd_mode == Z8_AF_C2_OFF) {
+            best.c2_hd_mode = Z8_AF_C2_AUTO;
+            ctx->af_cfg.c2_hd_mode = Z8_AF_C2_AUTO;
+        }
+        ext_cfg_publish_c2_word(best.c2_hd_mode, best.bird_model_mode, 1, 0);
     }
 
     __atomic_store_n(&c->boot_cfg_loaded, loaded_bits, __ATOMIC_RELEASE);
@@ -1655,6 +1743,9 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_face_trigger_mode(Z8_ENROLL_TRIG_MANUAL);
         __atomic_store_n(&ctx->af_request, af_pack(0, Z8_AF_PRESET_BIRD, Z8_POL_V2_FEAT_ALL,
                                                    Z8_B1_FEAT_ALL, 1), __ATOMIC_RELEASE);
+        ctx->af_cfg.c2_hd_mode = Z8_AF_C2_AUTO;
+        ctx->af_cfg.bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
+        ext_cfg_publish_c2_word(Z8_AF_C2_AUTO, Z8_AF_BIRD_MDL_BALANCED, 1, 1);
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
         dirty |= Z8_NF_SAVE_LIVEPHOTO | Z8_NF_SAVE_FILMSIM | Z8_NF_SAVE_LUT |
@@ -1680,9 +1771,11 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
     if (dirty & Z8_NF_SAVE_FILMSIM) {
         uint32_t ns = ctx->fs_slot ^ 1u;
         ctx->fs_seq++;
-        fs_cfg_finalize(&ctx->fs_cfg, ctx->fs_seq);
+        Z8FilmSimConfig snap = ctx->fs_cfg;
+        fs_cfg_finalize(&snap, ctx->fs_seq);
+        ctx->fs_cfg = snap;
         make_fen_path(p, drv, ns ? "FLMSIM1.CFG" : "FLMSIM0.CFG");
-        if (write_small_file(ctx, p, &ctx->fs_cfg, sizeof(ctx->fs_cfg))) {
+        if (write_small_file(ctx, p, &snap, sizeof(snap))) {
             ctx->fs_slot = (uint8_t)ns;
             __atomic_fetch_add(&c->cfg_saves_ok, 1u, __ATOMIC_RELAXED);
         } else {
@@ -1950,6 +2043,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         z8_face_vault_reset_dormant();
         z8_ai_ui_reset_dormant();
         z8_fp_f2_reset_dormant();
+        __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_SAFE_FLAG, __ATOMIC_RELEASE);
         __atomic_store_n(&c->enabled_mask, 0u, __ATOMIC_RELEASE);
@@ -1996,6 +2090,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
             z8_face_vault_reset_dormant();
             z8_ai_ui_reset_dormant();
             z8_fp_f2_reset_dormant();
+            __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->active_drive, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->safe_bypass, 1u, __ATOMIC_RELEASE);
             __atomic_store_n(&c->bypass_reason, Z8_NF_BYPASS_NO_CARD, __ATOMIC_RELEASE);
@@ -2156,12 +2251,20 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
         out->live_pb_key = 9u;
     }
 
-    uint32_t fsz = sizeof(out->fs_cfg);
-    if (filmsim_runtime_service_call(Z8_FS_OP_GET, NULL, 0u, &out->fs_cfg, &fsz) != 0) {
-        fs_cfg_default(&out->fs_cfg);
-    }
     uint32_t ssz = sizeof(out->fs_status);
     (void)filmsim_runtime_service_call(Z8_FS_OP_STATUS, NULL, 0u, &out->fs_status, &ssz);
+
+    uint32_t fsz = sizeof(out->fs_cfg);
+    int fs_rc = filmsim_runtime_service_call(Z8_FS_OP_GET, NULL, 0u, &out->fs_cfg, &fsz);
+    ExtCfgCtx *cfg_ctx = cfg_ctx_get(0);
+    Z8FilmSimConfig cached_fs_cfg;
+    const Z8FilmSimConfig *cached_ptr = NULL;
+    if (cfg_ctx) {
+        cached_fs_cfg = cfg_ctx->fs_cfg;
+        cached_ptr = &cached_fs_cfg;
+    }
+    fs_cfg_resolve_snapshot(&out->fs_cfg, fs_rc, &out->fs_cfg,
+                            out->fs_status.flags, cached_ptr);
 
     uint32_t luts = sizeof(out->lut_state);
     (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_GET_STATE, NULL, 0u, &out->lut_state, &luts);
@@ -2266,6 +2369,28 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     if (b1->magic == Z8_AF_B1_MAGIC) {
         out->af_b1_hits = b1->part_tighten_hits + b1->depth_shrink_hits + b1->bias_cancel_hits + b1->coast_refresh_hits;
         out->af_w2_hits = b1->wave2_eye_hits + b1->wave2_twig_vetoes;
+    }
+
+    uint32_t c2w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
+    out->af_c2_hd_mode          = z8_nf_c2_word_mode(c2w);
+    out->af_bird_model_mode     = z8_nf_c2_word_bird_mdl(c2w);
+    out->af_bird_radar_fallback = (c2w & Z8_NF_C2_BIT_RADAR_FB) ? 1u : 0u;
+    out->af_bird_radar_loaded   = (c2w & Z8_NF_C2_BIT_RADAR_LIVE) ? 1u : 0u;
+    if (af) {
+        if (out->af_c2_hd_mode >= Z8_AF_C2_COUNT) out->af_c2_hd_mode = af->af_cfg.c2_hd_mode;
+        if (out->af_bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) out->af_bird_model_mode = af->af_cfg.bird_model_mode;
+    }
+    {
+        uint32_t c2_cnt = 0u;
+        const volatile uint32_t *bhaf = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A11720000);
+        if (__atomic_load_n(&bhaf[0], __ATOMIC_ACQUIRE) == UINT32_C(0x46414842)) { /* 'BHAF' */
+            c2_cnt += __atomic_load_n(&bhaf[0x090u / 4u], __ATOMIC_RELAXED); /* c2_completes */
+        }
+        const volatile uint32_t *m1 = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171E400);
+        if (__atomic_load_n(&m1[0], __ATOMIC_ACQUIRE) == UINT32_C(0x3142314D)) { /* 'M1B1' */
+            c2_cnt += __atomic_load_n(&m1[0x0F4u / 4u], __ATOMIC_RELAXED); /* slot36_completes */
+        }
+        out->af_c2_submits = c2_cnt;
     }
 }
 
@@ -2532,6 +2657,27 @@ void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat
     uint64_t next = af_edit(old, af_mode(), v);
     __atomic_store_n(&ctx->af_request, next, __ATOMIC_RELEASE);
     if ((uint32_t)next != (uint32_t)old) ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
+}
+
+void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx) return;
+    if (c2_hd_mode >= Z8_AF_C2_COUNT) c2_hd_mode = Z8_AF_C2_AUTO;
+    if (bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
+    if (bird_model_mode == Z8_AF_BIRD_MDL_RADAR && c2_hd_mode == Z8_AF_C2_OFF) {
+        if (ctx->af_cfg.bird_model_mode == Z8_AF_BIRD_MDL_RADAR) {
+            /* User explicitly turned Core 2 HD Off -> step Bird Main Model safely back to Balanced */
+            bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
+        } else {
+            /* User turned Bird Radar On while Core 2 HD was Off -> auto-enable On (Auto) */
+            c2_hd_mode = Z8_AF_C2_AUTO;
+        }
+    }
+    int bird_changed = (ctx->af_cfg.bird_model_mode != (uint8_t)bird_model_mode) ? 1 : 0;
+    ctx->af_cfg.c2_hd_mode      = (uint8_t)c2_hd_mode;
+    ctx->af_cfg.bird_model_mode = (uint8_t)bird_model_mode;
+    ext_cfg_publish_c2_word(c2_hd_mode, bird_model_mode, 1, bird_changed);
+    ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 
 void ext_cfg_follow_subject(uint32_t on) {

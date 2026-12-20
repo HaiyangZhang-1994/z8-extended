@@ -13,6 +13,9 @@
 #include "fp_f2_ui.h"
 #include "z8_ai_ui_abi.h"
 #include "sq_icon_assets.h"
+#include "sq_tiles.h"
+_Static_assert(SQ_ICON_W_RIGHT == 52 && SQ_ICON_H_PILL == 28 && SQ_ICON_PILLS == 11,
+               "S&Q atlas layout mismatch");
 #include "sq_imenu_pngs.h"
 #include <string.h>
 
@@ -600,7 +603,9 @@ static inline void sq_eval_pixel(uint32_t sx, uint32_t sy,
         out[2] = (uint8_t)((hb * t4 + 7u) / 15u);
         out[3] = a;
     } else {
-        uint32_t v = pill_src[(sy - SQ_ICON_H_HDR) * SQ_ICON_W_RIGHT + (sx - SQ_ICON_W_LEFT)];
+        uint32_t x = sx - SQ_ICON_W_LEFT, y = sy - SQ_ICON_H_HDR;
+        uint32_t tile = pill_src[(y >> 2u) * 13u + (x >> 2u)];
+        uint32_t v = sq_tiles[tile][(y & 3u) * 4u + (x & 3u)];
         uint32_t c = (v >> 4u) * 17u;
         uint8_t a = (uint8_t)((v & 15u) * 17u);
         if (hold_active) {
@@ -632,12 +637,12 @@ void z8_sq_osd_compose_rotated_rgba(uint32_t sq_status, uint32_t rot_mode, uint8
     uint32_t hr, hg, hb;
     if (mode == 0u) {
         hdr_src  = k_sq_icon_hdr_off;
-        pill_src = k_sq_icon_pill_off;
+        pill_src = sq_tile_ids[0];
         hr = SQ_ICON_OFF_R; hg = SQ_ICON_OFF_G; hb = SQ_ICON_OFF_B;
     } else {
         int is_slow = z8_sq_mode_is_slow(mode);
         hdr_src  = is_slow ? k_sq_icon_hdr_slow : k_sq_icon_hdr_fast;
-        pill_src = k_sq_icon_pills[mode - 1u];
+        pill_src = sq_tile_ids[mode];
         hr = is_slow ? SQ_ICON_GOLD_R : SQ_ICON_CYAN_R;
         hg = is_slow ? SQ_ICON_GOLD_G : SQ_ICON_CYAN_G;
         hb = is_slow ? SQ_ICON_GOLD_B : SQ_ICON_CYAN_B;
@@ -1479,4 +1484,19 @@ uint32_t sq_on_ui_pose_update_block(void) {
     }
     __atomic_fetch_add(&st->rec_orient_blocked, 1u, __ATOMIC_RELAXED);
     return 1u;
+}
+
+/* C3.11 MOVS plans memory before MP4 open, when neither GOP nor ctts is
+ * available. Normal play waits for two complete GOPs (0x40CFE354), but the
+ * 28 Mbps ring can run out before the second 60-frame IP GOP fits. Use
+ * the stock FHD 50/60p ring size for the matching 24/25/30p AVC plans.
+ * This also reserves extra space for ordinary AVC playback in those modes.
+ * Keep the stock clock, reorder plan, and all other pools unchanged. */
+uint32_t sq_pb_ring_bytes(const uint32_t plan[4], uint32_t stock_bytes) {
+    if (stock_bytes != 10500096u || z8_nf_ctrl()->safe_bypass)
+        return stock_bytes;
+    if (plan[0] == 0u && plan[1] == 0u && plan[2] == 2u &&
+        plan[3] >= 4u && plan[3] <= 6u)
+        return 21000192u;
+    return stock_bytes;
 }

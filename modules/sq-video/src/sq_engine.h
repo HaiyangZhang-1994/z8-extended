@@ -9,7 +9,7 @@
  *   - Undercrank (Modes 6..11): decimates ISP frames at 1/N (2x..30x) on both
  *     Pipeline A and Pipeline B (independent isp_seen / isp_seen_b lockstep
  *     for dual-stream Mode 3), paired with Wave5 4-frame clean tail-padding.
- *   - Native Video Shooting Menu (Page 0x0FE Row 45 -> Child Page 0x551):
+ *   - Native Video Shooting Menu (Page 0x0FE last row -> Child Page 0x551):
  *       * Embedded natively alongside stock video settings for S&Q mode + Auto-Mute.
  *   - Native g2 Custom Controls (Page 0x1F6 + Page 0x235 Row 94):
  *       * Bind ANY of the 16 dial-capable body buttons per Custom Bank A/B/C/D.
@@ -79,7 +79,6 @@
 #endif
 
 #define Z8_SQ_VIDEO_PARENT_PAGE    0x00FEu
-#define Z8_SQ_VIDEO_PARENT_ROWS    46u     /* 45 stock + Row 45 S&Q (0x2DE9) */
 #define Z8_SQ_VIDEO_PARENT_ITEM    0x2DE9u
 #define Z8_SQ_VIDEO_CHILD_PAGE     0x0551u
 #define Z8_SQ_VIDEO_CHILD_ROWS     13u     /* Off + 5 Slow + 6 Fast + Back */
@@ -290,6 +289,7 @@ uint32_t sq_pb_group_resolve(uint32_t stock_group, uint32_t safe_bypass,
                              uint32_t mp4_w, uint32_t mp4_h,
                              uint32_t mp4_ctts_state);
 uint32_t sq_on_pb_group_fix(uint32_t stock_group);
+uint32_t sq_pb_ring_bytes(const uint32_t plan[4], uint32_t stock_bytes);
 
 /* Video i-menu (Page 0x5D8 / 0x61F) Hooks 7..11, 23 + REC UI Orient Lock Hook 12 + g2/g1 Hooks 17..18 */
 int            z8_sq_is_imenu_page_id(uint32_t page_id);

@@ -15,14 +15,25 @@
     "description": "Standalone Pure-EL1 runtime base: display binding, pb-fix37, dual-card router, Setup Menu Row 0 (Page 0x5D5), Layer 0 preview engine, CJK font overlay, and standalone .bin packager",
     "required": true,
     "banks": [
+      { "name": "lut_menu", "lo": "0x40981000", "hi": "0x40990000" },
+      { "name": "lut_core", "lo": "0x409DB000", "hi": "0x409EC000" },
       { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },
       { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401A3000" },
-      { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E2000" },
+      { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E1000" },
       { "name": "cardslot_paths", "lo": "0x40A2F000", "hi": "0x40A30000" },
       { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
       { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
-      { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x40951000" },
-      { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40C00000" }
+      { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x4094B000" },
+      { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40BFB000" },
+      { "name": "reserve_font_a", "lo": "0x4094B000", "hi": "0x40951000" },
+      { "name": "reserve_font_b", "lo": "0x40BFB000", "hi": "0x40C00000" },
+      { "name": "reserve_lang_a", "lo": "0x40ACFB00", "hi": "0x40AD2E00" },
+      { "name": "reserve_lang_b", "lo": "0x40AD9400", "hi": "0x40ADD000" },
+      { "name": "reserve_lang_c", "lo": "0x40AEF900", "hi": "0x40AF2C00" },
+      { "name": "reserve_slot_a", "lo": "0x40B55000", "hi": "0x40B58000" },
+      { "name": "reserve_slot_b", "lo": "0x40B5B000", "hi": "0x40B5C000" },
+      { "name": "reserve_slot_c", "lo": "0x40B5E000", "hi": "0x40B5F000" },
+      { "name": "reserve_slot_d", "lo": "0x40B63000", "hi": "0x40B64000" }
     ]
   },
   "modules": {
@@ -61,10 +72,7 @@
       "default_enabled": true,
       "stub_source": "modules/lut-3d/stub/lut_stub.c",
       "depends": ["core", "filmsim-hdf"],
-      "banks": [
-        { "name": "lut_menu", "lo": "0x40981000", "hi": "0x40990000" },
-        { "name": "lut_core", "lo": "0x409DB000", "hi": "0x409EC000" }
-      ],
+      "banks": [],
       "summary": "Optional streaming .cube LUT parser, 528 KiB L2-resident 3D LUT preview, still JPEG grading (0-diff .NEF), and Photo Shooting Menu Row 47 (Page 0x5D6). Can be cleanly disabled via --disable lut-3d (links zero-overhead scalar stub, frees 128 KiB ROM across Bank 1 & Bank 2, and preserves 60 fps HDF/grain preview)."
     },
     "c64-slots": {
@@ -75,8 +83,11 @@
       "default_enabled": true,
       "depends": ["core"],
       "banks": [
-        { "name": "c64_moved",    "lo": "0x40B50000", "hi": "0x40B5F000" },
-        { "name": "c64_moved_hi", "lo": "0x40B62000", "hi": "0x40B6B000" }
+        { "name": "c64_moved",      "lo": "0x40B50000", "hi": "0x40B55000" },
+        { "name": "c64_moved_a",    "lo": "0x40B58000", "hi": "0x40B5B000" },
+        { "name": "c64_moved_b",    "lo": "0x40B5C000", "hi": "0x40B5E000" },
+        { "name": "c64_moved_hi",   "lo": "0x40B62000", "hi": "0x40B63000" },
+        { "name": "c64_moved_hi_d", "lo": "0x40B64000", "hi": "0x40B6B000" }
       ],
       "summary": "Self-contained 64-slot Custom Picture Control expansion (C-1..C-64) with dual-card persistence and Fn+dial cycling, relocated cleanly above NFP regions."
     },
@@ -126,7 +137,13 @@
         { "name": "ai_ext",    "lo": "0x40976000", "hi": "0x4097F000" },
         { "name": "af_aux",    "lo": "0x40A24000", "hi": "0x40A2F000" },
         { "name": "af_r113",   "lo": "0x40A32000", "hi": "0x40A40000" },
-        { "name": "birdnp_v2", "lo": "0x40A42000", "hi": "0x40A50000" }
+        { "name": "menu_aux", "lo": "0x40A78000", "hi": "0x40A80000" },
+        { "name": "birdnp_v2", "lo": "0x40A42000", "hi": "0x40A50000" },
+        { "name": "core2_hd",     "lo": "0x4018E000", "hi": "0x40195000" },
+        { "name": "core2_hd_aux", "lo": "0x40965000", "hi": "0x40966000" },
+        { "name": "core2_hd_ext", "lo": "0x40AF3000", "hi": "0x40AF4000" },
+        { "name": "auto_hd_aux",  "lo": "0x401E1000", "hi": "0x401E2000" },
+        { "name": "auto_hd_dec",  "lo": "0x40B19000", "hi": "0x40B1B000" }
       ],
       "summary": "SubjectPolicy v2 four-style AF optimization, Hook B1 eye-lead + 37x25 depth shrink, CVT1 per-mode CV threshold tuning, Route B NeuPro-S hot-loader, BirdNP v2 & FaceNP v3 (pcs<=16) runtimes, and M1_Unified_384 Mode B Core 2 harness."
     },

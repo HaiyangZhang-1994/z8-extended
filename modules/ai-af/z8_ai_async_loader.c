@@ -25,6 +25,8 @@
  */
 
 #include "z8_ai_async_loader.h"
+#include "z8_nf_shared.h"
+#include "z8_ai_ui_abi.h"
 #define Z8_AI_RG_IMPL 1
 #include "z8_ai_res_guard.h"
 #include "z8_facenp_runtime.h"
@@ -142,9 +144,61 @@ static void ai_make_slot_path_ex(char out[64], char drv, const char *fname) {
     out[at] = '\0';
 }
 
+#ifndef Z8_AI_HUB_HOST_TEST
+static int ai_want_bird_radar_model(void) {
+    const volatile Z8NfControlState *c = z8_nf_ctrl();
+    if (!c || __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return 0;
+    if (__atomic_load_n(&c->safe_bypass, __ATOMIC_ACQUIRE) != 0u) return 0;
+    uint32_t w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
+    return (z8_nf_c2_word_bird_mdl(w) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
+}
+static void ai_set_bird_radar_status(int fallback, int live) {
+    volatile Z8NfControlState *c = z8_nf_ctrl();
+    if (!c || __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return;
+    uint32_t w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
+    w &= ~(Z8_NF_C2_BIT_RADAR_FB | Z8_NF_C2_BIT_RADAR_LIVE);
+    if (fallback) w |= Z8_NF_C2_BIT_RADAR_FB;
+    if (live)     w |= Z8_NF_C2_BIT_RADAR_LIVE;
+    __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], w, __ATOMIC_RELEASE);
+}
+#else
+static uint32_t g_ai_host_bird_radar_mode = 0u;
+static uint32_t g_ai_host_bird_radar_fb   = 0u;
+static uint32_t g_ai_host_bird_radar_live = 0u;
+void z8_ai_host_set_bird_radar_mode(uint32_t mode) {
+    __atomic_store_n(&g_ai_host_bird_radar_mode, mode, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ai_host_bird_radar_fb, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ai_host_bird_radar_live, 0u, __ATOMIC_RELEASE);
+}
+uint32_t z8_ai_host_get_bird_radar_fb(void)   { return __atomic_load_n(&g_ai_host_bird_radar_fb, __ATOMIC_ACQUIRE); }
+uint32_t z8_ai_host_get_bird_radar_live(void) { return __atomic_load_n(&g_ai_host_bird_radar_live, __ATOMIC_ACQUIRE); }
+static int ai_want_bird_radar_model(void) {
+    return (__atomic_load_n(&g_ai_host_bird_radar_mode, __ATOMIC_ACQUIRE) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
+}
+static void ai_set_bird_radar_status(int fallback, int live) {
+    __atomic_store_n(&g_ai_host_bird_radar_fb, fallback ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ai_host_bird_radar_live, live ? 1u : 0u, __ATOMIC_RELEASE);
+}
+#endif
+
+static int ai_path_is_bird_radar(const char *path) {
+    if (!path) return 0;
+    uint32_t n = 0u;
+    while (n < 63u && path[n] != '\0') ++n;
+    if (n < 12u) return 0;
+    const char *t = path + (n - 12u);
+    return (t[0]=='P' && t[1]=='C' && t[2]=='N' && t[3]=='N' && t[4]=='P' &&
+            t[5]=='7' && t[6]=='4' && t[7]=='R' && t[8]=='.' &&
+            t[9]=='B' && t[10]=='I' && t[11]=='N') ? 1 : 0;
+}
+
 static void ai_make_slot_path(char out[64], char drv, z8_ai_slot_id_t slot_id) {
     const z8_ipu_pcnnp_spec_t *sp = ai_find_ipu_spec(slot_id);
     if (sp) {
+        if (slot_id == Z8_AI_SLOT_BIRD744 && ai_want_bird_radar_model()) {
+            ai_make_slot_path_ex(out, drv, "PCNNP74R.BIN");
+            return;
+        }
         char buf[16];
         uint32_t m = (uint32_t)sp->model_id;
         buf[0] = 'P'; buf[1] = 'C'; buf[2] = 'N'; buf[3] = 'N'; buf[4] = 'P';
@@ -1028,6 +1082,9 @@ static void ldr_abort_active(
         }
     }
     uint32_t sid = __atomic_load_n(&hub->active_slot, __ATOMIC_ACQUIRE);
+    if (sid == (uint32_t)Z8_AI_SLOT_BIRD744 && ai_path_is_bird_radar((const char *)hub->cur_path)) {
+        ai_set_bird_radar_status(1, 0);
+    }
     if (ai_slot_is_valid_id(sid)) {
         slot_set_state_err(hub, ops, sid, Z8_AI_SLOT_ERROR, (uint32_t)err, 1);
     }
@@ -2211,6 +2268,25 @@ z8_ai_step_rc_t z8_ai_loader_step(
                 }
             }
         }
+        if (hub->active_slot == (uint32_t)Z8_AI_SLOT_BIRD744) {
+            if (ai_path_is_bird_radar(path)) {
+                if (fd < 0) {
+                    /* Safe fallback: PCNNP74R.BIN missing on card -> fall back to PCNNP744.BIN */
+                    ai_set_bird_radar_status(1, 0);
+                    ai_make_slot_path_ex(path, (char)hub->drive_letter, "PCNNP744.BIN");
+                    fd = ldr_card_open(ops, path);
+                    if (fd >= 0) {
+                        for (uint32_t i = 0u; i < 64u; ++i) {
+                            hub->cur_path[i] = path[i];
+                        }
+                    }
+                } else {
+                    ai_set_bird_radar_status(0, 1);
+                }
+            } else {
+                ai_set_bird_radar_status(0, 0);
+            }
+        }
         if (fd < 0) {
             ldr_abort_active(hub, ops, Z8_AI_ERR_OPEN_FAIL);
             return Z8_AI_STEP_REJECTED_ERROR;
@@ -2417,6 +2493,7 @@ z8_face_backend_choice_t z8_ai_select_face_backend(
     z8_subject_detect_mode_t  subject_mode,
     int                       is_video_mode
 ) {
+    (void)is_video_mode;
     uint32_t c2_state = 0u;
     uint8_t  fw2      = 0u;
     uint8_t  fault    = 1u;
@@ -2435,7 +2512,7 @@ z8_face_backend_choice_t z8_ai_select_face_backend(
     } else if (guard_r != 0u) {
         choice = Z8_FACE_BACKEND_CPU1_A1A;
         reason = (z8_ai_route_reason_t)guard_r;
-    } else if (is_video_mode != 0 || c2_state != 2u) {
+    } else if (c2_state != 2u) {
         choice = Z8_FACE_BACKEND_CPU1_A1A;
         reason = Z8_ROUTE_FALLBACK_VIDEO;
         if (hub) hub->router_video_fallbacks++;

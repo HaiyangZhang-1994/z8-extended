@@ -61,6 +61,8 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
         for fname in sorted(filenames):
+            if fname == '.git':
+                continue
             if fname == '.DS_Store' or fname.startswith('._'):
                 violations.append(f'macOS metadata file present: {Path(dirpath, fname).relative_to(root)}')
                 continue
@@ -86,8 +88,8 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
 
             size = p.stat().st_size
             if p.suffix == '.bin':
-                if rel == CORE2_TEXT and (size != 17920 or hashlib.sha256(p.read_bytes()).hexdigest() !=
-                                          '650451b3cd77a8388dd6be9e95afd1a87a667a3b6fec242f9f7d834d76cf2937'):
+                if rel == CORE2_TEXT and (size != 26272 or hashlib.sha256(p.read_bytes()).hexdigest() !=
+                                          'f34eb90ba69e4cee94b04cee35f720a775a93367596938b301f2b8195a26fe15'):
                     violations.append('Invalid Core 2 payload')
                 if rel not in ALLOWED_SMALL_BINS or size > 256 * 1024:
                     violations.append(f'Unapproved or oversized .bin asset ({size} B): {rel}')

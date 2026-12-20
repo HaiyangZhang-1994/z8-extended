@@ -33,6 +33,7 @@ struct Z8ExtendedPackagerApp: App {
             "python": PythonLocator.locatePython3(),
             "repo_detected": RepoLocator.locateInitialRoot() != nil,
             "stock_expected_bytes": StockConstants.expectedBytes,
+            "default_identity": "\(StockConstants.defaultVersion).\(StockConstants.defaultTag)",
             "cryptokit_check": sampleDigest.count == 64,
         ]
         if let json = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]),

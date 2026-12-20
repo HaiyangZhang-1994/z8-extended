@@ -49,7 +49,7 @@ def check(build):
     def stub(uc, addr, size, name):
         if name == 'ext_cfg_snapshot':
             snapshot = uc.reg_read(UC_ARM64_REG_X0)
-            uc.mem_write(snapshot, bytes(816))
+            uc.mem_write(snapshot, bytes(836))
             put(snapshot+772, 'I', int(linked))
         calls.append((name, uc.reg_read(UC_ARM64_REG_X0), uc.reg_read(UC_ARM64_REG_X0+1)))
         uc.reg_write(UC_ARM64_REG_X0, 1)

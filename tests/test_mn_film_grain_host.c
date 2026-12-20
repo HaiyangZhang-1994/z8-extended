@@ -12,6 +12,7 @@
 #include "z8_filmsim_pipeline.h"
 #include "z8_hdf_async.h"
 #include "z8_native_filmsim_photo.h"
+#include "z8_photo_perf_telem.h"
 
 /* Production symbols under test in modules/filmsim-hdf/src/photo/photo_hooks.c */
 typedef struct {
@@ -58,6 +59,7 @@ static uint32_t g_mock_swap_seq = 0u;
 static int      g_mock_orig_review_ret = 0;
 static int      g_mock_orig_review_bumps_swap = 0;
 static int      g_mock_post_grade_calls = 0;
+static int      g_hda_on_resize_calls = 0;
 static int      g_mock_post_grade_last_hdf = -1;
 static int      g_mock_post_grade_last_grain = -1;
 
@@ -171,7 +173,7 @@ int z8_nfsp_hevc_end(struct z8_native_filmsim_photo *p, uint64_t o, uint64_t ok)
 void z8_hdf_async_release_if_dormant(Z8HdfAsyncEngine *e) { (void)e; }
 void z8_hdf_async_on_resize(Z8HdfAsyncEngine *e, uint64_t c, const Z8FilmSimConfig *cfg,
                             uint32_t s, int l, int h, int g)
-{ (void)e; (void)c; (void)cfg; (void)s; (void)l; (void)h; (void)g; }
+{ (void)e; (void)c; (void)cfg; (void)s; (void)l; (void)h; (void)g; ++g_hda_on_resize_calls; }
 int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *e, uint64_t c) { (void)e; (void)c; return 0; }
 void z8_hdf_async_on_cleanup(Z8HdfAsyncEngine *e, uint64_t o) { (void)e; (void)o; }
 void z8_hdf_async_on_wait(Z8HdfAsyncEngine *e, uint64_t o, uint32_t ev, uint64_t r)
@@ -712,6 +714,97 @@ static void test_fix3_begin_nfsp_wait_and_fix4_review_func(void)
     printf("PASS: test_fix3_begin_nfsp_wait_and_fix4_review_func\n");
 }
 
+static void test_v71_8_nfsp_primary_and_hda_overflow_routing(void)
+{
+    struct z8_native_filmsim_photo s0, s1;
+    Z8HdfAsyncEngine mock_eng;
+    memset(&s0, 0, sizeof(s0));
+    memset(&s1, 0, sizeof(s1));
+    memset(&mock_eng, 0, sizeof(mock_eng));
+    s0.ops.yield = hook_mock_yield;
+    s1.ops.yield = hook_mock_yield;
+    s0.ops.read = mock_ram_read;
+    s1.ops.read = mock_ram_read;
+    mock_eng.ops.read_ram = mock_ram_read;
+    g_hook_slots[0] = &s0;
+    g_hook_slots[1] = &s1;
+    g_mock_hda = &mock_eng;
+
+    uint8_t ctx_buf[0x40], outer_buf[0x800], meta_buf[0x320];
+    memset(ctx_buf, 0, sizeof(ctx_buf));
+    memset(outer_buf, 0, sizeof(outer_buf));
+    memset(meta_buf, 0, sizeof(meta_buf));
+    uint64_t p_outer = (uint64_t)(uintptr_t)outer_buf;
+    uint64_t p_meta  = (uint64_t)(uintptr_t)meta_buf;
+    memcpy(ctx_buf + 0x18u, &p_outer, 8u);
+    memcpy(outer_buf + 0x790u, &p_meta, 8u);
+
+    memset(&g_photo_cfg, 0, sizeof(g_photo_cfg));
+    g_photo_cfg.hdf_level = 3u;
+    g_photo_cfg.zf_intensity = 6u;
+    g_photo_cfg.raw_apply = Z8_RAW_APPLY_OFF;
+    g_photo_cfg_active = 1;
+    g_hook_play_seq = 0u;
+    g_hook_clock_us = 10000000ULL;
+
+    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+    uint32_t prev_jpg = fpt->route_nfsp_jpg_only;
+    uint32_t prev_rj  = fpt->route_nfsp_rawjpg_off;
+    uint32_t prev_ovf = fpt->route_hda_overflow;
+
+    /* 1. Single-JPG (quality=3, container=0) with NFSP free -> NFSP-primary, 0 HDA1! */
+    uint32_t q_jpg = 3u, cont_8 = 0u;
+    memcpy(meta_buf + 0x294u, &q_jpg, 4u);
+    memcpy(meta_buf + 0x2fcu, &cont_8, 4u);
+    s0.phase = Z8_NFSP_IDLE;
+    s1.phase = Z8_NFSP_IDLE;
+    s0.photos_bypassed = 0u;
+    g_nfsp_begin_calls = 0; g_nfsp_begin_ret = 1; g_hda_on_resize_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 0u);
+    assert(fpt->route_nfsp_jpg_only == prev_jpg + 1u);
+
+    /* 2. RAW+JPG with raw_apply=OFF (quality=0, container=0) -> NFSP-primary, 0 HDA1! */
+    uint32_t q_rj = 0u;
+    memcpy(meta_buf + 0x294u, &q_rj, 4u);
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 1 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 0u);
+    assert(fpt->route_nfsp_rawjpg_off == prev_rj + 1u);
+
+    /* 3. NFSP saturated (COLLECT + QUARANTINE) on Single-JPG -> overflows cleanly to HDA1 with 0 bogus bypass! */
+    memcpy(meta_buf + 0x294u, &q_jpg, 4u);
+    s0.phase = Z8_NFSP_COLLECT;
+    s1.phase = Z8_NFSP_QUARANTINE;
+    s0.photos_bypassed = 0u;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 1 && s0.photos_bypassed == 0u);
+    assert(fpt->route_hda_overflow == prev_ovf + 1u);
+
+    /* 4. NFSP saturated on RAW+JPG (raw_apply=OFF) -> also overflows cleanly to HDA1! */
+    memcpy(meta_buf + 0x294u, &q_rj, 4u);
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 1 && s0.photos_bypassed == 0u);
+    assert(fpt->route_hda_overflow == prev_ovf + 2u);
+
+    /* 5. HIF10 (container=1) saturated -> stays NFSP-only (never overflows to 8-bit HDA1)! */
+    uint32_t cont_10 = 1u;
+    memcpy(meta_buf + 0x294u, &q_jpg, 4u);
+    memcpy(meta_buf + 0x2fcu, &cont_10, 4u);
+    s0.photos_bypassed = 0u;
+    g_nfsp_begin_calls = 0; g_hda_on_resize_calls = 0;
+    assert(z8_np_hook_resize((uint64_t)(uintptr_t)ctx_buf) == (uint64_t)(uintptr_t)ctx_buf);
+    assert(g_nfsp_begin_calls == 0 && g_hda_on_resize_calls == 0 && s0.photos_bypassed == 1u);
+
+    g_photo_cfg_active = 0;
+    g_mock_hda = 0;
+    g_hook_slots[0] = 0;
+    g_hook_slots[1] = 0;
+    printf("PASS: test_v71_8_nfsp_primary_and_hda_overflow_routing\n");
+}
+
 int main(void)
 {
     test_all_18_grain_combos_and_tag_list_sizes();
@@ -719,6 +812,7 @@ int main(void)
     test_boundary_positions_and_midflight_toggle();
     test_review_scaler_bounded_wait_and_burst_deadline();
     test_fix3_begin_nfsp_wait_and_fix4_review_func();
+    test_v71_8_nfsp_primary_and_hda_overflow_routing();
     printf("ALL MAKERNOTE 0x006B + PHOTO HOOKS HOST TESTS PASSED!\n");
     return 0;
 }

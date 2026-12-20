@@ -533,6 +533,22 @@ void z8_route_b_run_with_ops(
         goto finish;
     }
 
+#if defined(__aarch64__) && !defined(Z8_AI_HUB_HOST_TEST)
+    /* j10 Re-wake guard: Route B only needs to run on initial boot Slot 29 init (hook_calls == 1).
+     * On subsequent Core 2 restarts (playback resume, Photo<->Video, live Video VIP toggle, or REC),
+     * NEVER touch card I/O during REC or risk staging over a live committed Slot 3 FACENP.BIN! */
+    if (rb && rb->hook_calls > 1u) {
+        int rec_now = (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A031B6038) != 0u ||
+                       *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A031C1818) != 0u);
+        const volatile Z8AiHubState *hub_chk = (const volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA;
+        int fn_live = (hub_chk->magic == Z8_AI_HUB_MAGIC &&
+                       __atomic_load_n(&hub_chk->slots[Z8_AI_SLOT_FACENP].state, __ATOMIC_ACQUIRE) == Z8_AI_SLOT_COMMITTED);
+        if (rec_now || fn_live) {
+            goto finish;
+        }
+    }
+#endif
+
     /* 2. Verify fw_loaded[4/5] == 1, loader_fault == 0, valid DSP Pool base */
     uint64_t pool_base = 0ULL;
     uint8_t  fw4 = 0u, fw5 = 0u, flt = 1u;

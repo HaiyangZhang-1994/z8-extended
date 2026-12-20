@@ -161,6 +161,37 @@ _Static_assert(Z8_AI_LDR_STAGE_META_VA >= (Z8_AI_RES_GUARD_VA + sizeof(Z8AiResGu
 _Static_assert((Z8_AI_LDR_STAGE_META_VA + sizeof(Z8AiLoaderStageMeta)) <= UINT64_C(0x0A1171D800),
                "Z8AiLoaderStageMeta must fit strictly before CVT1 @ 0x0A1171D800");
 
+/* Video Core 2 unlock telemetry & transition debounce block (64 B @ 0x0A1171D340..0x0A1171D37F).
+ * Written solely by CvAlgorithmService hooks 0x40FEBC68 (Hook 1) and 0x40FEBC88 (Hook 2). */
+#define Z8_C2_VIDEO_STATE_VA     UINT64_C(0x0A1171D340)
+#define Z8_C2_VIDEO_MAGIC        0x31563243u /* 'C2V1' */
+#define Z8_C2_VIDEO_VERSION      1u
+
+typedef struct z8_c2_video_state {
+    uint32_t magic;                   /* +0x00: 'C2V1' */
+    uint32_t version;                 /* +0x04: 1 */
+    uint32_t hook1_calls;             /* +0x08: total Video 0x40FEBC68 invocations */
+    uint32_t hook1_start_core;        /* +0x0C: Hook 1 -> StartCore(2) keep-on */
+    uint32_t hook1_poweroff_core;     /* +0x10: Hook 1 -> stock PowerOffCore(2) */
+    uint32_t hook1_busy_defers;       /* +0x14: Hook 1 deferred due to Core 2 busy */
+    uint32_t hook2_video_frames;      /* +0x18: Video CV frames masked (Slot 31/32 off) */
+    uint32_t hook2_wake_triggers;     /* +0x1C: dynamic Video VIP OFF->ON 0x15C8 clears */
+    uint32_t hook2_sleep_triggers;    /* +0x20: dynamic Video VIP ON->OFF 0x15C8 clears */
+    uint32_t hook2_photo_passthrough; /* +0x24: Photo CV frames passed through untouched */
+    uint32_t off_idle_streak;         /* +0x28: consecutive idle frames awaiting poweroff */
+    uint32_t transition_cd;           /* +0x2C: frames before next dynamic 0x15C8 toggle */
+    uint32_t last_want_on;            /* +0x30: latest evaluated want_keep_on (0/1) */
+    uint32_t last_c2_state;           /* +0x34: latest Z8_DSP_CORE2_STATE_VA (0/1/2) */
+    uint32_t last_cv_mode;            /* +0x38: latest cv_mode observed at Hook 2 */
+    uint32_t last_vid_subj;           /* +0x3C: latest video subject detect reg & 0xF */
+} Z8C2VideoState;
+
+_Static_assert(sizeof(Z8C2VideoState) == 64u, "Z8C2VideoState must be exact 64 B");
+_Static_assert(Z8_C2_VIDEO_STATE_VA >= (Z8_AI_LDR_STAGE_META_VA + sizeof(Z8AiLoaderStageMeta)),
+               "Z8C2VideoState must not overlap Z8AiLoaderStageMeta");
+_Static_assert((Z8_C2_VIDEO_STATE_VA + sizeof(Z8C2VideoState)) <= UINT64_C(0x0A1171D800),
+               "Z8C2VideoState must fit strictly before CVT1 @ 0x0A1171D800");
+
 /* ============================================================================
  * 2. Deterministic Forced-Interleaving Injection Hooks (Host-Test Only)
  * ============================================================================ */

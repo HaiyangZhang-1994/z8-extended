@@ -122,21 +122,38 @@ def main():
     def u32(buf, va):
         return struct.unpack_from('<I', buf, va - BASE)[0]
 
-    # Dynamically verify ORIG_TEXT_VA resolved from base 0x4032e130
-    orig_text_va = decode_b(0x4032E130, u32(old, 0x4032E130))
-    assert LIVE_PRIMARY_LO <= orig_text_va < LIVE_PRIMARY_HI, f"orig_text_va {hex(orig_text_va)} out of bounds"
-    assert hex(orig_text_va) == meta['orig_text_va'], (
-        f"orig_text_va mismatch: decoded {hex(orig_text_va)}, meta {meta['orig_text_va']}"
-    )
-    assert verify_menu_text_calls_target(new, syms['v68_menu_text'], orig_text_va), (
-        f"v68_menu_text ({hex(syms['v68_menu_text'])}) does not materialize dynamic ORIG_TEXT_VA {hex(orig_text_va)}!"
-    )
+    # Direct-font builds only install the primary font and loader limit.
+    # Older chained builds also redirect menu strings and the language service.
+    direct = set(syms) == {'v68_set_primary_font'} and 'identity' in meta
+    if direct:
+        ident = meta['identity'].encode('ascii')
+        assert len(ident) == 8 and ident == new[-9:-1] == new[0x14EAA90:0x14EAA98]
+        lo, hi, tail = struct.unpack('<HHH', ident[:5] + bytes(1))
+        assert new[0xEB29FC:0xEB2A08] == struct.pack(
+            '<III', 0x52800008 | (lo << 5), 0x72A00008 | (hi << 5), 0x52800009 | (tail << 5))
+        assert c1_va == 0x408C6000 and c1_va + len(cjk1) <= 0x40951000
+        assert c2_va == 0x40B8A000 and c2_va + len(cjk2) <= 0x40C00000
+        assert syms['v68_set_primary_font'] == ov_va
+        assert decode_b(0x40880D74, u32(new, 0x40880D74)) == ov_va
+        assert u32(old, 0x40880D74) == 0xaa0003e8
+        assert u32(old, 0x41184D8C) == 0xd2940008 and u32(old, 0x41184D90) == 0xf2a81708
+        orig_text_va = None
+    else:
+        # Dynamically verify ORIG_TEXT_VA resolved from base 0x4032e130
+        orig_text_va = decode_b(0x4032E130, u32(old, 0x4032E130))
+        assert LIVE_PRIMARY_LO <= orig_text_va < LIVE_PRIMARY_HI, f"orig_text_va {hex(orig_text_va)} out of bounds"
+        assert hex(orig_text_va) == meta['orig_text_va'], (
+            f"orig_text_va mismatch: decoded {hex(orig_text_va)}, meta {meta['orig_text_va']}"
+        )
+        assert verify_menu_text_calls_target(new, syms['v68_menu_text'], orig_text_va), (
+            f"v68_menu_text ({hex(syms['v68_menu_text'])}) does not materialize dynamic ORIG_TEXT_VA {hex(orig_text_va)}!"
+        )
 
-    # Verify all branch targets & loader instructions
-    assert decode_b(0x40880D74, u32(new, 0x40880D74)) == syms['v68_set_primary_font']
-    assert decode_b(0x401CD328, u32(new, 0x401CD328)) == 0x401CD34C
-    assert decode_bcond(0x401FE20C, u32(new, 0x401FE20C), 1) == syms['v68_lang_svc']
-    assert decode_b(0x4032E130, u32(new, 0x4032E130)) == syms['v68_menu_text']
+        # Verify all branch targets & loader instructions
+        assert decode_b(0x40880D74, u32(new, 0x40880D74)) == syms['v68_set_primary_font']
+        assert decode_b(0x401CD328, u32(new, 0x401CD328)) == 0x401CD34C
+        assert decode_bcond(0x401FE20C, u32(new, 0x401FE20C), 1) == syms['v68_lang_svc']
+        assert decode_b(0x4032E130, u32(new, 0x4032E130)) == syms['v68_menu_text']
     assert u32(new, 0x41184D8C) == 0xD2800008  # mov x8, #0
     assert u32(new, 0x41184D90) == 0xF2A81808  # movk x8, #0x40c0, lsl #16
 
@@ -169,6 +186,14 @@ def main():
         ('cjk_ext_2_hif', c2_va, len(cjk2)),
         ('loader_copy_end_0x40c00000', 0x41184D8C, 8),
     ]
+    if direct:
+        approved_spans = [span for span in approved_spans if span[0] not in
+                          {'fx_z8_font_enter', 'slots_state_lang_branch', 'menu_text_hook'}]
+        approved_spans += [
+            ('version_words', BASE + 0xEB29FC, 12),
+            ('identity', BASE + 0x14EAA90, 8),
+            ('identity_tail', BASE + len(new) - 9, 8),
+        ]
     approved = set()
     for _, va, sz in approved_spans:
         approved.update(range(va - BASE, va - BASE + sz))
@@ -193,14 +218,14 @@ def main():
         'baseline_main_sha256': old_sha,
         'final_main_sha256': new_sha,
         'build_id': hex(actual_bid),
-        'orig_text_va': hex(orig_text_va),
-        'orig_text_call_verified': True,
+        'orig_text_va': None if direct else hex(orig_text_va),
+        'orig_text_call_verified': None if direct else True,
         'bytes': len(new),
         'different_bytes': changed_count,
         'unexplained_bytes': 0,
         'preserved_banks_identical': [name for name, _, _ in preserved],
         'approved_regions': [dict(name=n, va=hex(va), bytes=sz) for n, va, sz in approved_spans],
-        'branch_targets_verified': {
+        'branch_targets_verified': {'0x40880d74': hex(ov_va)} if direct else {
             '0x40880d74': hex(syms['v68_set_primary_font']),
             '0x401cd328': '0x401cd34c',
             '0x401fe20c': hex(syms['v68_lang_svc']),

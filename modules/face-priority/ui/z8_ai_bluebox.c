@@ -58,8 +58,12 @@ static const z8_fp_dv_mbox_t *bb_host_dv_mbox    = NULL;
 static int32_t                bb_host_cv_w       = 384;
 static int32_t                bb_host_cv_h       = 256;
 static uintptr_t              bb_host_cur_view   = 0u;
+static uint8_t                bb_host_rot_mode   = 0u;
+static uint8_t                bb_host_open_gate  = 0u;
 
 void z8_ai_bluebox_set_host_cur_view(uintptr_t v) { bb_host_cur_view = v; }
+void z8_ai_bluebox_set_host_rot_mode(uint8_t rot_mode) { bb_host_rot_mode = (rot_mode <= 2u) ? rot_mode : 0u; }
+void z8_ai_bluebox_set_host_open_gate(uint8_t og_on) { bb_host_open_gate = og_on ? 1u : 0u; }
 
 void z8_ai_bluebox_set_host_route_c(
     const z8_subject_db_t *db, const z8_fp_dv_mbox_t *dv, int32_t cv_w, int32_t cv_h
@@ -121,6 +125,8 @@ static inline void bb_read_cv_dims(int32_t *out_w, int32_t *out_h) {
     *out_w = bb_host_cv_w;
     *out_h = bb_host_cv_h;
 }
+static inline uint8_t bb_read_camera_rot_mode(void) { return bb_host_rot_mode; }
+static inline int bb_is_open_gate_3x2(void) { return bb_host_open_gate ? 1 : 0; }
 #else
 static inline int32_t bb_read_ss_selected_gid(void) {
     return *(const volatile int32_t *)(uintptr_t)UINT64_C(0x0A04844708); /* Z8_DRAM_SS_SELECTED_GROUP_ID */
@@ -192,6 +198,16 @@ static inline void bb_read_cv_dims(int32_t *out_w, int32_t *out_h) {
     *out_w = (rw >= 64 && rw <= 4096) ? rw : 384;
     *out_h = (rh >= 64 && rh <= 4096) ? rh : 256;
 }
+static inline uint8_t bb_read_camera_rot_mode(void) {
+    uint32_t pose = *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A032B7B40);
+    if (pose == 1u) return 2u;
+    if (pose == 2u) return 1u;
+    return 0u;
+}
+static inline int bb_is_open_gate_3x2(void) {
+    return (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA != 0u &&
+            *(const volatile uint8_t  *)(uintptr_t)UINT64_C(0x0A03D5C02B) == 1u) ? 1 : 0;
+}
 #endif
 
 /* ============================================================================
@@ -248,6 +264,8 @@ void z8_ai_ui_reset_dormant(void) {
     bb_host_cv_w         = 384;
     bb_host_cv_h         = 256;
     bb_host_cur_view     = 0u;
+    bb_host_rot_mode     = 0u;
+    bb_host_open_gate    = 0u;
 #endif
     z8_enroll_shared_reset_dormant();
     z8_face_insp_close();
@@ -381,6 +399,7 @@ void ext_af_cfg_default(ExtAfOptCfg *c) {
     c->preset        = Z8_AF_PRESET_BIRD;
     c->wave2_on      = 1u;
     c->b1_enabled    = 1u;
+    c->c2_hd_mode    = Z8_AF_C2_AUTO;
     c->pol_feat_mask = Z8_POL_V2_FEAT_ALL;
     c->b1_feat_mask  = Z8_B1_FEAT_ALL;
     ext_af_cfg_finalize(c, 0u);
@@ -396,6 +415,8 @@ void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq) {
     c->wave2_on   = c->wave2_on ? 1u : 0u;
     c->b1_enabled = c->b1_enabled ? 1u : 0u;
     c->follow_subject = !!c->follow_subject;
+    if (c->c2_hd_mode >= Z8_AF_C2_COUNT) c->c2_hd_mode = Z8_AF_C2_OFF;
+    if (c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) c->bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
     c->pol_feat_mask &= Z8_POL_V2_FEAT_ALL;
     c->b1_feat_mask  &= Z8_AF_UI_MASK;
     memset(c->reserved, 0, sizeof(c->reserved));
@@ -408,7 +429,8 @@ int ext_af_cfg_valid(const ExtAfOptCfg *c) {
     if (c->magic != EXT_AFOPT_CFG_MAGIC || c->version != EXT_AFOPT_CFG_VERSION ||
         c->bytes != EXT_AFOPT_CFG_BYTES) return 0;
     if (c->master_on > 1u || c->preset >= Z8_AF_PRESET_COUNT ||
-        c->wave2_on > 1u || c->follow_subject > 1u || c->b1_enabled > 1u) return 0;
+        c->wave2_on > 1u || c->follow_subject > 1u || c->b1_enabled > 1u ||
+        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) return 0;
     for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
         if (c->reserved[i] != 0u) return 0;
     return c->crc32 == af_cfg_crc(c);
@@ -724,6 +746,31 @@ BB_R126_RC_SECTION static uint32_t bb_wide_first_outline(
     return cnt;
 }
 
+BB_R124_SECTION static int bb_match_portrait_eye_fallback(
+    const bb_disp_rect_t *face, int32_t bcx, int32_t bcy, int32_t *out_dist
+) {
+    uint8_t rot = bb_read_camera_rot_mode();
+    if (rot == 0u) {
+        if (bcx >= face->x && bcx <= face->x + face->w &&
+            bcy >= face->y && bcy <= face->y + (face->h * 7) / 10) {
+            *out_dist = bb_i32_abs(bcx - face->cx) +
+                        bb_i32_abs(bcy - (face->y + (face->h * 35) / 100)) + 16;
+            return 1;
+        }
+        return 0;
+    }
+    if (bcy >= face->y && bcy <= face->y + face->h) {
+        int32_t x_lo = (rot == 2u) ? (face->x + (face->w * 3) / 10) : face->x;
+        int32_t x_hi = (rot == 2u) ? (face->x + face->w) : (face->x + (face->w * 7) / 10);
+        if (bcx >= x_lo && bcx <= x_hi) {
+            int32_t ref_x = face->x + (face->w * ((rot == 2u) ? 65 : 35)) / 100;
+            *out_dist = bb_i32_abs(bcx - ref_x) + bb_i32_abs(bcy - face->cy) + 16;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
     const uint8_t *f,
     const uint8_t *base,
@@ -777,12 +824,14 @@ BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
     }
     if (!grp && !gs) return -1;
 
-    /* Pure 32-bit exact aspect-preserving projection (disp_w*cv_h <= 16.7M, *50 <= 838M < INT32_MAX) */
+    /* Pure 32-bit exact aspect-preserving projection (disp_w*cv_h <= 16.7M, *50 <= 838M < INT32_MAX).
+     * In NFP Open Gate 3:2 video (og_flag == 1), CV stays 384x216 over the full 3:2 display
+     * with zero top/bottom letterbox bars -> suppress phantom vertical letterbox when lhs < rhs. */
     int32_t lhs  = disp_w * pc.cv_h;
     int32_t rhs  = disp_h * pc.cv_w;
     int32_t diff = bb_i32_abs(lhs - rhs);
     pc.act_w = disp_w; pc.act_h = disp_h; pc.off_x = 0; pc.off_y = 0;
-    if (diff * 50 > lhs) {
+    if (!(bb_is_open_gate_3x2() && lhs < rhs) && diff * 50 > lhs) {
         if (lhs < rhs) {
             pc.act_h = (lhs + (pc.cv_w >> 1)) / pc.cv_w;
             if (pc.act_h < 1) pc.act_h = 1;
@@ -859,11 +908,8 @@ BB_R113_SECTION static int32_t bb_spatial_pick_target_box(
             }
         }
         if (tier == 0 && face->valid && eye_sized &&
-            bcx >= face->x && bcx <= face->x + face->w &&
-            bcy >= face->y && bcy <= face->y + (face->h * 7) / 10) {
+            bb_match_portrait_eye_fallback(face, bcx, bcy, &dist)) {
             tier = 3;
-            dist = bb_i32_abs(bcx - face->cx) +
-                   bb_i32_abs(bcy - (face->y + (face->h * 35) / 100)) + 16;
         }
         if (tier == 0 && bb_match_face_or_head(bx, by, bw, bh, bcx, bcy, face, &dist)) {
             tier = 2;
@@ -2679,11 +2725,11 @@ PBF_462 void z8_fp_album_tick(void) {
         }
         return;
     }
+    if (st == 1u && PBF_GET(sh->pbf) == 0u) {
+        /* Guarantee CPU2 pb-fix37/worker() is alive on cold boot for BOTH Shoot & Album! */
+        p0_ensure_pb_worker_booted();
+    }
     if (st == 1u && sh->photo_capture) {
-        /* r5: Guarantee CPU2 pb-fix37/worker() is alive on cold boot without ever entering Playback! */
-        if (PBF_GET(sh->pbf) == 0u) {
-            p0_ensure_pb_worker_booted();
-        }
         int dc_ok    = (PBF_GET(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC) ? 1 : 0;
         int dcf_open = (dc_ok && PBF_GET(dc->dcf.open_req_seq) == req) ? 1 : 0;
         int dcf_done = (dc_ok && PBF_GET(dc->dcf.closed_req_seq) == req &&
@@ -2760,6 +2806,70 @@ PBF_462 void z8_fp_album_tick(void) {
     }
 }
 
+static void z8_fp_hotkey_sync_during_grid(volatile Z8AiUiState *u, uint32_t *decoded_words) {
+    uint32_t st = __atomic_load_n(&u->hotkey_state, __ATOMIC_ACQUIRE);
+    if (st == 0u && u->hotkey_prev_down == 0u) return;
+    uint32_t f2_mask = z8_fp_f2_active_mask();
+    uint32_t down = 0u;
+    for (uint32_t b = 0u; b < Z8_FP_F2_BTN_COUNT; ++b) {
+        if ((f2_mask & (UINT32_C(1) << b)) == 0u) continue;
+        const Z8FpF2BtnInfo *bi = z8_fp_f2_btn_info(b);
+        if (bi && (decoded_words[bi->word_idx] & bi->bit_mask) != 0u) {
+            down = 1u;
+            /* Suppress the long-pressed f2 trigger key ONLY until physical release so
+             * holding Play/DISP/Sub-C past 600 ms never conflicts with the new grid,
+             * while fresh presses after release still work normally inside the grid. */
+            if (st == 2u) {
+                decoded_words[bi->word_idx] &= ~bi->bit_mask;
+            }
+        }
+    }
+    u->hotkey_prev_down = down;
+    if (!down && st != 0u) {
+        __atomic_store_n(&u->hotkey_state, 0u, __ATOMIC_RELEASE);
+    }
+}
+
+/* Poll pending f2 hotkey hold on the 200 Hz live_ui_poll() thread so real physical
+ * body buttons (whose ExMCU SPI decoder @ 0x41020F80 only fires on press/release
+ * edges, never periodically while held) reliably pop the 2x4 VIP Grid at 600 ms.
+ * Placed in .ai_core (.text) so .face_ux grows by only a single 4 B BL! */
+static __attribute__((noinline)) void z8_fp_hotkey_poll_long_press(void) {
+    volatile Z8AiUiState *u = z8_ai_ui_state();
+    if (__atomic_load_n(&u->magic, __ATOMIC_ACQUIRE) != Z8_AI_UI_STATE_MAGIC) return;
+    if (__atomic_load_n(&u->hotkey_state, __ATOMIC_ACQUIRE) != 1u) return;
+
+    if (z8_fp_f2_active_mask() == 0u ||
+        !ai_in_photo_lv() ||
+        z8_p0_direct_is_active() ||
+        z8_p0_grid_is_active() ||
+        z8_face_insp_is_active() ||
+        __atomic_load_n(&u->enroll_state, __ATOMIC_ACQUIRE) != Z8_ENROLL_IDLE) {
+        uint32_t exp = 1u;
+        (void)__atomic_compare_exchange_n(&u->hotkey_state, &exp, 0u, 0,
+                                          __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+        return;
+    }
+
+    uint64_t down_us = __atomic_load_n(&u->hotkey_down_us, __ATOMIC_ACQUIRE);
+    uint64_t now = ai_now_us();
+    if (now < down_us || (now - down_us) < Z8_FP_HOTKEY_LONG_US) return;
+
+    uint32_t exp = 1u;
+    if (__atomic_compare_exchange_n(&u->hotkey_state, &exp, 2u, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&u->hotkey_down_us, __ATOMIC_ACQUIRE) != down_us) {
+            /* Ultra-rare ABA guard if a new press began mid-preemption */
+            uint32_t exp2 = 2u;
+            (void)__atomic_compare_exchange_n(&u->hotkey_state, &exp2, 1u, 0,
+                                              __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+            return;
+        }
+        __atomic_fetch_add(&u->fp_hotkey_enrolls, 1u, __ATOMIC_RELAXED);
+        z8_p0_grid_open(0u);
+    }
+}
+
 void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     if (!raw_body || !decoded_words) return;
     if (z8_nf_is_safe_bypass()) return;
@@ -2791,6 +2901,7 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     }
     /* --- Path 0A: P0 2x4 Avatar Grid UI (reuses 600x380 Inspector Canvas, 0 extra heap!) --- */
     if (z8_p0_grid_is_active()) {
+        z8_fp_hotkey_sync_during_grid(u, decoded_words);
         z8_fp_track_lv_af_and_lr_lease(u, 0, raw_body, decoded_words, now, 0);
         Z8P0GridDispatch disp;
         if (z8_p0_grid_handle_keys(ai_in_any_lv(), raw_body, decoded_words, now, &disp)) {
@@ -2819,9 +2930,14 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
                         (void)z8_fp_photo_session_ex(t1, 1u, disp.replace_pose_1based, sflg);
                     } else if (disp.ev.enroll_source == (uint32_t)P0_SRC_ALBUM && play_ok) {
                         if (z8_fp_photo_session_ex(t1, 0u, disp.replace_pose_1based, sflg)) {
-#if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
-                            ((void (*)(void))(uintptr_t)UINT64_C(0x403b1bb0))();
-#endif
+                            /* Never call Menu-only 0x403b1bb0() from LiveView/ExMCU key-decode:
+                             * it hardcodes from_view=MenuView (corrupting Menu->state=2) and skips
+                             * 0x404bf520(0x40000) so lv_stream stays stuck at 2 (black LCD).
+                             * Inject Nikon's genuine PLAY press bit into decoded_words[1] so the
+                             * LiveView GUI task stops lv_stream (2->4) and enters Playback cleanly. */
+                            Z8Pbf *p_arm = (Z8Pbf *)PBF_GET(sh_pb->pbf);
+                            if (p_arm) p_arm->held |= 264u;
+                            decoded_words[1] |= UINT32_C(0x00000002);
                         }
                     }
                 }
@@ -2863,14 +2979,8 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
 
     /* --- Path 2: Native Photo f2 Quick Hotkey (0..16 bound buttons; DEFAULT 0 -> immediate return!) --- */
     uint32_t f2_mask = z8_fp_f2_active_mask();
-    if (f2_mask == 0u) {
-        u->hotkey_state = 0u;
-        u->hotkey_prev_down = 0u;
-        return;
-    }
-
-    if (!in_lv) {
-        u->hotkey_state = 0u;
+    if (f2_mask == 0u || !in_lv) {
+        __atomic_store_n(&u->hotkey_state, 0u, __ATOMIC_RELEASE);
         u->hotkey_prev_down = 0u;
         return;
     }
@@ -2889,42 +2999,59 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     u->hotkey_prev_down = down;
 
     if (down && !prev) {
-        u->hotkey_down_us = now;
-        u->hotkey_state   = 1u;
-    } else if (down && u->hotkey_state == 1u) {
-        if (now >= u->hotkey_down_us && (now - u->hotkey_down_us) >= Z8_FP_HOTKEY_LONG_US) {
+        __atomic_store_n(&u->hotkey_state, 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&u->hotkey_down_us, now, __ATOMIC_RELEASE);
+        __atomic_store_n(&u->hotkey_state, 1u, __ATOMIC_RELEASE);
+    } else if (down && __atomic_load_n(&u->hotkey_state, __ATOMIC_ACQUIRE) == 1u) {
+        uint64_t down_us = __atomic_load_n(&u->hotkey_down_us, __ATOMIC_ACQUIRE);
+        if (now >= down_us && (now - down_us) >= Z8_FP_HOTKEY_LONG_US) {
             /* r4: Long press >= 600 ms -> Open 2x4 Avatar Grid directly in LiveView! */
-            u->hotkey_state = 2u;
-            __atomic_fetch_add(&u->fp_hotkey_enrolls, 1u, __ATOMIC_RELAXED);
-            z8_p0_grid_open(0u);
+            uint32_t exp = 1u;
+            if (__atomic_compare_exchange_n(&u->hotkey_state, &exp, 2u, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                __atomic_fetch_add(&u->fp_hotkey_enrolls, 1u, __ATOMIC_RELAXED);
+                z8_p0_grid_open(0u);
+            }
         }
     } else if (!down && prev) {
-        if (u->hotkey_state == 1u) {
-            /* Short press < 600 ms -> Toggle Registered Face Priority ON <-> OFF */
-            volatile z8_faceprio_state_t *fp = ai_fp_state();
-            if (fp) {
-                uint32_t cur = __atomic_load_n(&fp->mode, __ATOMIC_ACQUIRE);
-                uint32_t nxt = (cur == Z8_FP_MODE_REID) ? Z8_FP_MODE_OFF : Z8_FP_MODE_REID;
-                __atomic_store_n(&fp->mode, nxt, __ATOMIC_RELEASE);
-                __atomic_store_n(&z8_nf_ctrl()->reserved[0], nxt, __ATOMIC_RELEASE);
-                if (nxt == Z8_FP_MODE_OFF) {
-                    __atomic_store_n(&u->fp_active_vip_blue, 0u, __ATOMIC_RELEASE);
-                } else {
-                    __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_ACT_FACE_START, __ATOMIC_RELEASE);
-                }
-                __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_SAVE_FACEPRIO, __ATOMIC_RELEASE);
-                __atomic_fetch_add(&u->fp_hotkey_toggles, 1u, __ATOMIC_RELAXED);
-                if (nxt == Z8_FP_MODE_REID) {
-                    /* Persistent ON indicator takes over immediately; cancel any prior OFF toast. */
-                    u->hotkey_toast_until_us = 0u;
-                    __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_NONE, __ATOMIC_RELEASE);
-                } else {
-                    u->hotkey_toast_until_us = now + Z8_FP_TOAST_DURATION_US;
-                    __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_FP_OFF, __ATOMIC_RELEASE);
+        uint32_t prev_st = __atomic_exchange_n(&u->hotkey_state, 0u, __ATOMIC_ACQ_REL);
+        if (prev_st == 1u) {
+            uint64_t down_us = __atomic_load_n(&u->hotkey_down_us, __ATOMIC_ACQUIRE);
+            if (now >= down_us && (now - down_us) >= Z8_FP_HOTKEY_LONG_US) {
+                /* Release arrived >= 600 ms before the 200 Hz poll tick: still open 2x4 Grid!
+                 * Seed nav_prev with live key mask (typically 0) since no trailing release
+                 * packet will arrive before the user's first nav/MENU press inside the grid. */
+                __atomic_fetch_add(&u->fp_hotkey_enrolls, 1u, __ATOMIC_RELAXED);
+                z8_p0_grid_open(0u);
+                __atomic_store_n(&z8_p0_grid_view()->c0.grid.nav_prev,
+                                 p0_face_grid_decode_hw_keys(raw_body, decoded_words, 0),
+                                 __ATOMIC_RELEASE);
+            } else {
+                /* Short press < 600 ms -> Toggle Registered Face Priority ON <-> OFF */
+                volatile z8_faceprio_state_t *fp = ai_fp_state();
+                if (fp) {
+                    uint32_t cur = __atomic_load_n(&fp->mode, __ATOMIC_ACQUIRE);
+                    uint32_t nxt = (cur == Z8_FP_MODE_REID) ? Z8_FP_MODE_OFF : Z8_FP_MODE_REID;
+                    __atomic_store_n(&fp->mode, nxt, __ATOMIC_RELEASE);
+                    __atomic_store_n(&z8_nf_ctrl()->reserved[0], nxt, __ATOMIC_RELEASE);
+                    if (nxt == Z8_FP_MODE_OFF) {
+                        __atomic_store_n(&u->fp_active_vip_blue, 0u, __ATOMIC_RELEASE);
+                    } else {
+                        __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_ACT_FACE_START, __ATOMIC_RELEASE);
+                    }
+                    __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_SAVE_FACEPRIO, __ATOMIC_RELEASE);
+                    __atomic_fetch_add(&u->fp_hotkey_toggles, 1u, __ATOMIC_RELAXED);
+                    if (nxt == Z8_FP_MODE_REID) {
+                        /* Persistent ON indicator takes over immediately; cancel any prior OFF toast. */
+                        u->hotkey_toast_until_us = 0u;
+                        __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_NONE, __ATOMIC_RELEASE);
+                    } else {
+                        u->hotkey_toast_until_us = now + Z8_FP_TOAST_DURATION_US;
+                        __atomic_store_n(&u->hotkey_toast_code, Z8_AI_HUD_FP_OFF, __ATOMIC_RELEASE);
+                    }
                 }
             }
         }
-        u->hotkey_state = 0u;
     }
 }
 
@@ -2939,6 +3066,7 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
  * otherwise selects the compact 60x60 Face Priority ON/OFF badge! */
 ENROLL_WIRE_SECTION uint32_t z8_ai_hud_status(void) {
     if (z8_nf_is_safe_bypass() || !z8_nf_mod_enabled(Z8_NF_MOD_FACEPRIO)) return 0u;
+    z8_fp_hotkey_poll_long_press();
     if (z8_p0_direct_is_active()) {
         return z8_p0_direct_hud_status();
     }

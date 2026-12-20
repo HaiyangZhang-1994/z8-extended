@@ -4,7 +4,7 @@
  * Linked strictly inside .ext_menu (0x401B0000..0x401E2000).
  * ZERO FP/SIMD instructions, ZERO Q-spills, ZERO Split LL/SC, ZERO writable globals.
  *
- * 18 Stock-Exact Hook Sites (disjoint from all Stage 0/1/2/3 hooks;
+ * Stock-Exact Hook Sites (disjoint from all Stage 0/1/2/3 hooks;
  * Hooks 10 & 11 cleanly chain directly to Stage 0 C64 BMP hooks 0x40B69150 / 0x40B691B0):
  *    1. 0x40D09094 (29bf40b9: ldr w9, [x25, #0xbc])      -> sq_muxer_fps_entry      (Pipeline A H.264/H.265)
  *    2. 0x402F72F8 (f37b48a9: ldp x19, x30, [sp, #0x80]) -> sq_vui_fps_entry        (Wave5 VPS + SPS VUI)
@@ -30,6 +30,7 @@
  *   21.  0x405352FC (e103162a: mov w1, w22)               -> fp_f2_focus_text_entry  (Photo f2 Page 0x1D1 focus label)
  *   22.  0x40CF9A04 (88020039: strb w8, [x20])            -> sq_pb_group_fix_entry   (Playback reorder group fix)
  *   23.  0x4048B2BC (ffc300d1: sub sp, sp, #0x30)         -> sq_imenu_activate_entry (Video i-menu touch/OK S&Q switch)
+ *   24.  0x402F3EB8 (0a791f53: lsl w10, w8, #1)           -> sq_pb_ring_entry       (AVC playback bitstream allocation)
  */
     .section .text.sq_hooks, "ax", %progbits
     .align 2
@@ -508,3 +509,24 @@ sq_imenu_activate_entry:
     mov w0, #0
     ret
     .size sq_imenu_activate_entry, . - sq_imenu_activate_entry
+
+/* Hook 24 in the playback allocator, after the stock Wave5 size query.
+ * w0 = query status, w9 = size class, w11 = display pool count.
+ * Resume before cmp w9,#0. Stock code publishes w10 to both the allocation
+ * request and the decoder. Never change just the decoder's ring limit. */
+    .global sq_pb_ring_entry
+    .type   sq_pb_ring_entry, %function
+sq_pb_ring_entry:
+    lsl w10, w8, #1
+    cbnz w0, .Lsq_ring_done
+    stp x0, x30, [sp, #-32]!
+    stp x9, x11, [sp, #16]
+    mov x0, x20
+    mov w1, w10
+    bl  sq_pb_ring_bytes
+    mov w10, w0
+    ldp x9, x11, [sp, #16]
+    ldp x0, x30, [sp], #32
+.Lsq_ring_done:
+    b   sq_pb_ring_resume
+    .size sq_pb_ring_entry, . - sq_pb_ring_entry

@@ -46,7 +46,15 @@
 #define Z8_VOICE_CLIP_ADD_SIDE 8u
 #endif
 #include "z8_face_vault.h"
+#include "p0_vault_auto_migrate.h"
 #include "z8_pbface.h"
+#include "z8_async_af_telem.h"
+#ifndef Z8_FACEPRIO_HOST_TEST
+#include "z8_bird_c2_hybrid.h"
+#include "z8_m1_u384_arm64.h"
+#include "z8_people_async_coord.h"
+#include "z8_facenp_v3_stem_neon.h"
+#endif
 
 #ifndef Z8_GYRO_STATE_PAN
 #define Z8_GYRO_STATE_PAN 1u
@@ -227,6 +235,14 @@ typedef struct fp_463_tail {
     fp_cand_cache_entry_t cand_cache[Z8_FP_MAX_ROIS_PER_TICK];
     en_stable_kin_t aim_kin;
     uint32_t    cand_cache_clear_gen;
+    uint32_t    a1a_fp;
+    uint32_t    land5_fp;
+    uint32_t    gal_audit_a1a_fp;
+    uint32_t    gal_audit_land5_fp;
+    uint32_t    bundle_mismatch_flags;
+    uint8_t     person_a1a_valid_mask;
+    uint8_t     person_land5_valid_mask;
+    uint8_t     _bundle_pad[2];
 } fp_463_tail_t;
 typedef struct fp_p0_arb_bridge {
     int32_t  best_gid;
@@ -449,6 +465,8 @@ typedef struct z8_fp_worker_ctx {
     uint8_t            p0_probed_5pt_mask;
     uint16_t           p0_pad;
     fp_p0_arb_bridge_t p0_br;
+    uint64_t preview_next_xl_us;
+    uint8_t was_video;
 } z8_fp_worker_ctx_t;
 _Static_assert(offsetof(z8_fp_worker_ctx_t, model) == 64u, "fixed worker prefix");
 
@@ -572,9 +590,14 @@ int32_t  g_fp_host_ss_manual_gid    = -1; /* r124 host override: manual_lock_gid
 uint32_t g_fp_host_ss_manual_reason = 0u; /* r124 host override: 2 = real manual L/R */
 uint32_t g_fp_host_af_area_mode     = Z8_SETDB_AF_AREA_AUTO; /* r124 host override: Photo AF-Area mode */
 uint8_t  g_fp_host_rot_mode         = 0u; /* 0=landscape, 1=CW90 (EXIF 6), 2=CCW90 (EXIF 8) */
+uint8_t  g_fp_host_open_gate_3x2    = 0u; /* 1 = NFP Open Gate 3:2 active (0x0A03D5C02B==1) */
 
 void z8_faceprio_worker_set_host_rot_mode(uint8_t rot_mode) {
     g_fp_host_rot_mode = (rot_mode <= 2u) ? rot_mode : 0u;
+}
+
+void z8_faceprio_worker_set_host_open_gate(uint8_t og_on) {
+    g_fp_host_open_gate_3x2 = og_on ? 1u : 0u;
 }
 
 void z8_faceprio_worker_set_host_env(const z8_fp_worker_host_env_t *env) {
@@ -711,6 +734,9 @@ static inline uint32_t w_read_gyro_state(void) {
 static inline uint8_t w_read_camera_rot_mode(void) {
     return (g_fp_host_rot_mode <= 2u) ? g_fp_host_rot_mode : 0u;
 }
+static inline int w_is_open_gate_3x2(void) {
+    return g_fp_host_open_gate_3x2 ? 1 : 0;
+}
 
 #else /* Bare-metal Nikon Z8 C3.11 EL1 */
 
@@ -810,15 +836,24 @@ static inline uint32_t w_read_gyro_state(void) {
     return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_CV_GYRO_STATE;
 }
 
-/* Native Z8 C3.11 orientation register (0x0A03228244):
+/* Native Z8 C3.11 raw G-sensor orientation register (0x0A032B7B40, written by
+ * 0x403E2E40): identical 0/1/2/3 encoding to 0x0A03228244, NOT frozen by
+ * sq_rec_orient_lock_entry during Video REC or zeroed on mode switch:
  *   pose == 1 -> EXIF 8 (Rotate 270 CW) -> CCW90 to upright (rot_mode = 2)
  *   pose == 2 -> EXIF 6 (Rotate 90 CW)  -> CW90  to upright (rot_mode = 1)
  *   else      -> landscape              -> rot_mode = 0 */
 static inline uint8_t w_read_camera_rot_mode(void) {
-    uint32_t pose = *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A03228244);
+    uint32_t pose = *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A032B7B40);
     if (pose == 1u) return 2u;
     if (pose == 2u) return 1u;
     return 0u;
+}
+
+/* NFP Open Gate 3:2 flag (0x0A03D5C02B == 1 in 3:2 N-RAW video; always 0 in stock/16:9).
+ * When active, L0_TAP is full 3:2 (1024x682 / 1280x852) and IPU0 sees full 3:2,
+ * while SS_FRAME_RECT stays 384x216 -> pass explicit_lv_crop_h = tap.height (no 53 px bar!). */
+static inline int w_is_open_gate_3x2(void) {
+    return (*(const volatile uint8_t *)(uintptr_t)UINT64_C(0x0A03D5C02B) == 1u) ? 1 : 0;
 }
 
 /* Lock-free seqlock read of live_runtime->capture.{irq_seq, irq_timestamp} (C0 0x41070030 IRQ) */
@@ -2264,6 +2299,19 @@ static FP_P0_REID_SEC void fp_p0_reid_clear_mbox(uint32_t tick_epoch) {
     z8_p0_stlr_u32(&mb->dec_seq, (s + 2u) & ~1u);
 }
 
+#ifdef Z8_FACEPRIO_HOST_TEST
+static int fp_test_recording;
+#endif
+static inline int fp_movie_preview(void) {
+#ifdef Z8_FACEPRIO_HOST_TEST
+    return w_read_photo_video_mode() == 1u && !fp_test_recording;
+#else
+    return w_read_photo_video_mode() == 1u &&
+           *(const volatile uint32_t *)(uintptr_t)Z8_FP_MOVIE_LIVE_VA == 1u &&
+           !z8_fp_recording();
+#endif
+}
+
 static FP_R116_SECTION void fp_sync_worker_reset_epoch(
     z8_fp_worker_ctx_t *ctx,
     uint32_t            tick_epoch
@@ -2296,6 +2344,7 @@ static FP_R116_SECTION void fp_sync_worker_reset_epoch(
         t->active_gid_rej_streak     = 0u;
         t->active_gid_rej_gid        = -1;
         t->rr_interleave_parity      = 0u;
+        ctx->preview_next_xl_us = 0;
         ctx->last_reset_epoch        = tick_epoch;
         fp_cand_cache_clear(t);
         p0_reid_fsm_reset(&ctx->p0_reid);
@@ -2731,24 +2780,60 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
              * Case B VIP recognition runs on Frame 1 during the 1.8s completion toast! */
         }
 
+        uint64_t tick_start_us = w_now_us();
         uint32_t mode = st->mode;
         int geom_only = (mode == Z8_FP_MODE_LEFTMOST || mode == Z8_FP_MODE_RIGHTMOST);
         int do_bird = ((st->flags & Z8_FP_FLAG_BIRDNP_TAP) != 0u);
+#ifndef Z8_FACEPRIO_HOST_TEST
+        int do_bhaf = z8_bhaf_is_armed();
+        /* Track 3 + j10 Coexistence: Active 30 Hz Auto HD 480 runs strictly in Photo mode
+         * (never in Video mode where j10 keeps Core 2 online for Slot 35 FACENP V3!). */
+        int do_m1_active = (w_read_photo_video_mode() == 0u) ? z8_m1_u384_active_is_armed() : 0;
+#else
+        int do_bhaf = 0;
+        int do_m1_active = 0;
+#endif
         int do_face = !geom_only &&
                       ((mode == Z8_FP_MODE_REID) ||
                        ((st->flags & Z8_FP_FLAG_FACENP_V2_TAP) != 0u));
-        if (!do_bird && !do_face) {
+        if (!do_bird && !do_face && !do_bhaf && !do_m1_active) {
             w_dly_tsk(Z8_FP_TICK_IDLE_MS);
             continue;
         }
         int rc = 0;
-        if (do_bird) {
-            rc = z8_birdnp_worker_tick();
+        int bhaf_ran = 0;
+        int m1_ran = 0;
+        uint32_t m1_sleep_ms = 0u;
+        int ppl_ran = 0;
+        uint32_t ppl_sleep_ms = 0u;
+#ifndef Z8_FACEPRIO_HOST_TEST
+        if (do_bhaf) {
+            ppl_ran = z8_fhb1_people_worker_step(
+                &rc, do_face ? z8_faceprio_cpu1_worker_tick : (int (*)(void))0, &ppl_sleep_ms
+            );
         }
-        if (do_face && (!do_bird || rc <= 0)) {
-            int frc = z8_faceprio_cpu1_worker_tick();
-            if (!do_bird || frc > rc) {
-                rc = frc;
+#endif
+        if (!ppl_ran) {
+            if (do_bird) {
+                rc = z8_birdnp_worker_tick();
+            }
+#ifndef Z8_FACEPRIO_HOST_TEST
+            if (do_bhaf) {
+                int brc = z8_bhaf_worker_tick();
+                if (brc > 0) bhaf_ran = 1;
+                if (brc > rc) rc = brc;
+            }
+            if (!bhaf_ran && do_m1_active) {
+                int mrc = z8_m1_u384_active_tick(&m1_sleep_ms);
+                if (mrc > 0) m1_ran = 1;
+                if (mrc > rc) rc = mrc;
+            }
+#endif
+            if (do_face && ((!do_bird && !do_bhaf && !do_m1_active) || rc <= 0)) {
+                int frc = z8_faceprio_cpu1_worker_tick();
+                if ((!do_bird && !do_bhaf && !do_m1_active) || frc > rc) {
+                    rc = frc;
+                }
             }
         }
         st->reserved[Z8_FP_RES_TICK_COUNT]++;
@@ -2759,13 +2844,29 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
                             ((wctx->reid_miss_streak >= 1u && wctx->reid_miss_streak < wctx->prev_gid_count) ||
                              st->hyst_pending_gid >= 0));
         int active_dv = (w_dv_mbox()->active != 0u) || (wctx && wctx->dv_prop_count > 0u);
-        if (rc == -10 && wctx && wctx->last_phase_age_us <= UINT64_C(50000)) {
+        if (ppl_ran && ppl_sleep_ms > 0u) {
+            sleep_ms = ppl_sleep_ms;
+        } else if (rc == -10 && wctx && wctx->last_phase_age_us <= UINT64_C(50000)) {
             sleep_ms = Z8_FP_TICK_PHASE_MS;
         } else if (active_sweep || active_dv) {
             sleep_ms = 20u;
         } else if (rc > 0 && !(wctx && wctx->is_120hz_halfpress)) {
             sleep_ms = Z8_FP_TICK_ACTIVE_MS;
         }
+#ifndef Z8_FACEPRIO_HOST_TEST
+        if (bhaf_ran) {
+            sleep_ms = z8_bhaf_deadline_sleep_ms(tick_start_us, w_now_us(), 33333u, 2u);
+        } else if (m1_ran && m1_sleep_ms > 0u) {
+            sleep_ms = m1_sleep_ms;
+        }
+#else
+        (void)tick_start_us;
+        (void)bhaf_ran;
+        (void)m1_ran;
+        (void)m1_sleep_ms;
+        (void)ppl_ran;
+        (void)ppl_sleep_ms;
+#endif
         w_dly_tsk(sleep_ms);
     }
 }
@@ -3135,6 +3236,15 @@ static inline int fp_core2_ready_for_birdnp(volatile Z8AiHubState *hub) {
     if (g_fp_worker_host_env.dsp_ops != (const z8_facenp_dsp_ops_t *)0) {
         return (!hub || hub->router_core2_state == 0u || hub->router_core2_state == 2u) ? 1 : 0;
     }
+    return (hub && hub->router_core2_state == 2u) ? 1 : 0;
+#endif
+}
+
+/* j10: Authoritative Video Core 2 liveness check (both bare-metal HW & host test router_core2_state) */
+static inline int fp_video_c2_live(volatile Z8AiHubState *hub) {
+#if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
+    return fp_core2_ready_for_birdnp(hub);
+#else
     return (hub && hub->router_core2_state == 2u) ? 1 : 0;
 #endif
 }
@@ -4267,6 +4377,8 @@ static FP_R124_HIL_FP_SEC uint64_t fp_est_next_roi_copy_us(const z8_face_crop_re
  *     Zero FP, Zero SIMD, Zero .data/.bss, Zero .ai_ext growth!
  * ============================================================================ */
 
+#ifndef Z8_FACENP_V3_STEM_BLOB_DEFINED
+#define Z8_FACENP_V3_STEM_BLOB_DEFINED
 typedef struct z8_facenp_v3_stem_blob {
     int16_t s0_w[16][9][3];     /*   864 B */
     int32_t s0_bias[16];        /*    64 B */
@@ -4277,6 +4389,7 @@ typedef struct z8_facenp_v3_stem_blob {
     uint8_t rshift[4];          /*     4 B: [s0_rs, s1_rs, s2_rs, 0] */
     uint8_t pad[28];            /*    28 B -> exact 14,656 B */
 } Z8FaceNpV3StemBlob;
+#endif
 
 typedef struct z8_facenp_v3_head_blob {
     uint8_t fc_w_i12[128u * 768u]; /* 98,304 B: packed signed 12-bit [128][512] */
@@ -4312,9 +4425,11 @@ static FP_R131_HIL_SEC int64_t fp_v3_round_rshift_sym64(int64_t x, uint32_t sh) 
     return (x >= 0) ? ((x + half) >> sh) : -(((-x) + half) >> sh);
 }
 
+#ifdef Z8_FACEPRIO_HOST_TEST
 static inline int64_t fp_v3_asr3(int64_t v) {
     return (v >= 0) ? (v >> 3) : -(((-v) + 7LL) >> 3);
 }
+#endif
 
 static FP_R131_TEXT_SEC int fp_v3_hdr_crc_ok(const void *buf, uint32_t want_crc) {
     uint32_t hcopy[64];
@@ -4352,6 +4467,7 @@ FP_R131_CORE_SEC int z8_facenp_v3_validate_header_fast(const void *buf, uint32_t
     return Z8_FACENP_OK;
 }
 
+#ifdef Z8_FACEPRIO_HOST_TEST
 static FP_R131_AIEXT_SEC void fp_v3_conv3x3_s2(
     int                       is_s1,
     const Z8FaceNpV3StemBlob *st,
@@ -4416,6 +4532,7 @@ static FP_R131_LCORE_SEC void fp_v3_stem_s2(
         }
     }
 }
+#endif /* Z8_FACEPRIO_HOST_TEST */
 
 static FP_R131_FV_SEC void fp_v3_bridge(
     const Z8FaceNpHeader *hdr,
@@ -4635,9 +4752,18 @@ FP_R131_R113_SEC int z8_facenp_v3_infer_e2e(
     int16_t *r2_in  = (int16_t *)(void *)(arena + Z8_FACENP_V3_OFF_REG2_IN);
     int16_t *r2_out = (int16_t *)(void *)(arena + Z8_FACENP_V3_OFF_REG2_OUT);
 
+#ifndef Z8_FACEPRIO_HOST_TEST
+    /* ARMv8.0-A integer NEON stem (~5.5-7.1 ms vs ~51.4 ms scalar, 0-LSB bit-exact!) */
+    z8_facenp_v3_stem_neon(
+        (const Z8FaceNpV3StemBlob *)(const void *)stem, in_96x96x3,
+        r1_out, (int16_t *)(void *)scratch_36864b, r1_in,
+        hdr->stem_out_min, hdr->stem_out_max
+    );
+#else
     fp_v3_conv3x3_s2(0, stem, in_96x96x3, r1_out);
     fp_v3_conv3x3_s2(1, stem, r1_out, (int16_t *)(void *)scratch_36864b);
     fp_v3_stem_s2(hdr, stem, (const int16_t *)(const void *)scratch_36864b, r1_in);
+#endif
 
     rc = fp_v3_dispatch_and_sync(hdr, base, arena, facenp_dsp_va, slot3_arena_dsp_va, ops, 1u);
     if (rc != Z8_FACENP_OK) return rc;
@@ -4765,6 +4891,10 @@ static FP_R131_CORE_SEC int fp_run_facenp_align(
     if (land5_mdl) {
         z8_land5_roi_t l5_box;
         int32_t lm_q12[10];
+#ifndef Z8_FACEPRIO_HOST_TEST
+        int track_l5 = z8_bhaf_people_serial_active();
+        uint64_t tl5_0 = track_l5 ? w_now_us() : 0u;
+#endif
         if (z8_nv12_crop_land5_roi_48x48_rgb0(
                 roi_frame, slot->local_req.x0, slot->local_req.y0,
                 slot->local_req.x1, slot->local_req.y1, 307, &l5_box, ctx->a1a_ws) == 0 &&
@@ -4773,6 +4903,12 @@ static FP_R131_CORE_SEC int fp_run_facenp_align(
             z8_land5_roi_q12_to_frame_q8(&l5_box, lm_q12, out_l5_lm_q8);
             have_lm = 1;
         }
+#ifndef Z8_FACEPRIO_HOST_TEST
+        if (track_l5) {
+            uint64_t tl5_1 = w_now_us();
+            z8_fhb1_on_land5_done((tl5_1 >= tl5_0) ? (uint32_t)(tl5_1 - tl5_0) : 0u, have_lm);
+        }
+#endif
     }
 #if defined(Z8_ENROLL_DETAIL)
     if (have_lm && ctx->align_index) en_refine(ctx,slot,out_l5_lm_q8);
@@ -4823,16 +4959,29 @@ static FP_R131_LMENU_SEC int fp_run_facenp_v2_or_v3(
     int8_t *rgb_buf  = is_v3 ? ctx->a1a_ws : (ctx->a1a_ws + Z8_LAND5_INPUT_BYTES);
     int8_t *stem_scr = is_v3 ? (ctx->a1a_ws + (96u * 96u * 3u)) : (rgb_buf + (96u * 64u * 3u));
     fp_zero_bytes(out_emb128, 128u);
+#ifndef Z8_FACEPRIO_HOST_TEST
+    int track_fn = is_v3 ? 1 : z8_bhaf_people_serial_active();
+    uint64_t tfn_0 = track_fn ? w_now_us() : 0u;
+#endif
+    int fn_rc;
     if (is_v3) {
-        return z8_facenp_v3_infer_e2e(fe->facenp_ptr, fe->facenp_bytes, fe->facenp_dsp_va, rgb_buf,
-                                      stem_scr, Z8_FACENP_V3_SCRATCH_BYTES,
-                                      fe->slot3_arena_va, fe->slot3_arena_dsp, fp_dsp_ops(),
-                                      out_emb128, out_lm5_opt, out_has_lm5_opt);
+        fn_rc = z8_facenp_v3_infer_e2e(fe->facenp_ptr, fe->facenp_bytes, fe->facenp_dsp_va, rgb_buf,
+                                       stem_scr, Z8_FACENP_V3_SCRATCH_BYTES,
+                                       fe->slot3_arena_va, fe->slot3_arena_dsp, fp_dsp_ops(),
+                                       out_emb128, out_lm5_opt, out_has_lm5_opt);
+    } else {
+        fn_rc = z8_facenp_infer_e2e_v2(fe->facenp_ptr, fe->facenp_bytes, fe->facenp_dsp_va, rgb_buf,
+                                       stem_scr, Z8_FACENP_STEM_SCRATCH_BYTES,
+                                       fe->slot3_arena_va, fe->slot3_arena_dsp, fp_dsp_ops(),
+                                       out_emb128, out_lm5_opt, out_has_lm5_opt);
     }
-    return z8_facenp_infer_e2e_v2(fe->facenp_ptr, fe->facenp_bytes, fe->facenp_dsp_va, rgb_buf,
-                                  stem_scr, Z8_FACENP_STEM_SCRATCH_BYTES,
-                                  fe->slot3_arena_va, fe->slot3_arena_dsp, fp_dsp_ops(),
-                                  out_emb128, out_lm5_opt, out_has_lm5_opt);
+#ifndef Z8_FACEPRIO_HOST_TEST
+    if (track_fn) {
+        uint64_t tfn_1 = w_now_us();
+        z8_fhb1_on_facenp_done((tfn_1 >= tfn_0) ? (uint32_t)(tfn_1 - tfn_0) : 0u, fn_rc == Z8_FACENP_OK);
+    }
+#endif
+    return fn_rc;
 }
 
 /* ============================================================================
@@ -4998,19 +5147,27 @@ static FP_463_CORE void fp_audit_gallery_facenp_trust(
 ) {
     if (!t) return;
     if (!gal_loaded || !gal || gal->magic != Z8_FACE_GALLERY_V2_MAGIC) {
-        t->person_fn_valid_mask = 0u;
-        t->a1a_primary_active   = t->facenp_pcs_bad ? 1u : 0u;
+        t->person_fn_valid_mask    = 0u;
+        t->person_a1a_valid_mask   = 0xFFu;
+        t->person_land5_valid_mask = 0xFFu;
+        t->bundle_mismatch_flags   = 0u;
+        t->a1a_primary_active      = t->facenp_pcs_bad ? 1u : 0u;
         return;
     }
     if (!force &&
         t->gal_audit_crc == gal->crc32 &&
         t->gal_audit_fp == t->facenp_fp &&
+        t->gal_audit_a1a_fp == t->a1a_fp &&
+        t->gal_audit_land5_fp == t->land5_fp &&
         t->gal_audit_dim == t->facenp_emb_dim &&
         t->gal_audit_pcs_bad == t->facenp_pcs_bad) {
         return;
     }
 
     uint8_t valid_mask = 0u;
+    uint8_t a1a_valid_mask = 0u;
+    uint8_t l5_valid_mask = 0u;
+    uint32_t bundle_flags = 0u;
     uint8_t a1a_needed = t->facenp_pcs_bad ? 1u : 0u;
     uint32_t np = gal->person_count;
     if (np > Z8_ENROLL_MAX_UI_PERSONS) np = Z8_ENROLL_MAX_UI_PERSONS;
@@ -5024,9 +5181,12 @@ static FP_463_CORE void fp_audit_gallery_facenp_trust(
         if (!per->enabled || per->template_count == 0u) continue;
         uint32_t tcnt = (per->template_count <= Z8_FACE_V2_MAX_TEMPLATES)
                       ? (uint32_t)per->template_count : Z8_FACE_V2_MAX_TEMPLATES;
-        int fp_match = ((gal->model_fingerprint != 0u && gal->model_fingerprint == ffp) ||
-                        (gal->reserved[0] != 0u && gal->reserved[0] == ffp &&
-                         (gal->reserved[1] & (1u << p)) != 0u));
+        z8_face_bundle_audit_t ba;
+        z8_face_gallery_v2_audit_bundle(gal, p, ffp, t->a1a_fp, t->land5_fp, &ba);
+        bundle_flags |= ba.status_flags;
+        if (ba.a1a_match || t->a1a_fp == 0u) a1a_valid_mask |= (uint8_t)(1u << p);
+        if (ba.land5_match || t->land5_fp == 0u) l5_valid_mask |= (uint8_t)(1u << p);
+        int fp_match = (ba.fn_match != 0u) ? 1 : 0;
         int need_no_a1a = (!fp_match && gal->model_fingerprint == 0u && gal->reserved[0] == 0u);
         int fn_ok = global_ok && (fp_match || need_no_a1a);
         int has_a1a = 0;
@@ -5065,15 +5225,219 @@ static FP_463_CORE void fp_audit_gallery_facenp_trust(
         }
         if (need_no_a1a && has_a1a) fn_ok = 0;
         if (fn_ok && fn_cnt > 0u) valid_mask |= (uint8_t)(1u << p);
-        else if (has_a1a) a1a_needed = 1u;
+        else if (has_a1a && (a1a_valid_mask & (1u << p)) != 0u) a1a_needed = 1u;
     }
 
-    t->person_fn_valid_mask = valid_mask;
-    t->a1a_primary_active   = a1a_needed;
-    t->gal_audit_crc        = gal->crc32;
-    t->gal_audit_fp         = ffp;
-    t->gal_audit_dim        = t->facenp_emb_dim;
-    t->gal_audit_pcs_bad    = t->facenp_pcs_bad;
+    t->person_fn_valid_mask    = valid_mask;
+    t->person_a1a_valid_mask   = a1a_valid_mask;
+    t->person_land5_valid_mask = l5_valid_mask;
+    t->bundle_mismatch_flags   = bundle_flags;
+    t->a1a_primary_active      = a1a_needed;
+    t->gal_audit_crc           = gal->crc32;
+    t->gal_audit_fp            = ffp;
+    t->gal_audit_a1a_fp        = t->a1a_fp;
+    t->gal_audit_land5_fp      = t->land5_fp;
+    t->gal_audit_dim           = t->facenp_emb_dim;
+    t->gal_audit_pcs_bad       = t->facenp_pcs_bad;
+#ifndef Z8_FACEPRIO_HOST_TEST
+    {
+        volatile z8_async_af_telem_t *asy = z8_asy1_get();
+        if (asy) {
+            asy->ppl_bundle_mismatch_flags = bundle_flags;
+            asy->ppl_valid_masks_packed    = (uint32_t)valid_mask
+                                           | ((uint32_t)a1a_valid_mask << 8)
+                                           | ((uint32_t)l5_valid_mask << 16);
+            asy->ppl_facenp_fp_loaded      = ffp;
+            asy->ppl_a1a_fp_loaded         = t->a1a_fp;
+            asy->ppl_land5_fp_loaded       = t->land5_fp;
+        }
+    }
+#endif
+}
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(V71R7_HOST_TEST)
+#define FP_VAULT_MIG_SEC __attribute__((noinline, section(".face_vault.migrate.worker")))
+#else
+#define FP_VAULT_MIG_SEC __attribute__((noinline))
+#endif
+
+typedef struct fp_vault_mig_cb_ctx {
+    z8_fp_worker_ctx_t *ctx;
+    fp_facenp_env_t     fe;
+} fp_vault_mig_cb_ctx_t;
+
+static FP_VAULT_MIG_SEC int fp_vault_extract_facenp_cb(
+    void                   *user_ctx,
+    const uint16_t         *thumb_rgb565,
+    uint32_t                thumb_w,
+    uint32_t                thumb_h,
+    const Z8FaceSampleMeta *meta,
+    uint32_t                person_idx,
+    uint32_t                sample_slot,
+    uint32_t                target_facenp_fp,
+    uint32_t                target_embed_dim,
+    int8_t                 *out_embed
+) {
+    (void)meta;
+    (void)person_idx;
+    (void)sample_slot;
+    (void)target_facenp_fp;
+    fp_vault_mig_cb_ctx_t *mc = (fp_vault_mig_cb_ctx_t *)user_ctx;
+    if (!mc || !mc->ctx || !thumb_rgb565 || !out_embed ||
+        thumb_w < 32u || thumb_h < 32u ||
+        (target_embed_dim != 64u && target_embed_dim != 128u)) {
+        return -1;
+    }
+
+    z8_fp_worker_ctx_t *ctx = mc->ctx;
+    z8_fp_roi_slot_t *slot = &ctx->rois[5];
+    uint32_t dw = (thumb_w <= (uint32_t)Z8_FP_ROI_MAX_DIM) ? (thumb_w & ~1u) : ((uint32_t)Z8_FP_ROI_MAX_DIM & ~1u);
+    uint32_t dh = (thumb_h <= (uint32_t)Z8_FP_ROI_MAX_DIM) ? (thumb_h & ~1u) : ((uint32_t)Z8_FP_ROI_MAX_DIM & ~1u);
+    if (dw < 32u || dh < 32u) return -1;
+
+    fp_zero_bytes(&slot->local_req, sizeof(slot->local_req));
+    slot->roi_w     = (int32_t)dw;
+    slot->roi_h     = (int32_t)dh;
+    slot->roi_step  = 1;
+    slot->tear_flag = 0u;
+    slot->rot_mode  = 0u;
+    /* Invert Z8FaceVault's +30% portrait margin and -4% upward forehead shift */
+    slot->local_req.x0 = (int16_t)(((int32_t)dw * 12) / 100);
+    slot->local_req.y0 = (int16_t)(((int32_t)dh * 15) / 100);
+    slot->local_req.x1 = (int16_t)(((int32_t)dw * 88) / 100);
+    slot->local_req.y1 = (int16_t)(((int32_t)dh * 91) / 100);
+
+    for (uint32_t y = 0u; y < dh; ++y) {
+        uint32_t sy = (y * thumb_h) / dh;
+        const uint16_t *srow = thumb_rgb565 + (size_t)sy * (size_t)thumb_w;
+        uint8_t *yrow = slot->y_buf + (size_t)y * (size_t)dw;
+        uint8_t *urow = slot->uv_buf + (size_t)(y >> 1u) * (size_t)dw;
+        for (uint32_t x = 0u; x < dw; ++x) {
+            uint16_t px = srow[(x * thumb_w) / dw];
+            int32_t r5 = (int32_t)((px >> 11u) & 0x1Fu);
+            int32_t g6 = (int32_t)((px >> 5u)  & 0x3Fu);
+            int32_t b5 = (int32_t)(px & 0x1Fu);
+            int32_t r8 = (r5 << 3) | (r5 >> 2);
+            int32_t g8 = (g6 << 2) | (g6 >> 4);
+            int32_t b8 = (b5 << 3) | (b5 >> 2);
+            int32_t yv = (77 * r8 + 150 * g8 + 29 * b8 + 128) >> 8;
+            yrow[x] = (uint8_t)fp_clamp_i32(yv, 0, 255);
+            if (((y & 1u) == 0u) && ((x & 1u) == 0u)) {
+                int32_t uv = ((-43 * r8 - 85 * g8 + 128 * b8 + 128) >> 8) + 128;
+                int32_t vv = ((128 * r8 - 107 * g8 - 21 * b8 + 128) >> 8) + 128;
+                urow[x]      = (uint8_t)fp_clamp_i32(uv, 0, 255);
+                urow[x + 1u] = (uint8_t)fp_clamp_i32(vv, 0, 255);
+            }
+        }
+    }
+
+    z8_nv12_frame_t rframe;
+    fp_zero_bytes(&rframe, sizeof(rframe));
+    rframe.y_plane   = slot->y_buf;
+    rframe.uv_plane  = slot->uv_buf;
+    rframe.width     = dw;
+    rframe.height    = dh;
+    rframe.y_stride  = dw;
+    rframe.uv_stride = dw;
+
+    int8_t emb128[128];
+    int16_t lm5_tmp[10];
+    uint8_t has_lm5 = 0u;
+    int32_t l5_q8[10];
+    z8_sim_xform_q12_t xf;
+    uint8_t fmeta = 0u;
+    int fn_rc = fp_run_facenp_v2_or_v3(
+        ctx, &mc->fe, &rframe, slot, emb128, lm5_tmp, &has_lm5, l5_q8, &xf, &fmeta
+    );
+    if (fn_rc != Z8_FACENP_OK) return -2;
+
+    for (uint32_t d = 0u; d < target_embed_dim; ++d) {
+        out_embed[d] = emb128[d];
+    }
+    return 0;
+}
+
+static FP_VAULT_MIG_SEC void fp_maybe_auto_migrate_vault_0x9(
+    z8_fp_worker_ctx_t     *ctx,
+    volatile Z8AiHubState  *hub,
+    const z8_land5_model_t *land5_mdl,
+    const void             *facenp_ptr,
+    uint32_t                facenp_bytes
+) {
+    if (!ctx || !ctx->gal_v2_loaded || !facenp_ptr || facenp_bytes < 256u) return;
+    fp_463_tail_t *t = &ctx->t463;
+    if (t->facenp_pcs_bad != 0u || t->facenp_fp == 0u) return;
+    if ((t->bundle_mismatch_flags & (Z8_FACE_BAUDIT_LEGACY_UNBOUND | Z8_FACE_BAUDIT_FN_MISMATCH)) == 0u) {
+        return;
+    }
+
+    const Z8FaceVault *v64 = z8_face_vault_get(0);
+    if (!v64 || v64->hdr.magic != Z8_FACE_VAULT_MAGIC) return;
+
+    uint32_t sig32 = t->facenp_fp ^ ctx->gallery_v2.crc32 ^ v64->hdr.seq;
+    uint8_t  sig8  = (uint8_t)(((sig32 ^ (sig32 >> 8) ^ (sig32 >> 16) ^ (sig32 >> 24)) & 0x7Fu) | 0x80u);
+    if (t->_bundle_pad[0] == sig8) return; /* Already attempted on this exact (model, gallery, vault) tuple */
+
+    void    *slot3_va  = (void *)0;
+    uint32_t slot3_dsp = 0u;
+    uint32_t fn_dsp    = 0u;
+    if (hub) {
+        int is_vid = (w_read_photo_video_mode() != 0u) ? 1 : 0;
+        int vid_ok = (is_vid && fp_video_c2_live(hub)) ? 1 : 0;
+        if (is_vid && !vid_ok) return;
+        int rmode = vid_ok ? Z8_FACE_VIDEO_PREVIEW : 0;
+#ifdef Z8_FACEPRIO_HOST_TEST
+        z8_face_backend_choice_t bc = (fp_dsp_ops() != (const z8_facenp_dsp_ops_t *)0)
+                                    ? Z8_FACE_BACKEND_NEUPRO_XL
+                                    : z8_ai_select_face_backend(hub, (const z8_ai_loader_ops_t *)0, Z8_SUBJ_MODE_PEOPLE, rmode);
+#else
+        z8_face_backend_choice_t bc = z8_ai_select_face_backend(hub, (const z8_ai_loader_ops_t *)0, Z8_SUBJ_MODE_PEOPLE, rmode);
+#endif
+        if (bc != Z8_FACE_BACKEND_NEUPRO_XL) return;
+        if (fp_get_slot3_arena(&slot3_va, &slot3_dsp) != 0 || !slot3_va) return;
+        fn_dsp = slot3_dsp + hub->slots[Z8_AI_SLOT_FACENP].target_offset;
+    } else {
+        return;
+    }
+
+    t->_bundle_pad[0] = sig8;
+
+    fp_vault_mig_cb_ctx_t cb_ctx;
+    fp_zero_bytes(&cb_ctx, sizeof(cb_ctx));
+    cb_ctx.ctx                = ctx;
+    cb_ctx.fe.land5_mdl       = land5_mdl;
+    cb_ctx.fe.facenp_ptr      = facenp_ptr;
+    cb_ctx.fe.facenp_bytes    = facenp_bytes;
+    cb_ctx.fe.facenp_dsp_va   = fn_dsp;
+    cb_ctx.fe.slot3_arena_va  = slot3_va;
+    cb_ctx.fe.slot3_arena_dsp = slot3_dsp;
+
+    P0VaultReadOnlyView vview;
+    p0_vault_view_from_v64(v64, &vview);
+
+    P0VaultMigrateCfg mcfg;
+    fp_zero_bytes(&mcfg, sizeof(mcfg));
+    mcfg.target_facenp_fp           = t->facenp_fp;
+    mcfg.target_a1a_fp              = t->a1a_fp;
+    mcfg.target_land5_fp            = t->land5_fp;
+    mcfg.target_embed_dim           = (uint32_t)t->facenp_emb_dim;
+    mcfg.migrate_shadow_slots       = 1u;
+    mcfg.allow_partial_on_vault_crc = 1u;
+    mcfg.force_remigrate            = 0u;
+
+    P0VaultMigrateReport mrep;
+    int mrc = p0_vault_auto_migrate_run(
+        &ctx->gallery_v2, &vview, &mcfg,
+        fp_vault_extract_facenp_cb, &cb_ctx,
+        &ctx->gallery_v2, &mrep
+    );
+    if ((mrc == (int)P0_MIG_OK || mrc == (int)P0_MIG_PARTIAL) && mrep.vips_migrated > 0u) {
+        fp_cand_cache_clear(t);
+        fp_audit_gallery_facenp_trust(t, &ctx->gallery_v2, ctx->gal_v2_loaded, 1);
+#ifndef Z8_FACEPRIO_HOST_TEST
+        __atomic_fetch_or(&z8_nf_ctrl()->save_dirty_mask, Z8_NF_SAVE_FACEGAL, __ATOMIC_RELEASE);
+#endif
+    }
 }
 
 /* Loose cold acquisition needs at least one standard-strength score.
@@ -5119,6 +5483,10 @@ static FP_463_PRIM int fp_run_a1a_on_roi(
     if (!ctx || !a1a_mdl || !roi_frame || !slot || !out_a1a_emb128) return -1;
     fp_zero_bytes(out_a1a_emb128 + 64u, 64u);
     int rc = -1;
+#ifndef Z8_FACEPRIO_HOST_TEST
+    int track_a1a = z8_bhaf_people_serial_active();
+    uint64_t ta_0 = track_a1a ? w_now_us() : 0u;
+#endif
 #if !defined(Z8_FACEPRIO_HOST_TEST) || defined(Z8_FACENP_V3_USE_REAL_SIM_ALIGN)
     if (have_l5_lm && l5_lm_q8 != (const int32_t *)0) {
         if (z8_nv12_sim_align_64x64_rgb0(roi_frame, l5_lm_q8, ctx->crop_buf_16k, (z8_sim_xform_q12_t *)0) == 0) {
@@ -5141,6 +5509,12 @@ static FP_463_PRIM int fp_run_a1a_on_roi(
             rc = z8_a1a_infer_neon(a1a_mdl, ctx->crop_buf_16k, ctx->a1a_ws, Z8_A1A_SCRATCH_BYTES, out_a1a_emb128);
         }
     }
+#ifndef Z8_FACEPRIO_HOST_TEST
+    if (track_a1a) {
+        uint64_t ta_1 = w_now_us();
+        z8_fhb1_on_a1a_done((ta_1 >= ta_0) ? (uint32_t)(ta_1 - ta_0) : 0u, rc == 0);
+    }
+#endif
     if (rc == 0) {
         ctx->a1a_runs++;
         ctx->t463.telem_a1a_checks++;
@@ -5514,7 +5888,8 @@ static FP_P0_REID_SEC void fp_p0_reid_sync_cfg(
     volatile const z8_faceprio_state_t *st,
     volatile Z8AiUiState               *ui,
     uint32_t                            multi_vip_policy,
-    int32_t                             base_thresh
+    int32_t                             base_thresh,
+    int                                 a1a_only
 ) {
     if (!ctx) return;
     ctx->p0_probed_mask     = 0u;
@@ -5573,23 +5948,23 @@ static FP_P0_REID_SEC void fp_p0_reid_sync_cfg(
     }
 
     if (!has_override) {
-        /* Always recompute sensitivity-linked thresholds cleanly so switching Strict <-> Standard <-> Loose
-         * or leaving an external P0_REID_MBOX override never leaves stale thresholds behind. */
+        /* Recompute sensitivity-linked thresholds cleanly; use A1A-calibrated
+         * table when pure-A1A runs (Video / Core 2 OFF), keeping Photo FACENP
+         * thresholds identical. Indexed [a1a_only][sens: LOOSE=0/STD=1/STRICT=2][lock,track,reacq]. */
+        static const int16_t k_p0_thr[2][3][3] = {
+            { { 13107, 11796, 13107 }, { P0_DEF_T_LOCK_Q15, P0_DEF_T_TRACK_Q15, P0_DEF_T_REACQ_Q15 }, { 17695, 12780, 15073 } },
+            { { 12452, 10486, 11796 }, { 13762,             11141,              12780              }, { 15728, 12452, 14418 } }
+        };
         uint32_t sens = ui ? __atomic_load_n(&ui->fp_sensitivity, __ATOMIC_ACQUIRE) : Z8_FP_SENS_STANDARD;
-        int32_t def_lock  = P0_DEF_T_LOCK_Q15;  /* Standard: 0.460 */
-        int32_t def_track = P0_DEF_T_TRACK_Q15; /* Standard: 0.360 */
-        int32_t def_reacq = P0_DEF_T_REACQ_Q15; /* Standard: 0.420 */
-        if (sens == Z8_FP_SENS_STRICT) {
-            def_lock  = 17695; /* Strict: 0.540 */
-            def_track = 12780; /* Strict: 0.390 (gentle hysteresis) */
-            def_reacq = 15073; /* Strict: 0.460 */
-        } else if (sens == Z8_FP_SENS_LOOSE) {
-            def_lock  = 13107; /* Loose:  0.400 */
-            def_track = 11796; /* Loose:  0.360 */
-            def_reacq = 13107; /* Loose:  0.400 (clamped <= t_lock) */
-        }
-        int32_t eff_lock = def_lock;
-        if (base_thresh != Z8_FP_DEFAULT_SIM_THRESH_Q15 && base_thresh >= 6554 && base_thresh <= 30000) {
+        uint32_t si = (sens < 3u) ? sens : Z8_FP_SENS_STANDARD;
+        uint32_t bi = a1a_only ? 1u : 0u;
+        int32_t def_lock  = k_p0_thr[bi][si][0];
+        int32_t def_track = k_p0_thr[bi][si][1];
+        int32_t def_reacq = k_p0_thr[bi][si][2];
+        int32_t eff_lock  = def_lock;
+        if (base_thresh != Z8_FP_DEFAULT_SIM_THRESH_Q15 &&
+            (!a1a_only || base_thresh != (int32_t)k_p0_thr[0][si][0]) &&
+            base_thresh >= 6554 && base_thresh <= 30000) {
             eff_lock = base_thresh;
         }
         if (def_reacq > eff_lock)  def_reacq = eff_lock;
@@ -5864,12 +6239,24 @@ static FP_P0_REID_SEC void fp_p0_reid_step_and_publish(
     tin.gyro_state = a->gyro_is_pan ? (uint8_t)P0_GYRO_PAN : (uint8_t)P0_GYRO_STATIC;
     tin.face_count = (uint8_t)n;
     tin.faces      = (n > 0u) ? obs : (const p0_face_obs_t *)0;
+#ifndef Z8_FACEPRIO_HOST_TEST
+    p0_body_obs_t body_obs[Z8_P0_BODY_MBOX_MAX_CANDS];
+    uint32_t n_bodies = z8_fhb1_fill_p0_body_obs(&ctx->p0_reid, body_obs, Z8_P0_BODY_MBOX_MAX_CANDS, a->now_us);
+    tin.body_count = (uint8_t)n_bodies;
+    tin.bodies     = (n_bodies > 0u) ? body_obs : (const p0_body_obs_t *)0;
+    if (z8_fhb1_fc2z_is_active()) {
+        tin.tick_flags |= P0_TICK_FLAG_HD_ZOOM_ACTIVE;
+    }
+#endif
 
     uint8_t prev_p0_state = ctx->p0_reid.state;
     p0_reid_fsm_step(&ctx->p0_reid, &tin, out);
     ctx->p0_boost_gids[0] = out->boost_gids[0];
     ctx->p0_boost_gids[1] = out->boost_gids[1];
     fp_p0_reid_publish_mbox(ctx, a->db_frame_id, a->now_us, a->tick_epoch, prev_p0_state, out);
+#ifndef Z8_FACEPRIO_HOST_TEST
+    z8_fhb1_publish_p0_body_telem(&ctx->p0_reid, out, a->now_us);
+#endif
 }
 
 static FP_P0_REID_SEC void fp_p0_reid_on_empty_frame(
@@ -6167,10 +6554,16 @@ static int fp_cpu1_worker_tick_body(
     const z8_a1a_model_t   *a1a_mdl      = hm.a1a_mdl;
     const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
 
-    /* 4.63 P0-1c / P0-2b: Runtime FACENP pcs<=16 hardware safety audit + RAM-only gallery trust audit */
+    /* 4.63 P0-1c / P0-2b + Composite Bundle Guard (FACENP + A1A + LAND5) */
     fp_463_tail_t *t = &ctx->t463;
+    t->a1a_fp   = a1a_mdl ? a1a_mdl->model_fingerprint : 0u;
+    t->land5_fp = land5_mdl ? land5_mdl->model_fingerprint : 0u;
     fp_refresh_facenp_audit(t, hub, facenp_ptr, facenp_bytes);
     fp_audit_gallery_facenp_trust(t, &ctx->gallery_v2, ctx->gal_v2_loaded, 0);
+    if (t->facenp_pcs_bad == 0u && facenp_ptr != (const void *)0 &&
+        (t->bundle_mismatch_flags & (Z8_FACE_BAUDIT_LEGACY_UNBOUND | Z8_FACE_BAUDIT_FN_MISMATCH)) != 0u) {
+        fp_maybe_auto_migrate_vault_0x9(ctx, hub, land5_mdl, facenp_ptr, facenp_bytes);
+    }
     if (t->facenp_pcs_bad != 0u) {
         facenp_is_v2 = 0; /* Never use FN96 eye head from an overflowed FACENP.BIN! */
     }
@@ -6235,22 +6628,46 @@ static int fp_cpu1_worker_tick_body(
         cv_h = (int32_t)tap.height;
     }
 
+    /* Wave 2 FACENP_V2 'FN96' eye refinement runs in Photo+People mode only */
+    int is_video_mode = (w_read_photo_video_mode() != 0u) ? 1 : 0;
+    int32_t og_lv_h = (is_video_mode && w_is_open_gate_3x2()) ? (int32_t)tap.height : 0;
+
     z8_face_coord_cfg_t coord_cfg;
-    if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, 0)) {
+    if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, og_lv_h)) {
         return -5;
     }
     coord_cfg.rot_mode = w_read_camera_rot_mode();
-
-    /* Wave 2 FACENP_V2 'FN96' eye refinement runs in Photo+People mode only */
-    int is_video_mode = (w_read_photo_video_mode() != 0u) ? 1 : 0;
     int non_people = ((db->detector_flags[2] | db->detector_flags[3]) != 0u) ||
                      (hub && __atomic_load_n(&hub->router_reserved[Z8_AI_ROUTER_RES_AUTO_HOLD], __ATOMIC_ACQUIRE) > 0u);
+    int preview = is_video_mode && fp_movie_preview();
+    int video_c2_live = (is_video_mode && hub && facenp_usable &&
+                         t->facenp_emb_dim == Z8_FACENP_V3_EMB_DIM &&
+                         fp_video_c2_live(hub)) ? 1 : 0;
+    if (!preview) ctx->preview_next_xl_us = 0;
+    if (ctx->was_video != is_video_mode) {
+        ctx->was_video = (uint8_t)is_video_mode;
+        ctx->last_human_us = 0;
+        ctx->dv_pending_person = -1;
+        ctx->dv_prop_count = ctx->dv_prop_cursor = ctx->dv_confirm_streak = 0;
+        fp_clear_dv_mbox(w_dv_mbox());
+        fp_cand_cache_clear(t);
+    }
     int w2_fn96_photo_people = (w2_fn96_want && !non_people && !is_video_mode);
 
     z8_face_geom_result_t geom_res[Z8_FP_MAX_ROIS_PER_TICK];
     uint32_t cand_count = z8_face_geom_collect_all(
         db, &coord_cfg, geom_res, Z8_FP_MAX_ROIS_PER_TICK, hub
     );
+#ifndef Z8_FACEPRIO_HOST_TEST
+    if (!is_video_mode && !non_people) {
+        z8_fhb1_apply_fc2z_to_geom(
+            db_frame_id, coord_cfg.rot_mode, tap.width, tap.height, geom_res, &cand_count, Z8_FP_MAX_ROIS_PER_TICK
+        );
+        if (reid_want) {
+            z8_fhb1_ensure_bodynp_probes(db, w_now_us(), ctx->p0_reid.active_gid);
+        }
+    }
+#endif
 
     z8_fp_dv_mbox_t dv_cur;
     int dv_live = fp_snapshot_dv_mbox(w_dv_mbox(), &dv_cur);
@@ -6271,13 +6688,13 @@ static int fp_cpu1_worker_tick_body(
     /* Allow fresh probes, never a cached identity, after a human vanishes.
      * No scans on cold empty scenes, non-people modes, or after eight seconds. */
     uint64_t human_now = w_now_us();
-    if (!reid_want || non_people || is_video_mode || !has_gal)
+    if (!reid_want || non_people || !has_gal)
         ctx->last_human_us = 0;
     else if (cand_count || has_head_only)
         ctx->last_human_us = human_now;
     int reacquire = !cand_count && !has_head_only && !dv_live &&
                     ctx->last_human_us && human_now >= ctx->last_human_us &&
-                    human_now - ctx->last_human_us <= UINT64_C(8000000);
+                    human_now - ctx->last_human_us <= (is_video_mode ? UINT64_C(2000000) : UINT64_C(8000000));
     if (cand_count == 0u) {
         ctx->prev_gid_count      = 0u;
         t->active_gid_rej_streak = 0u;
@@ -6395,6 +6812,11 @@ static int fp_cpu1_worker_tick_body(
             min_interval_us = Z8_FP_BACKOFF_CADENCE_US;
         }
     }
+    /* Keep the slower 120 Hz and miss-backoff cadences intact.
+     * j10: When Core 2 is live in Video (Preview & REC), run full Photo adaptive cadence;
+     * keep the 100 ms recording floor only during A1A-only fallback when Core 2 is offline. */
+    if (is_video_mode && !preview && !video_c2_live && min_interval_us < UINT64_C(100000))
+        min_interval_us = UINT64_C(100000);
     if (min_interval_us > 0u && ctx->has_reid_run != 0u &&
         now >= ctx->last_reid_run_us && (now - ctx->last_reid_run_us) < min_interval_us) {
         return 0;
@@ -6420,7 +6842,7 @@ static int fp_cpu1_worker_tick_body(
         dv_extra_req.leye_x = dv_extra_req.leye_y = 0;
         dv_extra_req.reye_x = dv_extra_req.reye_y = 0;
         dv_extra_gid = Z8_FP_ROI_GID_DV_SCOUT;
-    } else if (dv_track_need) {
+    } else if (dv_track_need && (!is_video_mode || video_c2_live || !cand_count)) {
         int32_t pcx = fp_clamp_i32((int32_t)dv_cur.cx + ((int32_t)dv_cur.vx_q2 >> 2), 8, cv_w - 8);
         int32_t pcy = fp_clamp_i32((int32_t)dv_cur.cy + ((int32_t)dv_cur.vy_q2 >> 2), 8, cv_h - 8);
         fp_cv_to_lv_crop_req(&coord_cfg, pcx, pcy, dv_cur.w, dv_cur.h, &dv_extra_req);
@@ -6433,6 +6855,12 @@ static int fp_cpu1_worker_tick_body(
     int solo_scout_tick = (want_scout_thumb != 0) ||
                           (dv_prop_queued != 0 && ctx->dv_scout_yielded != 0u);
     uint32_t max_copy = ctx->is_120hz_halfpress ? Z8_FP_MAX_COPY_120HZ : Z8_FP_MAX_COPY_NORMAL;
+    /* j10: Match Photo 2-crop sweep when Core 2 is live in Video (under the same 300 us POOL_MUTEX
+     * budget + dynamic pre-ROI#1 yield); keep 1-crop cap only during A1A-only fallback. */
+    if (is_video_mode && !video_c2_live) {
+        max_copy = 1u;
+        if (dv_extra_gid < -1) solo_scout_tick = 1;
+    }
     int p0_need_dual_probe = (ctx->p0_reid.cross_window_active != 0u ||
                               ctx->p0_reid.state == (uint8_t)P0_STATE_CONFLICT_PAUSE) ? 1 : 0;
     if ((dv_extra_gid < -1 || (rank0_steady && !p0_need_dual_probe)) && max_copy > 1u) {
@@ -6572,6 +7000,9 @@ static int fp_cpu1_worker_tick_body(
             uint64_t now_s = w_now_us();
             uint64_t el_s  = (now_s >= lock_t0) ? (now_s - lock_t0) : 0ULL;
             int32_t s_step = (int32_t)tap.width / 96;
+            /* Width alone yields an oversized crop on wide movie taps. */
+            if (is_video_mode && s_step > (int32_t)tap.height / 64)
+                s_step = (int32_t)tap.height / 64;
             if (s_step >= 1 && (el_s + 185ULL) < Z8_FP_LOCK_BUDGET_US &&
                 (int32_t)tap.height >= 64 * s_step) {
                 int32_t s_rx0 = (((int32_t)tap.width  - 96 * s_step) >> 1) & ~1;
@@ -6640,12 +7071,21 @@ static int fp_cpu1_worker_tick_body(
     uint32_t slot3_arena_dsp = 0u;
     uint32_t facenp_dsp_va   = 0u;
 
+    /* j10: Video Preview & REC run FACENP V3 + A1A dual-engine on every tick at Photo cadence
+     * whenever Core 2 is live (kept on by 0x40FEBC68/88); fall back cleanly to j9 pure-A1A when off. */
+    int video_xl = (video_c2_live && reid_want && facenp_usable &&
+                    t->facenp_emb_dim == Z8_FACENP_V3_EMB_DIM &&
+                    a1a_mdl != (const z8_a1a_model_t *)0 &&
+                    land5_mdl != (const z8_land5_model_t *)0) ? 1 : 0;
+    ctx->preview_next_xl_us = 0;
     if (hub) {
-        /* r110: Run full FACENP_V2 (NeuPro-XL) in Photo mode even when Nikon Subject Detection
-         * is set to Auto (detector_flags[2|3]!=0), whenever human faces are present and FACENP is loaded! */
+        int route_mode = video_xl ? Z8_FACE_VIDEO_PREVIEW : is_video_mode;
+        /* r110/j10: Run full FACENP (NeuPro-XL) in Photo and Video even when Subject Detection
+         * is set to Auto whenever human faces are present and FACENP is loaded!
+         * (In Video mode Hook 2 masks Slot 31/32 off, so Core 2 has zero Auto contention.) */
         int force_auto = (__atomic_load_n(&hub->router_reserved[Z8_AI_ROUTER_RES_AUTO_HOLD], __ATOMIC_ACQUIRE) > 0u) ? 1 : 0;
-        int use_people_xl = (!force_auto && !is_video_mode &&
-                             (!non_people || (facenp_ptr != (const void *)0 && cand_count <= 1u))) ? 1 : 0;
+        int use_people_xl = (!force_auto && (!is_video_mode || video_xl) &&
+                             (!non_people || (facenp_ptr != (const void *)0 && (is_video_mode || cand_count <= 1u)))) ? 1 : 0;
         z8_subject_detect_mode_t subj_mode =
             use_people_xl ? Z8_SUBJ_MODE_PEOPLE : Z8_SUBJ_MODE_AUTO;
 #ifdef Z8_FACEPRIO_HOST_TEST
@@ -6654,12 +7094,12 @@ static int fp_cpu1_worker_tick_body(
             backend_choice = Z8_FACE_BACKEND_NEUPRO_XL;
         } else {
             backend_choice = z8_ai_select_face_backend(
-                hub, (const z8_ai_loader_ops_t *)0, subj_mode, is_video_mode
+                hub, (const z8_ai_loader_ops_t *)0, subj_mode, route_mode
             );
         }
 #else
         backend_choice = z8_ai_select_face_backend(
-            hub, (const z8_ai_loader_ops_t *)0, subj_mode, is_video_mode
+            hub, (const z8_ai_loader_ops_t *)0, subj_mode, route_mode
         );
 #endif
         if (backend_choice == Z8_FACE_BACKEND_NEUPRO_XL && facenp_ptr != (const void *)0) {
@@ -6698,17 +7138,18 @@ static int fp_cpu1_worker_tick_body(
     int32_t base_thresh = (st->sim_thresh_q15 > 0) ? st->sim_thresh_q15 : Z8_FP_DEFAULT_SIM_THRESH_Q15;
     int32_t margin      = (st->margin_q15 >= 0)    ? st->margin_q15     : Z8_FP_DEFAULT_MARGIN_Q15;
     int do_reid = (is_reid_mode && has_gal && roi_ok_count >= 1u);
-    if (do_reid) {
-        fp_p0_reid_sync_cfg(ctx, st, ui, multi_vip_policy, base_thresh);
-    }
     int32_t a1a_dual_floor  = 11796;
     int32_t a1a_primary_thr = 13762;
     fp_a1a_thresholds_for_sens(ui, &a1a_dual_floor, &a1a_primary_thr);
     int want_path_a_reid = (do_reid && facenp_usable &&
                             (!ctx->gal_v2_loaded || t->person_fn_valid_mask != 0u)) ? 1 : 0;
-    int run_path_a = (backend_choice == Z8_FACE_BACKEND_NEUPRO_XL &&
+    int run_path_a = ((!is_video_mode || video_xl) && backend_choice == Z8_FACE_BACKEND_NEUPRO_XL &&
                       facenp_usable && slot3_arena_va != (void *)0 &&
                       (want_path_a_reid || w2_fn96_photo_people)) ? 1 : 0;
+    if (do_reid) {
+        int a1a_only = (!run_path_a && a1a_mdl != (const z8_a1a_model_t *)0) ? 1 : 0;
+        fp_p0_reid_sync_cfg(ctx, st, ui, multi_vip_policy, base_thresh, a1a_only);
+    }
 
     /* Compact DV_TRACK/DV_SCOUT best holder + single-face auto-learn/verify holder (replaces 1 KiB fmatches[6]!) */
     typedef struct fp_dv_cand_match {
@@ -6843,7 +7284,7 @@ static int fp_cpu1_worker_tick_body(
                 }
             } else {
                 if (hub) {
-                    if (non_people && prev_hub_brk == 0u && prev_slot_brk == 0u &&
+                    if (!is_video_mode && non_people && prev_hub_brk == 0u && prev_slot_brk == 0u &&
                         hub->reserved_tail[26] == 0u) {
                         hub->reserved_tail[30]      = 0u;
                         hub->router_breaker_tripped = 0u;
@@ -6960,12 +7401,18 @@ static int fp_cpu1_worker_tick_body(
                 roi_a1a_chk   = 1u;
                 roi_ft_flags |= (uint16_t)Z8_FP_FTF_A1A_CHECKED;
                 if (ctx->gal_v2_loaded != 0u || (gal != (const z8_face_gallery_t *)0 && !fn_ran)) {
+                    int32_t match_a1a_thr = a1a_primary_thr;
+                    if (!fn_ran && ctx->p0_reid.state == (uint8_t)P0_STATE_LOCKED &&
+                        slot->group_id >= 0 && slot->group_id == ctx->p0_reid.active_gid &&
+                        (int32_t)ctx->p0_reid.cfg.t_track_q15 < match_a1a_thr) {
+                        match_a1a_thr = (int32_t)ctx->p0_reid.cfg.t_track_q15;
+                    }
                     z8_face_v2_match_t ma;
                     if (ctx->gal_v2_loaded != 0u) {
-                        fp_match_v2_masked(&ctx->gallery_v2, 0xFFu, a1a_emb, Z8_FACE_TAG_BACKEND_A1A,
-                                           a1a_primary_thr, margin, &ma);
+                        fp_match_v2_masked(&ctx->gallery_v2, t->person_a1a_valid_mask, a1a_emb, Z8_FACE_TAG_BACKEND_A1A,
+                                           match_a1a_thr, margin, &ma);
                     } else {
-                        fp_match_v1_as_v2(gal, a1a_emb, a1a_primary_thr, margin, &ma);
+                        fp_match_v1_as_v2(gal, a1a_emb, match_a1a_thr, margin, &ma);
                     }
                     roi_a1a_person = ma.person_idx;
                     roi_a1a_sim    = ma.best_sim_q15;
@@ -7135,6 +7582,12 @@ static int fp_cpu1_worker_tick_body(
 
     /* Phase 3 Pre-Publish Epoch & Quiesce Fence:
      * Never overwrite QUIESCE_AF, RESET_TRACK, or REID->OFF mode transitions with an in-flight tick! */
+    if ((w_read_photo_video_mode() != 0u) != is_video_mode) {
+        ctx->preview_next_xl_us = 0;
+        fp_cand_cache_clear(t);
+        fp_clear_dv_mbox(w_dv_mbox());
+        return 0;
+    }
     int allow_reid_pub = do_reid && (w_read_reset_epoch() == tick_epoch) && w_fp_nf_enabled(st, 1);
     int allow_w2_pub   = w2_fn96_photo_people && (w_read_reset_epoch() == tick_epoch) && w_fp_nf_enabled(st, 0);
     if ((do_reid && !allow_reid_pub) || (!do_reid && w2_fn96_photo_people && !allow_w2_pub)) {
@@ -7540,7 +7993,7 @@ static int fp_cpu1_worker_tick_body(
          * Never auto-learn when 2+ faces are present in frame! */
         if (cand_count == 1u && z8_enroll_shared_state()->check_result!=1u &&
             best_gid >= 0 && best_person >= 0 && best_person < (int32_t)Z8_ENROLL_MAX_UI_PERSONS &&
-            roi_geom_idx[0] < cand_count && single_fn_valid != 0u && single_gid == best_gid &&
+            !is_video_mode && roi_geom_idx[0] < cand_count && single_fn_valid != 0u && single_gid == best_gid &&
             allow_al_cadence && a1a_mdl != (const z8_a1a_model_t *)0 &&
             land5_mdl != (const z8_land5_model_t *)0 && ctx->gal_v2_loaded != 0u &&
             ui && ui->enroll_reserved[Z8_AI_UI_RES_AUTO_LEARN_ON] != 0u &&
@@ -7985,6 +8438,148 @@ static int fp_birdnp_worker_tick_body(volatile z8_faceprio_state_t *st,
     }
 
 }
+
+#ifndef Z8_FACEPRIO_HOST_TEST
+/* Split-strip Layer 0 HD copy helpers for Core 2 HD Birds / People / Auto (placed in .core2_hd).
+ * In 16:9 Video (pv != 0 && !OpenGate3:2), L0_TAP is 1024x682 / 1280x852 with symmetric top/bottom
+ * black letterbox bars (52 px / 66 px); expose the active 16:9 height and offset src_y0 by bar_y so
+ * both FACE_C2 (Slot 36) and BODYNP crop exact active pixels without vertical shift! */
+static inline void fp_l0_active_vert_geom(
+    uint32_t tap_w, uint32_t tap_h,
+    uint32_t *out_active_h, int32_t *out_bar_y
+) {
+    uint32_t ah = tap_h;
+    int32_t  by = 0;
+    if (w_read_photo_video_mode() != 0u && !w_is_open_gate_3x2()) {
+        uint32_t h16 = ((tap_w * 9u) / 16u) & ~1u;
+        if (tap_h > h16 + 8u && h16 >= 256u) {
+            ah = h16;
+            by = (int32_t)(((tap_h - h16) / 2u) & ~1u);
+        }
+    }
+    if (out_active_h) *out_active_h = ah;
+    if (out_bar_y)    *out_bar_y    = by;
+}
+
+__attribute__((section(".core2_hd"), noinline))
+int z8_fp_bird_snapshot_l0(
+    uint32_t *out_seq, uint32_t *out_w, uint32_t *out_h,
+    uint32_t *out_cv_fid, int32_t *out_cv_w, int32_t *out_cv_h
+) {
+    volatile z8_faceprio_state_t *st = w_fp_state();
+    if (!st || st->magic != Z8_FACEPRIO_STATE_MAGIC) return 0;
+    z8_l0_tap_slot_t tap;
+    if (!fp_snapshot_l0_tap(&st->l0_tap, &tap)) return 0;
+    if (tap.width < 384u || tap.height < 256u ||
+        tap.y_stride < tap.width || tap.uv_stride < tap.width ||
+        tap.y_raw == 0u || tap.uv_raw == 0u) return 0;
+    uint32_t active_h = tap.height;
+    fp_l0_active_vert_geom(tap.width, tap.height, &active_h, (int32_t *)0);
+    const z8_subject_db_t *db = w_subject_db();
+    int32_t cw = 0, ch = 0;
+    w_get_cv_dims(&cw, &ch);
+    if (cw <= 0 || ch <= 0) { cw = 384; ch = 256; }
+    uint32_t fb_fid = db ? db->frame_id : 0u;
+    uint32_t sfid = fp_read_l0_source_cv_fid(tap.seq, tap.y_raw, fb_fid);
+    if (out_seq) *out_seq = tap.seq;
+    if (out_w) *out_w = tap.width;
+    if (out_h) *out_h = active_h;
+    if (out_cv_fid) *out_cv_fid = sfid;
+    if (out_cv_w) *out_cv_w = cw;
+    if (out_cv_h) *out_cv_h = ch;
+    return 1;
+}
+
+__attribute__((section(".core2_hd"), noinline))
+uint8_t *z8_fp_bird_get_strip_scratch(void) {
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
+    return ctx ? (uint8_t *)ctx->a1a_ws : (uint8_t *)0;
+}
+
+__attribute__((section(".core2_hd"), noinline))
+int z8_fp_bird_copy_strip_nv12_hd(
+    uint32_t  expect_tap_seq,
+    int32_t   src_x0, int32_t src_y0, int32_t src_w, int32_t src_h,
+    uint32_t  dst_w,  uint32_t dst_h,
+    int32_t   strip_y0, int32_t strip_h,
+    uint8_t  *out_y, uint8_t *out_uv,
+    uint32_t *out_hold_us
+) {
+    if (out_hold_us) *out_hold_us = 0u;
+    if (!out_y || !out_uv || src_w <= 0 || src_h <= 0 ||
+        dst_w < 32u || dst_w > 640u || (dst_w & 1u) != 0u ||
+        dst_h < 32u || dst_h > 480u || (dst_h & 1u) != 0u ||
+        strip_h <= 0 || strip_h > 64 || (strip_h & 1) != 0 ||
+        (dst_w * (uint32_t)strip_h) > 32768u) {
+        return 0;
+    }
+    volatile z8_faceprio_state_t *st = w_fp_state();
+    if (!st || st->magic != Z8_FACEPRIO_STATE_MAGIC) return 0;
+    z8_l0_tap_slot_t tap;
+    if (!fp_snapshot_l0_tap(&st->l0_tap, &tap) || tap.seq != expect_tap_seq) return 0;
+    if (!w_pool_lock_timed(Z8_FP_POOL_LOCK_WAIT_MS)) {
+        st->reserved[Z8_FP_RES_LOCK_SKIPS]++;
+        return 0;
+    }
+    uint64_t lock_t0 = w_now_us();
+    int ok = 0;
+    int32_t fw = (int32_t)tap.width, fh = (int32_t)tap.height;
+    uint32_t y_stride = tap.y_stride, uv_stride = tap.uv_stride;
+    if (w_pool_owns_source((uintptr_t)tap.y_raw) && st->l0_tap.seq == expect_tap_seq) {
+        uintptr_t y_cpu  = fp_resolve_cached_plane((uintptr_t)tap.y_raw,  (size_t)fh * (size_t)y_stride);
+        uintptr_t uv_cpu = fp_resolve_cached_plane((uintptr_t)tap.uv_raw, (size_t)(fh >> 1) * (size_t)uv_stride);
+        const uint8_t *ys = (const uint8_t *)(y_cpu ? y_cpu : (uintptr_t)tap.y_raw);
+        const uint8_t *us = (const uint8_t *)(uv_cpu ? uv_cpu : (uintptr_t)tap.uv_raw);
+        int32_t bar_y = 0;
+        fp_l0_active_vert_geom(tap.width, tap.height, (uint32_t *)0, &bar_y);
+        int32_t eff_y0 = src_y0 + bar_y;
+        int32_t sx0 = fp_clamp_i32(src_x0, 0, fw - 2);
+        int32_t sw  = fp_clamp_i32(src_w, 2, fw - sx0);
+        int32_t dh_i = (int32_t)dst_h;
+        if (y_cpu && uv_cpu) {
+            for (int32_t y = 0; y < strip_h; ++y) {
+                int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
+                fp_dc_ivac_range_nb(y_cpu + (size_t)sy * (size_t)y_stride + (size_t)sx0, (size_t)sw);
+                if ((y & 1) == 0) {
+                    int32_t suy = sy >> 1;
+                    fp_dc_ivac_range_nb(uv_cpu + (size_t)suy * (size_t)uv_stride + (size_t)(sx0 & ~1), (size_t)((sw + 1) & ~1));
+                }
+            }
+            w_dsb_sy();
+        }
+        uint32_t step_x_q16 = (((uint32_t)sw) << 16) / dst_w;
+        uint32_t ustep = step_x_q16 * 2u;
+        for (int32_t y = 0; y < strip_h; ++y) {
+            int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
+            const uint8_t *srow = ys + (size_t)sy * (size_t)y_stride + (size_t)sx0;
+            uint8_t *drow = out_y + (size_t)y * (size_t)dst_w;
+            uint32_t acc = 0u;
+            for (uint32_t x = 0u; x < dst_w; ++x, acc += step_x_q16) {
+                drow[x] = srow[acc >> 16];
+            }
+            if ((y & 1) == 0) {
+                const uint8_t *urow = us + (size_t)(sy >> 1) * (size_t)uv_stride;
+                uint8_t *du = out_uv + (size_t)(y >> 1) * (size_t)dst_w;
+                uint32_t uacc = 0u;
+                for (uint32_t x = 0u; x < dst_w; x += 2u, uacc += ustep) {
+                    int32_t ux = (sx0 + (int32_t)(uacc >> 16)) & ~1;
+                    if (ux >= fw - 1) ux = (fw - 2) & ~1;
+                    du[x]      = urow[ux];
+                    du[x + 1u] = urow[ux + 1];
+                }
+            }
+        }
+        ok = (st->l0_tap.seq == expect_tap_seq) ? 1 : 0;
+    }
+    w_pool_unlock();
+    uint64_t lock_t1 = w_now_us();
+    uint32_t hold_us = (lock_t1 >= lock_t0) ? (uint32_t)(lock_t1 - lock_t0) : 0u;
+    if (out_hold_us) *out_hold_us = hold_us;
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(0, Z8_AI_CTX_PART_BIRD);
+    if (ctx) fp_record_lock_hold(st, ctx, lock_t0, lock_t1, 0);
+    return ok;
+}
+#endif
 
 /* ============================================================================
  * 6b. r105 Anti-Occlusion, Dual-Backend Consensus & Safe Auto-Learn Helpers
@@ -8542,7 +9137,7 @@ static FP_R131_FV_SEC int en_adaptive_slot(Z8FaceGalleryV2 *g,const Z8FaceVault 
         p>=g->person_count || !g->persons[p].enabled || !fn || !a1) return 0;
     z8_face_person_v2_t *shadow=&g->persons[p+Z8_FACE_V2_ADAPT_OFFSET];
     if (!shadow->template_count)
-        return z8_face_gallery_v2_upsert_adaptive(g,p,fn,a1);
+        return z8_face_gallery_v2_upsert_adaptive_gated(g, p, fn, a1, 18022, 18022, 0, (z8_face_v2_same_tmpl_t *)0);
     if (shadow->enabled || shadow->priority_rank!=(Z8_FACE_V2_ADAPT_RANK_FLAG|p) ||
         shadow->template_count>Z8_FACE_V2_MAX_TEMPLATES) return 0;
     unsigned worst=0, low=~0u, oldest=0;
@@ -8562,7 +9157,7 @@ static FP_R131_FV_SEC int en_adaptive_slot(Z8FaceGalleryV2 *g,const Z8FaceVault 
     if ((sharp>999u?999u:sharp)+(eyes>=2 ? 24u : 0u)<low) return 0;
     int32_t old=shadow->custom_thresh_q15;
     shadow->custom_thresh_q15=(int32_t)worst;
-    int result=z8_face_gallery_v2_upsert_adaptive(g,p,fn,a1);
+    int result = z8_face_gallery_v2_upsert_adaptive_gated(g, p, fn, a1, 18022, 18022, 0, (z8_face_v2_same_tmpl_t *)0);
     if (!result) shadow->custom_thresh_q15=old;
     return result;
 }
@@ -9049,21 +9644,16 @@ static FP_ENROLL_SECTION int fp_enroll_commit_pending(
         return 0;
     }
 
-    /* 4.63 P0-2b: Stamp per-person FACENP model fingerprint on fresh commits (preserves mixed galleries!) */
-    if (use_fn && t->facenp_pcs_bad == 0u && t->facenp_fp != 0u) {
-        if (ctx->gallery_v2.reserved[0] != t->facenp_fp) {
-            ctx->gallery_v2.reserved[0] = t->facenp_fp;
-            ctx->gallery_v2.reserved[1] = 0u;
-        }
-        ctx->gallery_v2.reserved[1] |= (1u << slot);
-        uint32_t en_mask = 0u, np_c = ctx->gallery_v2.person_count;
-        if (np_c > Z8_ENROLL_MAX_UI_PERSONS) np_c = Z8_ENROLL_MAX_UI_PERSONS;
-        for (uint32_t pi = 0u; pi < np_c; ++pi) {
-            if (ctx->gallery_v2.persons[pi].enabled) en_mask |= (1u << pi);
-        }
-        if ((ctx->gallery_v2.reserved[1] & en_mask) == en_mask) {
-            ctx->gallery_v2.model_fingerprint = t->facenp_fp;
-        }
+    /* Composite model-bundle fingerprint stamp (FACENP + A1A + LAND5, zero ABI/CRC break!) */
+    if ((use_fn && t->facenp_pcs_bad == 0u && t->facenp_fp != 0u) ||
+        (use_a1a && t->a1a_fp != 0u) || t->land5_fp != 0u) {
+        z8_face_gallery_v2_stamp_bundle(
+            &ctx->gallery_v2,
+            (uint32_t)slot,
+            (use_fn && t->facenp_pcs_bad == 0u) ? t->facenp_fp : 0u,
+            use_a1a ? t->a1a_fp : 0u,
+            t->land5_fp
+        );
         z8_face_gallery_v2_seal_crc(&ctx->gallery_v2);
     }
     fp_cand_cache_clear(t);
@@ -10273,8 +10863,11 @@ static PBF_462 uint32_t pbf_eval_p0_plan(
         unsigned i = (unsigned)check_idx;
         const z8_face_person_v2_t *v = &g->persons[i];
         in.target_enabled = v->enabled ? 1u : 0u;
-        in.target_trusted = (g->model_fingerprint == ctx->t463.facenp_fp ||
-                             (g->reserved[0] == ctx->t463.facenp_fp && (g->reserved[1] & (1u << i)))) ? 1u : 0u;
+        {
+            z8_face_bundle_audit_t ba;
+            z8_face_gallery_v2_audit_bundle(g, i, ctx->t463.facenp_fp, ctx->t463.a1a_fp, ctx->t463.land5_fp, &ba);
+            in.target_trusted = ba.trusted_for_enroll;
+        }
         in.template_count = v->template_count;
         uint8_t used = 1u; /* Slot 0 frontal anchor is ALWAYS protected! */
         for (unsigned j = 0u; j < v->template_count && j < 8u; ++j)
@@ -11072,6 +11665,8 @@ static FP_ENROLL_SECTION int fp_enroll_tick_body(
     const z8_a1a_model_t   *a1a_mdl      = hm.a1a_mdl;
     const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
     int models_loading = (int)hm.models_loading;
+    ctx->t463.a1a_fp   = a1a_mdl ? a1a_mdl->model_fingerprint : 0u;
+    ctx->t463.land5_fp = land5_mdl ? land5_mdl->model_fingerprint : 0u;
     fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
     fp_audit_gallery_facenp_trust(&ctx->t463, &ctx->gallery_v2, ctx->gal_v2_loaded, 0);
     int facenp_usable_enr = (facenp_ptr != (const void *)0 && ctx->t463.facenp_pcs_bad == 0u) ? 1 : 0;
@@ -11422,7 +12017,8 @@ static FP_ENROLL_SECTION int fp_enroll_tick_body(
     if (cv_w <= 0 || cv_h <= 0) { cv_w = (int32_t)tap.width; cv_h = (int32_t)tap.height; }
 
     z8_face_coord_cfg_t coord_cfg;
-    if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, 0)) {
+    int32_t en_og_h = (w_read_photo_video_mode() != 0u && w_is_open_gate_3x2()) ? (int32_t)tap.height : 0;
+    if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, en_og_h)) {
         return -5;
     }
     coord_cfg.rot_mode = w_read_camera_rot_mode();

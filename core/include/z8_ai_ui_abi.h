@@ -64,6 +64,19 @@ extern "C" {
 #define Z8_AF_PRESET_CUSTOM        4u /* Custom CFG (preserves card SUBJPOL.CFG tuning)       */
 #define Z8_AF_PRESET_COUNT         5u
 
+/* Core 2 Slot 36 HD Sub-NPU menu modes (persisted in AFOPT0/1.CFG +0x1D) */
+#define Z8_AF_C2_OFF               0u /* Off (stock Slot 31/32 only; Slot 29 lossless restore) */
+#define Z8_AF_C2_AUTO              1u /* Auto (Photo: Auto480 + BirdC2 + FaceC2; Video: Off)   */
+#define Z8_AF_C2_BIRDS             2u /* Birds only (Photo Birds -> BIRD_C2 + Track 1/2/4)     */
+#define Z8_AF_C2_PEOPLE            3u /* People only (Photo People -> FACE_C2 + BODYNP)        */
+#define Z8_AF_C2_AUTO480           4u /* Auto HD 480 only (Photo Auto -> M1U480 30 Hz)         */
+#define Z8_AF_C2_COUNT             5u
+
+/* Bird IPU0 main detector menu modes (persisted in AFOPT0/1.CFG +0x1E) */
+#define Z8_AF_BIRD_MDL_BALANCED    0u /* Balanced solo V4 (\FWEXT\PCNNP744.BIN)                */
+#define Z8_AF_BIRD_MDL_RADAR       1u /* High-Recall Radar (\FWEXT\PCNNP74R.BIN, auto BirdsC2) */
+#define Z8_AF_BIRD_MDL_COUNT       2u
+
 /* r137: AFOPT v1 stores strategy in the unused top two B1 mask bits.
  * Legacy low masks select Standard. Keep feature defaults independent. */
 #define Z8_AF_STRATEGY_SHIFT       30u
@@ -389,7 +402,9 @@ typedef struct ext_afopt_cfg {
     uint32_t pol_feat_mask;    /* +0x14: SubjectPolicy v2 feature_mask */
     uint32_t b1_feat_mask;     /* +0x18: Hook B1 feature_mask */
     uint8_t  follow_subject;   /* +0x1C: legacy zero = manual */
-    uint8_t  reserved[35];     /* +0x1D..+0x3F: zero */
+    uint8_t  c2_hd_mode;       /* +0x1D: Z8_AF_C2_* (legacy zero = Off) */
+    uint8_t  bird_model_mode;  /* +0x1E: Z8_AF_BIRD_MDL_* (legacy zero = Balanced V4) */
+    uint8_t  reserved[33];     /* +0x1F..+0x3F: zero */
 } ExtAfOptCfg;
 
 _Static_assert(sizeof(ExtAfOptCfg) == EXT_AFOPT_CFG_BYTES, "ExtAfOptCfg must be 64 B");

@@ -24,7 +24,7 @@ class ModuleRegistryTests(unittest.TestCase):
                 missing = check_paths_for_plan(plan)
                 self.assertEqual(missing, [], f'Missing paths for {prof}/nfp={with_nfp}: {missing}')
 
-    def test_lut_toggle_frees_128k_rom(self):
+    def test_lut_toggle_reserves_shared_banks(self):
         p_full = build_plan(profile='full')
         p_nolut = build_plan(profile='full', disable=['lut-3d'])
         p_prof = build_plan(profile='core-no-lut')
@@ -32,7 +32,10 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertTrue(p_full['lut_3d_enabled'])
         self.assertFalse(p_nolut['lut_3d_enabled'])
         self.assertEqual(p_nolut['enabled_modules'], p_prof['enabled_modules'])
-        self.assertEqual(p_full['total_bank_bytes'] - p_nolut['total_bank_bytes'], 0xF000 + 0x11000)
+        # Layer 0, AF and photo helpers still occupy both shared banks.
+        self.assertEqual(p_full['banks'], p_nolut['banks'])
+        for name in ('lut_menu', 'lut_core'):
+            self.assertEqual([b['owner'] for b in p_nolut['banks'] if b['name'] == name], ['core'])
 
     def test_required_module_cannot_be_disabled(self):
         with self.assertRaises(ValueError):
@@ -47,11 +50,29 @@ class ModuleRegistryTests(unittest.TestCase):
         ai_ext = [s for s in spans if s.owner == 'module:ai-af' and s.name == 'ai_ext']
         self.assertEqual(len(ai_ext), 1)
         self.assertLessEqual(ai_ext[0].hi, 0x4097F000)
-        # Guard retired .enroll_ux (0x40A06000..0x40A10000) stays absent and all 6 P0/f2 banks exist.
+        # Guard retired .enroll_ux (0x40A06000..0x40A10000) stays absent and all P0/f2 + 9 reserve_* banks exist.
         names = {s.name for s in spans}
         self.assertNotIn('enroll_ux', names)
-        for req_bank in ('face_ux', 'fp_f2_menu', 'face_ux_grid', 'face_reid_p0', 'face_ux_font', 'face_ux_p0'):
+        self.assertNotIn('hil_lab', names)
+        for req_bank in (
+            'face_ux', 'fp_f2_menu', 'face_ux_grid', 'face_reid_p0', 'face_ux_font', 'face_ux_p0',
+            'reserve_font_a', 'reserve_font_b',
+            'reserve_lang_a', 'reserve_lang_b', 'reserve_lang_c',
+            'reserve_slot_a', 'reserve_slot_b', 'reserve_slot_c', 'reserve_slot_d',
+        ):
             self.assertIn(req_bank, names)
+        # Guard NFP Log workspace (0x40B0E000..0x40B10000) has zero overlapping banks.
+        for s in spans:
+            self.assertFalse(
+                s.lo < 0x40B10000 and s.hi > 0x40B0E000,
+                f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps NFP Log workspace',
+            )
+        # Guard relocated auto_hd_aux (0x401E1000..0x401E2000) and shrunk ext_menu/cjk ceilings.
+        by_name = {s.name: s for s in spans}
+        self.assertEqual((by_name['ext_menu'].lo, by_name['ext_menu'].hi), (0x401B0000, 0x401E1000))
+        self.assertEqual((by_name['auto_hd_aux'].lo, by_name['auto_hd_aux'].hi), (0x401E1000, 0x401E2000))
+        self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4094B000))
+        self.assertEqual((by_name['cjk_ext_2'].lo, by_name['cjk_ext_2'].hi), (0x40B8A000, 0x40BFB000))
 
     def test_ai_af_and_face_priority_registered(self):
         reg = load_registry()

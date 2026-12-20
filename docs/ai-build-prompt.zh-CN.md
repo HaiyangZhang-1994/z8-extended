@@ -11,19 +11,19 @@
 ### 方案 A：纯净版 `z8-extended` `C 4.71`（全套原生扩展，零 USB Hook）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，为我的 Nikon Z8 编译并通过全套安全校验，生成纯净版 z8-extended C 4.71（04.71.p1，--profile full）的 Z_8_0471.bin，完成后把成品路径、SHA-256 和存储卡拷卡步骤告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，为我的 Nikon Z8 编译并通过全套安全校验，生成纯净版 z8-extended C 4.71（04.71.p2，--profile full）的 Z_8_0471.bin，完成后把成品路径、SHA-256 和存储卡拷卡步骤告诉我。
 ```
 
 ### 方案 B：`z8-extended` `C 4.71` + 外部原版 `NikonFirmwarePatch v0.5.2` 合体版（推荐全功能）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p1，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p2，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
 ```
 
 ### 方案 C：高帧率 60 fps 精简版（移除 3D LUT：`--profile core-no-lut`）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p1）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留 AI 对焦、VIP 人脸优先、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p2）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留副路高清加速（Core 2 HD Sub-NPU 拍照与视频人像）、飞鸟雷达、VIP 人脸优先、多行 ? 帮助、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
 ```
 
 > [!TIP]
@@ -114,7 +114,7 @@ git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwa
 git -C /tmp/NikonFirmwarePatch log -1 --oneline
 ```
 
-检查合体功能目录与 ROM Bank 排布计划（确认所有重定位段严格低于 `0x40B50000`、`.fp_f2_menu` 位于 `0x40B6B000..0x40B70000`、自动剔除 `About NFP` 以完整保留设定菜单第 0 行 `Z8 扩展设置`）：
+检查合体功能目录与 ROM Bank 排布计划（确认 `+118.75 KiB` 9-Bank `reserve_*` 扩容全段 0 碰撞、所有重定位段严格低于 `0x40B50000`、`.fp_f2_menu` 位于 `0x40B6B000..0x40B70000`、`.auto_hd_aux` 迁至 `0x401E1000..0x401E2000` 使 `0x40B0E000..0x40B10000` NFP Log 工作区保持 100% 零污染保护、自动剔除 `About NFP` 以完整保留设定菜单第 0 行 `Z8 扩展设置`）：
 
 ```bash
 python3 -B compat/nfp/packager.py --list --with-nfp /tmp/NikonFirmwarePatch
@@ -123,7 +123,7 @@ python3 -B build.py --plan --profile full --with-nfp /tmp/NikonFirmwarePatch
 
 ---
 
-### 第五步：编译生成 `Z_8_0471.bin`（`C 4.71`，Tag `p1`）
+### 第五步：编译生成 `Z_8_0471.bin`（`C 4.71`，Tag `p2`）
 
 根据用户要求的配置（`full` 或 `core-no-lut`、纯净版或 `--with-nfp`、是否附加 `--enable usb-diag` / `--skip-fontzh`）执行打包。`build.py` 与 NFP 兼容打包器 `compat/nfp/packager.py` 共享同一套 Stage 0–3 编译与防砖门禁管线。
 
@@ -134,7 +134,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1 \
+  --version 04.71 --tag p2 \
   --dry-run
 ```
 
@@ -145,7 +145,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 ```
 
 *（高帧率无 3D LUT 版把 `--profile full` 改为 `--profile core-no-lut`；仅当用户明确要求只读 USB 诊断时再追加 `--enable usb-diag`；英文界面无需中文字库可追加 `--skip-fontzh`。）*
@@ -159,7 +159,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 ```
 
 *（如果希望严格输出与 NFP App 一致的 3 文件目录结构 `Z_8_0471.bin` + `manifest.json` + `SHA256SUMS.txt`，可将 `--output` 指向新目录并追加 `--nfp-clean-dir`。）*
@@ -195,8 +195,8 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 必须逐项确认通过：
 - 外层固件包体积精确为 **`99,051,117` 字节**。
 - 内层 `MAIN` 体积精确为 **`81,807,709` 字节**。
-- 外层 SHA-1、内层全部 CRC-16、全部非 `MAIN` 分区（与原厂逐字节一致）、机型标识（`Z 8`）及版本标记（`04.71.p1`）全部通过。
-- 构建日志确认 29 个 ROM Bank **0 字节碰撞**、双模式物理地址别名 **0 碰撞**（`.ai_ext` 严格 `< 0x4097F000`），且默认公开构建包含 **0 个 USB PTP ROM Hook**（除非用户主动开启 `--enable usb-diag`）。
+- 外层 SHA-1、内层全部 CRC-16、全部非 `MAIN` 分区（与原厂逐字节一致）、机型标识（`Z 8`）及版本标记（`04.71.p2`）全部通过。
+- 构建日志确认 `z8-extended` 全部 ROM Bank（含 `+118.75 KiB` 9-Bank `reserve_*` 扩容与 6 张共享语言表）**0 字节碰撞**、双模式物理地址别名 **0 碰撞**（`.ai_ext` 严格 `< 0x4097F000`）、**`0x40B0E000..0x40B10000` NFP Log 工作区 100% 零污染保护**（`.auto_hd_aux` 位于 `0x401E1000..0x401E2000`），且默认公开构建包含 **0 个 USB PTP ROM Hook**（除非用户主动开启 `--enable usb-diag`）。
 
 ---
 
@@ -208,12 +208,14 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 3. 实机刷机与存卡 checklist：
    - 将 `Z_8_0471.bin` 拷到机内格式化过的 CFexpress Type B 或 SD 卡**根目录**，电量 ≥ 70% 时进入 **设定菜单 → 固件版本** 完成更新，重启后**立即删除卡根 `Z_8_0471.bin`**。
    - 在卡根目录新建一个**空文件夹 `FWEXT/`** 即可激活全部 Pure-EL1 扩展。
-   - *（可选 — VIP 人脸优先与 AI 对焦模型）* 从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FWEXT/`：
-     - `FACENP_V3_PCS16.BIN` → 重命名为 **`FWEXT/FACENP.BIN`**（VIP 人脸优先重识别必需）
-     - `FACEMDL_A1A.BIN` → **`FWEXT/FACEMDL_A1A.BIN`**（可选，双模型交叉复核）
-     - `LAND5MDL.BIN` → **`FWEXT/LAND5MDL.BIN`**（可选，5 点关键点对齐）
-     - `BIRDNP_V2.BIN` → **`FWEXT/BIRDNP.BIN`**（可选，飞鸟 96×96 二次复核）
-     - `PCNNP744_V4.BIN` → **`FWEXT/PCNNP744.BIN`**（可选，飞鸟检测器覆写；完整模型表见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
+   - *（可选 — 副路高清加速、飞鸟雷达与 VIP 人脸优先模型）* 副路高清加速在 **设定菜单 → Z8 扩展设置 → AI 对焦优化** 中默认开启为 **`开启 (自动联动)`**（第 7 行 `副路高清加速`：`开启 (自动联动)` / `仅飞鸟` / `仅人像` / `自动 480 高清` / `关闭`；第 8 行 `飞鸟主路模型`：`均衡 (V4)` 与 `雷达 (高召回)`，支持实时 `(RD)`/`(FB)` 状态角标、菜单即时热重载与安全联动）。在全部 91 项扩展菜单中按机身 `?` 键（`Page 0x7`）即可查看 4 语言（`EN/zh-CN/zh-TW/JA`）自动换行帮助说明。从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FWEXT/`：
+     - **`FWEXT/PCNNP744.BIN`** — 均衡（`V4`）飞鸟主路检测模型
+     - **`FWEXT/PCNNP74R.BIN`** — 高召回飞鸟雷达主路检测模型（`飞鸟主路模型 → 雷达 (高召回)`）
+     - **`FWEXT/BIRD_C2.BIN`** — Core 2 飞鸟局部高清裁切复核模型（拍照模式；双 NPU 非对称门控 + Case B 纯整数否决）
+     - **`FWEXT/M1U480.BIN`** — Core 2 `自动 480 高清` 全画面检测模型（拍照模式，30 Hz 全画幅高清）
+     - **`FWEXT/FACE_C2.BIN`** — Core 2 远距/小脸/RC1/交错局部高清放大模型（拍照与视频人像；视频模式 24 Hz 自动适配 `16:9` 黑边与 Open Gate `3:2` 对齐）
+     - **`FWEXT/BODYNP.BIN`** — 人体 ReID 连续性追踪模型（拍照与视频人像）
+     - **`FWEXT/FACENP.BIN`**（`FACENP_V3_PCS16`）、**`FWEXT/FACEA1A.BIN`**（`FACEMDL_A1A`）、**`FWEXT/LAND5.BIN`**（`LAND5MDL`） — VIP 人脸优先三层双模型校验（支持 `Z8FaceVault` 零重录自动特征迁移及相册照片选脸修复；完整模型说明见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
    - *（可选 — 3D LUT / 自定义颗粒覆盖）* 胶片颗粒已由固件内置洁净室算法直接提供、免外置文件开箱即用；按需可将 `.cube` LUT 放入 `FWEXT/LUTS/<分类名>/`，或放入自定义 `27,588` 字节 `ZFG1` 文件 `FWEXT/ZF_GRAIN.BIN` 覆盖默认颗粒。
    - **安全旁路**：无 `FWEXT/` 目录或在卡根 / `FWEXT/` 内放入空文件 `SAFE.FLAG`，开机即进入 0 字节安全旁路（等同原厂）。
    - **合体版回退原厂必读**：若打包了 `--with-nfp` 并使用过 `4:3 / 2.39:1 / 65:24` 裁切画幅，日后如需刷回官方 `Z_8_0311.bin`，务必先在 **照片拍摄菜单 → 选择影像区域** 切回 **`FX`**！

@@ -115,6 +115,24 @@ typedef struct z8_p0_reid_slot_snap {
 
 _Static_assert(sizeof(z8_p0_reid_slot_snap_t) == 32u, "z8_p0_reid_slot_snap_t must be 32 B");
 
+/* Exact 32-byte wire decision layout inside Z8FaceP0ReidMbox (0 ABI break with Hook A0/A1!) */
+typedef struct p0_reid_mbox_out {
+    int32_t  active_gid;
+    int32_t  active_person;
+    int32_t  boost_gids[2];
+    int16_t  active_avg_sim_q15;
+    int16_t  challenger_avg_q15;
+    int16_t  pred_cx;
+    int16_t  pred_cy;
+    uint32_t out_flags;
+    uint8_t  state;
+    uint8_t  blue_box_authorized;
+    uint8_t  active_prio_rank;
+    uint8_t  active_size_tier;
+} p0_reid_mbox_out_t;
+
+_Static_assert(sizeof(p0_reid_mbox_out_t) == 32u, "p0_reid_mbox_out_t must be exact 32 B");
+
 typedef struct z8_face_p0_reid_mbox {
     /* Line 0 (+0x000..+0x03F): Writer = CPU0 / USB (Config Line) */
     uint32_t      magic;                 /* +0x000: 'P0RD' */
@@ -128,7 +146,7 @@ typedef struct z8_face_p0_reid_mbox {
     uint32_t      dec_seq;               /* +0x040: odd=writing, even=committed */
     uint32_t      frame_id;              /* +0x044: SubjectDb.frame_id for this step */
     uint64_t      now_us;                /* +0x048: worker timestamp (us) */
-    p0_tick_out_t out;                   /* +0x050..+0x06F (32 B exact) */
+    p0_reid_mbox_out_t out;              /* +0x050..+0x06F (32 B exact) */
     uint16_t      active_gen16;          /* +0x070: SubjectGroup.generation_id & 0xFFFF */
     uint8_t       active_gen_valid;      /* +0x072: 1 if active_gen16 is valid */
     uint8_t       dec_pad;               /* +0x073 */
@@ -186,7 +204,7 @@ typedef struct z8_p0_reid_dec_snap {
     uint32_t      dec_seq;
     uint32_t      frame_id;
     uint64_t      now_us;
-    p0_tick_out_t out;
+    p0_reid_mbox_out_t out;
     uint16_t      active_gen16;
     uint8_t       active_gen_valid;
     uint8_t       _pad;

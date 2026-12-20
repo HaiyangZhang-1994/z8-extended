@@ -988,14 +988,20 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     {
         volatile Z8AiUiState *ui_chk = z8_ai_ui_state();
         int af_opt_on = (ui_chk && ui_chk->magic == Z8_AI_UI_STATE_MAGIC && ui_chk->af_master_on != 0u) ? 1 : 0;
-        /* r110: Keep Nikon's factory ROM IPU weights 100% untouched unless user explicitly
-         * enabled AI AF Optimization in menu (af_master_on==1), requested SNAP*.REQ, or PCNNP_FORCE.REQ! */
-        allow_pcnnp = (af_opt_on || want_snap != 0u || aio_file_exists(drive_letter, "PCNNP_FORCE.REQ")) ? 1 : 0;
+        const volatile Z8NfControlState *nfc_chk = z8_nf_ctrl();
+        int radar_on = (nfc_chk && nfc_chk->magic == Z8_NF_CTRL_MAGIC && !nfc_chk->safe_bypass &&
+                        z8_nf_c2_word_bird_mdl(nfc_chk->reserved[Z8_NF_RES_C2_MENU_WORD]) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
+        /* r110/k1: Keep Nikon's factory ROM IPU weights 100% untouched unless user explicitly
+         * enabled AI AF Optimization or Bird Radar in menu, requested SNAP*.REQ, or PCNNP_FORCE.REQ! */
+        allow_pcnnp = (af_opt_on || radar_on || want_snap != 0u || aio_file_exists(drive_letter, "PCNNP_FORCE.REQ")) ? 1 : 0;
     }
 #endif
 
     uint32_t present_mask = 0u;
-    if (allow_pcnnp && aio_file_exists(drive_letter, "PCNNP744.BIN")) present_mask |= (1u << Z8_AI_SLOT_BIRD744);
+    if (allow_pcnnp &&
+        (aio_file_exists(drive_letter, "PCNNP744.BIN") || aio_file_exists(drive_letter, "PCNNP74R.BIN"))) {
+        present_mask |= (1u << Z8_AI_SLOT_BIRD744);
+    }
     if (has_facenp) {
         /* If BirdNP is not already live in Slot 3, queue FACENP at boot */
         if (z8_ai_slot3_active_magic(hub) != Z8_AI_MAGIC_BIRDNP) {
@@ -1090,6 +1096,14 @@ void z8_allinone_worker_step(void) {
         return;
     }
 
+    /* 0. Poll opt-in Core 2 HD Hybrid AF request (zero-cost when unarmed / absent) */
+#if !defined(Z8_AI_HUB_HOST_TEST) && !defined(Z8_CONC_HOST_TEST) && !defined(V71R7_HOST_TEST)
+    {
+        extern void z8_bhaf_poll_hil_arm(void);
+        z8_bhaf_poll_hil_arm();
+    }
+#endif
+
     /* 1. Step async streaming loader & True Quiesce commit/rollback (runs even under safe_bypass!) */
     z8_ai_step_rc_t rc = z8_ai_loader_step(hub, aio_loader_ops());
 
@@ -1146,6 +1160,28 @@ void z8_allinone_worker_step(void) {
             fp->flags &= ~(Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP);
         }
     }
+
+    /* 1a. Live Bird744 Balanced <-> Radar menu switch (hot-reload while MENU True Quiesce is active) */
+#ifndef Z8_AI_HUB_HOST_TEST
+    if (hub->loader_state == Z8_AI_LDR_IDLE &&
+        hub->safe_rollback_latched == 0u &&
+        (hub->hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) == 0u) {
+        volatile Z8NfControlState *nfc_r = z8_nf_ctrl();
+        if (nfc_r && __atomic_load_n(&nfc_r->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC &&
+            __atomic_load_n(&nfc_r->safe_bypass, __ATOMIC_ACQUIRE) == 0u) {
+            uint32_t c2w = __atomic_load_n(&nfc_r->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
+            if ((c2w & Z8_NF_C2_BIT_BIRD_RELOAD) != 0u) {
+                __atomic_store_n(&nfc_r->reserved[Z8_NF_RES_C2_MENU_WORD],
+                                 c2w & ~Z8_NF_C2_BIT_BIRD_RELOAD, __ATOMIC_RELEASE);
+                char rdrv = (char)(hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] & 0xFFu);
+                if (rdrv != 'A' && rdrv != 'B') rdrv = 'A';
+                hub->slots[Z8_AI_SLOT_BIRD744].state = Z8_AI_SLOT_EMPTY;
+                hub->snap_reserved[AIO_SRES_QUEUE_MASK] |= (1u << Z8_AI_SLOT_BIRD744);
+                hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] = (uint32_t)(uint8_t)rdrv;
+            }
+        }
+    }
+#endif
 
     /* 1b. Advance queued opt-in slots once previous finishes */
     if (hub->loader_state == Z8_AI_LDR_IDLE &&
@@ -1216,6 +1252,10 @@ void z8_allinone_worker_step(void) {
     int32_t cv_w = 384, cv_h = 256;
     aio_get_cv_dims(&cv_w, &cv_h);
     int is_video = ((int64_t)cv_w * 25LL > (int64_t)cv_h * 41LL) ? 1 : 0;
+#ifndef Z8_AI_HUB_HOST_TEST
+    /* Include less-wide movie previews in the no-hot-swap policy. */
+    if (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA03D7C94C)) is_video = 1;
+#endif
     const z8_subject_db_t *db = aio_get_subject_db();
 
     uint32_t meta = (afb1 && afb1->magic == Z8_AF_B1_MAGIC) ? Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] : 0u;

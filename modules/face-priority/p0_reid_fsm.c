@@ -13,6 +13,7 @@
  *   - Velocity-predicted shadow_coast with configurable spatial distance gate & PAN invalidation
  */
 
+#define P0_REID_FSM_PURE_FACE_IMPL 1
 #include "p0_reid_fsm.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
@@ -133,6 +134,7 @@ static P0_REID_SEC(p0_drop_to_unlocked) void p0_drop_to_unlocked(p0_reid_fsm_ctx
     ctx->active_gen_valid       = 0u;
     ctx->active_rej_streak      = 0u;
     ctx->active_deep_rej_streak = 0u;
+    ctx->kin_unverified         = 0u;
     ctx->conflict_miss_streak   = 0u;
     ctx->last_active_avg_q15  = P0_REID_SIM_INVALID;
     p0_clear_pending(ctx);
@@ -461,6 +463,7 @@ static P0_REID_SEC(p0_commit_lock) void p0_commit_lock(
     p0_tick_out_t        *out
 ) {
     const p0_face_obs_t *wo = &faces[we->obs_idx];
+    int kin_unv = ((extra_flags & P0_OUT_FLAG_KIN_UNVERIFIED) != 0u) ? 1 : 0;
     ctx->state               = (uint8_t)P0_STATE_LOCKED;
     ctx->active_gid          = we->gid;
     ctx->last_vip_gid        = we->gid;
@@ -468,6 +471,7 @@ static P0_REID_SEC(p0_commit_lock) void p0_commit_lock(
     ctx->active_gen_valid       = 1u;
     ctx->active_rej_streak      = 0u;
     ctx->active_deep_rej_streak = 0u;
+    ctx->kin_unverified         = (uint8_t)(kin_unv ? 1u : 0u);
     ctx->conflict_miss_streak   = 0u;
     if (!keep_person_rank) {
         ctx->active_person    = we->person;
@@ -485,8 +489,16 @@ static P0_REID_SEC(p0_commit_lock) void p0_commit_lock(
     out->active_prio_rank    = ctx->active_prio_rank;
     out->active_avg_sim_q15  = (we->fresh_n > 0u) ? we->avg_sim_q15 : ctx->last_active_avg_q15;
     out->active_size_tier    = we->size_tier;
-    out->blue_box_authorized = 1u;
-    out->out_flags          |= extra_flags;
+    if (kin_unv) {
+        /* Track 5 Tier-1 (Motion-only anti-spoof): keep tracking active_gid and
+         * 100% boost HD verification, but strictly withhold blue_box_authorized! */
+        out->blue_box_authorized = 0u;
+        out->out_flags          |= extra_flags | P0_OUT_FLAG_SCHED_BOOST | P0_OUT_FLAG_KIN_UNVERIFIED;
+        out->boost_gids[0]       = ctx->active_gid;
+    } else {
+        out->blue_box_authorized = 1u;
+        out->out_flags          |= extra_flags;
+    }
     if (ctx->cross_window_active) {
         out->out_flags |= P0_OUT_FLAG_CROSS_WINDOW;
     }
@@ -504,6 +516,7 @@ static P0_REID_SEC(p0_enter_conflict_pause) void p0_enter_conflict_pause(
     ctx->active_gid           = -1;
     ctx->conflict_start_ts_us = now_us;
     ctx->conflict_miss_streak = 0u;
+    ctx->kin_unverified       = 0u;
     p0_clear_pending(ctx);
     ctx->telem_conflict_pauses++;
 
@@ -964,6 +977,7 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
             }
         }
 
+        int kin_only_reassoc = 0;
         if (best_re < 0 && cfg->allow_kin_reassoc && ctx->shadow.valid && ctx->shadow.coast_age <= 12u) {
             int32_t kin_gate = p0_clamp32(((ref_w * 3) >> 2) + (int32_t)ctx->shadow.coast_age + 8, 20, 56);
             int32_t eff_kin  = p0_min32(kin_gate, max_dist);
@@ -972,7 +986,8 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
                 const p0_slot_eval_t *ev = &evals[i];
                 const p0_face_obs_t  *fo = &in->faces[ev->obs_idx];
                 if (ev->size_tier == (uint8_t)P0_TIER_0_DEGENERATE || ev->vetoed) continue;
-                if (ev->fresh_n > 0u && ev->avg_sim_q15 < cfg->t_track_q15) continue;
+                if (ev->fresh_n > 0u &&
+                    (ev->person != ctx->active_person || ev->avg_sim_q15 < cfg->t_track_q15)) continue;
                 if (p0_shadow_is_quarantined(&ctx->shadow, ev->gid, ev->gen16)) continue;
 
                 int scale_ok = ((int32_t)fo->cv_w * 3 >= ref_w * 2 - 4 &&
@@ -985,15 +1000,20 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
                 int64_t dy = (int64_t)fo->cv_cy - (int64_t)pred_cy;
                 int64_t d2 = dx * dx + dy * dy;
                 if (d2 <= kin_d2 && d2 < best_re_d2) {
-                    best_re    = (int32_t)i;
-                    best_re_d2 = d2;
+                    best_re          = (int32_t)i;
+                    best_re_d2       = d2;
+                    kin_only_reassoc = 1;
                 }
             }
         }
 
         if (best_re >= 0) {
             ctx->telem_reacqs++;
-            p0_commit_lock(ctx, &evals[best_re], in->faces, n, 1, 0, is_new_fid, P0_OUT_FLAG_REACQUIRED, out);
+            uint32_t rflags = P0_OUT_FLAG_REACQUIRED;
+            if (kin_only_reassoc) {
+                rflags |= P0_OUT_FLAG_KIN_UNVERIFIED;
+            }
+            p0_commit_lock(ctx, &evals[best_re], in->faces, n, 1, 0, is_new_fid, rflags, out);
             return;
         }
 
@@ -1227,6 +1247,7 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
         if (act_ei < 0) {
             ctx->active_gid       = -1;
             ctx->active_gen_valid = 0u;
+            ctx->kin_unverified   = 0u;
             p0_clear_pending(ctx);
             if (ctx->shadow.valid) {
                 ctx->state            = (uint8_t)P0_STATE_COASTING;
@@ -1248,6 +1269,77 @@ P0_REID_SEC(p0_reid_fsm_step) void p0_reid_fsm_step(
             const p0_face_obs_t  *ao = &in->faces[ae->obs_idx];
             int16_t act_avg = (ae->fresh_n > 0u) ? ae->avg_sim_q15 : ctx->last_active_avg_q15;
             if (ae->fresh_n > 0u) ctx->last_active_avg_q15 = ae->avg_sim_q15;
+
+            /* Track 5 Tier-1 / Tier-2 Gate while locked via motion-only kinematic reassoc:
+             *   - Tier 1: Keep tracking active_gid, withhold blue_box_authorized = 0, and
+             *             100% emit P0_OUT_FLAG_SCHED_BOOST (boost_gids[0] = active_gid).
+             *   - Tier 2: Recover blue_box_authorized = 1 within 1 valid dual-model probe cycle.
+             *   - Impostor probe: immediately revoke (0 false blue boxes). */
+            if (ctx->kin_unverified != 0u) {
+                if (ae->probed_now) {
+                    int dual_ok = (!ae->vetoed && !ao->a1a_vetoed && ae->margin_ok &&
+                                   ae->size_tier != (uint8_t)P0_TIER_0_DEGENERATE &&
+                                   ae->person == ctx->active_person &&
+                                   ao->a1a_checked != 0u &&
+                                   ao->fn_sim_q15 >= cfg->t_reacq_q15 &&
+                                   ao->a1a_sim_q15 >= cfg->t_reacq_q15 &&
+                                   ae->avg_sim_q15 >= cfg->t_reacq_q15) ? 1 : 0;
+                    if (dual_ok) {
+                        ctx->kin_unverified         = 0u;
+                        ctx->active_rej_streak      = 0u;
+                        ctx->active_deep_rej_streak = 0u;
+                        p0_shadow_anchor(&ctx->shadow, ao, in->faces, n, ctx->cross_peer_mask, 1, is_new_fid);
+                        out->state               = ctx->state;
+                        out->active_gid          = ctx->active_gid;
+                        out->active_person       = ctx->active_person;
+                        out->active_prio_rank    = ctx->active_prio_rank;
+                        out->active_avg_sim_q15  = ae->avg_sim_q15;
+                        out->active_size_tier    = ae->size_tier;
+                        out->blue_box_authorized = 1u;
+                        out->out_flags          |= P0_OUT_FLAG_REACQUIRED;
+                        if (ctx->cross_window_active) {
+                            out->out_flags    |= P0_OUT_FLAG_CROSS_WINDOW | P0_OUT_FLAG_SCHED_BOOST;
+                            out->boost_gids[0] = ctx->active_gid;
+                            out->boost_gids[1] = ctx->cross_peer_gid;
+                        }
+                        return;
+                    }
+                    int kin_rej = (ao->a1a_vetoed != 0u ||
+                                   p0_obs_is_graded_deep_neg(cfg, ao) ||
+                                   (ao->top_person >= 0 && ao->top_person != ctx->active_person &&
+                                    ao->fused_sim_q15 >= cfg->t_track_q15) ||
+                                   (ao->a1a_checked != 0u &&
+                                    (ao->fn_sim_q15 < cfg->t_track_q15 ||
+                                     ao->a1a_sim_q15 < cfg->t_track_q15))) ? 1 : 0;
+                    if (kin_rej) {
+                        p0_slot_clear(&ctx->slots[ae->slot_idx]);
+                        p0_drop_to_unlocked(ctx, 1);
+                        ctx->telem_revokes++;
+                        out->state               = ctx->state;
+                        out->active_gid          = -1;
+                        out->active_person       = -1;
+                        out->active_prio_rank    = P0_REID_RANK_NONE;
+                        out->blue_box_authorized = 0u;
+                        out->out_flags          |= P0_OUT_FLAG_REVOKED;
+                        return;
+                    }
+                }
+                p0_shadow_anchor(&ctx->shadow, ao, in->faces, n, ctx->cross_peer_mask, 1, is_new_fid);
+                out->state               = ctx->state;
+                out->active_gid          = ctx->active_gid;
+                out->active_person       = ctx->active_person;
+                out->active_prio_rank    = ctx->active_prio_rank;
+                out->active_avg_sim_q15  = act_avg;
+                out->active_size_tier    = ae->size_tier;
+                out->blue_box_authorized = 0u;
+                out->out_flags          |= P0_OUT_FLAG_SCHED_BOOST | P0_OUT_FLAG_KIN_UNVERIFIED;
+                out->boost_gids[0]       = ctx->active_gid;
+                if (ctx->cross_window_active) {
+                    out->out_flags    |= P0_OUT_FLAG_CROSS_WINDOW;
+                    out->boost_gids[1] = ctx->cross_peer_gid;
+                }
+                return;
+            }
 
             if (ae->probed_now) {
                 int switched_other = (ao->top_person >= 0 && ao->top_person != ctx->active_person &&

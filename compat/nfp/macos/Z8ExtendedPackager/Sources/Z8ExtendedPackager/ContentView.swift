@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @ObservedObject var vm: PackagerViewModel
     @State private var isDropTargeted = false
+    @State private var showModelsChecklist = false
     @State private var showAttachSection = false
 
     var body: some View {
@@ -33,6 +34,7 @@ struct ContentView: View {
                 stockFirmwareCard
                 profileAndOptionsCard
                 upstreamNfpCard
+                modelsChecklistCard
                 attachBridgeCard
             }
             .padding(16)
@@ -48,7 +50,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Z8 Extended Packager")
                     .font(.title2.bold())
-                Text("Modular Pure-EL1 Firmware Builder for Nikon Z8 (C 3.11) · GPL-3.0-only Non-Fork Bridge")
+                Text("Modular Pure-EL1 Firmware Builder for Nikon Z8 (C 3.11 -> C 4.71) · GPL-3.0-only Non-Fork Bridge")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -189,7 +191,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Include Stage 3 CJK Font Overlay")
                             .font(.subheadline.weight(.medium))
-                        Text("Uncheck to pass --skip-fontzh (English camera menus only; no Pillow needed).")
+                        Text("Uncheck to pass --skip-fontzh (English menus only; Stage 3 CJK covers all 91 multi-line ? Help items).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -222,7 +224,7 @@ struct ContentView: View {
                         Text("Tag ([a-z][0-9])")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("p1", text: $vm.tag)
+                        TextField("p2", text: $vm.tag)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
                     }
@@ -306,6 +308,9 @@ struct ContentView: View {
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                             }
+                            Label("0x40B0E000..0x40B10000 NFP Log workspace 100% protected (+118.75 KiB 9-bank layout)", systemImage: "shield.checkered")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                         .padding(8)
                         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
@@ -313,6 +318,39 @@ struct ContentView: View {
                 }
             }
             .padding(6)
+        }
+    }
+
+    private var modelsChecklistCard: some View {
+        GroupBox {
+            DisclosureGroup("4. Card FWEXT/ AI Models Checklist (Optional · expeed7-models)", isExpanded: $showModelsChecklist) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Core 2 HD Sub-NPU defaults to On (Auto) in AI AF Optimization (Row 7) with Bird Main Model (Row 8). Copy open-weight .BIN models from YCX81/expeed7-models into FWEXT/ on your card:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(CardModelChecklist.entries) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(item.filename)
+                                .font(.system(.caption, design: .monospaced).bold())
+                                .frame(width: 108, alignment: .leading)
+                            Text(item.role)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("Copy expeed7-models URL") {
+                            vm.copyToPasteboard(StockConstants.modelsRepoURL, notice: "Copied YCX81/expeed7-models URL.")
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.top, 8)
+            }
+            .padding(4)
         }
     }
 

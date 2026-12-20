@@ -10,7 +10,9 @@ source files, prebuilt units, or toolkit ZIP archives. Instead, this adapter def
    (`video-recording`, `log-colour`, `still-photo-tools`, `raw-precapture`, omitting
    the shadowed `About NFP` Setup Menu row so `z8-extended` keeps Setup Menu Row 0
    Page `0x5D5`) strictly below `0x40B50000` with zero byte collisions and zero
-   physical-alias collisions against all 29 `z8-extended` `C 4.71` banks:
+   physical-alias collisions against all `z8-extended` `C 4.71` (`04.71.p2`) banks
+   (including the `+118.75 KiB` 9-bank `reserve_*` expansion and 6 shared language
+   tables):
    - `R1  heif_base` (`sdr-heif` + `photo_shared`): `0x40B70000..0x40B72000` -> `0x40955000..0x40957000` (`-0x21B000`)
    - `R2  heif_retouch`: `0x40B72000..0x40B74000` -> `0x409FC000..0x409FE000` (`-0x176000`; RW-alias `0xA0FFFDF00`)
    - `R3  area_geom_pb` (`area-formula`, geom, pb, resize): `0x40B7C000..0x40B80000` -> `0x40969000..0x4096D000` (`-0x213000`)
@@ -29,6 +31,8 @@ source files, prebuilt units, or toolkit ZIP archives. Instead, this adapter def
    - `R14 q3_stash_ram`: `0x40950000` (`0xA0FF50000`) -> `0x40952000` (`0xA0FF52000`) (`+0x2000`)
    - `STR tables_photo`: `0x40A88000` -> `0x40A80000` (`3264` entries/lang, ends `0x40AF2C00`, `29.0 KiB` below `.face_ux_grid`)
    - Native `.fp_f2_menu` sits at `0x40B6B000..0x40B70000` so `0x409FA000..0x409FF200` remains cleanly available for NFP `precapture` + `FAIL_PAGE` + `heif-retouch`.
+   - **NFP Log Workspace Guard (`0x40B0E000..0x40B10000`)**: `.auto_hd_aux` is relocated to `0x401E1000..0x401E2000`, keeping the entire `0x40B0E000..0x40B10000` NFP Log workspace 100% zero/protected across all `04.71.p2` builds.
+   - **`+118.75 KiB` 9-Bank Zero-Collision Expansion**: All 9 `reserve_*` expansion banks and 6 shared language tables (`share_tables.py`) for Core 2 HD Sub-NPU (Photo & Video People) and the full multi-line `?` Help Viewer (`Page 0x7`) avoid every relocated NFP span and RW-alias RAM page.
 
 2. **6 coordinated hook / superset sites**:
    - `0x407138D0` (`PLAYBACK_FIT`): preserves `portrait-video` `aspect_fix` when enabled; else `v0.5.2` `evf_fit_hook`.

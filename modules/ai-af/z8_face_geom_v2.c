@@ -248,14 +248,11 @@ Z8_GEOM_AUX_SEC static void gm_resolve_oriented_anchor(
         int32_t head_vert  = (eff_rot != 0u) ? hw : hh;
         int32_t head_scale = (head_vert * 92 + 50) / 100;
         int32_t max_scale  = (face_side * 120 + 50) / 100;
-        /* Restore context for small upright faces. With 25% padding per
-         * edge, a 168 px core fits in four 64 px sampling steps even
-         * after chroma rounding. Taper to the close-up cap continuously.
-         * Keep rotated crops on the conservative branch. */
-        if (eff_rot == 0u) {
-            int32_t wide = (face_side * 165 + 50) / 100;
-            max_scale = gm_max_i32(max_scale, gm_min_i32(wide, 168));
-        }
+        /* Restore context for small upright and portrait faces. With 25%
+         * padding per edge, a 168 px core fits in four 64 px sampling steps
+         * even after chroma rounding. Taper to the close-up cap continuously. */
+        int32_t wide = (face_side * 165 + 50) / 100;
+        max_scale = gm_max_i32(max_scale, gm_min_i32(wide, 168));
         int32_t anchor_side = gm_clamp_i32(head_scale, face_side, max_scale);
         int32_t roi_half = (anchor_side * 60) / 100;
         int32_t anchor_cx, anchor_cy;
@@ -374,7 +371,6 @@ z8_geom_status_t z8_face_geom_resolve_group(
         return Z8_GEOM_SKIP_TOO_SMALL;
     }
 
-    int32_t fcx       = (out->face_lv.x0 + out->face_lv.x1) / 2;
     int32_t face_side = gm_max_i32(fw, fh);
 
     /* Rule 2: Check whether same group_id ALSO has an active, consistent HeadInd (93.3% coverage) */
@@ -426,21 +422,7 @@ z8_geom_status_t z8_face_geom_resolve_group(
         }
     }
 
-    uint8_t eff_rot = (cfg->rot_mode <= 2u) ? cfg->rot_mode : 0u;
-    if (eff_rot == 0u && eyes_valid_raw && edy >= 4 && edy * 2 > edx * 3) {
-        int32_t pad = face_side / 2;
-        if (lx >= out->face_lv.x0 - pad && lx <= out->face_lv.x1 + pad &&
-            ly >= out->face_lv.y0 - pad && ly <= out->face_lv.y1 + pad &&
-            rx >= out->face_lv.x0 - pad && rx <= out->face_lv.x1 + pad &&
-            ry >= out->face_lv.y0 - pad && ry <= out->face_lv.y1 + pad) {
-            int32_t hcx_d = use_head_dual ? ((out->head_lv.x0 + out->head_lv.x1) / 2 - fcx) : 0;
-            if (use_head_dual && gm_abs_i32(hcx_d) >= 2) {
-                eff_rot = (hcx_d > 0) ? 2u : 1u;
-            } else {
-                eff_rot = (((lx + rx) / 2) > fcx) ? 2u : 1u;
-            }
-        }
-    }
+    uint8_t eff_rot = z8_face_resolve_rotation(cfg->rot_mode, out, lx, ly, rx, ry);
     out->rot_mode = eff_rot;
 
     gm_resolve_oriented_anchor(cfg, out, use_head_dual, eff_rot, face_side, hub);
@@ -827,6 +809,121 @@ int z8_face_gallery_v2_verify_crc(const Z8FaceGalleryV2 *gal) {
     }
     uint32_t calc = z8_ai_crc32_buf((const uint8_t *)gal->persons, (uint32_t)sizeof(gal->persons));
     return (calc == gal->crc32) ? 1 : 0;
+}
+
+void z8_face_gallery_v2_stamp_bundle(
+    Z8FaceGalleryV2 *gal,
+    uint32_t         person_idx,
+    uint32_t         facenp_fp,
+    uint32_t         a1a_fp,
+    uint32_t         land5_fp
+) {
+    if (!gal || person_idx >= Z8_FACE_V2_MAX_PERSONS) return;
+    uint32_t pbit = (1u << person_idx);
+    if (facenp_fp != 0u) {
+        if (gal->reserved[0] != facenp_fp) {
+            gal->reserved[0] = facenp_fp;
+            gal->reserved[1] = 0u;
+        }
+        gal->reserved[1] |= pbit;
+        uint32_t en_mask = 0u;
+        uint32_t np = gal->person_count;
+        if (np > Z8_FACE_V2_MAX_PERSONS) np = Z8_FACE_V2_MAX_PERSONS;
+        for (uint32_t i = 0u; i < np; ++i) {
+            if (gal->persons[i].enabled) en_mask |= (1u << i);
+        }
+        if (en_mask != 0u && (gal->reserved[1] & en_mask) == en_mask) {
+            gal->model_fingerprint = facenp_fp;
+        }
+    }
+    if (a1a_fp != 0u || land5_fp != 0u) {
+        if (gal->reserved[Z8_FACE_V2_RSV_BUNDLE_MAGIC] != Z8_FACE_V2_BUNDLE_MAGIC) {
+            gal->reserved[Z8_FACE_V2_RSV_BUNDLE_MAGIC] = Z8_FACE_V2_BUNDLE_MAGIC;
+            gal->reserved[Z8_FACE_V2_RSV_A1A_FP]       = 0u;
+            gal->reserved[Z8_FACE_V2_RSV_LAND5_FP]     = 0u;
+            gal->reserved[Z8_FACE_V2_RSV_A1A_MASK]     = 0u;
+            gal->reserved[Z8_FACE_V2_RSV_LAND5_MASK]   = 0u;
+            gal->reserved[Z8_FACE_V2_RSV_BUNDLE_FLAGS] = 0u;
+        }
+        if (a1a_fp != 0u) {
+            if (gal->reserved[Z8_FACE_V2_RSV_A1A_FP] != a1a_fp) {
+                gal->reserved[Z8_FACE_V2_RSV_A1A_FP]   = a1a_fp;
+                gal->reserved[Z8_FACE_V2_RSV_A1A_MASK] = 0u;
+            }
+            gal->reserved[Z8_FACE_V2_RSV_A1A_MASK]     |= pbit;
+            gal->reserved[Z8_FACE_V2_RSV_BUNDLE_FLAGS] |= Z8_FACE_BFLAG_A1A_BOUND;
+        }
+        if (land5_fp != 0u) {
+            if (gal->reserved[Z8_FACE_V2_RSV_LAND5_FP] != land5_fp) {
+                gal->reserved[Z8_FACE_V2_RSV_LAND5_FP]   = land5_fp;
+                gal->reserved[Z8_FACE_V2_RSV_LAND5_MASK] = 0u;
+            }
+            gal->reserved[Z8_FACE_V2_RSV_LAND5_MASK]   |= pbit;
+            gal->reserved[Z8_FACE_V2_RSV_BUNDLE_FLAGS] |= Z8_FACE_BFLAG_LAND5_BOUND;
+        }
+    }
+}
+
+void z8_face_gallery_v2_audit_bundle(
+    const Z8FaceGalleryV2  *gal,
+    uint32_t                person_idx,
+    uint32_t                facenp_fp,
+    uint32_t                a1a_fp,
+    uint32_t                land5_fp,
+    z8_face_bundle_audit_t *out
+) {
+    if (!out) return;
+    out->fn_match           = 0u;
+    out->a1a_match          = 0u;
+    out->land5_match        = 0u;
+    out->trusted_for_enroll = 0u;
+    out->status_flags       = Z8_FACE_BAUDIT_FN_MISMATCH | Z8_FACE_BAUDIT_A1A_MISMATCH;
+    if (!gal || person_idx >= Z8_FACE_V2_MAX_PERSONS || gal->magic != Z8_FACE_GALLERY_V2_MAGIC) {
+        return;
+    }
+
+    uint32_t pbit = (1u << person_idx);
+    uint32_t flags = Z8_FACE_BAUDIT_OK;
+
+    int fn_ok = 0;
+    if (facenp_fp != 0u) {
+        fn_ok = ((gal->model_fingerprint != 0u && gal->model_fingerprint == facenp_fp) ||
+                 (gal->reserved[0] != 0u && gal->reserved[0] == facenp_fp &&
+                  (gal->reserved[1] & pbit) != 0u));
+    }
+    if (!fn_ok) flags |= Z8_FACE_BAUDIT_FN_MISMATCH;
+
+    int has_bundle = (gal->reserved[Z8_FACE_V2_RSV_BUNDLE_MAGIC] == Z8_FACE_V2_BUNDLE_MAGIC);
+    int a1a_ok = 1;
+    int l5_ok  = 1;
+
+    if (!has_bundle) {
+        flags |= Z8_FACE_BAUDIT_LEGACY_UNBOUND;
+        /* Legacy gallery only bound FACENP. Keep existing A1A v1 functional with zero regression;
+         * if FACENP itself mismatched, also fail-close enrollment trust. */
+        a1a_ok = (a1a_fp != 0u) ? 1 : 0;
+        l5_ok  = 1;
+    } else {
+        uint32_t bflags = gal->reserved[Z8_FACE_V2_RSV_BUNDLE_FLAGS];
+        if ((bflags & Z8_FACE_BFLAG_A1A_BOUND) != 0u && gal->reserved[Z8_FACE_V2_RSV_A1A_FP] != 0u) {
+            a1a_ok = (a1a_fp != 0u &&
+                      gal->reserved[Z8_FACE_V2_RSV_A1A_FP] == a1a_fp &&
+                      (gal->reserved[Z8_FACE_V2_RSV_A1A_MASK] & pbit) != 0u) ? 1 : 0;
+            if (!a1a_ok) flags |= Z8_FACE_BAUDIT_A1A_MISMATCH;
+        }
+        if ((bflags & Z8_FACE_BFLAG_LAND5_BOUND) != 0u && gal->reserved[Z8_FACE_V2_RSV_LAND5_FP] != 0u) {
+            l5_ok = (land5_fp != 0u &&
+                     gal->reserved[Z8_FACE_V2_RSV_LAND5_FP] == land5_fp &&
+                     (gal->reserved[Z8_FACE_V2_RSV_LAND5_MASK] & pbit) != 0u) ? 1 : 0;
+            if (!l5_ok) flags |= Z8_FACE_BAUDIT_LAND5_MISMATCH;
+        }
+    }
+
+    out->fn_match           = (uint8_t)(fn_ok ? 1u : 0u);
+    out->a1a_match          = (uint8_t)(a1a_ok ? 1u : 0u);
+    out->land5_match        = (uint8_t)(l5_ok ? 1u : 0u);
+    out->trusted_for_enroll = (uint8_t)((fn_ok && a1a_ok && l5_ok) ? 1u : 0u);
+    out->status_flags       = flags;
 }
 
 int z8_face_gallery_v2_from_v1(const z8_face_gallery_t *v1, Z8FaceGalleryV2 *v2) {
@@ -1483,6 +1580,216 @@ int z8_face_gallery_v2_upsert_adaptive(
     return (int)(ring + 1u);
 }
 
+/* Track 5 Tier-3: Same-Template Dual-Model Co-Support Gate for Z8FaceGalleryV2 */
+static void gm_eval_person_same_slot_bank(
+    const z8_face_person_v2_t *bank,
+    uint32_t                   dim,
+    const int8_t              *fn_embed,
+    const int8_t              *a1a_embed,
+    int32_t                    fn_thresh_q15,
+    int32_t                    a1a_thresh_q15,
+    uint8_t                    is_adaptive,
+    z8_face_v2_same_tmpl_t    *best
+) {
+    uint32_t tcnt = (bank->template_count <= Z8_FACE_V2_MAX_TEMPLATES)
+                  ? (uint32_t)bank->template_count : Z8_FACE_V2_MAX_TEMPLATES;
+    for (uint32_t slot = 0u; slot < 4u; ++slot) {
+        int     has_fn = 0, has_a1a = 0;
+        int32_t s_fn = -32768, s_a1a = -32768;
+        for (uint32_t t = 0u; t < tcnt; ++t) {
+            uint8_t tag = bank->pose_tags[t];
+            if ((uint32_t)(tag & 0x03u) != slot) continue;
+            uint8_t btag = (uint8_t)(tag & 0xC0u);
+            if (btag == Z8_FACE_TAG_BACKEND_FACENP) {
+                int32_t s = gm_cosine_q7_to_q15(fn_embed, bank->templates[t], dim);
+                if (!has_fn || s > s_fn) { s_fn = s; has_fn = 1; }
+            } else if (btag == Z8_FACE_TAG_BACKEND_A1A) {
+                int32_t s = gm_cosine_q7_to_q15(a1a_embed, bank->templates[t], dim);
+                if (!has_a1a || s > s_a1a) { s_a1a = s; has_a1a = 1; }
+            }
+        }
+        if (has_fn && has_a1a && s_fn >= fn_thresh_q15 && s_a1a >= a1a_thresh_q15) {
+            int32_t pmin = (s_fn < s_a1a) ? s_fn : s_a1a;
+            if (!best->passed || pmin > best->min_sim_q15) {
+                best->matched_slot = (int32_t)slot;
+                best->fn_sim_q15   = s_fn;
+                best->a1a_sim_q15  = s_a1a;
+                best->min_sim_q15  = pmin;
+                best->is_adaptive  = is_adaptive;
+                best->passed       = 1u;
+            }
+        }
+    }
+}
+
+int z8_face_gallery_v2_verify_same_template_dual(
+    const Z8FaceGalleryV2  *gal,
+    uint32_t                person_idx,
+    const int8_t           *fn_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 fn_thresh_q15,
+    int32_t                 a1a_thresh_q15,
+    int                     include_adaptive,
+    z8_face_v2_same_tmpl_t *out
+) {
+    z8_face_v2_same_tmpl_t res;
+    res.matched_slot = -1;
+    res.fn_sim_q15   = -32768;
+    res.a1a_sim_q15  = -32768;
+    res.min_sim_q15  = -32768;
+    res.is_adaptive  = 0u;
+    res.passed       = 0u;
+    res._pad[0]      = 0u;
+    res._pad[1]      = 0u;
+
+    if (!gal || !fn_embed || !a1a_embed || gal->magic != Z8_FACE_GALLERY_V2_MAGIC ||
+        person_idx >= gal->person_count || person_idx >= Z8_FACE_V2_MAX_PERSONS) {
+        if (out) *out = res;
+        return 0;
+    }
+    uint32_t dim = gal->embed_dim;
+    if (dim != 64u && dim != 128u) {
+        if (out) *out = res;
+        return 0;
+    }
+    const z8_face_person_v2_t *per = &gal->persons[person_idx];
+    if (!per->enabled || per->template_count == 0u) {
+        if (out) *out = res;
+        return 0;
+    }
+
+    gm_eval_person_same_slot_bank(per, dim, fn_embed, a1a_embed,
+                                  fn_thresh_q15, a1a_thresh_q15, 0u, &res);
+
+    if (include_adaptive && gm_is_adaptive_slot_for(gal, person_idx)) {
+        const z8_face_person_v2_t *ap = &gal->persons[person_idx + Z8_FACE_V2_ADAPT_OFFSET];
+        gm_eval_person_same_slot_bank(ap, dim, fn_embed, a1a_embed,
+                                      fn_thresh_q15, a1a_thresh_q15, 1u, &res);
+    }
+
+    if (out) *out = res;
+    return res.passed ? 1 : 0;
+}
+
+int32_t z8_face_gallery_v2_match_dual_same_template(
+    const Z8FaceGalleryV2  *gal,
+    const int8_t           *fn_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 thresh_q15,
+    int32_t                 margin_q15,
+    int                     include_adaptive,
+    z8_face_v2_same_tmpl_t *out
+) {
+    z8_face_v2_same_tmpl_t res;
+    res.matched_slot = -1;
+    res.fn_sim_q15   = -32768;
+    res.a1a_sim_q15  = -32768;
+    res.min_sim_q15  = -32768;
+    res.is_adaptive  = 0u;
+    res.passed       = 0u;
+    res._pad[0]      = 0u;
+    res._pad[1]      = 0u;
+
+    if (!gal || !fn_embed || !a1a_embed || gal->magic != Z8_FACE_GALLERY_V2_MAGIC ||
+        gal->person_count > Z8_FACE_V2_MAX_PERSONS) {
+        if (out) *out = res;
+        return -2;
+    }
+    if (gal->person_count == 0u) {
+        if (out) *out = res;
+        return -1;
+    }
+
+    int32_t fn_top = -32768, fn_run = -32768, fn_best = -1;
+    int32_t a1_top = -32768, a1_run = -32768, a1_best = -1;
+
+    for (uint32_t p = 0u; p < gal->person_count; ++p) {
+        if (!gal->persons[p].enabled || gal->persons[p].template_count == 0u) continue;
+        int leg_fn = 0, leg_a1 = 0;
+        int32_t sf = include_adaptive
+                   ? z8_face_gallery_v2_score_person_backend(gal, p, fn_embed, Z8_FACE_TAG_BACKEND_FACENP, (int32_t *)0)
+                   : z8_face_gallery_v2_score_anchor_only(gal, p, fn_embed, Z8_FACE_TAG_BACKEND_FACENP, (int32_t *)0, &leg_fn);
+        int32_t sa = include_adaptive
+                   ? z8_face_gallery_v2_score_person_backend(gal, p, a1a_embed, Z8_FACE_TAG_BACKEND_A1A, (int32_t *)0)
+                   : z8_face_gallery_v2_score_anchor_only(gal, p, a1a_embed, Z8_FACE_TAG_BACKEND_A1A, (int32_t *)0, &leg_a1);
+        if (!leg_fn && sf > -32768) {
+            if (sf > fn_top) { fn_run = fn_top; fn_top = sf; fn_best = (int32_t)p; }
+            else if (sf > fn_run) { fn_run = sf; }
+        }
+        if (!leg_a1 && sa > -32768) {
+            if (sa > a1_top) { a1_run = a1_top; a1_top = sa; a1_best = (int32_t)p; }
+            else if (sa > a1_run) { a1_run = sa; }
+        }
+    }
+
+    int32_t pf = (fn_best < 0 || fn_top < thresh_q15) ? -1
+               : ((fn_run > -32768 && (fn_top - fn_run) < margin_q15) ? -2 : fn_best);
+    int32_t pa = (a1_best < 0 || a1_top < thresh_q15) ? -1
+               : ((a1_run > -32768 && (a1_top - a1_run) < margin_q15) ? -2 : a1_best);
+
+    if (pf == -1 && pa == -1) {
+        if (out) *out = res;
+        return -1;
+    }
+    if (pf < 0 || pa < 0 || pf != pa) {
+        if (out) *out = res;
+        return -2;
+    }
+
+    /* Tier-3 Same-Template Dual-Model Gate: reject cross-template-split impostors! */
+    if (!z8_face_gallery_v2_verify_same_template_dual(
+            gal, (uint32_t)pf, fn_embed, a1a_embed, thresh_q15, thresh_q15, include_adaptive, &res)) {
+        if (out) *out = res;
+        return -2;
+    }
+
+    if (out) *out = res;
+    return pf;
+}
+
+int z8_face_gallery_v2_upsert_adaptive_gated(
+    Z8FaceGalleryV2        *gal,
+    uint32_t                person_idx,
+    const int8_t           *facenp_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 fn_thresh_q15,
+    int32_t                 a1a_thresh_q15,
+    int32_t                 margin_q15,
+    z8_face_v2_same_tmpl_t *out
+) {
+    if (!gal || !facenp_embed || !a1a_embed || gal->magic != Z8_FACE_GALLERY_V2_MAGIC ||
+        person_idx >= gal->person_count || person_idx >= Z8_FACE_V2_ADAPT_OFFSET ||
+        gal->person_count > Z8_FACE_V2_ADAPT_OFFSET) {
+        if (out) gm_zero_bytes(out, (uint32_t)sizeof(*out));
+        return 0;
+    }
+    z8_face_v2_same_tmpl_t res;
+    /* Must pass same-template dual-model gate against IMMUTABLE manual anchors (include_adaptive = 0)! */
+    if (!z8_face_gallery_v2_verify_same_template_dual(
+            gal, person_idx, facenp_embed, a1a_embed,
+            fn_thresh_q15, a1a_thresh_q15, 0, &res)) {
+        if (out) *out = res;
+        return 0;
+    }
+    /* Cross-VIP margin check: neither model may be within margin_q15 of another VIP */
+    for (uint32_t other = 0u; other < gal->person_count; ++other) {
+        if (other == person_idx || !gal->persons[other].enabled) continue;
+        int leg = 0;
+        int32_t peer_fn = z8_face_gallery_v2_score_anchor_only(
+            gal, other, facenp_embed, Z8_FACE_TAG_BACKEND_FACENP, (int32_t *)0, &leg);
+        int32_t peer_a1 = z8_face_gallery_v2_score_anchor_only(
+            gal, other, a1a_embed, Z8_FACE_TAG_BACKEND_A1A, (int32_t *)0, &leg);
+        if ((peer_fn > -32768 && (res.fn_sim_q15 - peer_fn) < margin_q15) ||
+            (peer_a1 > -32768 && (res.a1a_sim_q15 - peer_a1) < margin_q15)) {
+            res.passed = 0u;
+            if (out) *out = res;
+            return 0;
+        }
+    }
+    if (out) *out = res;
+    return z8_face_gallery_v2_upsert_adaptive(gal, person_idx, facenp_embed, a1a_embed);
+}
+
 int z8_face_gallery_v2_delete_sample(
     Z8FaceGalleryV2 *gal,
     uint32_t         person_idx,
@@ -1663,4 +1970,31 @@ uint32_t z8_face_crop_sharpness_y(
     /* Reject pitch-black or severely blown-out overexposed crops */
     if (mean_y < 18u || mean_y > 242u) return 0u;
     return (sum_g * 16u) / cnt;
+}
+
+uint8_t z8_face_resolve_rotation(
+    uint8_t pose, const z8_face_geom_result_t *out,
+    int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
+    if (pose == 1u || pose == 2u) return pose;
+    int32_t fcx = (out->face_lv.x0 + out->face_lv.x1) / 2;
+    int32_t face_side = gm_max_i32(out->face_lv.x1 - out->face_lv.x0,
+                                   out->face_lv.y1 - out->face_lv.y0);
+    int32_t edx = gm_abs_i32(rx - lx), edy = gm_abs_i32(ry - ly);
+    int use_head_dual = out->has_head;
+    uint8_t eff_rot = 0u;
+    if (edy >= 4 && edy * 2 > edx * 3) {
+        int32_t pad = face_side / 2;
+        if (lx >= out->face_lv.x0 - pad && lx <= out->face_lv.x1 + pad &&
+            ly >= out->face_lv.y0 - pad && ly <= out->face_lv.y1 + pad &&
+            rx >= out->face_lv.x0 - pad && rx <= out->face_lv.x1 + pad &&
+            ry >= out->face_lv.y0 - pad && ry <= out->face_lv.y1 + pad) {
+            int32_t hcx_d = use_head_dual ? ((out->head_lv.x0 + out->head_lv.x1) / 2 - fcx) : 0;
+            if (use_head_dual && gm_abs_i32(hcx_d) >= 2) {
+                eff_rot = (hcx_d > 0) ? 2u : 1u;
+            } else {
+                eff_rot = (((lx + rx) / 2) > fcx) ? 2u : 1u;
+            }
+        }
+    }
+    return eff_rot;
 }

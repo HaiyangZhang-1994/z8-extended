@@ -15,8 +15,8 @@ final class PackagerViewModel: ObservableObject {
     @Published var enableUsbDiag: Bool = false
     @Published var includeCjkFont: Bool = true
     @Published var customFontPath: String = ""
-    @Published var version: String = "04.71"
-    @Published var tag: String = "p1"
+    @Published var version: String = StockConstants.defaultVersion
+    @Published var tag: String = StockConstants.defaultTag
     @Published var outputPath: String = ""
 
     @Published var enableUpstreamNfp: Bool = false
@@ -210,7 +210,7 @@ final class PackagerViewModel: ObservableObject {
             executable: PythonLocator.locatePython3(),
             arguments: args,
             workingDirectory: root,
-            successMessage: "Dry-run plan validated cleanly (0 ROM bank collisions)."
+            successMessage: "Dry-run plan validated cleanly (0 ROM bank collisions, NFP Log guard intact)."
         )
     }
 

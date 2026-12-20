@@ -123,10 +123,32 @@ static void test_hook19_cfg_fix(void) {
     assert(cfg[0x0C] == 7u && cfg[0x28] == 1u);
 }
 
+static void test_playback_ring(void) {
+    reset_env();
+    const uint32_t small = 10500096u;
+    for (uint32_t codec = 0; codec < 3; ++codec)
+    for (uint32_t depth = 0; depth < 2; ++depth)
+    for (uint32_t size = 0; size < 4; ++size)
+    for (uint32_t rate = 0; rate < 10; ++rate) {
+        const uint32_t plan[4] = {codec, depth, size, rate};
+        int match = !codec && !depth && size == 2 && rate >= 4 && rate <= 6;
+        assert(sq_pb_ring_bytes(plan, small) == (match ? 21000192u : small));
+        assert(sq_pb_ring_bytes(plan, 0u) == 0u);
+        assert(sq_pb_ring_bytes(plan, 45000704u) == 45000704u);
+    }
+    const uint32_t avc24[4] = {0, 0, 2, 6};
+    /* Two 60-frame GOPs from a 120 -> 24p proxy, plus initial headers. */
+    const uint32_t needed = 5532535u + 5302853u + 24u + 4u + 12u;
+    assert(needed > small && needed <= sq_pb_ring_bytes(avc24, small));
+    z8_nf_host_ctrl.safe_bypass = 1u;
+    assert(sq_pb_ring_bytes(avc24, small) == small);
+}
+
 int main(void) {
+    test_playback_ring();
     test_pb_group_matrix();
     test_hook22_wrapper();
     test_hook19_cfg_fix();
-    printf("PASS: test_sq_pb_group_host (Hook 22 non-CTTS group 3->1 + Hook 19 + SAFE.FLAG)\n");
+    printf("PASS: test_sq_pb_group_host (Hook 24 ring + Hook 22 non-CTTS group 3->1 + Hook 19 + SAFE.FLAG)\n");
     return 0;
 }

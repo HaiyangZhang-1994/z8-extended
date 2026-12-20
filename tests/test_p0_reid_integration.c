@@ -21,6 +21,7 @@
 
 extern void z8_b1_test_set_pre_override_ptrs(const void *, const void *, const void *, const void *);
 extern void z8_faceprio_worker_set_host_rot_mode(uint8_t rot_mode);
+extern void z8_faceprio_worker_set_host_open_gate(uint8_t og_on);
 
 /* Start with a bystander packet in both VIP-only and full AF modes. */
 static uint32_t photo_area = Z8_SETDB_AF_AREA_AUTO;
@@ -247,7 +248,7 @@ static void test_p0_abi_and_end_to_end(int manual_case) {
     _Static_assert(sizeof(Z8FaceP0ReidMbox) == 512u, "P0_REID_MBOX must be 512 B");
     _Static_assert(sizeof(Z8FaceP0A0Telem) == 192u, "P0_A0_TELEM must be 192 B (3 x 64 B lines)");
     _Static_assert(sizeof(Z8FaceP0GridState) == 256u, "P0_GRID_VIEW must be 256 B");
-    _Static_assert(sizeof(p0_reid_fsm_ctx_t) == 904u, "p0_reid_fsm_ctx_t must be 904 B");
+    _Static_assert(sizeof(p0_reid_fsm_ctx_t) == 1104u, "p0_reid_fsm_ctx_t (multimodal) must be 1104 B");
     _Static_assert(sizeof(z8_fp_a0_state_t) == 64u, "Z8FpA0State must remain 64 B");
     _Static_assert(sizeof(z8_fp_face_telem_t) == 256u, "FPST must remain 256 B");
 
@@ -636,7 +637,7 @@ static void setup_conflict_pause_fsm(p0_reid_fsm_ctx_t *fsm, uint64_t *now_io, u
     /* Lock VIP on gid=1, gen=10 at cx=100 */
     *now_io += 33000ULL; (*fid_io)++;
     faces[0] = make_fsm_obs(1, 10u, 100, 128, 26000, 26000, 26000, 0, 1u, *fid_io, *now_io);
-    p0_tick_in_t in = { *now_io, *fid_io, 1024u, 384u, P0_GYRO_STATIC, 1u, {0,0}, faces };
+    p0_tick_in_t in = { *now_io, *fid_io, 1024u, 384u, P0_GYRO_STATIC, 1u, 0u, 0u, faces, NULL };
     p0_reid_fsm_step(fsm, &in, &out);
     assert(out.state == (uint8_t)P0_STATE_LOCKED && out.active_gid == 1);
     assert(fsm->active_gen_valid == 1u && fsm->active_gen16 == 10u);
@@ -663,7 +664,7 @@ static void test_module_a_conflict_pause_hardening(void) {
     setup_conflict_pause_fsm(&fsm, &now, &fid);
     now += 33000ULL; fid++;
     faces[0] = make_fsm_obs(4, 40u, 320, 128, 14418, 14418, 14418, 0, 1u, fid, now);
-    p0_tick_in_t in = { now, fid, 1024u, 384u, P0_GYRO_STATIC, 1u, {0,0}, faces };
+    p0_tick_in_t in = { now, fid, 1024u, 384u, P0_GYRO_STATIC, 1u, 0u, 0u, faces, NULL };
     p0_reid_fsm_step(&fsm, &in, &out);
     assert(out.state != (uint8_t)P0_STATE_LOCKED && out.blue_box_authorized == 0u);
 
@@ -736,6 +737,8 @@ extern int z8_test_dv_overlay(void *);
 extern void z8_ai_bluebox_set_host_route_c(const z8_subject_db_t *, const z8_fp_dv_mbox_t *, int32_t, int32_t);
 
 extern void z8_ai_bluebox_set_host_af_area(uint32_t, uint32_t);
+extern void z8_ai_bluebox_set_host_rot_mode(uint8_t);
+extern void z8_ai_bluebox_set_host_open_gate(uint8_t);
 extern void z8_fp_plane3_box_recolor_apply(void *, uint8_t *, uint32_t *, uint32_t *, uint32_t *);
 extern void z8_fp_plane3_arrow_recolor_apply(void *, uint8_t *, uint8_t *);
 extern void z8_fp_plane3_box_recolor_restore(void *, const uint8_t *, uint32_t, uint32_t);
@@ -855,6 +858,241 @@ static void test_dv_cut(void) {
     assert(!z8_test_dv_overlay(frame));
     z8_ai_bluebox_set_host_route_c(NULL, NULL, 384, 256);
     puts("[PASS] Direct-Vision overlay restore, miss, age and frozen frame rejection");
+}
+
+static void test_j10_video_c2_hooks(void) {
+    Z8C2VideoState c2v;
+    z8_nf_ctrl_view_t ctrl;
+    z8_faceprio_state_t fp;
+    Z8AiHubState hub;
+    Z8AiResGuardState rg;
+    memset(&c2v, 0, sizeof(c2v));
+    memset(&ctrl, 0, sizeof(ctrl));
+    memset(&fp, 0, sizeof(fp));
+    memset(&hub, 0, sizeof(hub));
+    memset(&rg, 0, sizeof(rg));
+
+    ctrl.magic = Z8_NF_CTRL_MAGIC;
+    ctrl.safe_bypass = 0u;
+    ctrl.enabled_mask = Z8_NF_MOD_FACEPRIO;
+    fp.magic = Z8_FACEPRIO_STATE_MAGIC;
+    fp.mode = Z8_FP_MODE_REID;
+    hub.magic = Z8_AI_HUB_MAGIC;
+    hub.loader_state = Z8_AI_LDR_IDLE;
+    rg.magic = Z8_AI_RES_GUARD_MAGIC;
+
+    z8_c2_video_env_t env = {
+        .c2v = &c2v, .ctrl = &ctrl, .fp = &fp, .hub = &hub, .rg = &rg,
+        .standby_quiesce = 0u, .vid_subj = 2u /* People */,
+        .c2_state = 0u, .fw2 = 1u, .fault = 0u, .mb_idle = 1u, ._pad = 0u
+    };
+
+    /* 1. Photo passthrough: Hook 2 returns stock_ret untouched & never clears cv_applied */
+    uint8_t applied = 1u;
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x206u, &applied, 0u, 1u) == 1u);
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x212u, &applied, 0u, 0u) == 0u);
+    assert(applied == 1u);
+
+    /* 2. Video + VIP ON + People/Auto: Hook 1 keeps Core 2 ON (returns 1 -> StartCore(2)),
+     *    and Hook 2 ALWAYS masks pol_flg to 0 even when stock_ret==1 (Slot 31/32 blocked!). */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
+    assert(c2v.magic == Z8_C2_VIDEO_MAGIC && c2v.hook1_start_core == 1u && c2v.transition_cd == 15u);
+    env.vid_subj = 1u; /* Auto */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
+    assert(c2v.hook1_start_core == 2u);
+    env.c2_state = 2u;
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x221u, &applied, 0u, 1u) == 0u);
+    assert(applied == 1u && c2v.hook2_video_frames == 2u);
+
+    /* 3. Hook 1 busy defer when Core 2 is ON and Slot 35 / CORE2_HW reader is active */
+    fp.mode = Z8_FP_MODE_OFF;
+    rg.c2_active_slot35_seq = 7u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == -1);
+    assert(c2v.hook1_busy_defers == 1u);
+    rg.c2_active_slot35_seq = 0u;
+    env.mb_idle = 0u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == -1);
+    assert(c2v.hook1_busy_defers == 2u);
+    env.mb_idle = 1u;
+
+    /* 4. Hook 1 poweroff for VIP OFF, Birds (6), SAFE.FLAG, standby, breaker */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    assert(c2v.hook1_poweroff_core == 1u);
+    fp.mode = Z8_FP_MODE_REID;
+    env.vid_subj = 6u; /* Birds */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    env.vid_subj = 2u;
+    ctrl.safe_bypass = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    ctrl.safe_bypass = 0u;
+    env.standby_quiesce = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    env.standby_quiesce = 0u;
+    hub.router_breaker_tripped = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    hub.router_breaker_tripped = 0u;
+    assert(c2v.hook1_poweroff_core == 5u);
+
+    /* 5. Hook 2 dynamic wake (VIP OFF->ON while already in Video):
+     *    blocked during transition_cd, slot29_busy==1, or c2_state==1; triggers once clear! */
+    c2v.transition_cd = 1u;
+    env.c2_state = 0u;
+    applied = 1u;
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(applied == 1u && c2v.transition_cd == 0u);
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 1u /* s29 busy */, 1u) == 0u);
+    assert(applied == 1u);
+    env.c2_state = 1u; /* booting */
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(applied == 1u);
+    env.c2_state = 0u;
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(applied == 0u && c2v.hook2_wake_triggers == 1u && c2v.transition_cd == 15u);
+
+    /* 6. Hook 2 dynamic sleep (VIP ON->OFF while in Video):
+     *    requires 4 consecutive idle frames & refuses while CORE2_HW reader is active! */
+    c2v.transition_cd = 0u;
+    applied = 1u;
+    env.c2_state = 2u;
+    fp.mode = Z8_FP_MODE_OFF;
+    rg.owner_lease[Z8_AI_OWN_C2_DISPATCH] = 1u;
+    rg.owner_rflags[Z8_AI_OWN_C2_DISPATCH] = Z8_AI_RFLAG_CORE2_HW;
+    for (unsigned k = 0; k < 6u; ++k) {
+        assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+        assert(applied == 1u && c2v.off_idle_streak == 0u);
+    }
+    rg.owner_lease[Z8_AI_OWN_C2_DISPATCH] = 0u;
+    for (unsigned k = 1; k <= 3u; ++k) {
+        assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+        assert(applied == 1u && c2v.off_idle_streak == k);
+    }
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 1u) == 0u);
+    assert(applied == 0u && c2v.hook2_sleep_triggers == 1u && c2v.off_idle_streak == 0u);
+
+    /* 7. SAFE.FLAG passthrough in Hook 2: zero DRAM writes to cv_applied */
+    applied = 1u;
+    env.c2_state = 0u;
+    ctrl.safe_bypass = 1u;
+    assert(z8_c2_video_eval_hook2_with_env(&env, 0x217u, &applied, 0u, 0u) == 0u);
+    assert(applied == 1u);
+
+    /* 8. 04.71.k4 Video People Core 2 HD (FACE_C2 + BODYNP) keeps Core 2 ON even when VIP=OFF,
+     *    strictly when Video Subject Detection == People (2) and c2_hd_mode in {Auto, People}! */
+    ctrl.safe_bypass = 0u;
+    fp.mode = Z8_FP_MODE_OFF;
+    env.c2_state = 0u;
+    env.vid_subj = 2u; /* People */
+    ctrl.reserved[2] = Z8_AF_C2_AUTO;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
+    ctrl.reserved[2] = Z8_AF_C2_PEOPLE;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
+    /* Non-People Video subjects (Auto=1, Birds=6) and Photo-only modes (Birds=2, Auto480=4) stay OFF! */
+    env.vid_subj = 1u; /* Auto */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    env.vid_subj = 6u; /* Birds */
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    env.vid_subj = 2u; /* People */
+    ctrl.reserved[2] = Z8_AF_C2_BIRDS;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    ctrl.reserved[2] = Z8_AF_C2_AUTO480;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    /* Safe bypass still overrides Video People Core 2 HD */
+    ctrl.reserved[2] = Z8_AF_C2_PEOPLE;
+    ctrl.safe_bypass = 1u;
+    assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
+    puts("[PASS] j10+k4 Video Core 2 ROM hooks (VIP + Video People FACE_C2/BODYNP + Slot31-32 mask + safe bypass)");
+}
+
+static void test_video_reid(void) {
+    hw463_reset(640,360);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    z8_ai_ui_state()->enroll_reserved[Z8_AI_UI_RES_AUTO_LEARN_ON] = 1u;
+    g_hw.photo_video_sw=1;
+    g_hw.backend_override=Z8_FACE_BACKEND_NEUPRO_XL;
+    z8_fp_worker_ctx_t *ctx=fp_worker_ctx_get(0);
+    uint32_t size=0;
+    uint8_t *fn=hw463_build_synth_facenp_v3(16,0,&size);
+    hw463_mount_models(fn,size,0x50300001u,1,1);
+    int8_t vf[128],va[64];
+    hw463_make_unit_vec(vf,128,0,127,1,0);
+    hw463_make_unit_vec(va,64,2,127,3,0);
+    seed_p0_vip_gallery(ctx,0x50300001u,vf,va);
+    hw463_make_unit_vec(g_hw.fn_v3_embed[1],128,0,127,5,0);
+    hw463_make_unit_vec(g_hw.a1a_embed[1],64,2,127,6,0);
+
+    /* Phase 1 (i=0..3): Core 2 OFF -> clean j9 pure-A1A fallback (0 FACENP runs, 0.420 threshold) */
+    for (unsigned i=0; i<4; ++i) {
+        g_hw.hub.router_core2_state = 0u;
+        fp_test_recording = 0;
+        uint32_t fn_before = ctx->facenp_runs;
+        hw463_advance_tick(130000,0);
+        clear_db_groups();
+        hw463_add_face(0,1,20,120,108,56,56,1,1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->facenp_runs == fn_before);
+        if (i==3) {
+            assert(ctx->a1a_runs > 0u);
+            assert(ctx->p0_reid.cfg.t_lock_q15 == 13762);
+        }
+    }
+
+    /* Phase 2 (i=4..11): Core 2 LIVE in Video Preview -> Photo-cadence FACENP V3 + A1A EVERY tick!
+     * Keep 2 valid in-frame faces (VIP gid=1 @ x=120, bystander gid=2 @ x=280) so rank0_steady=0
+     * and 40 ms cadence exercises full Photo speed. */
+    hw463_make_unit_vec(g_hw.fn_v3_embed[2],128,40,127,41,0);
+    hw463_make_unit_vec(g_hw.a1a_embed[2],64,20,127,21,0);
+    uint32_t fn_preview_start = ctx->facenp_runs;
+    for (unsigned i=4; i<12; ++i) {
+        g_hw.hub.router_core2_state = 2u;
+        fp_test_recording = 0;
+        uint32_t fn_before = ctx->facenp_runs;
+        hw463_advance_tick(40000,0);
+        clear_db_groups();
+        hw463_add_face(0,1,20,120,108,56,56,1,1);
+        hw463_add_face(1,2,20,280,108,56,56,2,1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->facenp_runs > fn_before);
+        assert(ctx->p0_reid.cfg.t_lock_q15 == 15073);
+    }
+    assert((ctx->facenp_runs - fn_preview_start) >= 8u);
+
+    /* Phase 3 (i=12..19): Core 2 LIVE during Video REC -> STILL runs FACENP V3 + A1A at 40 ms
+     * (< 100 ms old recording floor!), publishes cleanly, and keeps auto_learn strictly OFF! */
+    uint32_t fn_rec_start = ctx->facenp_runs;
+    for (unsigned i=12; i<20; ++i) {
+        g_hw.hub.router_core2_state = 2u;
+        fp_test_recording = 1;
+        uint32_t fn_before = ctx->facenp_runs;
+        hw463_advance_tick(40000,0);
+        clear_db_groups();
+        hw463_add_face(0,1,20,120,108,56,56,1,1);
+        hw463_add_face(1,2,20,280,108,56,56,2,1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->facenp_runs > fn_before);
+        assert(ctx->p0_reid.cfg.t_lock_q15 == 15073);
+        assert(ctx->learn_streak_cnt == 0u);
+    }
+    assert((ctx->facenp_runs - fn_rec_start) >= 8u);
+    assert(ctx->p0_reid.state == (uint8_t)P0_STATE_LOCKED && ctx->p0_reid.active_gid == 1);
+    assert(w_p0_reid_mbox()->out.active_gid == 1 && w_p0_reid_mbox()->out.blue_box_authorized == 1u);
+
+    /* Phase 4: 16:9 bounded scout recovery (with Core 2 OFF fallback + REC) */
+    g_hw.hub.router_core2_state = 0u;
+    fp_clear_dv_mbox(w_dv_mbox());
+    hw463_advance_tick(500000,0);
+    clear_db_groups();
+    z8_faceprio_cpu1_worker_tick();
+    assert(ctx->dv_last_scout_us && ctx->rois[4].roi_step==5);
+    uint64_t scout = ctx->dv_last_scout_us;
+    hw463_advance_tick(2100000,0);
+    clear_db_groups();
+    z8_faceprio_cpu1_worker_tick();
+    assert(ctx->dv_last_scout_us==scout && !ctx->dv_prop_count);
+    fp_test_recording = 0;
+    hw463_free_all();
+    puts("[PASS] j10 Video ReID: Core 2 OFF pure-A1A fallback, Preview & REC Photo-cadence FACENP V3 + A1A, 0 REC auto-learn");
 }
 
 static void test_portrait_live_rotation_and_unrot_cv(void) {
@@ -1021,12 +1259,276 @@ static void test_loose_cold_acquisition(void) {
     puts("[PASS] Loose dual verification rejects repeated weak acquisition, preserves hold");
 }
 
+static void test_rescue_rotation(void) {
+    z8_face_geom_result_t g = {0};
+    g.face_lv.x0 = g.face_lv.y0 = 100;
+    g.face_lv.x1 = g.face_lv.y1 = 200;
+    assert(z8_face_resolve_rotation(1, &g, 175, 125, 175, 175) == 1);
+    assert(z8_face_resolve_rotation(2, &g, 125, 125, 125, 175) == 2);
+    assert(z8_face_resolve_rotation(0, &g, 175, 125, 175, 175) == 2);
+    assert(z8_face_resolve_rotation(0, &g, 125, 125, 125, 175) == 1);
+    assert(z8_face_resolve_rotation(0, &g, 125, 125, 125, 126) == 0);
+    assert(z8_face_resolve_rotation(0, &g, 400, 125, 400, 175) == 0);
+    puts("[PASS] HD rescue rotation honors pose and rejects implausible eyes");
+}
+
+static void test_portrait_video_pure_a1a_and_bluebox(void) {
+    /* 1. Portrait 16:9 Video Pure-A1A (Core 2 OFF, ext_cfg default sim_thresh_q15=15073):
+     *    - Pure-A1A thresholds sync to 0.420 / 0.340 / 0.390 (Standard),
+     *      0.380 / 0.320 / 0.360 (Loose), 0.480 / 0.380 / 0.440 (Strict).
+     *    - VIP at a1a ~ 0.440 cold-locks cleanly (no [0.420, 0.460) dead zone).
+     *    - Locked VIP dipping to a1a ~ 0.380 holds lock via Path B t_track hysteresis (0 revokes).
+     *    - Bystander at a1a ~ 0.350 is strictly rejected.
+     *    - Photo mode restores FACENP thresholds 0.460 / 0.360 / 0.420 untouched. */
+    int8_t vip_fn[128], vip_a1a[64], a1a_lock[64], a1a_hold[64], a1a_byst[64];
+    hw463_make_unit_vec(vip_fn,   128u, 0u, 127, 1u, 0);
+    hw463_make_unit_vec(vip_a1a,   64u, 2u, 127, 3u, 0);
+    hw463_make_unit_vec(a1a_lock,  64u, 2u,  56, 6u, 114); /* cos ~ 0.441 (in [0.420, 0.460)) */
+    hw463_make_unit_vec(a1a_hold,  64u, 2u,  48, 6u, 118); /* cos ~ 0.377 (in [0.340, 0.420)) */
+    hw463_make_unit_vec(a1a_byst,  64u, 2u,  44, 6u, 119); /* cos ~ 0.347 (< 0.420) */
+
+    for (uint8_t rmode = 1u; rmode <= 2u; ++rmode) {
+        hw463_reset(640u, 360u);
+        z8_ai_ui_reset_dormant();
+        z8_ai_ui_ensure_init();
+        g_hw.photo_video_sw = 1u; /* Video mode */
+        g_hw.hub.router_core2_state = 0u; /* Core 2 OFF in Video */
+        g_hw.ai_ui.fp_blue_box_on = 1u;
+        g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_STANDARD;
+        /* Match real camera ext_cfg.c setting st->sim_thresh_q15 = 15073 for Standard! */
+        g_hw.fp_state.sim_thresh_q15 = 15073;
+        g_hw.fp_state.margin_q15     = 2621;
+
+        z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
+        assert(ctx != NULL);
+        uint32_t fn_sz = 0u;
+        uint8_t *fn_blob = hw463_build_synth_facenp_v3(16u, 0, &fn_sz);
+        hw463_mount_models(fn_blob, fn_sz, 0x50300090u + rmode, 1, 1);
+        seed_p0_vip_gallery(ctx, 0x50300090u + rmode, vip_fn, vip_a1a);
+
+        hook_rig_t rig;
+        init_hook_rig(&rig);
+        z8_faceprio_worker_set_host_rot_mode(rmode);
+
+        /* Verify Loose / Strict / Standard pure-A1A threshold table sync */
+        g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_LOOSE;
+        g_hw.fp_state.sim_thresh_q15 = 13107;
+        hw463_advance_tick(130000ULL, 0);
+        clear_db_groups();
+        memcpy(g_hw.a1a_embed[0], a1a_byst, 64u);
+        hw463_add_face(0u, 0, 10u, 110, 108, 32, 32, 0, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->facenp_runs == 0u && ctx->a1a_runs > 0u);
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 12452);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 10486);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 11796);
+        assert(ctx->p0_reid.state == (uint8_t)P0_STATE_UNLOCKED);
+
+        g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_STRICT;
+        g_hw.fp_state.sim_thresh_q15 = 17695;
+        uint32_t a1a_before_strict = ctx->a1a_runs;
+        for (int s = 0; s < 3 && ctx->a1a_runs == a1a_before_strict; ++s) {
+            hw463_advance_tick(130000ULL, 0);
+            clear_db_groups();
+            hw463_add_face(0u, 0, 10u, 110, 108, 32, 32, 0, 1);
+            z8_faceprio_cpu1_worker_tick();
+        }
+        assert(ctx->a1a_runs > a1a_before_strict);
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 15728);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 12452);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 14418);
+
+        /* Switch to Standard (15073 in ext_cfg -> 13762 / 11141 / 12780 pure-A1A) */
+        g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_STANDARD;
+        g_hw.fp_state.sim_thresh_q15 = 15073;
+        memcpy(g_hw.a1a_embed[0], a1a_byst, 64u);
+        memcpy(g_hw.a1a_embed[1], a1a_lock, 64u);
+        int locked = 0;
+        for (int s = 0; s < 6; ++s) {
+            hw463_advance_tick(130000ULL, 0);
+            clear_db_groups();
+            hw463_add_face(0u, 0, 10u, 90,  108, 32, 32, 0, 1);
+            hw463_add_face(1u, 1, 20u, 290, 108, 32, 32, 1, 1);
+            z8_faceprio_cpu1_worker_tick();
+            if (rig.p0_mbox.out.state == (uint8_t)P0_STATE_LOCKED &&
+                rig.p0_mbox.out.active_gid == 1 &&
+                rig.p0_mbox.out.blue_box_authorized == 1u) {
+                locked = 1;
+                break;
+            }
+        }
+        assert(locked == 1);
+        assert(ctx->facenp_runs == 0u);
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 13762);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 11141);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 12780);
+        assert(rig.p0_mbox.telem_revokes == 0u);
+
+        /* Dip locked VIP gid=1 into [0.340, 0.420) (~0.377) for 5 ticks -> Path B t_track holds! */
+        memcpy(g_hw.a1a_embed[1], a1a_hold, 64u);
+        for (int s = 0; s < 5; ++s) {
+            hw463_advance_tick(130000ULL, 0);
+            clear_db_groups();
+            hw463_add_face(0u, 0, 10u, 90,  108, 32, 32, 0, 1);
+            hw463_add_face(1u, 1, 20u, 290, 108, 32, 32, 1, 1);
+            z8_faceprio_cpu1_worker_tick();
+            assert(rig.p0_mbox.out.state == (uint8_t)P0_STATE_LOCKED);
+            assert(rig.p0_mbox.out.active_gid == 1);
+            assert(rig.p0_mbox.out.blue_box_authorized == 1u);
+        }
+        assert(rig.p0_mbox.telem_revokes == 0u);
+        assert(rig.p0_mbox.out.active_avg_sim_q15 >= 11141 && rig.p0_mbox.out.active_avg_sim_q15 < 13762);
+
+        /* Switch back to Photo mode -> FACENP active restores 15073 / 11796 / 13762 */
+        g_hw.photo_video_sw = 0u;
+        hw463_advance_tick(130000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 1, 20u, 290, 108, 32, 32, 1, 1);
+        z8_faceprio_cpu1_worker_tick();
+        assert(ctx->facenp_runs > 0u);
+        assert(ctx->p0_reid.cfg.t_lock_q15  == 15073);
+        assert(ctx->p0_reid.cfg.t_track_q15 == 11796);
+        assert(ctx->p0_reid.cfg.t_reacq_q15 == 13762);
+
+        z8_faceprio_worker_set_host_rot_mode(0u);
+        hw463_free_all();
+    }
+
+    /* 2. Plane 3 Blue-Box Tier-3 Portrait Eye Fallback vs Tier-2 Face Box (no LEYE/REYE parts):
+     *    VIP face centered at CV (192,128) size 56x56 -> disp 768x512 rect (328..440, 200..312).
+     *    frame has 2 boxes: box[0] = Face (328,200,112x112, Tier 2 dist=0),
+     *    box[1] = Eye-sized candidate (20x20). When Tier 3 matches box[1], box[1] MUST beat box[0]
+     *    (r1[3]==11, r0[3]==6); otherwise box[0] wins Tier 2 (r0[3]==11, r1[3]==6). */
+    hw463_reset(640u, 426u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    hw463_add_face(0u, 0, 10u, 192, 128, 56, 56, 0, 0);
+    g_hw.subject_db.frame_id = 100u;
+    g_hw.fp_state.hyst_active_gid = 0;
+    volatile Z8AiUiState *u = z8_ai_ui_state();
+    u->fp_blue_box_on      = 1u;
+    u->fp_active_vip_blue  = 1u;
+    u->fp_active_vip_gid   = 0;
+    u->fp_active_vip_rank  = 1u;
+    z8_ai_bluebox_set_host_af_area(Z8_SETDB_AF_AREA_AUTO, 2u);
+    z8_ai_bluebox_set_host_route_c(&g_hw.subject_db, NULL, 384, 256);
+
+    const struct { uint8_t rot; uint16_t bx; uint16_t by; uint32_t exp_eye_wins; } cases[] = {
+        { 0u, 402u, 284u, 0u }, /* rot=0: bottom-right (84% Y > 70% Y) must NOT win Tier 3 */
+        { 0u, 374u, 226u, 1u }, /* rot=0: top-center (32% Y <= 70% Y) wins Tier 3 */
+        { 2u, 402u, 284u, 1u }, /* rot=2 (UP=+X): right-70% X (75% X) at 84% Y wins Tier 3 */
+        { 2u, 336u, 284u, 0u }, /* rot=2 (UP=+X): chin side (16% X < 30% X) must NOT win Tier 3 */
+        { 1u, 346u, 284u, 1u }, /* rot=1 (UP=-X): left-70% X (25% X) at 84% Y wins Tier 3 */
+        { 1u, 412u, 284u, 0u }, /* rot=1 (UP=-X): chin side (84% X > 70% X) must NOT win Tier 3 */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        z8_ai_bluebox_set_host_rot_mode(cases[i].rot);
+        uint32_t frame[0x248 / 4] = { [0] = 7u, [3] = (512u << 16) | 768u, [8] = 2u };
+        uint32_t *r0 = frame + 14;     /* Face box: centered (328, 200, 112x112) */
+        uint32_t *r1 = frame + 14 + 4; /* Eye box: 20x20 at (bx, by) */
+        r0[0] = 2u; r0[1] = (200u << 16) | 328u; r0[2] = (112u << 16) | 112u; r0[3] = 6u;
+        r1[0] = 2u; r1[1] = ((uint32_t)cases[i].by << 16) | (uint32_t)cases[i].bx;
+        r1[2] = (20u << 16) | 20u; r1[3] = 6u;
+        uint32_t n = 0u, inl = 0u, changed = 0u;
+        uint8_t saved[32];
+        z8_fp_plane3_box_recolor_apply(frame, saved, &n, &inl, &changed);
+        assert(changed == 1u);
+        if (cases[i].exp_eye_wins) {
+            assert(r0[3] == 6u && r1[3] == 11u);
+        } else {
+            assert(r0[3] == 11u && r1[3] == 6u);
+        }
+        z8_fp_plane3_box_recolor_restore(frame, saved, n, inl);
+        assert(r0[3] == 6u && r1[3] == 6u);
+    }
+    z8_ai_ui_reset_dormant();
+    hw463_free_all();
+
+    /* 3. NFP Open Gate 3:2 (SS_RECT=384x216, L0=1024x682, og_flag=1):
+     *    Off-center face at CV (192, 36) size 32x27 (true full-3:2 LV y=113, NOT letterboxed y=149!):
+     *    - Worker coord_cfg uses lv_crop_y0=0, lv_crop_h=682 -> ROI crops around y=113 (within 20 px!).
+     *    - Plane 3 Blue-Box matches an AF box at full-3:2 disp (512, 113) when og=1 (and rejects
+     *      the phantom-letterbox position when separated). */
+    hw463_reset(640u, 426u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    g_hw.photo_video_sw = 1u;
+    g_hw.hub.router_core2_state = 0u;
+    g_hw.fp_state.sim_thresh_q15 = 15073;
+    g_hw.fp_state.margin_q15     = 2621;
+    g_fp_worker_host_env.cv_frame_w = 384;
+    g_fp_worker_host_env.cv_frame_h = 216;
+    z8_fp_worker_ctx_t *og_ctx = fp_worker_ctx_get(0);
+    assert(og_ctx != NULL);
+    uint32_t og_fn_sz = 0u;
+    uint8_t *og_fn = hw463_build_synth_facenp_v3(16u, 0, &og_fn_sz);
+    hw463_mount_models(og_fn, og_fn_sz, 0x50300099u, 1, 1);
+    seed_p0_vip_gallery(og_ctx, 0x50300099u, vip_fn, vip_a1a);
+    memcpy(g_hw.a1a_embed[0], a1a_lock, 64u);
+    z8_faceprio_worker_set_host_open_gate(1u);
+    z8_faceprio_worker_set_host_rot_mode(2u);
+    hw463_advance_tick(130000ULL, 0);
+    clear_db_groups();
+    /* Paint tag 0 at top of 640x426 full-3:2 L0: y_cv=28 -> true y_lv = 28*426/216 = 55
+     * (phantom 16:9 letterbox would map y_cv=28 to 33 + 28*360/216 = 80, shifted +25 px!). */
+    hw463_add_face(0u, 7, 70u, 192, 28, 30, 26, 0, 0);
+    z8_faceprio_cpu1_worker_tick();
+    {
+        /* Original unrotated ROI in rois[0] must center near y_lv=55 (NOT 80!) */
+        int32_t roi_cy = og_ctx->rois[0].roi_ry0 +
+                         ((og_ctx->rois[0].local_req.y0 + og_ctx->rois[0].local_req.y1) / 2) *
+                         og_ctx->rois[0].roi_step;
+        assert(roi_cy >= 35 && roi_cy <= 68);
+    }
+    z8_faceprio_worker_set_host_open_gate(0u);
+    z8_faceprio_worker_set_host_rot_mode(0u);
+
+    /* Plane 3 Blue-Box under Open Gate 3:2 (disp=1024x682, cv=384x216, VIP at y_cv=18 -> y_disp=57):
+     * With og=1, AF box at y_disp=57 (top edge of 3:2) matches; with og=0, off_y=53 puts face at y=101
+     * so an AF box at y=20..70 would be outside or beaten by a decoy at y=101! */
+    g_hw.subject_db.frame_id = 100u;
+    g_hw.fp_state.hyst_active_gid = 7;
+    u->fp_blue_box_on     = 1u;
+    u->fp_active_vip_blue = 1u;
+    u->fp_active_vip_gid  = 7;
+    u->fp_active_vip_rank = 1u;
+    clear_db_groups();
+    hw463_add_face(0u, 7, 70u, 192, 18, 28, 24, 0, 0);
+    z8_ai_bluebox_set_host_af_area(Z8_SETDB_AF_AREA_AUTO, 2u);
+    z8_ai_bluebox_set_host_route_c(&g_hw.subject_db, NULL, 384, 216);
+    {
+        /* box[0] at true 3:2 y=57 (y0=20, h=74); box[1] at phantom 16:9 letterbox y=101 (y0=64, h=74) */
+        uint32_t frame[0x248 / 4] = { [0] = 7u, [3] = (682u << 16) | 1024u, [8] = 2u };
+        uint32_t *r0 = frame + 14;
+        uint32_t *r1 = frame + 14 + 4;
+        r0[0] = 2u; r0[1] = (20u << 16) | 475u; r0[2] = (74u << 16) | 74u; r0[3] = 6u;
+        r1[0] = 2u; r1[1] = (64u << 16) | 475u; r1[2] = (74u << 16) | 74u; r1[3] = 6u;
+        uint32_t n = 0u, inl = 0u, changed = 0u;
+        uint8_t saved[32];
+        z8_ai_bluebox_set_host_open_gate(1u);
+        z8_fp_plane3_box_recolor_apply(frame, saved, &n, &inl, &changed);
+        assert(changed == 1u && r0[3] == 11u && r1[3] == 6u);
+        z8_fp_plane3_box_recolor_restore(frame, saved, n, inl);
+        z8_ai_bluebox_set_host_open_gate(0u);
+        z8_fp_plane3_box_recolor_apply(frame, saved, &n, &inl, &changed);
+        assert(changed == 1u && r1[3] == 11u && r0[3] == 6u);
+        z8_fp_plane3_box_recolor_restore(frame, saved, n, inl);
+    }
+    z8_ai_ui_reset_dormant();
+    hw463_free_all();
+    puts("[PASS] Portrait 16:9 Video Pure-A1A, Plane 3 portrait eye fallback & Open Gate 3:2 full-frame mapping");
+}
+
 int main(void) {
+    test_rescue_rotation();
     test_portrait_fallback_edges();
     printf("=== Phase 2A P0 ReID FSM + RC3 Zero-Lag + P0_REID_MBOX Integration Suite ===\n");
     test_wide_plane3();
     test_dv_cut();
+    test_j10_video_c2_hooks();
+    test_video_reid();
     test_portrait_live_rotation_and_unrot_cv();
+    test_portrait_video_pure_a1a_and_bluebox();
     photo_area = Z8_SETDB_AF_AREA_WIDE_C1;
     test_p0_abi_and_end_to_end(0);
     photo_area = Z8_SETDB_AF_AREA_WIDE_C2;

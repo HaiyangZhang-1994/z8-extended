@@ -675,7 +675,7 @@ extern "C" XM6_NOINLINE void zf_xm6_blur3_u8_row(const uint8_t * __restrict r0,
 }
 
 /* VPU Target #4: UpdateBlurLine_5 (EXACT uint8, octagonal K5 / 256, 32 px/iter via uchar32 vaddmac) */
-static XM6_NOINLINE void xm6_blur5_u8_row(const uint8_t * __restrict r0,
+extern "C" XM6_NOINLINE void zf_xm6_blur5_u8_row(const uint8_t * __restrict r0,
                                           const uint8_t * __restrict r1,
                                           const uint8_t * __restrict r2,
                                           const uint8_t * __restrict r3,
@@ -753,7 +753,7 @@ extern "C" XM6_NOINLINE void zf_xm6_blur3_s8_row(const int8_t * __restrict r0,
 }
 
 /* VPU Target #6a: UpdateBlurLine_5 (SHARP int8 fast path, 32 px/iter via 4-acc char32 vmac) */
-static XM6_NOINLINE void xm6_blur5_s8_row(const int8_t * __restrict r0,
+extern "C" XM6_NOINLINE void zf_xm6_blur5_s8_row(const int8_t * __restrict r0,
                                           const int8_t * __restrict r1,
                                           const int8_t * __restrict r2,
                                           const int8_t * __restrict r3,
@@ -854,7 +854,7 @@ extern "C" XM6_NOINLINE void zf_xm6_blur3_s16_row(const int16_t * __restrict r0,
 }
 
 /* VPU Target #6b: UpdateBlurLine_5 (SHARP generic int16, 16 px/iter) */
-static XM6_NOINLINE void xm6_blur5_s16_row(const int16_t * __restrict r0,
+extern "C" XM6_NOINLINE void zf_xm6_blur5_s16_row(const int16_t * __restrict r0,
                                            const int16_t * __restrict r1,
                                            const int16_t * __restrict r2,
                                            const int16_t * __restrict r3,
@@ -1078,7 +1078,7 @@ extern "C" void zf_xm6_blur3_u8_row(const uint8_t *r0, const uint8_t *r1, const 
     }
 }
 
-static void xm6_blur5_u8_row(const uint8_t *r0, const uint8_t *r1, const uint8_t *r2,
+extern "C" void zf_xm6_blur5_u8_row(const uint8_t *r0, const uint8_t *r1, const uint8_t *r2,
                              const uint8_t *r3, const uint8_t *r4, uint8_t *out, uint32_t width)
 {
     for (uint32_t x = 0U; x < width; ++x) {
@@ -1105,7 +1105,7 @@ extern "C" void zf_xm6_blur3_s8_row(const int8_t *r0, const int8_t *r1, const in
     }
 }
 
-static void xm6_blur5_s8_row(const int8_t *r0, const int8_t *r1, const int8_t *r2,
+extern "C" void zf_xm6_blur5_s8_row(const int8_t *r0, const int8_t *r1, const int8_t *r2,
                              const int8_t *r3, const int8_t *r4, int8_t *out, uint32_t width)
 {
     for (uint32_t x = 0U; x < width; ++x) {
@@ -1133,7 +1133,7 @@ extern "C" void zf_xm6_blur3_s16_row(const int16_t *r0, const int16_t *r1, const
     }
 }
 
-static void xm6_blur5_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+extern "C" void zf_xm6_blur5_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
                               const int16_t *r3, const int16_t *r4, int16_t *out, uint32_t width,
                               int gm_small_16383)
 {
@@ -1321,9 +1321,9 @@ static XM6_COLD void pump_stage2(Stage2State *c, uint32_t p2_in_y)
                 zf_xm6_blur3_u8_row(c->sc->ring2.u8[i_m1] + off2, c->sc->ring2.u8[i_0] + off2,
                                     c->sc->ring2.u8[i_p1] + off2, out_line, c->strip_w);
             } else {
-                xm6_blur5_u8_row(c->sc->ring2.u8[i_m2] + off2, c->sc->ring2.u8[i_m1] + off2,
-                                 c->sc->ring2.u8[i_0] + off2, c->sc->ring2.u8[i_p1] + off2,
-                                 c->sc->ring2.u8[i_p2] + off2, out_line, c->strip_w);
+                zf_xm6_blur5_u8_row(c->sc->ring2.u8[i_m2] + off2, c->sc->ring2.u8[i_m1] + off2,
+                                    c->sc->ring2.u8[i_0] + off2, c->sc->ring2.u8[i_p1] + off2,
+                                    c->sc->ring2.u8[i_p2] + off2, out_line, c->strip_w);
             }
         } else {
             /* orig_y is ALWAYS cached in IDM src_y_ring[oy & 7U] + src_y_off (zero extra DRAM read!) */
@@ -1333,9 +1333,9 @@ static XM6_COLD void pump_stage2(Stage2State *c, uint32_t p2_in_y)
                     zf_xm6_blur3_s8_row(c->sc->ring2.s8[i_m1] + off2, c->sc->ring2.s8[i_0] + off2,
                                         c->sc->ring2.s8[i_p1] + off2, c->sc->stage_out.s8, c->strip_w);
                 } else {
-                    xm6_blur5_s8_row(c->sc->ring2.s8[i_m2] + off2, c->sc->ring2.s8[i_m1] + off2,
-                                     c->sc->ring2.s8[i_0] + off2, c->sc->ring2.s8[i_p1] + off2,
-                                     c->sc->ring2.s8[i_p2] + off2, c->sc->stage_out.s8, c->strip_w);
+                    zf_xm6_blur5_s8_row(c->sc->ring2.s8[i_m2] + off2, c->sc->ring2.s8[i_m1] + off2,
+                                        c->sc->ring2.s8[i_0] + off2, c->sc->ring2.s8[i_p1] + off2,
+                                        c->sc->ring2.s8[i_p2] + off2, c->sc->stage_out.s8, c->strip_w);
                 }
                 zf_xm6_add_delta_s8_u8_row(orig_y, c->sc->stage_out.s8, out_line, c->strip_w);
             } else {
@@ -1344,10 +1344,10 @@ static XM6_COLD void pump_stage2(Stage2State *c, uint32_t p2_in_y)
                                          c->sc->ring2.s16[i_p1] + off2, c->sc->stage_out.s16, c->strip_w,
                                          c->gm_small_511, c->gm_small_16383);
                 } else {
-                    xm6_blur5_s16_row(c->sc->ring2.s16[i_m2] + off2, c->sc->ring2.s16[i_m1] + off2,
-                                      c->sc->ring2.s16[i_0] + off2, c->sc->ring2.s16[i_p1] + off2,
-                                      c->sc->ring2.s16[i_p2] + off2, c->sc->stage_out.s16, c->strip_w,
-                                      c->gm_small_16383);
+                    zf_xm6_blur5_s16_row(c->sc->ring2.s16[i_m2] + off2, c->sc->ring2.s16[i_m1] + off2,
+                                         c->sc->ring2.s16[i_0] + off2, c->sc->ring2.s16[i_p1] + off2,
+                                         c->sc->ring2.s16[i_p2] + off2, c->sc->stage_out.s16, c->strip_w,
+                                         c->gm_small_16383);
                 }
                 if (c->is_10bit) {
                     const uint16_t *orig_y10 = c->sc->src_y10_ring[oy & 7U] + c->src_y_off;
@@ -1939,21 +1939,21 @@ extern "C" XM6_MINSIZE int32_t zf_grain_xm6_run(const TFilmGrainInputParam *in,
                     uint32_t j_p2 = zf_mod5(reflect101((int32_t)oy1 + 2, h));
                     if (!sharp) {
                         uint8_t *p2_slot = sc->ring2.u8[j_0] + p2_base;
-                        xm6_blur5_u8_row(sc->ring1.u8[j_m2] + off1, sc->ring1.u8[j_m1] + off1,
-                                         sc->ring1.u8[j_0] + off1, sc->ring1.u8[j_p1] + off1,
-                                         sc->ring1.u8[j_p2] + off1, p2_slot, p1_len);
+                        zf_xm6_blur5_u8_row(sc->ring1.u8[j_m2] + off1, sc->ring1.u8[j_m1] + off1,
+                                            sc->ring1.u8[j_0] + off1, sc->ring1.u8[j_p1] + off1,
+                                            sc->ring1.u8[j_p2] + off1, p2_slot, p1_len);
                         zf_xm6_pad_row_u8(p2_slot, p1_len, r2, pad_l, pad_r);
                     } else if (gm_s127) {
                         int8_t *p2_slot = sc->ring2.s8[j_0] + p2_base;
-                        xm6_blur5_s8_row(sc->ring1.s8[j_m2] + off1, sc->ring1.s8[j_m1] + off1,
-                                         sc->ring1.s8[j_0] + off1, sc->ring1.s8[j_p1] + off1,
-                                         sc->ring1.s8[j_p2] + off1, p2_slot, p1_len);
+                        zf_xm6_blur5_s8_row(sc->ring1.s8[j_m2] + off1, sc->ring1.s8[j_m1] + off1,
+                                            sc->ring1.s8[j_0] + off1, sc->ring1.s8[j_p1] + off1,
+                                            sc->ring1.s8[j_p2] + off1, p2_slot, p1_len);
                         zf_xm6_pad_row_u8((uint8_t *)p2_slot, p1_len, r2, pad_l, pad_r);
                     } else {
                         int16_t *p2_slot = sc->ring2.s16[j_0] + p2_base;
-                        xm6_blur5_s16_row(sc->ring1.s16[j_m2] + off1, sc->ring1.s16[j_m1] + off1,
-                                          sc->ring1.s16[j_0] + off1, sc->ring1.s16[j_p1] + off1,
-                                          sc->ring1.s16[j_p2] + off1, p2_slot, p1_len, gm_s16k);
+                        zf_xm6_blur5_s16_row(sc->ring1.s16[j_m2] + off1, sc->ring1.s16[j_m1] + off1,
+                                             sc->ring1.s16[j_0] + off1, sc->ring1.s16[j_p1] + off1,
+                                             sc->ring1.s16[j_p2] + off1, p2_slot, p1_len, gm_s16k);
                         zf_xm6_pad_row_s16(p2_slot, p1_len, r2, pad_l, pad_r);
                     }
                     pump_stage2(&s2, oy1);

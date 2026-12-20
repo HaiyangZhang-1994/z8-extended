@@ -40,6 +40,15 @@ void     zf_xm6_blur3_s8_row(const int8_t *r0, const int8_t *r1, const int8_t *r
 void     zf_xm6_blur3_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
                               int16_t *out, uint32_t width,
                               int gm_small_511, int gm_small_16383);
+void     zf_xm6_blur5_u8_row(const uint8_t *r0, const uint8_t *r1, const uint8_t *r2,
+                             const uint8_t *r3, const uint8_t *r4,
+                             uint8_t *out, uint32_t width);
+void     zf_xm6_blur5_s8_row(const int8_t *r0, const int8_t *r1, const int8_t *r2,
+                             const int8_t *r3, const int8_t *r4,
+                             int8_t *out, uint32_t width);
+void     zf_xm6_blur5_s16_row(const int16_t *r0, const int16_t *r1, const int16_t *r2,
+                              const int16_t *r3, const int16_t *r4,
+                              int16_t *out, uint32_t width, int gm_small_16383);
 
 void     zf_xm6_add_delta_s8_u8_row(const uint8_t *src_y, const int8_t *delta,
                                     uint8_t *dst_y, uint32_t width);

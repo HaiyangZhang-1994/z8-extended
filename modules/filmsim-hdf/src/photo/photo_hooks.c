@@ -16,6 +16,7 @@
 #include "z8_native_filmsim_photo.h"
 #include "z8_hdf_async.h"
 #include "filmsim_runtime.h"
+#include "z8_photo_perf_telem.h"
 #include <string.h>
 
 #ifndef FILMSIM_PHOTO_TIMEOUT_US
@@ -136,16 +137,17 @@ static int z8_np_slot_self_draining(const struct z8_native_filmsim_photo *p)
 }
 
 Z8_NP_COLD_SECT
-static void z8_np_begin_nfsp(struct z8_native_filmsim_photo *s0,
-                             struct z8_native_filmsim_photo *s1,
-                             uint64_t ctx, const Z8FilmSimConfig *cfg, uint32_t seq)
+static int z8_np_begin_nfsp(struct z8_native_filmsim_photo *s0,
+                            struct z8_native_filmsim_photo *s1,
+                            uint64_t ctx, const Z8FilmSimConfig *cfg, uint32_t seq,
+                            int allow_hda_overflow)
 {
     struct z8_native_filmsim_photo *chosen = 0;
     int begun = 0;
     int tried_s0 = 0;
     int tried_s1 = 0;
     uint64_t t0 = filmsim_runtime_time_us();
-    /* Bounded deadlock-free wait (<= 1500 ms) for HIF10 / RAW+JPEG NFSP bursts:
+    /* Bounded deadlock-free wait (<= 1500 ms) for NFSP bursts:
      * only wait while at least one slot is actively self-draining on CPU2 or Lane 6-8
      * (never spin on COLLECT/QUARANTINE), breaking in <= 1 ms on Playback or disable. */
     for (unsigned wait_i = 0u; wait_i <= 1500u; ++wait_i) {
@@ -184,14 +186,25 @@ static void z8_np_begin_nfsp(struct z8_native_filmsim_photo *s0,
         }
         Z8_NP_SLEEP_1MS(s0 ? s0 : s1);
     }
+    uint64_t t_end = filmsim_runtime_time_us();
+    if (t0 && t_end >= t0) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        uint32_t w_us = z8_fpt_clamp_us(t_end - t0);
+        z8_fpt_set(&fpt->nfsp_last_wait_begin_us, w_us);
+        z8_fpt_max(&fpt->nfsp_max_wait_begin_us, w_us);
+    }
     if (begun && chosen) {
         Z8FilmSimConfig check;
         if (!filmsim_runtime_photo_config(&check, 0)) {
             z8_nfsp_cancel(chosen);
+            return 0;
         }
-    } else if (!tried_s0 && !tried_s1 && s0) {
+        return 1;
+    }
+    if (!allow_hda_overflow && !tried_s0 && !tried_s1 && s0) {
         __atomic_fetch_add(&s0->photos_bypassed, 1u, __ATOMIC_RELAXED);
     }
+    return 0;
 }
 
 Z8_NP_COLD_SECT
@@ -247,40 +260,48 @@ uint64_t z8_np_hook_resize(uint64_t ctx)
         return z8_np_original_resize(ctx);
     }
 
-    /* ROM-proved C 3.11 resize-entry routing via already-valid metadata = *(outer + 0x790):
-     *   - container == 1 (metadata+0x2fc, HIF10: HIF-only & RAW+HIF) -> NFSP only
-     *   - quality == 1 (metadata+0x294, RAW-only)                    -> NFSP only (0 B if OFF)
-     *   - quality == 0 (RAW+JPEG) && cfg.raw_apply != OFF            -> NFSP only (Job1+Job2)
-     *   - Otherwise (8-bit JPEG-only, or RAW+JPEG with raw_apply==0) -> Async HDA1 only! */
-    int route_nfsp = 0;
-    if (!eng) {
-        route_nfsp = 1;
-    } else if (m_ok && (container == 1u || quality == 1u ||
-                        (quality == 0u && cfg.raw_apply != Z8_RAW_APPLY_OFF))) {
-        route_nfsp = 1;
+    /* NFSP-Primary + HDA1-Overflow routing:
+     *   - container == 1 (HIF10) or quality == 1 (RAW-only) or (quality == 0 && raw_apply != OFF)
+     *       -> NFSP only (HDA1 cannot grade HIF10 or .NEF previews).
+     *   - 8-bit JPEG-only (quality == 3) or RAW+JPEG (quality == 0 && raw_apply == OFF)
+     *       -> NFSP primary (one-pass stock HW JPEG to Slot A+B, instant Playback & Zoom > 1x;
+     *          z8_nfsp_job2_must_bypass() keeps .NEF untouched when raw_apply == OFF!),
+     *          overflowing cleanly to async HDA1 ONLY if NFSP cannot acquire a slot! */
+    int nfsp_only = (!eng) ||
+                    (m_ok && (container == 1u || quality == 1u ||
+                              (quality == 0u && cfg.raw_apply != Z8_RAW_APPLY_OFF)));
+    int can_hda_overflow = (!nfsp_only && eng != 0);
+    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+
+    if (eng) {
+        /* Free dormant HDA1 slabs whenever NFSP is primary so Playback retains full headroom. */
+        z8_hdf_async_release_if_dormant(eng);
+    }
+    if (m_ok && quality == 1u && container != 1u && !want_lut) {
+        int raw_hdf = (cfg.raw_apply >= Z8_RAW_APPLY_HDF_ONLY) && want_hdf;
+        int raw_grain = (cfg.raw_apply == Z8_RAW_APPLY_HDF_GRAIN) && want_grain;
+        if (!raw_hdf && !raw_grain) {
+            /* RAW-only with raw_apply OFF (or HDF-only when only Grain active): 0 B alloc! */
+            if (s0) {
+                __atomic_fetch_add(&s0->photos_bypassed, 1u, __ATOMIC_RELAXED);
+            }
+            return z8_np_original_resize(ctx);
+        }
     }
 
-    if (route_nfsp) {
-        if (eng) {
-            /* Free dormant 27-granule HDA1 pool so Class 0x24 Playback carve keeps >=84g free.
-             * NEVER call z8_hdf_async_on_resize() for NFSP shots (prevents ticket_ceiling clamp!). */
-            z8_hdf_async_release_if_dormant(eng);
+    int begun = (s0 || s1) ? z8_np_begin_nfsp(s0, s1, ctx, &cfg, seq, can_hda_overflow) : 0;
+    if (begun) {
+        if (!nfsp_only && m_ok && quality == 0u) {
+            z8_fpt_inc(&fpt->route_nfsp_rawjpg_off);
+        } else if (!nfsp_only) {
+            z8_fpt_inc(&fpt->route_nfsp_jpg_only);
+        } else {
+            z8_fpt_inc(&fpt->route_nfsp_other);
         }
-        if (m_ok && quality == 1u && container != 1u && !want_lut) {
-            int raw_hdf = (cfg.raw_apply >= Z8_RAW_APPLY_HDF_ONLY) && want_hdf;
-            int raw_grain = (cfg.raw_apply == Z8_RAW_APPLY_HDF_GRAIN) && want_grain;
-            if (!raw_hdf && !raw_grain) {
-                /* RAW-only with raw_apply OFF (or HDF-only when only Grain active): 0 B alloc! */
-                if (s0) {
-                    __atomic_fetch_add(&s0->photos_bypassed, 1u, __ATOMIC_RELAXED);
-                }
-                return z8_np_original_resize(ctx);
-            }
-        }
-        if (s0 || s1) {
-            z8_np_begin_nfsp(s0, s1, ctx, &cfg, seq);
-        }
-    } else {
+        z8_fpt_touch(fpt);
+    } else if (can_hda_overflow) {
+        z8_fpt_inc(&fpt->route_hda_overflow);
+        z8_fpt_touch(fpt);
         z8_hdf_async_on_resize(eng, ctx, &cfg, seq, want_lut, want_hdf, want_grain);
     }
     return z8_np_original_resize(ctx);
@@ -499,6 +520,8 @@ void z8_np_review_wait(struct z8_native_filmsim_photo *s0,
         return;
     }
     uint64_t t0 = filmsim_runtime_time_us();
+    volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+    z8_fpt_inc(&fpt->review_wait_count);
     for (unsigned w = 0u; w < 800u; ++w) {
         int w0 = s0 ? z8_nfsp_review_should_wait(s0, outer) : 0;
         int w1 = s1 ? z8_nfsp_review_should_wait(s1, outer) : 0;
@@ -521,6 +544,13 @@ void z8_np_review_wait(struct z8_native_filmsim_photo *s0,
             Z8_NP_SLEEP_1MS(s0);
         }
     }
+    uint64_t t_end = filmsim_runtime_time_us();
+    if (t0 && t_end >= t0) {
+        uint32_t w_us = z8_fpt_clamp_us(t_end - t0);
+        z8_fpt_set(&fpt->review_last_wait_us, w_us);
+        z8_fpt_max(&fpt->review_max_wait_us, w_us);
+    }
+    z8_fpt_touch(fpt);
 }
 
 uint64_t z8_np_hook_review_scaler(void *params, uint64_t outer)

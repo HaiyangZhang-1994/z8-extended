@@ -129,7 +129,7 @@ extern const ExtMenuCallback   v71nf_ext_child_vector[5];
 extern const uint32_t          v71nf_ext_child_layout[7][17];
 extern const ExtMenuRow        v71nf_ext_child_rows[EXT_CHILD_ROWS];
 extern const void *const       v71nf_ext_child_events[EXT_CHILD_ROWS];
-extern const ExtMenuEventEntry v71nf_ext_child_event_table[15];
+extern const ExtMenuEventEntry v71nf_ext_child_event_table[16];
 
 /* Generated pure-const RO tables in sq_native_ro_tables.c (Video Menu + g2 + g1) */
 extern const ExtMenuDescriptor v71nf_video_parent_desc;
@@ -178,6 +178,7 @@ int ext_menu_exit(void *page);
 int ext_menu_refresh(void *page);
 int ext_menu_activate(void *action);
 int ext_menu_back_action(void *action);
+int ext_menu_help_action(void *action);
 void ext_menu_timer(void);
 
 /* Shared native list end-of-list bounce bar (widget 0x4BA3) helpers (ext_menu_ui.c).
@@ -286,6 +287,13 @@ typedef struct {
     uint32_t af_pol_hits;
     uint32_t af_b1_hits;
     uint32_t af_w2_hits;
+
+    /* Core 2 HD Sub-NPU & Bird Main Detector Menu State */
+    uint32_t af_c2_hd_mode;
+    uint32_t af_bird_model_mode;
+    uint32_t af_bird_radar_fallback;
+    uint32_t af_bird_radar_loaded;
+    uint32_t af_c2_submits;
 } ExtSnapshot;
 
 void ext_cfg_snapshot(ExtSnapshot *out);
@@ -309,6 +317,7 @@ void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
 void ext_cfg_follow_subject(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
+void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode);
 void ext_cfg_apply_c64_limit(uint32_t limit);
 void ext_cfg_apply_pref_drive(uint32_t pref_drive);
 void ext_cfg_request_action(uint32_t act_bit);

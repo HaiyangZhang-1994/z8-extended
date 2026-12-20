@@ -83,6 +83,10 @@ int z8_face_is_video_cv_dims(int32_t cv_w, int32_t cv_h);
  * If explicit_lv_crop_h > 0, uses [explicit_lv_crop_y0, explicit_lv_crop_h] verbatim;
  * otherwise auto-computes centered active window with ZERO aspect distortion.
  */
+uint8_t z8_face_resolve_rotation(
+    uint8_t pose, const z8_face_geom_result_t *out,
+    int32_t lx, int32_t ly, int32_t rx, int32_t ry);
+
 int z8_face_coord_init(
     z8_face_coord_cfg_t *cfg,
     int32_t              cv_w,
@@ -196,6 +200,51 @@ void z8_face_gallery_v2_init(Z8FaceGalleryV2 *gal, uint32_t embed_dim, uint32_t 
 void z8_face_gallery_v2_seal_crc(Z8FaceGalleryV2 *gal);
 int  z8_face_gallery_v2_verify_crc(const Z8FaceGalleryV2 *gal);
 
+/* Zero-ABI-break composite model-bundle binding in Z8FaceGalleryV2.reserved[2..7]
+ * (gal->crc32 covers persons[] only, so existing galleries stay 100% CRC-intact!) */
+#define Z8_FACE_V2_BUNDLE_MAGIC         0x3242465Au /* 'ZFB2' */
+#define Z8_FACE_V2_RSV_BUNDLE_MAGIC     2u
+#define Z8_FACE_V2_RSV_A1A_FP           3u
+#define Z8_FACE_V2_RSV_LAND5_FP         4u
+#define Z8_FACE_V2_RSV_A1A_MASK         5u
+#define Z8_FACE_V2_RSV_LAND5_MASK       6u
+#define Z8_FACE_V2_RSV_BUNDLE_FLAGS     7u
+
+#define Z8_FACE_BFLAG_A1A_BOUND         (1u << 0)
+#define Z8_FACE_BFLAG_LAND5_BOUND       (1u << 1)
+
+/* Composite bundle audit status bits */
+#define Z8_FACE_BAUDIT_OK               0u
+#define Z8_FACE_BAUDIT_FN_MISMATCH      (1u << 0)
+#define Z8_FACE_BAUDIT_A1A_MISMATCH     (1u << 1)
+#define Z8_FACE_BAUDIT_LAND5_MISMATCH   (1u << 2)
+#define Z8_FACE_BAUDIT_LEGACY_UNBOUND   (1u << 3) /* Legacy gallery without 'ZFB2' stamp */
+
+typedef struct z8_face_bundle_audit {
+    uint8_t  fn_match;            /* 1 = FACENP fingerprint matches person */
+    uint8_t  a1a_match;           /* 1 = A1A fingerprint matches (or unbound legacy + matched FN) */
+    uint8_t  land5_match;         /* 1 = LAND5 fingerprint matches (or unbound legacy) */
+    uint8_t  trusted_for_enroll;  /* 1 = safe for auto-supplement / target supplement */
+    uint32_t status_flags;        /* Z8_FACE_BAUDIT_* bitmask */
+} z8_face_bundle_audit_t;
+
+void z8_face_gallery_v2_stamp_bundle(
+    Z8FaceGalleryV2 *gal,
+    uint32_t         person_idx,
+    uint32_t         facenp_fp,
+    uint32_t         a1a_fp,
+    uint32_t         land5_fp
+);
+
+void z8_face_gallery_v2_audit_bundle(
+    const Z8FaceGalleryV2  *gal,
+    uint32_t                person_idx,
+    uint32_t                facenp_fp,
+    uint32_t                a1a_fp,
+    uint32_t                land5_fp,
+    z8_face_bundle_audit_t *out
+);
+
 /* Backward-compatible converter from static 4,480 B Z8FaceGallery v1 -> heap Z8FaceGalleryV2 */
 int  z8_face_gallery_v2_from_v1(const z8_face_gallery_t *v1, Z8FaceGalleryV2 *v2);
 
@@ -258,6 +307,51 @@ int     z8_face_gallery_v2_upsert_adaptive(
     uint32_t         person_idx,
     const int8_t    *facenp_embed,
     const int8_t    *a1a_embed
+);
+
+/* Track 5 Tier-3: Same-Template Dual-Model Supplement & Shadow Enrollment Gate
+ * Rejects 100% of cross-template-split impostors where FACENP matches template #i
+ * and A1A matches a different template #j (i != j) with NO shared co-supported slot. */
+typedef struct z8_face_v2_same_tmpl {
+    int32_t matched_slot;  /* 0..3 shared pose/ring slot that passed BOTH models, or -1 */
+    int32_t fn_sim_q15;    /* FACENP cosine Q15 on matched_slot */
+    int32_t a1a_sim_q15;   /* A1A cosine Q15 on matched_slot */
+    int32_t min_sim_q15;   /* min(fn_sim_q15, a1a_sim_q15) */
+    uint8_t is_adaptive;   /* 0 = manual anchor slot 0..3, 1 = shadow adaptive slot 0..3 */
+    uint8_t passed;        /* 1 = same-template dual-model gate passed */
+    uint8_t _pad[2];
+} z8_face_v2_same_tmpl_t;
+
+int z8_face_gallery_v2_verify_same_template_dual(
+    const Z8FaceGalleryV2  *gal,
+    uint32_t                person_idx,
+    const int8_t           *fn_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 fn_thresh_q15,
+    int32_t                 a1a_thresh_q15,
+    int                     include_adaptive,
+    z8_face_v2_same_tmpl_t *out
+);
+
+int32_t z8_face_gallery_v2_match_dual_same_template(
+    const Z8FaceGalleryV2  *gal,
+    const int8_t           *fn_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 thresh_q15,
+    int32_t                 margin_q15,
+    int                     include_adaptive,
+    z8_face_v2_same_tmpl_t *out
+);
+
+int z8_face_gallery_v2_upsert_adaptive_gated(
+    Z8FaceGalleryV2        *gal,
+    uint32_t                person_idx,
+    const int8_t           *facenp_embed,
+    const int8_t           *a1a_embed,
+    int32_t                 fn_thresh_q15,
+    int32_t                 a1a_thresh_q15,
+    int32_t                 margin_q15,
+    z8_face_v2_same_tmpl_t *out
 );
 uint32_t z8_face_gallery_v2_adaptive_angle_count(
     const Z8FaceGalleryV2 *gal,

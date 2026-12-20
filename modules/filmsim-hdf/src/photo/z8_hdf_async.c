@@ -5,6 +5,7 @@
  * zero writable .data/.bss, ZERO LL/SC on uncached 0x0A... DRAM telemetry.
  */
 #include "z8_hdf_async.h"
+#include "z8_photo_perf_telem.h"
 #include "z8_xm6_bridge.h"
 #include "z8_zf_grain_kernels.h"
 #include <string.h>
@@ -289,10 +290,19 @@ static int hda_ensure_work_slab(Z8HdfAsyncEngine *eng, struct z8_nfsp_allocation
     return keep || ready;
 }
 
-/* Claim a FREE reusable slot (O(1) fast path), or lazily grow up to pool_slot_limit
- * strictly verifying >= 768 MiB contiguous Playback headroom via alloc_slab(..., min_reserve).
- * Returns slot index 0..pool_slot_limit-1 in CAPTURING state and fills *blk_out under lock,
- * or HDA_INVALID_IDX if full. */
+static inline uint64_t hda_win_straddle_pad(uint64_t dma, uint32_t n);
+
+static inline int hda_slot_y_straddles_512m(uint64_t dma, uint32_t slot_bytes)
+{
+    uint32_t y_probe = (slot_bytes >= UINT32_C(90882048))
+                           ? UINT32_C(45441024)
+                           : (slot_bytes >> 1);
+    return (y_probe > 0u && hda_win_straddle_pad(dma, y_probe) > 0u) ? 1 : 0;
+}
+
+/* Claim a FREE reusable slot (O(1) fast path, preferring slots whose 45.7MP Y plane
+ * does NOT straddle a 512 MiB XM6 IOMMU boundary), or lazily grow up to pool_slot_limit
+ * with single-shot 512 MiB spacer-retry (strictly preserving playback_reserve_bytes!). */
 static uint32_t hda_claim_slot_for_capture(Z8HdfAsyncEngine *eng,
                                            struct z8_nfsp_allocation *blk_out,
                                            int allow_queue_full)
@@ -306,36 +316,53 @@ static uint32_t hda_claim_slot_for_capture(Z8HdfAsyncEngine *eng,
             hda_unlock(eng);
             return HDA_INVALID_IDX;
         }
-        /* Fast O(1) reuse of already-allocated FREE slot -> 0 Class 0x24 alloc churn! */
+        /* Two-pass O(1) FREE slot pick: prefer non-straddling Y-plane slots first! */
+        uint32_t best_free = HDA_INVALID_IDX;
+        uint32_t fallback_free = HDA_INVALID_IDX;
+        int saw_straddling_free = 0;
         for (uint32_t i = 0u; i < eng->pool_slot_limit; ++i) {
             if (eng->slots[i].state == Z8_HDA_SLOT_FREE && !eng->slots[i].quarantined &&
                 eng->slots[i].blk.handle) {
-                eng->slots[i].state = Z8_HDA_SLOT_CAPTURING;
-                eng->slots[i].owner_job = HDA_INVALID_IDX;
-                if (blk_out) {
-                    *blk_out = eng->slots[i].blk;
+                if (!hda_slot_y_straddles_512m(eng->slots[i].blk.dma, eng->slots[i].blk.actual)) {
+                    if (best_free == HDA_INVALID_IDX) {
+                        best_free = i;
+                    }
+                } else {
+                    saw_straddling_free = 1;
+                    if (fallback_free == HDA_INVALID_IDX) {
+                        fallback_free = i;
+                    }
                 }
-                hda_publish_telem_locked(eng);
-                hda_unlock(eng);
-                return i;
-            }
-            if (eng->slots[i].state == Z8_HDA_SLOT_UNALLOC && !eng->slots[i].quarantined &&
-                unalloc_idx == HDA_INVALID_IDX) {
+            } else if (eng->slots[i].state == Z8_HDA_SLOT_UNALLOC && !eng->slots[i].quarantined &&
+                       unalloc_idx == HDA_INVALID_IDX) {
                 unalloc_idx = i;
             }
+        }
+        uint32_t chosen_free = (best_free != HDA_INVALID_IDX) ? best_free : fallback_free;
+        if (chosen_free != HDA_INVALID_IDX) {
+            eng->slots[chosen_free].state = Z8_HDA_SLOT_CAPTURING;
+            eng->slots[chosen_free].owner_job = HDA_INVALID_IDX;
+            if (blk_out) {
+                *blk_out = eng->slots[chosen_free].blk;
+            }
+            if (best_free != HDA_INVALID_IDX && saw_straddling_free) {
+                volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+                z8_fpt_inc(&fpt->hda_non_straddle_picks);
+                z8_fpt_touch(fpt);
+            }
+            hda_publish_telem_locked(eng);
+            hda_unlock(eng);
+            return chosen_free;
         }
         if (unalloc_idx == HDA_INVALID_IDX) {
             hda_unlock(eng);
             return HDA_INVALID_IDX;
         }
         if (eng->pool_growing) {
-            /* Wait briefly for concurrent work_slab / sibling slot alloc to complete
-             * instead of dropping Shot #2 during cold-start slab carve! */
             hda_unlock(eng);
             hda_sleep_ms(eng, 1u);
             continue;
         }
-        /* Never grow new Class 0x24 slabs while Playback is active; reuse existing slots only. */
         if (hda_playback_active_live(eng)) {
             hda_unlock(eng);
             return HDA_INVALID_IDX;
@@ -355,6 +382,28 @@ static uint32_t hda_claim_slot_for_capture(Z8HdfAsyncEngine *eng,
     int ok = 0;
     if (eng->ops.alloc_slab && (!eng->ops.pool_valid || eng->ops.pool_valid(eng->ops.ctx))) {
         ok = eng->ops.alloc_slab(eng->ops.ctx, req, res, &blk);
+    }
+    /* Allocation-time 512 MiB spacer-retry: if the carved slab's Y plane would straddle a
+     * 512 MiB XM6 IOMMU window boundary (e.g. Slot 0 @ 0x89EB13000), hold it temporarily as
+     * a spacer and try ONE reserve-checked retry. Strictly preserves playback_reserve_bytes! */
+    if (ok && blk.handle && blk.cpu && blk.actual >= req &&
+        hda_slot_y_straddles_512m(blk.dma, blk.actual) &&
+        eng->ops.release_slab && (!eng->ops.pool_valid || eng->ops.pool_valid(eng->ops.ctx))) {
+        struct z8_nfsp_allocation blk2;
+        memset(&blk2, 0, sizeof(blk2));
+        int ok2 = eng->ops.alloc_slab(eng->ops.ctx, req, res, &blk2);
+        if (ok2 && blk2.handle && blk2.cpu && blk2.actual >= req &&
+            !hda_slot_y_straddles_512m(blk2.dma, blk2.actual)) {
+            blk.used |= Z8_NFSP_USED_CLEANED_BIT;
+            eng->ops.release_slab(eng->ops.ctx, &blk);
+            blk = blk2;
+            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+            z8_fpt_inc(&fpt->hda_spacer_retries);
+            z8_fpt_touch(fpt);
+        } else if (ok2 && blk2.handle) {
+            blk2.used |= Z8_NFSP_USED_CLEANED_BIT;
+            eng->ops.release_slab(eng->ops.ctx, &blk2);
+        }
     }
 
     uint32_t claimed = HDA_INVALID_IDX;
@@ -567,13 +616,21 @@ static HDA_STRIDE int hda_copy_snapshot_into_slot(const Z8HdfAsyncEngine *eng,
         main_pl->uv_bytes = (uint32_t)q->uv_stride * q->storage_height;
     }
     if (!main_pl->y_bytes || main_pl->y_bytes > cap) return 0;
-    main_pl->y_cpu = blk->cpu;
-    main_pl->y_dma = blk->dma;
-    cursor = hda_align512(main_pl->y_bytes);
-    uint64_t uv_pad = hda_win_straddle_pad(blk->dma + cursor, main_pl->uv_bytes);
     uint32_t thumb_res = (thumb_pl && thumb_pl->present)
                              ? (hda_align512(thumb_pl->y_bytes) + thumb_pl->uv_bytes + 1024u)
                              : 0u;
+    uint64_t y_pad = hda_win_straddle_pad(blk->dma, main_pl->y_bytes);
+    if (y_pad > 0u && y_pad <= cap) {
+        uint32_t yp = hda_align512((uint32_t)y_pad);
+        uint32_t need_after = hda_align512(main_pl->y_bytes) + main_pl->uv_bytes + thumb_res;
+        if (yp <= cap && need_after <= cap - yp) {
+            cursor = yp;
+        }
+    }
+    main_pl->y_cpu = blk->cpu + cursor;
+    main_pl->y_dma = blk->dma + cursor;
+    cursor += hda_align512(main_pl->y_bytes);
+    uint64_t uv_pad = hda_win_straddle_pad(blk->dma + cursor, main_pl->uv_bytes);
     if (uv_pad > 0u && uv_pad <= cap - cursor &&
         main_pl->uv_bytes + thumb_res <= cap - (cursor + (uint32_t)uv_pad)) {
         cursor += (uint32_t)uv_pad;
@@ -1346,8 +1403,10 @@ int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
     }
 
     /* 4. Fast bounded NV16 snapshot copy into owned private pool slot (decouples from stock!) */
+    uint64_t t_cp0 = hda_now_us(eng);
     int copied = hda_copy_snapshot_into_slot(eng, &slot_blk, &main_pl, &thumb_pl,
                                              want_lut || want_hdf);
+    uint64_t t_cp1 = hda_now_us(eng);
     if (!copied) {
         hda_lock(eng);
         hda_return_slot_locked(eng, slot_idx, 0);
@@ -1369,6 +1428,14 @@ int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
             (void)eng->ops.clean_dcache(eng->ops.ctx, thumb_pl.y_cpu, thumb_pl.y_bytes);
             (void)eng->ops.clean_dcache(eng->ops.ctx, thumb_pl.uv_cpu, thumb_pl.uv_bytes);
         }
+    }
+    uint64_t t_cl1 = hda_now_us(eng);
+    {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        if (t_cp1 >= t_cp0) z8_fpt_set(&fpt->hda_last_copy_us, z8_fpt_clamp_us(t_cp1 - t_cp0));
+        if (t_cl1 >= t_cp1) z8_fpt_set(&fpt->hda_last_clean_us, z8_fpt_clamp_us(t_cl1 - t_cp1));
+        z8_fpt_set(&fpt->hda_last_slot_idx, slot_idx);
+        z8_fpt_touch(fpt);
     }
 
     /* 5. Enqueue into bounded FIFO in strict monotonic capture order */
@@ -1465,6 +1532,7 @@ static HDA_ID uint32_t hda_capture_stock(Z8HdfAsyncEngine *eng,
                                          const Z8HdfHwJpegCapture *cap,
                                          uint64_t *digest)
 {
+    uint64_t t_h0 = hda_now_us(eng);
     uint64_t desc = hda_u64_le(cap->params + 16u), out[3];
     if (!desc || !eng->ops.map_source || !eng->ops.read_ram ||
         !eng->ops.read_ram(eng->ops.ctx, desc, out, sizeof(out))) return 0;
@@ -1492,6 +1560,12 @@ static HDA_ID uint32_t hda_capture_stock(Z8HdfAsyncEngine *eng,
         if (i == n && rd_u16_be(p + lead + take - 2u) != 0xffd9u) return 0;
     }
     *digest = h;
+    uint64_t t_h1 = hda_now_us(eng);
+    if (t_h1 >= t_h0) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        z8_fpt_set(&fpt->hda_last_hash_us, z8_fpt_clamp_us(t_h1 - t_h0));
+        z8_fpt_touch(fpt);
+    }
     return n - skip;
 }
 
@@ -1501,12 +1575,14 @@ static HDA_ID int hda_match_stock(Z8HdfAsyncEngine *eng, const Z8HdfAsyncJob *j,
 {
     const Z8HdfFileOps *f = &eng->ops.file_ops;
     void *ctx = eng->ops.ctx;
+    uint64_t t_m0 = hda_now_us(eng);
     uint64_t pos;
     size_t got;
     capacity &= ~(size_t)7u;
     if (!f->seek || !eng->ops.current_card_epoch || !j->stock_bytes ||
         actual_size != j->dcf_orig_size || capacity < 8u || capacity > UINT32_MAX ||
         j->card_epoch != eng->ops.current_card_epoch(ctx) ||
+        hda_standby_active(eng) || hda_playback_active_live(eng) ||
         f->seek(ctx, fd, 0u, &pos) || pos) return 0;
     size_t head = actual_size < capacity ? (size_t)actual_size : capacity;
     if (f->read(ctx, fd, scratch, head, &got) || got != head) return 0;
@@ -1515,10 +1591,22 @@ static HDA_ID int hda_match_stock(Z8HdfAsyncEngine *eng, const Z8HdfAsyncJob *j,
         f->seek(ctx, fd, skip, &pos) || pos != skip) return 0;
     uint64_t h = 0;
     for (uint32_t left = j->stock_bytes; left;) {
+        if (hda_standby_active(eng) || hda_playback_active_live(eng)) {
+            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+            z8_fpt_inc(&fpt->hda_pb_match_aborts);
+            z8_fpt_touch(fpt);
+            return 0;
+        }
         uint32_t take = left > capacity ? (uint32_t)capacity : left;
         if (f->read(ctx, fd, scratch, take, &got) || got != take) return 0;
         h = hda_digest(h, scratch, take);
         left -= take;
+    }
+    uint64_t t_m1 = hda_now_us(eng);
+    if (t_m1 >= t_m0) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        z8_fpt_set(&fpt->hda_last_match_us, z8_fpt_clamp_us(t_m1 - t_m0));
+        z8_fpt_touch(fpt);
     }
     return h == j->stock_digest && !f->seek(ctx, fd, 0u, &pos) && !pos &&
            j->card_epoch == eng->ops.current_card_epoch(ctx);
@@ -2470,7 +2558,11 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
     Z8HdfSlotPlane *planes[2] = { &j->main_plane, j->thumb_plane.present ? &j->thumb_plane : 0 };
     unsigned n_planes = j->thumb_plane.present ? 2u : 1u;
     uint32_t applied = 0u;
-    int any_xm6 = 0;
+    uint32_t main_xm6 = 0u;
+    uint32_t thumb_xm6 = 0u;
+    uint32_t main_flags = (hda_win_straddle_pad(j->main_plane.y_dma, j->main_plane.y_bytes) > 0u)
+                              ? Z8_FPT_FLAG_SLOT_Y_STRADDLE
+                              : 0u;
 
     for (unsigned p = 0u; p < n_planes; ++p) {
         Z8HdfSlotPlane *d = planes[p];
@@ -2511,7 +2603,8 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
 #endif
         }
 
-        /* Stage 1 (Ricoh HDF) + Stage 2 (Nikon Zf Grain) on XM6 Core 0 in-place on private slot */
+        /* Stage 1 (Ricoh HDF) + Stage 2 (Nikon Zf Grain) on XM6 Core 0 in-place on private slot.
+         * Use 64B start-in-window check so strippable cross-window planes reach XM6's own dry-run! */
         uint8_t reduced_res = (p == 0u) ? 0u : 1u;
         uint32_t y_span = (uint32_t)(d->y_bytes - yo);
         uint32_t c_span = (uint32_t)(d->uv_bytes - co);
@@ -2519,12 +2612,11 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
         if (!shot_id) shot_id = 1u;
 
         if (try_xm6 && xops->hw_ready(xm6, j->cfg.xm6_mode) &&
-            xops->check_iommu(xm6, d->y_dma + yo, y_span) &&
-            (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, c_span))) {
+            xops->check_iommu(xm6, d->y_dma + yo, 64u) &&
+            (!want_hdf || xops->check_iommu(xm6, d->uv_dma + co, 64u))) {
             uint32_t grain_seed = xops->fold_grain_seed(shot_id ^ ((uint64_t)p * UINT64_C(0x9E3779B97F4A7C15)));
             int can_grain_xm6 = run_grain && (assets && assets->xm6_zf_raw_buf != 0);
-            int can_fuse = want_hdf && can_grain_xm6 && xops->still_hdf_fused != 0 &&
-                           (reduced_res != 0u || j->cfg.zf_size <= 1u);
+            int can_fuse = want_hdf && can_grain_xm6 && xops->still_hdf_fused != 0;
             uint32_t dt_us = 0u;
 
             if (want_hdf) {
@@ -2555,10 +2647,18 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
                 }
                 if (hrc == Z8_XM6_STILL_OK) {
                     hdf_done = 1;
-                    any_xm6 = 1;
+                    if (p == 0u) {
+                        main_xm6 = 1u;
+                        main_flags |= Z8_FPT_FLAG_MAIN_HDF_XM6;
+                    } else {
+                        thumb_xm6 = 1u;
+                    }
                     applied |= Z8_FS_STAGE_HDF;
                     if (can_fuse) {
                         grain_done = 1;
+                        if (p == 0u) {
+                            main_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6 | Z8_FPT_FLAG_MAIN_FUSED;
+                        }
                         applied |= Z8_FS_STAGE_GRAIN;
                     }
                 }
@@ -2579,7 +2679,12 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
                 }
                 if (grc == Z8_XM6_STILL_OK) {
                     grain_done = 1;
-                    any_xm6 = 1;
+                    if (p == 0u) {
+                        main_xm6 = 1u;
+                        main_flags |= Z8_FPT_FLAG_MAIN_GRAIN_XM6;
+                    } else {
+                        thumb_xm6 = 1u;
+                    }
                     applied |= Z8_FS_STAGE_GRAIN;
                 }
             }
@@ -2587,6 +2692,9 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
 
         /* ARM NEON/Scalar fallback if XM6 unavailable or partial */
         if ((want_hdf && !hdf_done) || (run_grain && !grain_done)) {
+            if (p == 0u) {
+                main_flags |= Z8_FPT_FLAG_MAIN_ARM_FB;
+            }
             if (eng->ops.clean_dcache) {
                 (void)eng->ops.clean_dcache(eng->ops.ctx, d->y_cpu, d->y_bytes);
                 if (want_hdf) {
@@ -2640,7 +2748,19 @@ static int hda_builtin_grade_job(Z8HdfAsyncEngine *eng, Z8HdfAsyncJob *j,
     }
 
     j->stages_applied = applied;
-    j->used_xm6 = (uint32_t)(any_xm6 ? 1u : 0u);
+    /* Main-only XM6 tracking: never let 160x120 thumb XM6 mask Main ARM fallback
+     * or trigger redundant 91 MiB D-cache invalidation in Step 0 MPF downsample! */
+    j->used_xm6 = main_xm6;
+    {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        if (main_xm6) z8_fpt_inc(&fpt->hda_main_xm6_ok);
+        if (main_flags & Z8_FPT_FLAG_MAIN_FUSED) z8_fpt_inc(&fpt->hda_main_xm6_fused);
+        if (main_flags & Z8_FPT_FLAG_MAIN_ARM_FB) z8_fpt_inc(&fpt->hda_main_arm_fb);
+        if (thumb_xm6) z8_fpt_inc(&fpt->hda_thumb_xm6_ok);
+        z8_fpt_set(&fpt->hda_last_slot_idx, j->pool_slot);
+        z8_fpt_set(&fpt->hda_last_main_flags, main_flags);
+        z8_fpt_touch(fpt);
+    }
     return 0;
 }
 
@@ -2822,6 +2942,8 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
     /* 0. Optional graded MPF[2] (1620x1080) & MPF[1] (640x424) re-encode using jpeg_cpu
      *    as temporary NV16 downsample staging BEFORE Main HW JPEG overwrites jpeg_cpu.
      *    Fixes Playback 1x view losing HDF/Grain (Z8 Playback decodes MPF[2] 1620x1080!). */
+    if (!hda_can_swap(eng, j)) return Z8_HDA_ERR_SUSPENDED;
+    uint64_t t_enc0 = hda_now_us(eng);
     uint32_t preview_jpg_len = 0u;
     uint32_t small_jpg_len = 0u;
     int want_prev_mpf = (j->preview_meta.present && j->preview_jpeg_cap.valid &&
@@ -2839,6 +2961,7 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
         if (want_prev_mpf &&
             hda_downsample_nv16(&j->main_plane, &j->preview_meta,
                                 jpeg_cpu, jpeg_dma, jpeg_cap, stage_desc, &stage_bytes)) {
+            if (!hda_can_swap(eng, j)) return Z8_HDA_ERR_SUSPENDED;
             if (!eng->ops.clean_dcache ||
                 eng->ops.clean_dcache(eng->ops.ctx, jpeg_cpu, stage_bytes)) {
                 uint32_t out_n = 0u;
@@ -2856,6 +2979,7 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
         if (want_small_mpf &&
             hda_downsample_nv16(&j->main_plane, &j->small_meta,
                                 jpeg_cpu, jpeg_dma, jpeg_cap, stage_desc, &stage_bytes)) {
+            if (!hda_can_swap(eng, j)) return Z8_HDA_ERR_SUSPENDED;
             if (!eng->ops.clean_dcache ||
                 eng->ops.clean_dcache(eng->ops.ctx, jpeg_cpu, stage_bytes)) {
                 uint32_t out_n = 0u;
@@ -2873,6 +2997,7 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
     }
 
     /* 1. Hardware JPEG encode Main NV16 -> jpeg_cpu via stock 0x40e82090 */
+    if (!hda_can_swap(eng, j)) return Z8_HDA_ERR_SUSPENDED;
     uint32_t main_jpg_len = 0u;
     int enc_ok = eng->ops.hw_jpeg_encode(eng->ops.ctx, j->main_jpeg_cap.engine_id,
                                          &j->main_jpeg_cap, j->main_plane.descriptor,
@@ -2885,6 +3010,7 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
     /* 2. Optional Hardware JPEG encode 160x120 Thumbnail NV16 -> thumb_cpu */
     uint32_t thumb_jpg_len = 0u;
     if (j->thumb_plane.present && j->thumb_jpeg_cap.valid && thumb_cap >= 1024u) {
+        if (!hda_can_swap(eng, j)) return Z8_HDA_ERR_SUSPENDED;
         if (eng->ops.hw_jpeg_encode(eng->ops.ctx, j->thumb_jpeg_cap.engine_id,
                                     &j->thumb_jpeg_cap, j->thumb_plane.descriptor,
                                     thumb_dma, thumb_cpu, thumb_cap, &thumb_jpg_len) &&
@@ -2893,6 +3019,11 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
         } else {
             thumb_jpg_len = 0u;
         }
+    }
+    uint64_t t_io0 = hda_now_us(eng);
+    if (t_io0 >= t_enc0) {
+        volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+        z8_fpt_set(&fpt->hda_last_encode_us, z8_fpt_clamp_us(t_io0 - t_enc0));
     }
 
     /* 3. Read original DSC_xxxx.JPG header prefix & splice preserving EXIF/APP1/MPF/IFD1 */
@@ -3067,6 +3198,14 @@ static HDA_COMMIT_SEC int hda_encode_and_commit_job(Z8HdfAsyncEngine *eng, Z8Hdf
                     orig_size == hdr_prefix_len + body_len + tail_len;
     if (f->close(ctx, in_fd) || !installed || !hda_same_media(eng, j) ||
         f->remove_file(ctx, bak_path)) goto recovery;
+    {
+        uint64_t t_io1 = hda_now_us(eng);
+        if (t_io1 >= t_io0) {
+            volatile Z8PhotoPerfTelem *fpt = z8_photo_perf_telem();
+            z8_fpt_set(&fpt->hda_last_io_us, z8_fpt_clamp_us(t_io1 - t_io0));
+            z8_fpt_touch(fpt);
+        }
+    }
     return Z8_HDA_ERR_NONE;
 
 discard:

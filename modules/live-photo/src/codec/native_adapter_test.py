@@ -11,6 +11,8 @@ symbols={line.split()[2]:int(line.split()[0],16) for line in subprocess.check_ou
 u=Uc(UC_ARCH_ARM64,UC_MODE_ARM);u.mem_map(0x50000000,0x10000);u.mem_write(0x50000000,raw.read_bytes());u.mem_map(0x402dd000,0x1000);u.mem_map(0x60000000,0x20000)
 STOP=0x5000f000;CTX=0x60000000;OPS=CTX+0x100;PATH=CTX+0x200;COUNT=CTX+0x300;BUF=CTX+0x400
 u.mem_write(PATH,b'A:\\DCIM\\100NZ_8\\LIVE0001.MOV\0')
+# The production adapter checks the card-slot cache maintenance flag.
+u.mem_map(0xa1171b000, 0x1000)
 state={'events':[],'error':False,'seek_fail':False,'open_result':7}
 regs=[UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X4]
 def hook(uc,a,size,data):

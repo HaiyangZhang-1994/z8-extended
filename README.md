@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md)
 
-`z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71` / `04.71.p1`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
+`z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71` / `04.71.p2`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
 
 ---
 
@@ -11,7 +11,7 @@
 Want an AI coding agent (**Claude Code**, **Codex**, **Cursor**, **Antigravity**, etc.) to check your toolchain, compile, run every safety gate, and hand you a verified `Z_8_0471.bin` automatically (on **macOS** or **Linux/WSL2**)? Copy-paste ONE sentence below and replace `/path/to/Z_8_0311.bin`:
 
 ```text
-Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a composed z8-extended C 4.71 (04.71.p1, --profile full) + external upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2 Z_8_0471.bin for my Nikon Z8, then give me the output path, SHA-256, and SD/CFexpress setup checklist.
+Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and fully verify a composed z8-extended C 4.71 (04.71.p2, --profile full) + external upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2 Z_8_0471.bin for my Nikon Z8, then give me the output path, SHA-256, and SD/CFexpress setup checklist.
 ```
 
 > Prefer pure `z8-extended` (without NFP), `--profile core-no-lut` (60 fps EVF without 3D LUT), optional `--enable usb-diag`, or the native macOS SwiftUI **`Z8 Extended Packager.app`**? See the full [AI Agent Build Prompt & Playbook](docs/ai-build-prompt.md) or [macOS App Packager Guide](compat/nfp/macos/README.md).
@@ -22,7 +22,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 
 - **Self-Contained Pure-EL1 Runtime & 0-Byte Safe Bypass**: All extensions compile directly into native EL1 firmware with no external runtime loader or plugin binaries. Creating an empty **`FWEXT/`** directory on the memory card (or using the in-camera `Setup → Z8 Extensions → Create FWEXT/ on Card` button) activates all extensions; omitting both `FWEXT/` and legacy `FENESTRA/` or placing an empty `SAFE.FLAG` (card root or either directory) enters **0-byte Safe Bypass** (100% stock behavior).
 - **Native Nikon Menu & Button Integration**:
-  - **Setup Menu Row 0**: `Z8 Extended Settings` (`Page 0x5D5`, 10 unified rows)
+  - **Setup Menu Row 0**: `Z8 Extensions` (`Page 0x5D5`, 10 unified rows) with a full scrollable multi-line **`?` Help Viewer (`Page 0x7`)** covering 91 items across all 4 languages (`EN / zh-CN / zh-TW / JA`, 0 missing Stage 3 CJK glyphs)
   - **Photo `f2` Custom Controls**: `Registered Face Priority` (`Pages 0x1D1` / `0x221` Row 119, 16 buttons × Banks A–D — short-press toggles ON/OFF, long-press `600 ms` opens the full-screen 2×4 Avatar Grid)
   - **Video Shooting Menu Row 45**: `Slow & Quick (S&Q)` (`Page 0x551`, 13 modes), plus **`g2` Row 94** and **`g1` Video `i`-Menu Row 39**
   - **Photo Shooting Menu Row 47** *(optional `lut-3d`)*: `Select LUT` (`Page 0x5D6`)
@@ -35,27 +35,27 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 | Repository | Scope | License |
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.71`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager | `GPL-3.0-only` ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) |
-| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `FACEMDL_A1A`, `LAND5MDL`, `BIRDNP_V2`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`PCNNP744`, `PCNNP74R`, `BIRD_C2`, `M1U480`, `FACE_C2`, `BODYNP`, `FACENP_V3_PCS16`, `FACEA1A` / `FACEMDL_A1A`, `LAND5`, `BIRDNP_V2`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | Unified QEMU 11.1.1 Nikon Z8 hardware emulator & interactive `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]
 > **Compliance & Safety Notice**
 > - **No proprietary files included**: This repository contains zero Nikon firmware (`.bin` / `.main`), keys, `ZF_GRAIN.BIN`, NeuPro-S model weights (hosted separately in `YCX81/expeed7-models`), or user `.cube` files. Supply your own official Nikon Z8 `C 3.11` `Z_8_0311.bin` (`99,051,117` bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`).
-> - **Pre-flash safety gates**: Every `C 4.71` (`04.71.p1`) build enforces 0-collision placement across 29 disjoint ROM regions, a dual-mode physical-alias collision audit (scanning both 64-bit literals and ARM64 `MOVZ+MOVK` pairs; locking `.ai_ext` strictly `< 0x4097F000`), zero lab/HIL/write USB hooks, Host C11 ASan+UBSan+TSan suites (including 19-TU RG45 concurrency tests), and 4-phase QEMU verification. Never use experimental firmware for irreplaceable shoots.
+> - **Pre-flash safety gates**: Every `C 4.71` (`04.71.p2`) build enforces 0-collision placement across all disjoint ROM regions (including `+118.75 KiB` across 9 zero-collision `reserve_*` banks and a 100% zero-guarded `0x40B0E000..0x40B10000` NFP Log recording workspace), a dual-mode physical-alias collision audit (scanning both 64-bit literals and ARM64 `MOVZ+MOVK` pairs; locking `.ai_ext` strictly `< 0x4097F000`), zero lab/HIL/write USB hooks, Host C11 ASan+UBSan+TSan suites (including 19-TU RG45 concurrency tests), and 4-phase QEMU verification. Never use experimental firmware for irreplaceable shoots.
 
 ---
 
-## Feature Modules (`C 4.71` / `04.71.p1`)
+## Feature Modules (`C 4.71` / `04.71.p2`)
 
 For full step-by-step operating instructions, menu row maps, hotkeys, and troubleshooting, read the **[Complete Features & Usage Manual](docs/features-and-usage.md)**.
 
 | Module | Toggleable | Highlights |
 | :--- | :---: | :--- |
-| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), 0-byte Safe Bypass (`SAFE.FLAG` / neither card directory present), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
-| **`modules/face-priority`** | Required | **VIP Face Priority Re-ID & Native UX (`C 4.71`)**: P0 Re-ID FSM (1–3 frame sliding similarity average, switching hysteresis, crossing conflict pause & shadow preservation, decoupled identity tracking, fast small-face cold-lock), dual-model `FACENP_V3_PCS16` + `A1A` verification, Plane 3 sky-blue VIP focus box, photo-only registration (**Take a photo** / **Choose from photos**), **full-screen 2×4 Avatar Grid** (yellow focus, `#1` star, single `+` tile, `OK` promotes, `DISP` manages), dimmed-scrim white→green guide with live cues, **fast 1620×1080 zero-playback direct confirm & dual-avatar append**, and **Native Photo `f2` Custom Controls** (`Pages 0x1D1`/`0x221` Row 119). |
+| **`core/`** | Required | Pure-EL1 runtime, Setup Menu Row 0 (`Page 0x5D5`), full multi-line `?` Help Viewer (`Page 0x7`, 91 items × 4 languages), 0-byte Safe Bypass (`SAFE.FLAG` / neither card directory present), dual-card router, Layer 0 WYSIWYG preview engine, 4-language CJK font overlay, standalone `.bin` codec. |
+| **`modules/face-priority`** | Required | **VIP Face Priority Re-ID & Native UX (`C 4.71`)**: Photo & **Video mode** VIP recognition (**Core 2 `Slot 35 FACENP V3 + A1A`** + **`BODYNP.BIN`** body Re-ID with automatic `16:9` letterbox vs Open Gate `3:2` alignment and smooth 24 Hz cadence), P0 Re-ID FSM (1–3 frame sliding similarity average, switching hysteresis, crossing conflict pause & shadow preservation, decoupled identity tracking, fast small-face cold-lock), **`Z8FaceVault`** zero-reenroll automatic feature migration + 3-tier dual-model verification, Plane 3 sky-blue VIP focus box, photo-only registration (**Take a photo** / **Choose from photos**, album black-screen bug fixed), **full-screen 2×4 Avatar Grid** (yellow focus, `#1` star, single `+` tile, `OK` promotes, `DISP` manages), dimmed-scrim white→green guide, **fast 1620×1080 zero-playback direct confirm & dual-avatar append**, and **Native Photo `f2` Custom Controls** (`Pages 0x1D1`/`0x221` Row 119). |
 | **`modules/filmsim-hdf`** | Required | **FilmSim & Optical HDF (`C 4.71`)**: 3-Style Optical HDF (`Standard` / `Black Mist` / `White Mist`) + 18-level twisted-torus Film Grain (**built-in clean-room procedural generator works out of the box with zero external files**; optional custom `ZF_GRAIN.BIN` card override supported), **HDA1 async background grading** (burst-safe bounded pool, playback-deferred DCF commit), **HIF10 10-bit HEIF XM6 DSP** acceleration, **Auto Image Review** scaled preview, and **RAW (`.NEF`) preview** support. |
 | **`modules/lut-3d`** | **Optional** | Streaming `.cube` parser, Photo Shooting Menu Row 47 (`Page 0x5D6`), 528 KiB L2-resident live preview, still JPEG grading (`0-diff` `.NEF`). Disable via `--disable lut-3d` / `--profile core-no-lut` to free 128 KiB ROM and guarantee 60 fps EVF/AF-C stability while keeping Optical HDF + Zf Grain. |
-| **`modules/ai-af`** | Required | **AI AF Optimization (`C 4.71`)**: RG45 lock-free cross-core resource guard & Core 2 Slot 35/36 quarantine, streamlined **8+5 AF menu** (`Strategy Switch` + 4 tracking styles isolated from face registration), Hook B1 eye-lead + `37×25` PDAF depth shrink, CVT1 per-mode CV thresholds, Route B NeuPro-S hot-loader, BirdNP v2 + FaceNP v3 (`pcs <= 16`). |
+| **`modules/ai-af`** | Required | **AI AF Optimization (`C 4.71`)**: **10+5 AF Strategy menu** with **Row 7 `Core 2 HD Sub-NPU`** (**default `On (Auto)`**; Photo `Auto` `M1U480.BIN` 480p 30 Hz, `Birds` `BIRD_C2.BIN` zoom + Dual-NPU Asymmetric Gate & pure-integer Case B false-positive rejection, `People` `FACE_C2.BIN` + `BODYNP.BIN`; Video full People Core 2 `Slot 35` VIP + `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN` even when VIP is Off, `16:9` / Open Gate `3:2` aligned at 24 Hz; Birds & Auto HD 480 Photo-only) and **Row 8 `Bird Main Model`** (live in-menu switch `Balanced (V4)` `PCNNP744.BIN` ↔ `Radar (High-Recall)` `PCNNP74R.BIN` with `(RD)`/`(FB)` badges & safe pairing interlock), RG45 lock-free cross-core resource guard, Hook B1 eye-lead + `37×25` PDAF depth shrink, CVT1 per-mode CV thresholds, Route B hot-loader, BirdNP v2 + FaceNP v3 (`pcs <= 16`). |
 | **`modules/sq-video`** | Required | **Dual-Pipeline Slow & Quick (`S&Q`)**: Pipeline A (H.265/H.264/Proxy) + Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW), dual VPS+SPS VUI + `NCTG` Tag `0x0016`/`0x0017` rewrite, slow-motion playback sanitizer, Video Menu Row 45 (`Page 0x551`), `g2` Row 94, `g1` Video `i`-Menu Row 39. |
 | **`modules/live-photo`** | Required | **Continuous Live Photo**: 12 Mbps HEVC ring buffer (`DCIM/100LIVE_` direct Apple iOS/macOS Live Photo import), `PAIRQ.BIN/.BAK` crash-safe resume, AF-S `EV_C0` real-exposure HUD gate, `REC`-button in-camera playback bridge. |
 | **`modules/c64-slots`** | Required | **64 Custom Picture Control Slots**: `[FC]C-10..C-64` with dual-card persistence, `i`-Menu summary, and `Fn` + dial rapid cycling. |
@@ -65,13 +65,16 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 
 ---
 
-## AF scene linking and menu help
+## Core 2 HD Sub-NPU, Bird Radar, AF Scene Linking & `?` Help Viewer
 
-In **Z8 Extensions → AF Strategy**, **Follow Subject Detection** defaults to Off. With linking on, People selects Portrait & Event, Animal or Birds selects Bird & Wildlife, and Vehicle or Airplanes selects Motorsport & Air. Auto and Off use your manual scene. The camera reads the current photo or movie setting.
+In **Setup → Z8 Extensions → AF Strategy** (now **10 rows** on the main page + 5 rows under **Advanced AF >**):
 
-The scene stays visible in gray with an A. Turn linking off to restore and edit your manual settings. AF style and the master switch remain independent. Changes to individual tracking options while linked last until you change subject mode or turn linking off.
-
-Highlight an item and tap **?** for its explanation. The screenshots below show the earlier menu layout.
+- **Row 7 — `Core 2 HD Sub-NPU` (default: `On (Auto)`)**: 5 modes — **`On (Auto)`**, `Birds Only`, `People Only`, `Auto HD 480`, and `Off`.
+  - **Photo mode**: `Auto` runs `M1U480.BIN` 480p 30 Hz full-frame HD detection; `Birds` runs `BIRD_C2.BIN` local HD zoom with Dual-NPU Asymmetric Gate and pure-integer Case B false-positive rejection; `People` runs `FACE_C2.BIN` distant/small-face/RC1/crossing HD zoom plus `BODYNP.BIN` body Re-ID.
+  - **Video mode**: Full People Core 2 support — both `Slot 35` VIP Face Recognition (`FACENP V3 + A1A`) and `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN` (active in Video People mode even when VIP is `Off` if `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), with automatic `16:9` letterbox vs Open Gate `3:2` coordinate alignment and smooth 24 Hz cadence. Turning `Core 2 HD Sub-NPU` `Off` leaves Video `Slot 35` VIP unaffected. `BIRD_C2.BIN` and `M1U480.BIN` remain strictly Photo-only.
+- **Row 8 — `Bird Main Model`**: Switch live in-menu between **`Balanced (V4)`** (`PCNNP744.BIN`) and **`Radar (High-Recall)`** (`PCNNP74R.BIN`), with `(RD)` (radar active) and `(FB)` (missing file safe fallback to V4) badges. Selecting Radar when `Core 2 HD Sub-NPU` is `Off` automatically enables `On (Auto)`; explicitly setting `Core 2 HD Sub-NPU` to `Off` while Radar is active safely steps `Bird Main Model` back to `Balanced (V4)`.
+- **Row 2 — `Follow Subject Detection` (default: `Off`)**: With linking on, People selects Portrait & Event, Animal or Birds selects Bird & Wildlife, and Vehicle or Airplanes selects Motorsport & Air. Auto and Off use your manual scene. The scene stays visible in gray with an `A`; turning linking off restores your manual preset, while `AF Style` and the master switch stay independent.
+- **Full Multi-Line `?` Help Viewer (`Page 0x7`)**: Highlight any row in `Z8 Extensions` (`Page 0x5D5`) and press the physical **`?`** button (or tap the top-right **`?`** icon) to open a full scrollable multi-line help sheet in all 4 languages (`EN / zh-CN / zh-TW / JA`, 91 items, 0 missing Stage 3 CJK glyphs). The screenshots below show the earlier menu layout.
 
 ## Visual Overview
 
@@ -123,14 +126,14 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-full/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # B. High-framerate 60 fps build without 3D LUT (frees 128 KiB ROM; keeps VIP Face Priority + AI AF + 3-Style HDF + Zf Grain)
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-nolut/Z_8_0471.bin \
   --profile core-no-lut \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # C. Compose z8-extended C 4.71 + external unmodified upstream NikonFirmwarePatch v0.5.2 (non-fork)
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
@@ -140,7 +143,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p1
+  --version 04.71 --tag p2
 
 # Verify built container (CRC-16, outer SHA-1, stock non-MAIN integrity, identity, build_id)
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
@@ -171,17 +174,22 @@ Some graded JPEGs transferred over PTP can lose the trailing previews when the c
 
 Create an empty `FWEXT/` directory at the card root to activate Pure-EL1 extensions. The old `FENESTRA/` directory also works on its own. For safe bypass, place an empty `SAFE.FLAG` at the card root or in either directory, or remove both directories on all cards.
 
-When both directories exist on the selected card, settings and the gallery stay in `FWEXT/`. Face registration prefers `FWEXT/` for the entire model set and falls back to `FENESTRA/` only if the first set is incomplete and all three files open in the old directory. The set is `FACENP.BIN`, `LAND5MDL.BIN` and either `FACEMDL_A1A.BIN` or `FACEA1A.BIN`. The loader still validates model contents. No files are migrated or combined across directories or cards.
+When both directories exist on the selected card, settings and the gallery stay in `FWEXT/`. Face registration prefers `FWEXT/` for the entire model set and falls back to `FENESTRA/` only if the first set is incomplete and all three files open in the old directory. The set is `FACENP.BIN`, `LAND5.BIN` (or `LAND5MDL.BIN`), and `FACEA1A.BIN` (or `FACEMDL_A1A.BIN`). Existing VIP galleries migrate automatically via `Z8FaceVault` with zero re-enrollment. The loader still validates model contents, and no files are migrated or combined across directories or cards.
 
 ```text
 <Card Root>/
 ├── Z_8_0471.bin             # Delete immediately after firmware update completes
 ├── FWEXT/                   # Empty folder activates all Pure-EL1 extensions
-│   ├── FACENP.BIN           # [Optional] VIP Face Priority 96x96 Re-ID (copy FACENP_V3_PCS16.BIN from expeed7-models)
-│   ├── FACEMDL_A1A.BIN      # [Optional] Dual-model Re-ID verification weight (from expeed7-models)
-│   ├── LAND5MDL.BIN         # [Optional] 5-point facial landmark alignment model (from expeed7-models)
-│   ├── BIRDNP.BIN           # [Optional] 96x96 BirdNP v2 refinement (copy BIRDNP_V2.BIN from expeed7-models)
-│   ├── PCNNP744.BIN         # [Optional] Bird detector override (copy PCNNP744_V4.BIN from expeed7-models)
+│   ├── PCNNP744.BIN         # [Optional] Bird main Balanced (V4) detector (copy PCNNP744_V4.BIN from expeed7-models)
+│   ├── PCNNP74R.BIN         # [Optional] Bird main Radar (High-Recall) detector (from expeed7-models; pairs with BIRD_C2.BIN)
+│   ├── BIRD_C2.BIN          # [Optional] Core 2 Slot 36 Bird HD local zoom & Dual-NPU verification (Photo-only)
+│   ├── M1U480.BIN           # [Optional] Core 2 Slot 36 Auto-mode 480p 30 Hz full-frame HD detector (Photo-only)
+│   ├── FACE_C2.BIN          # [Optional] Core 2 Slot 36 People distant/small-face/crossing HD zoom (Photo & Video)
+│   ├── BODYNP.BIN           # [Optional] Body Re-ID for People tracking & occlusion recovery (Photo & Video)
+│   ├── FACENP.BIN           # [Optional] VIP Face Priority 96x96 Re-ID (copy FACENP_V3_PCS16.BIN; Photo & Video)
+│   ├── FACEA1A.BIN          # [Optional] ARM64 INT8 dual-model cross-verifier (also accepts FACEMDL_A1A.BIN)
+│   ├── LAND5.BIN            # [Optional] 5-point facial landmark aligner (also accepts LAND5MDL.BIN)
+│   ├── BIRDNP.BIN           # [Optional] Wave 2 96x96 Bird eye/twig refiner (copy BIRDNP_V2.BIN from expeed7-models)
 │   ├── ZF_GRAIN.BIN         # [Optional] Custom 27,588 B ZFG1 grain override (NOT required — built-in grain works out of the box)
 │   ├── LUTS/<cat>/*.cube    # [Optional] 3D/1D .cube LUTs (when lut-3d module is enabled)
 │   └── SAFE.FLAG            # [Optional] Empty file enters 0-byte Safe Bypass

@@ -1256,6 +1256,39 @@ static void test_t5_3_safe_flag_bypass_recovery(void) {
     printf("[PASS] T5.3: SAFE.FLAG / standby bypass leaves 0 leaked leases & 0 QDATA clobber; clean recovery\n");
 }
 
+static void test_j10_video_router_neupro_xl(void) {
+    conc_env_reset();
+    uint32_t fsz = 0u;
+    uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0xA7u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
+
+    /* Core 2 ONLINE (state=2): Video Preview (2) AND Video REC (1) BOTH select NEUPRO_XL */
+    __atomic_store_n(&g_conc.c2_state, 2u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_conc.c2_fw_loaded2, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_conc.c2_loader_fault, 0u, __ATOMIC_RELEASE);
+    assert(z8_ai_select_face_backend(&g_conc.hub, &g_conc.ldr_ops, Z8_SUBJ_MODE_PEOPLE, 1) == Z8_FACE_BACKEND_NEUPRO_XL);
+    assert(g_conc.hub.router_last_reason == Z8_ROUTE_OK_NEUPRO_XL);
+    assert(z8_ai_select_face_backend(&g_conc.hub, &g_conc.ldr_ops, Z8_SUBJ_MODE_PEOPLE, Z8_FACE_VIDEO_PREVIEW) == Z8_FACE_BACKEND_NEUPRO_XL);
+
+    /* Core 2 OFF (state=0): cleanly falls back to CPU1_A1A with Z8_ROUTE_FALLBACK_VIDEO */
+    __atomic_store_n(&g_conc.c2_state, 0u, __ATOMIC_RELEASE);
+    assert(z8_ai_select_face_backend(&g_conc.hub, &g_conc.ldr_ops, Z8_SUBJ_MODE_PEOPLE, 1) == Z8_FACE_BACKEND_CPU1_A1A);
+    assert(g_conc.hub.router_last_reason == Z8_ROUTE_FALLBACK_VIDEO);
+    assert(g_conc.hub.router_video_fallbacks >= 1u);
+
+    /* Restore Core 2 ON; mailbox busy still guards cleanly */
+    __atomic_store_n(&g_conc.c2_state, 2u, __ATOMIC_RELEASE);
+    uint32_t saved_mb0 = __atomic_load_n(&g_conc.c2_mailbox[0], __ATOMIC_ACQUIRE);
+    __atomic_store_n(&g_conc.c2_mailbox[0], 0x12345678u, __ATOMIC_RELEASE);
+    assert(z8_ai_select_face_backend(&g_conc.hub, &g_conc.ldr_ops, Z8_SUBJ_MODE_PEOPLE, 1) == Z8_FACE_BACKEND_CPU1_A1A);
+    assert(g_conc.hub.router_last_reason == Z8_ROUTE_FALLBACK_C2_BUSY);
+    __atomic_store_n(&g_conc.c2_mailbox[0], saved_mb0, __ATOMIC_RELEASE);
+
+    free(fn);
+    printf("[PASS] T5.4 (j10): Video Preview & REC router picks NEUPRO_XL when Core 2 online, falls back cleanly when off/busy\n");
+}
+
 int main(void) {
     conc_env_init();
     printf("=== Nikon Z8 C 4.65 Concurrency Hardening Stage 5 Production Suite ===\n");
@@ -1276,7 +1309,8 @@ int main(void) {
     test_t5_1_partial_write_error_and_rollback();
     test_t5_2_slot29_core2_reset_recovery();
     test_t5_3_safe_flag_bypass_recovery();
+    test_j10_video_router_neupro_xl();
     conc_env_destroy();
-    printf("=== ALL 17 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
+    printf("=== ALL 18 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
     return 0;
 }

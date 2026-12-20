@@ -206,7 +206,7 @@ const ExtMenuRow v71nf_ext_child_rows[EXT_CHILD_ROWS] = {
     { { 0x00001f52u, 0x00001f53u, 0x00001f50u, 0x00000000u, 0x00101e41u, 0x0000ffffu, 0x0000482du, 0x00020002u, 0xffffffffu, 0xffffffffu, 0x00000002u } }, /* 0x482d */
 };
 
-const ExtMenuEventEntry v71nf_ext_child_event_table[15] = {
+const ExtMenuEventEntry v71nf_ext_child_event_table[16] = {
     { UINT64_C(0x27e), (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b1bac), UINT64_C(0x0), UINT64_C(0x1) },
     { UINT64_C(0x27f), (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b1bb0), UINT64_C(0x403b1c7c), UINT64_C(0x68c) },
     { UINT64_C(0x283), (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b1b74), UINT64_C(0x0), UINT64_C(0x68c) },
@@ -221,6 +221,7 @@ const ExtMenuEventEntry v71nf_ext_child_event_table[15] = {
     { UINT64_C(0x2ae), ext_menu_activate, UINT64_C(0x0), UINT64_C(0x68c) },
     { UINT64_C(0x281), (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b1c3c), UINT64_C(0x403b1cb8), UINT64_C(0x68c) },
     { UINT64_C(0x306), ext_menu_back_action, UINT64_C(0x0), UINT64_C(0x297) },
+    { UINT64_C(0x2b0), ext_menu_help_action, UINT64_C(0x403b1d0c), UINT64_C(0x7) },
     { UINT64_C(0x3bb), NULL, UINT64_C(0x0), UINT64_C(0x68c) },
 };
 

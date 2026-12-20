@@ -312,6 +312,49 @@ def verify_contract(image: bytes | bytearray) -> dict:
     )
 
 
+def compact_language_blocks(image: bytearray) -> int:
+    """Intern identical full extension blocks before installing the menu bank.
+
+    Stock IDs and language blob bases stay unchanged. Each table still has its
+    own offsets, including its end sentinel. Never move a non-text byte.
+    """
+    first, last = 3137, STRING_ENTRIES - 1
+    limit = 0x40A78000
+    def read_table(buf, lang):
+        table = struct.unpack_from('<Q', buf, 0x311C5A0 + 8 * lang)[0]
+        if table != STRING_TABLES + lang * STRING_ENTRIES * 4:
+            raise ValueError('Unexpected NFP language table')
+        blob = struct.unpack_from('<Q', buf, 0x387AF58 + 8 * lang)[0]
+        pos = table - BASE + first * 4
+        offsets = struct.unpack_from(f'<{last - first + 1}i', buf, pos)
+        return pos, blob, tuple(blob + x for x in offsets)
+
+    cursor = STRING_TEXT_LO
+    source = STRING_TEXT_LO
+    blocks = {}
+    updates = []
+    for lang in range(36):
+        pos, blob, va = read_table(image, lang)
+        if va[0] != source or va[-1] > STRING_TABLES or any(
+                a >= b or (b - a) % 2 for a, b in zip(va, va[1:])):
+            raise ValueError(f'Unexpected NFP string boundaries in language {lang}')
+        source = va[-1]
+        data = bytes(image[va[0] - BASE:source - BASE])
+        if data not in blocks:
+            blocks[data] = cursor
+            cursor += len(data)
+        offsets = [x - va[0] + blocks[data] - blob for x in va]
+        updates.append((pos, offsets))
+    if cursor > limit or any(image[source - BASE:STRING_TABLES - BASE]):
+        raise ValueError('NFP extension text does not fit before the menu bank')
+    for data, addr in blocks.items():
+        image[addr - BASE:addr - BASE + len(data)] = data
+    image[cursor - BASE:source - BASE] = bytes(source - cursor)
+    for pos, offsets in updates:
+        struct.pack_into(f'<{len(offsets)}i', image, pos, *offsets)
+    return cursor
+
+
 def _detect_mode(image: bytearray, man: dict) -> str:
     """Classify pre-image cleanly among already_v052 / upgrade_from_v040 / apply_on_stock."""
     heif_rec = next(r for r in man['apply_v050'] if r['offset'] == RELOC_HEIF_LO - BASE)

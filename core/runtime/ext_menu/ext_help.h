@@ -3,8 +3,8 @@
 /* Separate read-only banks keep localized strings out of the menu code bank. */
 #define HELP(name, en, sc, tc, ja) \
     static const uint16_t name##_en[] __attribute__((section(".menu_help.en"))) = u##en; \
-    static const uint16_t name##_sc[] __attribute__((section(".menu_help.zh"))) = u##sc; \
-    static const uint16_t name##_tc[] __attribute__((section(".menu_help.zh"))) = u##tc; \
+    static const uint16_t name##_sc[] __attribute__((section(".menu_help.sc"))) = u##sc; \
+    static const uint16_t name##_tc[] __attribute__((section(".menu_help.tc"))) = u##tc; \
     static const uint16_t name##_ja[] __attribute__((section(".menu_help.ja"))) = u##ja;
 #include "ext_help.inc"
 #undef HELP
@@ -32,7 +32,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         [VIEW_FACE_LIST] = {H_back,H_person},
         [VIEW_FACE_DETAIL] = {H_back,H_include,H_up,H_down,H_pin,H_inspect,H_add,H_forget,H_delete},
         [VIEW_PHOTO_SOURCE] = {H_back,H_shot,H_album},
-        [VIEW_AF_OPT] = {H_back,H_enable,H_scene,H_lock,H_coast,H_part,H_depth,H_eye,H_style,H_hits,H_more,H_follow},
+        [VIEW_AF_OPT] = {H_back,H_enable,H_scene,H_lock,H_coast,H_part,H_depth,H_eye,H_style,H_hits,H_more,H_follow,H_c2hd,H_birdmdl},
         [VIEW_DIAG] = {H_back,H_version,H_save,H_counts,H_status,H_reset},
         [VIEW_AF_MORE] = {H_back}
     };

@@ -115,10 +115,10 @@ typedef struct {
 #define LABEL4(en_s, sc_s, tc_s, ja_s) { W(en_s), W(sc_s), W(tc_s), W(ja_s) }
 
 static const ExtLabel4 k_title       = LABEL4("Z8 Extensions", "Z8 扩展设置", "Z8 擴展設定", "Z8 拡張設定");
-static const ExtLabel4 k_help        = LABEL4("Set up photo, movie and AF extensions. Select an item and tap ? for help.",
-                                              "设置照片、视频和对焦扩展。选中项目后点问号查看说明。",
-                                              "設定照片、影片和對焦擴展。選擇項目後按 ? 查看說明。",
-                                              "撮影と AF の拡張設定です。項目を選び ? で説明を表示します。");
+static const ExtLabel4 k_help        = LABEL4("Set up photo, movie, and AF\nextensions (Live Photo, Film,\nLUT, C64, S&Q, VIP Face, AI\nAF, Core 2 HD, Bird Radar).\nSelect an item and press ?\nfor detailed help.",
+                                              "管理 Z8 全部扩展功能（实况、\n胶片柔光、LUT、64 槽、S&Q、\n人脸优先、AI 追焦、副路高清\n与飞鸟雷达）。\n进入子菜单选中项目后按 ?\n查看详细说明。",
+                                              "管理 Z8 全部擴展功能（實況、\n膠片柔光、LUT、64 槽、S&Q、\n人臉優先、AI 追焦、副路高清\n與飛鳥雷達）。\n進入子選單選擇項目後按 ?\n檢視詳細說明。",
+                                              "静止画・動画・AF 拡張設定\n（ライブフォト、グレイン、\nLUT、64 スロット、S&Q、VIP\n顔優先、AI AF、Core2 補助）。\n項目を選び ? で詳細を表示。");
 static const ExtLabel4 k_empty       = LABEL4("", "", "", "");
 
 /* Common values & labels */
@@ -271,7 +271,7 @@ static const ExtLabel4 k_fpd_delcfm  = LABEL4("Tap OK again to Delete!", "再按
 
 /* Keep the existing action IDs independent of display order.
  * Both drawing and activation use this table. Zero is Back. */
-static const uint8_t af_main_rows[] = {0, 1, 11, 2, 8, 4, 5, 10};
+static const uint8_t af_main_rows[] = {0, 1, 11, 2, 8, 4, 5, 12, 13, 10};
 static const uint8_t af_more_rows[] = {0, 3, 6, 7, 9};
 static uint32_t af_row(uint32_t view, uint32_t row) {
     if (view == VIEW_AF_MORE)
@@ -300,6 +300,19 @@ static const ExtLabel4 k_af_coast    = LABEL4("Occlusion Coast", "遮挡续追",
 static const ExtLabel4 k_af_part     = LABEL4("Part Stability", "部位稳定", "部位穩定", "瞳・部位安定");
 static const ExtLabel4 k_af_depth    = LABEL4("AF Depth Shrink", "景深缩窗", "景深縮窗", "深度 ROI 最適化");
 static const ExtLabel4 k_af_wave2    = LABEL4("Wave 2 AI Eye/Twig", "Wave2 眼部/防树枝", "Wave2 眼部/防枝木", "Wave2 AI 補助");
+static const ExtLabel4 k_af_c2hd     = LABEL4("Core 2 HD Sub-NPU", "副路高清加速", "副路高清加速", "Core2 高画質補助");
+static const ExtLabel4 k_af_c2_modes[Z8_AF_C2_COUNT] = {
+    LABEL4("Off", "关闭", "關閉", "OFF"),
+    LABEL4("On (Auto)", "开启 (自动联动)", "開啟 (自動連動)", "ON (自動連動)"),
+    LABEL4("Birds Only", "仅飞鸟双路", "僅飛鳥雙路", "鳥のみ"),
+    LABEL4("People Only", "仅人像放大", "僅人像放大", "人物のみ"),
+    LABEL4("Auto HD 480", "仅自动高清", "僅自動高清", "自動 HD 480")
+};
+static const ExtLabel4 k_af_birdmdl  = LABEL4("Bird Main Model", "飞鸟主路模型", "飛鳥主路模型", "鳥メインモデル");
+static const ExtLabel4 k_af_bird_modes[Z8_AF_BIRD_MDL_COUNT] = {
+    LABEL4("Balanced (V4)", "稳健单路", "穩健單路", "標準 (V4)"),
+    LABEL4("Radar (High-Recall)", "高召回雷达", "高召回雷達", "高感度レーダー")
+};
 
 /* Video i-menu centered banner titles for Tile 10 (text IDs 0x1F60..0x1F6B) */
 static const ExtLabel4 k_sq_imenu_banner[Z8_SQ_MODE_COUNT] = {
@@ -459,9 +472,10 @@ typedef struct {
     ExtMenuDescriptor desc;
     uint32_t layout[6][17];
     ExtMenuRow button;
-    ExtMenuEventEntry handlers[15];
+    ExtMenuEventEntry handlers[16];
     const ExtMenuEventEntry *events;
     uint32_t help_safe, help_empty;
+    uint32_t help_pending, help_saved_view, help_saved_row;
 } ExtUiCtx;
 
 /* Exact Nikon Z8 C3.11 action request ABI (0x403DB910 -> 0x40508DA0 -> 0x40508E04). */
@@ -544,10 +558,16 @@ static void show_photo_notice(ExtUiCtx *u, ExtMenuAction *a) {
     u->button.words[0] = FACE_NOTICE_TEXT + 2u;
     u->button.words[8] = u->button.words[9] = (278u << 16) | 86u;
     memcpy(u->handlers, v71nf_ext_child_event_table, sizeof(u->handlers));
-    for (unsigned i = 0; i < 15u; ++i) {
+    for (unsigned i = 0; i < 16u; ++i) {
         ExtMenuEventEntry *e = &u->handlers[i];
         if (e->callback == ext_menu_activate || e->callback == ext_menu_back_action)
             e->callback = notice_dismiss;
+        else if (e->event == 0x2b0u) {
+            e->event = 0x3bbu;
+            e->callback = NULL;
+            e->guard = 0u;
+            e->target = 0x68cu;
+        }
     }
     u->events = u->handlers;
     u->desc = (ExtMenuDescriptor){ .flags = 0x80001108u, .layout = u->layout,
@@ -587,10 +607,16 @@ static uint32_t abs_row(const uint8_t *page) {
 __attribute__((section(".menu_render"), noinline))
 static const ExtLabel4 *current_help(void) {
     ExtUiCtx *u = ui_ctx_get(0);
-    if (!u || !u->active || !same_ext_page(u->page)) return &k_help;
-    uint32_t row = abs_row(u->page);
-    if (row >= u->row_count) return &k_help;
-    return help_for_row(u->view, row, u->help_safe, u->help_empty);
+    if (!u) return &k_help;
+    if (u->active && same_ext_page(u->page)) {
+        uint32_t row = abs_row(u->page);
+        if (row >= u->row_count) return &k_help;
+        return help_for_row(u->view, row, u->help_safe, u->help_empty);
+    }
+    if (u->help_pending) {
+        return help_for_row(u->help_saved_view, u->help_saved_row, u->help_safe, u->help_empty);
+    }
+    return &k_help;
 }
 
 static void *font_rec_ptr(uint32_t font) {
@@ -1149,11 +1175,20 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             wb_kv_lbl(b, &k_af_wave2, s->af_wave2_on ? &k_on : &k_off, lang);
         } else if (row == 8u) {
             wb_kv_lbl(b, &k_af_style, &k_af_strategy[s->af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT], lang);
+        } else if (row == 12u) {
+            uint32_t cm = (s->af_c2_hd_mode < Z8_AF_C2_COUNT) ? s->af_c2_hd_mode : Z8_AF_C2_OFF;
+            wb_kv_lbl(b, &k_af_c2hd, &k_af_c2_modes[cm], lang);
+        } else if (row == 13u) {
+            uint32_t bm = (s->af_bird_model_mode < Z8_AF_BIRD_MDL_COUNT) ? s->af_bird_model_mode : Z8_AF_BIRD_MDL_BALANCED;
+            wb_kv_lbl(b, &k_af_birdmdl, &k_af_bird_modes[bm], lang);
+            if (s->af_bird_radar_fallback) wb_cat_a(b, " (FB)");
+            else if (bm == Z8_AF_BIRD_MDL_RADAR && s->af_bird_radar_loaded) wb_cat_a(b, " (RD)");
         } else {
             wb_cat_w(b, pick4(&k_fp_status, lang));
             wb_cat_a(b, ": P "); wb_cat_u32(b, s->af_pol_hits);
             wb_cat_a(b, " B1 "); wb_cat_u32(b, s->af_b1_hits);
             wb_cat_a(b, " W2 "); wb_cat_u32(b, s->af_w2_hits);
+            if (s->af_c2_submits) { wb_cat_a(b, " C2 "); wb_cat_u32(b, s->af_c2_submits); }
             if (s->af_cfg_override) wb_cat_a(b, " CFG");
         }
         break;
@@ -1279,24 +1314,40 @@ int ext_menu_entry(void *page) {
     if (!same_ext_page(page)) return 0;
     ExtUiCtx *u = ui_ctx_get(1);
     if (!u) return 0;
+    uint32_t restore_help = 0u, saved_row = 0u;
     if (!u->active || u->page != page) {
+        uint32_t hp = u->help_pending, hv = u->help_saved_view, hr = u->help_saved_row;
         release_ui(u);
         u->page = (uint8_t *)page;
         u->active = 1u;
         ++u->epoch;
-        u->view = VIEW_ROOT;
+        u->view = hp ? hv : VIEW_ROOT;
+        u->help_pending = 0u;
+        restore_help = hp;
+        saved_row = hr;
         u->bound = 0u;
         u->root_focus = 0u;
         u->reset_armed = 0u;
         u->reset_done = 0u;
         u->language = UINT32_MAX;
         widgets_lease(u, 1);
+    } else {
+        u->help_pending = 0u;
     }
     if (u->resume_source) {
         u->resume_source = 0u;
         u->view = VIEW_PHOTO_SOURCE;
     }
     render_view(u, (uint8_t *)page, 1, 0);
+    if (restore_help && saved_row < u->row_count && abs_row(u->page) != saved_row) {
+        ROM_ROW_FOCUS(u->page, abs_row(u->page), 0u);
+        st_u16(u->page + 0x58u, 0u);
+        st_u16(u->page + 0x32u, (uint16_t)saved_row);
+        ROM_ROW_FOCUS(u->page, saved_row, 1u);
+        ROM_SCROLLBAR(u->page);
+        ROM_MARK(u->page + 0x18u, UINT64_C(0x403efe48));
+        ROM_REDRAW(UINT64_C(0x403efe74), 3u, 7u);
+    }
     return 0;
 }
 
@@ -1310,6 +1361,7 @@ int ext_menu_refresh(void *page) {
     ExtUiCtx *u = ui_ctx_get(0);
     if (!u || !u->active || u->page != page || !same_ext_page(page)) return 0;
     u->resume_source = 0u; /* Parent stayed on the navigation stack. */
+    u->help_pending = 0u;
     /* Do NOT consume u->bound==1 here: Nikon may still run ROM_LIST_LAYOUT right after
      * refresh during page open. Re-apply layout now AND let the first 200ms timer confirm it. */
     render_view(u, (uint8_t *)page, (u->bound == 1u) ? 1 : 0, 0);
@@ -1319,7 +1371,13 @@ int ext_menu_refresh(void *page) {
 void ext_menu_timer(void) {
     ExtUiCtx *u = ui_ctx_get(0);
     if (!u || !u->active || !u->timer_epoch || u->timer_epoch != u->epoch) return;
-    if (ROM_CURRENT_PAGE() != u->page || !same_ext_page(u->page)) {
+    void *cur = ROM_CURRENT_PAGE();
+    if (!cur || !same_ext_page(u->page)) {
+        release_ui(u);
+        return;
+    }
+    if (cur != u->page) {
+        if (ld_ptr((const uint8_t *)cur + 8u) == (uintptr_t)u->page || u->help_pending) return;
         release_ui(u);
         return;
     }
@@ -1376,6 +1434,17 @@ static void leave_subview(ExtUiCtx *u) {
     }
     u->view = VIEW_ROOT;
     render_view(u, u->page, 1, 1);
+}
+
+int ext_menu_help_action(void *action_arg) {
+    ExtMenuAction *a = (ExtMenuAction *)action_arg;
+    ExtUiCtx *u = ui_ctx_get(0);
+    if (a && u && u->active && u->page == a->page && same_ext_page(a->page)) {
+        u->help_saved_view = u->view;
+        u->help_saved_row = abs_row(u->page);
+        u->help_pending = 1u;
+    }
+    return 0;
 }
 
 int ext_menu_back_action(void *action_arg) {
@@ -1738,6 +1807,20 @@ int ext_menu_activate(void *action_arg) {
             uint32_t next = ((s.af_b1_feat_mask >> Z8_AF_STRATEGY_SHIFT) + 1u) & 3u;
             uint32_t bfm = (s.af_b1_feat_mask & (Z8_B1_FEAT_ALL | Z8_AF_DEPTH_VETO)) | (next << Z8_AF_STRATEGY_SHIFT);
             ext_cfg_apply_af_opt(s.af_master_on, s.af_preset, s.af_pol_feat_mask, bfm, s.af_wave2_on);
+        } else if (row == 12u) {
+            uint32_t next_c2 = (s.af_c2_hd_mode + 1u) % Z8_AF_C2_COUNT;
+            uint32_t next_bm = s.af_bird_model_mode;
+            if (next_c2 == Z8_AF_C2_OFF && next_bm == Z8_AF_BIRD_MDL_RADAR) {
+                next_bm = Z8_AF_BIRD_MDL_BALANCED;
+            }
+            ext_cfg_apply_af_c2(next_c2, next_bm);
+        } else if (row == 13u) {
+            uint32_t next_bm = (s.af_bird_model_mode + 1u) % Z8_AF_BIRD_MDL_COUNT;
+            uint32_t next_c2 = s.af_c2_hd_mode;
+            if (next_bm == Z8_AF_BIRD_MDL_RADAR && next_c2 == Z8_AF_C2_OFF) {
+                next_c2 = Z8_AF_C2_AUTO;
+            }
+            ext_cfg_apply_af_c2(next_c2, next_bm);
         }
         break;
 

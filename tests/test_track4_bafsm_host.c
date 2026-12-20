@@ -101,32 +101,73 @@ static void test_afon_frame1_fast_lock_core2_and_ipu0(void) {
     z8_bafsm_out_t out;
     z8_bafsm_bnp2_t bnp = mk_bnp(128u, 0u, 128);
 
-    /* Case 2a: Core 2 HD solo small bird (score 720, IPU0 empty) -> frame-1 fast-lock!
-     * (Old j7/j8 strong_acq ignored source != 0 and killed this on frame 1!) */
+    /* Case 2a (k7 Fix 4): Blind zoomed Core 2 solo Body (!ipu_near):
+     *   - >=52 px (zoomed twig hallucination, e.g. 105 px @ 790) MUST be rejected (<820)!
+     *   - <52 px tiny blind patrol 760 (<780) enters ACQUIRE on frame 1 and locks on frame 2;
+     *   - >=780 tiny OR IPU0-corroborated (>=430) fast-locks on frame 1! */
     z8_bafsm_init(&st);
     z8_bafsm_default_cfg(&cfg, 1u, Z8_BAFSM_ZOOM_EVF_CAP);
-    z8_bafsm_det_t c2_solo[1] = { mk_det(160, 110, 22, 18, 720, Z8_BCLS_FULLBODY, 2u) };
-    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_solo, 1u, 96, 64, 192, 128, 1u, &bnp, &out, NULL);
-    CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "AF-ON Core 2 HD >=650 must fast-lock on frame 1");
+    z8_bafsm_det_t c2_twig790[1] = { mk_det(160, 110, 105, 80, 790, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_twig790, 1u, 96, 64, 192, 128, 1u, &bnp, &out, NULL);
+    CHECK(out.fsm_state == Z8_BAFSM_SEARCH && out.has_real_nn == 0u, "k7 Fix 4: blind zoomed >=52px Body 790 rejected (<820)");
+    z8_bafsm_init(&st);
+    z8_bafsm_det_t c2_solo760[1] = { mk_det(160, 110, 22, 18, 760, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_solo760, 1u, 96, 64, 192, 128, 1u, &bnp, &out, NULL);
+    CHECK(out.fsm_state == Z8_BAFSM_ACQUIRE && out.has_real_nn == 0u, "k7 Fix 4: blind zoomed tiny Core 2 Body 760 enters ACQUIRE on frame 1");
+    z8_bafsm_asym_frame_step(&st, &cfg, 2u, NULL, 0u, c2_solo760, 1u, 96, 64, 192, 128, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "k7 Fix 4: blind zoomed tiny Core 2 Body 760 locks cleanly on frame 2");
+    z8_bafsm_init(&st);
+    z8_bafsm_det_t c2_solo800[1] = { mk_det(160, 110, 22, 18, 800, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_solo800, 1u, 96, 64, 192, 128, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "k7 Fix 4: Core 2 HD tiny >=780 fast-locks on frame 1");
     CHECK(out.real_nn_primary.source == 2u, "Locked primary source must be Core 2 crop");
     CHECK((out.flags & Z8_BAFSM_FLAG_C2_FAST_LOCK) != 0u, "Z8_BAFSM_FLAG_C2_FAST_LOCK must be set");
+    /* k7 Fix 5: Ultra-tiny <=28px lock starts at >=2.0x (512..576)! */
+    CHECK(st.cur_zoom_q8 >= Z8_BAFSM_ZOOM_2X, "k7 Fix 5: <=28px bird must enter lock at >=2.0x zoom");
 
-    /* Case 2b: Strong IPU0 small bird (score 715, Core 2 empty at 1x) -> frame-1 fast-lock!
-     * (Old j7/j8 required primary_raw >= 830 and killed 56/355 small birds!) */
+    /* k7 Fix 6: SEARCH prewarm on 20 px HEAD cue MUST cap at <=2.0x (never 3.33x postage stamp!),
+     * and on >=120 px large bird body MUST use 1.0x full-frame! */
+    z8_bafsm_init(&st);
+    z8_bafsm_det_t head_cue[2] = {
+        mk_det(190, 110, 44, 38, 720, Z8_BCLS_HEAD, 0u),
+        mk_det(190, 130, 160, 130, 750, Z8_BCLS_BODY, 0u)
+    };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, head_cue, 2u, NULL, 0u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
+    CHECK(out.next_crop.zoom_q8 == Z8_BAFSM_ZOOM_1X && out.next_crop.w == 384, "k7 Fix 6: giant bird prewarm uses 1.0x full-frame");
+    z8_bafsm_init(&st);
+    z8_bafsm_det_t giant_head_only[1] = { mk_det(190, 110, 64, 56, 720, Z8_BCLS_HEAD, 0u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, giant_head_only, 1u, NULL, 0u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
+    CHECK(out.next_crop.zoom_q8 == Z8_BAFSM_ZOOM_1X && out.next_crop.w == 384, "k7 Fix 6: giant close-up HEAD >=60px uses 1.0x full-frame");
+
+    /* Case 2b (k6 Fix 6a): Uncorroborated IPU0 mid-score (715) at 1x (Core 2 empty) MUST NOT
+     * blind fast-lock on frame 1 (prevents RADAR1 Neg800 FP flood); instead it aims next_crop
+     * onto (210,140) for 1-frame HD verify! Once Core 2 corroborates (>=450), it locks on frame 1! */
     z8_bafsm_init(&st);
     z8_bafsm_det_t ipu_715[1] = { mk_det(210, 140, 20, 16, 715, Z8_BCLS_FULLBODY, 0u) };
     z8_bafsm_asym_frame_step(&st, &cfg, 1u, ipu_715, 1u, NULL, 0u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
-    CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "AF-ON IPU0 >=701 must fast-lock on frame 1");
-    CHECK(out.real_nn_primary.score == 715, "Locked primary must be IPU0 715");
+    CHECK(out.has_real_nn == 0u && out.has_active_target == 0u, "k6: uncorroborated 1x IPU0 715 must NOT blind fast-lock");
+    CHECK(out.next_crop.is_patrol == 0u &&
+          out.next_crop.x0 <= 210 && out.next_crop.x0 + out.next_crop.w >= 210 &&
+          out.next_crop.y0 <= 140 && out.next_crop.y0 + out.next_crop.h >= 140,
+          "k6: uncorroborated 1x IPU0 715 must steer next_crop for 1-frame HD verify");
+    z8_bafsm_det_t c2_corrob[1] = { mk_det(211, 141, 20, 16, 480, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 2u, ipu_715, 1u, c2_corrob, 1u,
+                             out.next_crop.x0, out.next_crop.y0, out.next_crop.w, out.next_crop.h,
+                             1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "k6: Core 2 corroborated (>=450) IPU0 715 must lock immediately");
 
-    /* Case 2c: Structurally supported soft AF-ON Head (647 + Eye 679, B11a_iNat[615] pattern) -> fast-lock! */
+    /* Case 2c (k6 Fix 7): Soft AF-ON Head (647) + cross-core Core 2 >=450 locks; IPU0-only weak
+     * 450 self-support MUST NOT lock! */
     z8_bafsm_init(&st);
-    z8_bafsm_det_t ipu_sh[2] = {
+    z8_bafsm_det_t ipu_self[2] = {
         mk_det(204, 134, 33, 30, 647, Z8_BCLS_HEAD, 0u),
-        mk_det(199, 133, 11, 11, 679, Z8_BCLS_LEYE, 0u)
+        mk_det(204, 140, 44, 38, 460, Z8_BCLS_BODY, 0u)
     };
-    z8_bafsm_asym_frame_step(&st, &cfg, 1u, ipu_sh, 2u, NULL, 0u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
-    CHECK(out.has_real_nn == 1u, "Structurally supported soft AF-ON Head (Eye>=650) must lock");
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, ipu_self, 2u, NULL, 0u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 0u, "k6 Fix 7: IPU0 weak 460 self-support must NOT unlock soft Head");
+    z8_bafsm_det_t c2_sup[1] = { mk_det(204, 136, 36, 32, 480, Z8_BCLS_BODY, 1u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 2u, ipu_self, 2u, c2_sup, 1u, 0, 0, 384, 256, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u, "k6 Fix 7: Cross-core Core 2 >=450 corroborating soft Head must lock");
 
     /* Case 2d: Weak twig soft Head (677 + weak eye 581 < 650, S4_Twigs[69] pattern) -> MUST NOT lock! */
     z8_bafsm_init(&st);
@@ -219,13 +260,19 @@ static void test_waterfowl_rank1_silenced_unblock(void) {
     CHECK(out.has_real_nn == 1u && out.has_active_target == 1u, "Waterfowl 000_002 must unblock on frame 1");
     CHECK(out.real_nn_primary.cx == 31 && out.real_nn_primary.cy == 163, "Zoomed Core 2 HD coords preferred");
 
-    /* Case 4b: Borderline Core-2-only waterfowl (score 625, below 650 fast-lock) -> frame 1 ACQUIRE, frame 2 UNBLOCK! */
+    /* Case 4b: Borderline Core-2-only tiny waterfowl (score 760, below 780 fast-lock) -> frame 1 ACQUIRE, frame 2 UNBLOCK!
+     * And IPU0-corroborated weak 625 waterfowl unblocks immediately on frame 1! */
     z8_bafsm_init(&st);
-    z8_bafsm_det_t c2_625[1] = { mk_det(120, 140, 20, 18, 625, Z8_BCLS_FULLBODY, 2u) };
-    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_625, 1u, 30, 80, 180, 120, 1u, &bnp, &out, NULL);
-    CHECK(out.fsm_state == Z8_BAFSM_ACQUIRE && out.has_real_nn == 0u, "Borderline 625 Core 2 enters ACQUIRE on frame 1");
-    z8_bafsm_asym_frame_step(&st, &cfg, 2u, NULL, 0u, c2_625, 1u, 30, 80, 180, 120, 1u, &bnp, &out, NULL);
-    CHECK(out.has_real_nn == 1u && out.fsm_state == Z8_BAFSM_TRACK_BODY, "Borderline 625 Core 2 unblocks cleanly on frame 2");
+    z8_bafsm_det_t c2_760[1] = { mk_det(120, 140, 20, 18, 760, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, NULL, 0u, c2_760, 1u, 30, 80, 180, 120, 1u, &bnp, &out, NULL);
+    CHECK(out.fsm_state == Z8_BAFSM_ACQUIRE && out.has_real_nn == 0u, "Borderline 760 blind Core 2 enters ACQUIRE on frame 1");
+    z8_bafsm_asym_frame_step(&st, &cfg, 2u, NULL, 0u, c2_760, 1u, 30, 80, 180, 120, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u && out.fsm_state == Z8_BAFSM_TRACK_BODY, "Borderline 760 blind Core 2 unblocks cleanly on frame 2");
+    z8_bafsm_init(&st);
+    z8_bafsm_det_t ipu_cue[1] = { mk_det(120, 140, 22, 18, 460, Z8_BCLS_BODYAUX, 0u) };
+    z8_bafsm_det_t c2_625[1]  = { mk_det(120, 140, 20, 18, 625, Z8_BCLS_FULLBODY, 2u) };
+    z8_bafsm_asym_frame_step(&st, &cfg, 1u, ipu_cue, 1u, c2_625, 1u, 30, 80, 180, 120, 1u, &bnp, &out, NULL);
+    CHECK(out.has_real_nn == 1u && out.fsm_state == Z8_BAFSM_TRACK_BODY, "IPU0-corroborated 625 waterfowl unblocks on frame 1");
 
     g_tests_passed++;
 }

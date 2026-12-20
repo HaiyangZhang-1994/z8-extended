@@ -2,7 +2,7 @@
 
 **English** | [简体中文](features-and-usage.zh-CN.md) · [Back to README](../README.md) · [AI Agent Build Prompt](ai-build-prompt.md) · [Architecture & ROM Bank Map](architecture.md) · [External NFP Compatibility](../compat/nfp/README.md)
 
-This manual is the complete user, menu-by-menu option, button-workflow, memory-card layout, and safety reference for **`z8-extended` `C 4.71` (`04.71.p2`)** on **Nikon Z8 (`C 3.11`)**.
+This manual is the complete user, menu-by-menu option, button-workflow, memory-card layout, and safety reference for **`z8-extended` `C 4.71` (`04.71.p3`)** on **Nikon Z8 (`C 3.11`)**.
 
 Every feature compiles directly into native EL1 firmware with **no external runtime loader or plugin binaries**, and installs **zero USB PTP ROM hooks by default**.
 
@@ -30,12 +30,12 @@ Every feature compiles directly into native EL1 firmware with **no external runt
 
 ## 1. Release Architecture, Public Hygiene & Frame-Rate Matrix
 
-### 1.1 `C 4.71` (`04.71.p2`) Identity & Public Release Guarantees
+### 1.1 `C 4.71` (`04.71.p3`) Identity & Public Release Guarantees
 
 | Field | Specification |
 | :--- | :--- |
 | **Base Official Firmware** | Nikon Z8 **`C 3.11`** (`Z_8_0311.bin`, exact `99,051,117` bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`) |
-| **Default Release Version / Tag** | **`C 4.71`** (`--version 04.71 --tag p2` → `Z_8_0471.BIN`) |
+| **Default Release Version / Tag** | **`C 4.71`** (`--version 04.71 --tag p3` → `Z_8_0471.BIN`) |
 | **Runtime Architecture** | **Self-contained Pure-EL1**: native compiled firmware modules; activated by an empty `FWEXT/` card folder (0-byte Safe Bypass when absent or with `SAFE.FLAG`) |
 | **Default USB PTP Hygiene** | **Zero USB PTP ROM hooks by default** — all lab HIL, USB Bulk write (`0x95E4`/`0x95E5`), `AFY1` frame telemetry, Core 2 timing, and `usb_unblock` hooks are permanently stripped. Strictly read-only `0x95E0..0x95E3` diagnostics (`usb-diag`) are opt-in via `--enable usb-diag`. |
 | **Modular Profiles** | `--profile full` (all native modules) · `--profile core-no-lut` (disables `lut-3d`, links a zero-overhead scalar stub, frees `128 KiB` ROM, preserves 60 fps HDF + Grain) |
@@ -159,7 +159,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 
 ## 4. VIP Face Priority Re-ID, 2×4 Avatar Grid, Photo Enrollment & Native `f2` Controls
 
-`C 4.71` (`04.71.p2`) delivers an end-to-end **Registered VIP Face Priority** system across **both Photo and Video modes**, combining a fixed-point **P0 Re-ID state machine**, dual-model **`FACENP_V3_PCS16` + `A1A`** cross-verification, **`BODYNP.BIN`** body Re-ID, **5-point `LAND5` alignment**, **`Z8FaceVault`** zero-reenroll automatic feature migration, **native Plane 3 sky-blue VIP focus box**, **photo-only high-resolution registration**, a **centered 2×4 Avatar Grid**, and **native Photo `f2` Custom Controls** integration.
+`C 4.71` (`04.71.p3`) delivers an end-to-end **Registered VIP Face Priority** system across **both Photo and Video modes**, combining a fixed-point **P0 Re-ID state machine**, dual-model **`FACENP_V3_PCS16` + `A1A`** cross-verification, **`BODYNP.BIN`** body Re-ID, **5-point `LAND5` alignment**, **`Z8FaceVault`** zero-reenroll automatic feature migration, **native Plane 3 sky-blue VIP focus box**, **photo-only high-resolution registration**, a **centered 2×4 Avatar Grid**, and **native Photo `f2` Custom Controls** integration.
 
 ### 4.1 Native Photo `f2` Custom Controls & Live View HUD Badges
 
@@ -174,6 +174,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
    - Bindings are independent across Custom Settings Banks **A / B / C / D**, persisted in `FACECFG0/1.CFG`, and write stock `None` (`0`) into Nikon NVRAM so `SAFE.FLAG` or stock firmware boots never encounter an unknown enum.
 2. **One-Button Live View Operations (Photo Mode)**:
    - **Short press**: Immediately toggles Registered Face Priority **ON / OFF** (when ON, a native-sized `60×60` yellow portrait+star HUD badge stays **persistently visible** in a strictly zero-overlap slot—upper-right on landscape LCD/HDMI/EVF and upper-left on portrait LCD/EVF—verified across all native Photo, Video, DISP, and EVF icon tables; toggling OFF briefly displays a 1.8-second gray slashed badge before hiding).
+   - **Dual-badge coexistence & clean auto-hide**: The `60×60` Face Priority badge displays simultaneously alongside the `LIVE` / `S&Q` badge in Live View without conflict, and all corner HUD badges automatically hide whenever you open the `i`-Menu, Info Display, Picture Control / WB / ISO / AF shortcut overlays, or camera menus.
    - **Long press (`>= 600 ms`)**: Immediately opens the **centered 2×4 Avatar Grid** directly over Live View so you can promote your `#1` VIP, enroll someone new, or manage samples without entering the Setup Menu.
 
 ### 4.2 Centered 2×4 Avatar Grid (`Registered People`, up to 8 VIPs)
@@ -205,12 +206,12 @@ In `C 4.71`, legacy low-resolution live-stream registration is removed so every 
      - Once a single well-sized face stays steady inside the box for **3 consecutive fresh frames**, the box turns **emerald green** (`✓ Press shutter`).
      - *(The white box never locks the shutter; final acceptance is always determined by the post-capture HD strict quality gate.)*
    - **Fast 1620×1080 Zero-Playback Direct Confirm**:
-     - As soon as the camera finishes writing the photo, `C 4.71` extracts the high-res face directly from the DCF file **without requiring Nikon Auto Image Review to be turned on**.
+     - As soon as the camera finishes writing the photo, `C 4.71` extracts the high-res face directly from the DCF file **without requiring Nikon Auto Image Review to be turned on** (handling both landscape and portrait camera orientations, and guarding single-face direct confirmation against stale NPU latches).
      - **New Person**: Displays the cropped portrait on a dark screen with a **yellow/black `Register` button** (`◀▶` selects `Cancel` / `Register`, `OK` confirms, `MENU` cancels).
      - **Auto-Detect Existing Person / Explicit Supplement**: If the captured face matches an existing VIP (agreed by both `FACENP` and `A1A`), `C 4.71` switches cleanly to a **side-by-side Existing Sample vs. New Sample dual-avatar comparison** and adds the pose into core slots `1..3` while strictly **preserving Slot 0 as the frontal anchor**.
      - **Quality Rejection & Retake**: If the strict HD gate rejects the shot (no face, multiple faces, too small, off-center, blurry, extreme yaw/roll, obscured eyes, LAND5 mismatch, or dual-model disagreement), a clear warning page explains the exact cause and highlights **`Reshoot`** (`OK`) alongside **`Cancel`** (`MENU`).
 2. **Path B — `Choose from photos` (From-Album)**:
-   - Opens Nikon Playback so you can browse existing photos on your card, select a face (or adjust the zoom box via the command dial), run the exact same HD quality & dual-model verification gate, and confirm saving into a new or existing VIP slot (`04.71.p2` fixes the album-photo registration black-screen bug).
+   - Opens Nikon Playback so you can browse existing photos on your card (landscape or portrait), select a face (or adjust the zoom box via the command dial), run the exact same HD quality, non-face false-detection rejection, & dual-model verification gate, and confirm saving into a new or existing VIP slot (`C 4.71` also resolves the earlier album-photo black-screen issue).
 
 ### 4.4 Sample Inspector Wall (`View Samples`)
 
@@ -220,12 +221,12 @@ Accessible from the 2×4 Grid Quick Action Bar (`DISP → View Samples`) or `Fac
 
 ### 4.5 P0 Re-ID State Machine, `Z8FaceVault` Migration & Video Mode Core 2 VIP Support
 
-Under the hood (`p0_reid_fsm.h`), `C 4.71` (`04.71.p2`) stabilizes real-world multi-person tracking in both Photo and Video modes:
+Under the hood (`p0_reid_fsm.h`), `C 4.71` (`04.71.p3`) stabilizes real-world multi-person tracking in both Photo and Video modes:
 - **1–3 Valid-Frame Sliding Average & Hysteresis**: Separate thresholds for cold lock (`0.460`), continuous track floor (`0.360`), cross-face swap hysteresis (`+0.100`), and post-occlusion reacquisition (`0.420`) eliminate single-frame flicker.
 - **Decoupled Identity & Crossing Conflict Pause**: Tracks VIP identity independently of Nikon's transient `group_id`. When two faces cross closely (`1.5×` box proximity), the FSM pauses the sky-blue box during ambiguity (`CONFLICT_PAUSE`, up to `1500 ms`) while retaining velocity-predicted `shadow_coast` geometry (`up to 32 frames`) so it snaps back onto the true VIP once separated.
 - **Tiered Face-Size Cold-Lock**: Normal-size faces (`>= 68` LV px) allow 1-frame fast cold-lock (`+0.100` bonus); small faces (`20..67` LV px) require multi-frame confirmation (`>= 2` valid frames); degenerate tiny faces (`< 20` LV px or IOD `< 6` px) are blocked from triggering false locks or swaps.
-- **3-Tier Dual-Model Verification & `Z8FaceVault` Zero-Reenroll Migration**: `FACENP_V3_PCS16` (`96×96`, `128-D`, `pcs <= 16` zero-wrap silicon compliance) + `FACEA1A` / `FACEMDL_A1A` (`64×64` ARM64 INT8 cross-verifier, fail-closed on disagreement) + `LAND5` 5-point alignment. Existing VIP galleries upgrade automatically via **`Z8FaceVault`** without requiring re-enrollment, combining 3-tier dual-model verification for tighter reject margins.
-- **Video Mode Core 2 VIP Recognition (`Slot 35 FACENP V3 + A1A` & `BODYNP.BIN`)**: In Movie mode, VIP Face Priority runs on Core 2 `Slot 35` (`FACENP V3 + A1A`) paired with `BODYNP.BIN` body Re-ID (and `Slot 36` `FACE_C2.BIN` when `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), automatically handling `16:9` letterbox vs Open Gate `3:2` coordinate alignment at a smooth 24 Hz cadence. Turning `Core 2 HD Sub-NPU` `Off` does not disable Video `Slot 35` VIP recognition.
+- **3-Tier Dual-Model Verification, Grey-Zone `A1A` Re-Verification & `Z8FaceVault` Zero-Reenroll Migration**: `FACENP_V3_PCS16` (`96×96`, `128-D`, `pcs <= 16` zero-wrap silicon compliance) + `FACEA1A` / `FACEMDL_A1A` (`64×64` ARM64 INT8 cross-verifier, re-verifying borderline grey-zone candidates and failing closed on disagreement) + `LAND5` 5-point alignment. Existing VIP galleries upgrade automatically via **`Z8FaceVault`** without requiring re-enrollment, combining 3-tier dual-model verification for tighter reject margins.
+- **Video Mode Core 2 VIP Recognition (`Slot 35 FACENP V3 + A1A` & `BODYNP.BIN`)**: In Movie mode, VIP Face Priority runs on Core 2 `Slot 35` (`FACENP V3 + A1A`) paired with `BODYNP.BIN` body Re-ID (and `Slot 36` `FACE_C2.BIN` when `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), automatically handling `16:9` letterbox vs Open Gate `3:2` coordinate alignment at a smooth 24 Hz cadence with 120p cadence freshness gating. Turning `Core 2 HD Sub-NPU` `Off` does not disable Video `Slot 35` VIP recognition.
 - **Native Plane 3 Sky-Blue VIP Focus Box**: When the locked VIP is active (and `VIP Blue Focus Box = On`), the native Nikon yellow tracking box recolors cleanly to electric sky-blue (`#00B4FF`), leaving AF-S green in-focus lock untouched.
 
 ### 4.6 `Z8 Extensions → Face Priority & Reg` Complete Menu Table (10 Rows)
@@ -254,7 +255,7 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 - **Core 2 HD Sub-NPU (`Slot 36`, Default `On (Auto)`)**:
   - **Photo Mode**:
     - **`Auto` (`M1U480.BIN`)**: Runs 480p 30 Hz full-frame HD detection when Subject Detection is `Auto`.
-    - **`Birds` (`BIRD_C2.BIN`)**: Runs local HD zoom crops with **Dual-NPU Asymmetric Gate** verification and pure-integer **Case B false-positive rejection** against twigs, foliage, and background decoys.
+    - **`Birds` (`BIRD_C2.BIN`)**: Runs local HD zoom crops with **Dual-NPU Asymmetric Gate** verification, **multi-bird tracking hysteresis**, **big-bird anti-double-shrink & strict head/eye validation**, and pure-integer **Case B protection & twig false-positive suppression** against foliage and background decoys.
     - **`People` (`FACE_C2.BIN` + `BODYNP.BIN`)**: Runs distant/small-face/single-person (RC1)/crossing HD zoom detection paired with body Re-ID.
   - **Video Mode**:
     - Full People Core 2 support covering **both** `Slot 35` VIP Face Recognition (`FACENP V3 + A1A`) **and** `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN` (active in Video People mode even when VIP is `Off` whenever `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), with automatic `16:9` letterbox vs Open Gate `3:2` coordinate alignment and smooth 24 Hz cadence.
@@ -433,6 +434,9 @@ Hardware-level **Dual-Pipeline Overcrank (Slow Motion) & Undercrank (Fast Motion
 | ![Photo Menu C-64 Active](images/c64-summary-en.png) | ![Set Picture Control C-60 to C-64](images/c64-slot-list-en.png) |
 
 Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up to **64 slots (`C-1..C-64`)**, synthesizing native `[FC]C-10..C-64` icons across menus, `i`-Menu, and `Fn`+dial strips with atomic dual-card persistence (`SC<08x>.REC`, `SLTCARD0/1.CFG`, `SCSEL0/1.CFG`).
+
+- **SHOOT A/B/C/D Bank Isolation**: Switching between Photo Shooting Banks (`SHOOT A/B/C/D`) cleanly restores each target bank's own Picture Control without carrying over or overwriting it with the previous bank's extended `C-10..C-64` slot.
+- **Reliable Power-Off Selector Persistence**: Active `SCSEL` slot changes are tracked with independent 100 ms polling and 250 ms debounce, write-success-guarded state updates, strict boot restore matching (`store_id`, `base_gen`, and proxy checks), and a synchronous pre-shutdown flush so even an immediate Picture Control switch followed by power-off preserves your chosen slot.
 
 ### `Z8 Extensions → C64 Slots` (6 Rows)
 

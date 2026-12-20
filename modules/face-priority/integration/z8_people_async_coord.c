@@ -211,7 +211,7 @@ FHB_SEC(z8_fhb1_on_face_tick_done) void z8_fhb1_on_face_tick_done(uint32_t dt_us
 
 #ifndef Z8_BODYNP_HOST_TEST
 /* Load A/B:\FWEXT\BODYNP.BIN or BODYMDL.BIN once into Slot 3 +0x031000..+0x04FFFF (124 KiB spare).
- * Automatically retries once if a reload epoch bump is signaled. */
+ * Automatically retries once if a new file is pushed via USB 0x95E4 (HIL1 file_gen bump)! */
 static FHB_SEC(fhb_ensure_body_model) int fhb_ensure_body_model(volatile z8_fhb1_state_t *s) {
     if (s->body_model_ready) return 1;
     uint32_t fgen = z8_c2_req_reload_epoch((char *)0, (char *)0, 0u);
@@ -310,6 +310,15 @@ typedef struct fhb_body_cand {
     uint32_t rank;
 } fhb_body_cand_t;
 
+static inline uint8_t fhb_read_camera_rot_mode(void) {
+#if defined(__aarch64__) && !defined(Z8_BODYNP_HOST_TEST)
+    uint32_t pose = *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A032B7B40);
+    if (pose == 1u) return 2u; /* EXIF 8 -> CCW90 to upright */
+    if (pose == 2u) return 1u; /* EXIF 6 -> CW90 to upright */
+#endif
+    return 0u;
+}
+
 static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
     const z8_subject_db_t *db,
     uint32_t               l0_w,
@@ -317,10 +326,12 @@ static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
     int32_t                cv_w,
     int32_t                cv_h,
     int32_t                vip_gid,
+    uint8_t                rot_mode,
     fhb_body_cand_t        out[Z8_P0_BODY_MBOX_MAX_CANDS]
 ) {
     if (!db || cv_w <= 0 || cv_h <= 0) return 0u;
     uint32_t n = 0u;
+    int portrait = (rot_mode == 1u || rot_mode == 2u) ? 1 : 0;
     for (uint32_t g = 0u; g < Z8_MAX_GROUPS; ++g) {
         const z8_subject_group_t *grp = &db->groups[g];
         if (grp->state != Z8_SUBJ_STATE_ACTIVE || grp->all_parts_expired != 0u || grp->group_id < 0) continue;
@@ -331,7 +342,7 @@ static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
             const z8_subject_part_t *p = &db->banks[Z8_CAT_BODY_IND].parts[(uint32_t)bslot];
             if (p->state == Z8_SUBJ_STATE_ACTIVE && p->expired_flag == 0u) {
                 r = z8_part_get_rect(p);
-                if (r.w >= 6 && r.h >= 12) has = 1;
+                if (portrait ? (r.w >= 12 && r.h >= 6) : (r.w >= 6 && r.h >= 12)) has = 1;
             }
         }
         if (!has) {
@@ -341,10 +352,24 @@ static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
                 if (p->state == Z8_SUBJ_STATE_ACTIVE && p->expired_flag == 0u) {
                     z8_rect16_t fr = z8_part_get_rect(p);
                     if (fr.w >= 6 && fr.h >= 6) {
-                        r.x = fr.x;
-                        r.y = (int16_t)(fr.y + (fr.h * 3) / 2);
-                        r.w = (int16_t)((fr.w * 5) / 2);
-                        r.h = (int16_t)(fr.h * 5);
+                        if (rot_mode == 1u) {
+                            /* CW90 to upright (gs=2): torso lies toward +X */
+                            r.x = (int16_t)(fr.x + (fr.w * 3) / 2);
+                            r.y = fr.y;
+                            r.w = (int16_t)(fr.w * 5);
+                            r.h = (int16_t)((fr.h * 5) / 2);
+                        } else if (rot_mode == 2u) {
+                            /* CCW90 to upright (gs=1): torso lies toward -X */
+                            r.x = (int16_t)(fr.x - (fr.w * 3) / 2);
+                            r.y = fr.y;
+                            r.w = (int16_t)(fr.w * 5);
+                            r.h = (int16_t)((fr.h * 5) / 2);
+                        } else {
+                            r.x = fr.x;
+                            r.y = (int16_t)(fr.y + (fr.h * 3) / 2);
+                            r.w = (int16_t)((fr.w * 5) / 2);
+                            r.h = (int16_t)(fr.h * 5);
+                        }
                         has = 1;
                     }
                 }
@@ -353,9 +378,10 @@ static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
         if (!has) continue;
         int32_t cx = ((int32_t)r.x * (int32_t)l0_w) / cv_w;
         int32_t cy = ((int32_t)r.y * (int32_t)l0_h) / cv_h;
+        int32_t raw_bw = ((int32_t)r.w * (int32_t)l0_w) / cv_w;
         int32_t raw_bh = ((int32_t)r.h * (int32_t)l0_h) / cv_h;
-        int32_t bw = fhb_clamp32(((int32_t)r.w * (int32_t)l0_w) / cv_w, 48, (int32_t)l0_w - 4);
-        int32_t bh = fhb_clamp32(raw_bh, 64, (int32_t)l0_h - 4);
+        int32_t bw = fhb_clamp32(raw_bw, portrait ? 64 : 48, (int32_t)l0_w - 4);
+        int32_t bh = fhb_clamp32(raw_bh, portrait ? 48 : 64, (int32_t)l0_h - 4);
         int32_t x0 = fhb_clamp32(cx - (bw >> 1), 0, (int32_t)l0_w - bw);
         int32_t y0 = fhb_clamp32(cy - (bh >> 1), 0, (int32_t)l0_h - bh);
         uint32_t prio = grp->selection_rank + ((grp->group_id == vip_gid) ? 100000u : 0u);
@@ -372,7 +398,7 @@ static FHB_SEC(fhb_collect_body_cands) uint32_t fhb_collect_body_cands(
         }
         out[slot].gid   = grp->group_id;
         out[slot].gen16 = (uint16_t)(grp->generation_id & 0xFFFFu);
-        out[slot].lv_h  = (uint16_t)fhb_clamp32(raw_bh, 1, 4095);
+        out[slot].lv_h  = (uint16_t)fhb_clamp32(portrait ? raw_bw : raw_bh, 1, 4095);
         out[slot].cv_cx = (int16_t)fhb_clamp32(((int32_t)r.x * 384) / cv_w, 0, 383);
         out[slot].cv_cy = (int16_t)fhb_clamp32(((int32_t)r.y * 256) / cv_h, 0, 255);
         out[slot].cv_w  = (int16_t)fhb_clamp32(((int32_t)r.w * 384) / cv_w, 4, 384);
@@ -392,6 +418,7 @@ static FHB_SEC(fhb_run_one_body_crop_and_infer) int fhb_run_one_body_crop_and_in
     int32_t                        by0,
     int32_t                        bw,
     int32_t                        bh_px,
+    uint8_t                        rot_mode,
     int8_t                         out_emb_q7[Z8_BODYNP_EMB_DIM],
     uint8_t                        out_sig20[Z8_P0_BODY_CLOTH_SIG_BYTES],
     uint32_t                      *out_crop_us,
@@ -401,10 +428,13 @@ static FHB_SEC(fhb_run_one_body_crop_and_infer) int fhb_run_one_body_crop_and_in
 ) {
     int8_t *in_rgb0 = (int8_t *)ws;
     int8_t *scratch = (int8_t *)(ws + Z8_BODYNP_INPUT_BYTES);
-    uint8_t y_strip[48u * 4u];
-    uint8_t uv_strip[48u * 2u];
+    uint8_t y_strip[96u * 4u];
+    uint8_t uv_strip[96u * 2u];
     uint32_t hold_max = 0u;
     int crop_ok = 0;
+    int portrait = (rot_mode == 1u || rot_mode == 2u) ? 1 : 0;
+    uint32_t copy_w = portrait ? 96u : 48u;
+    uint32_t copy_h = portrait ? 48u : 96u;
     uint64_t tc0 = fhb_now_us();
     for (int attempt = 0; attempt < 2 && !crop_ok; ++attempt) {
         if (attempt > 0) {
@@ -412,30 +442,53 @@ static FHB_SEC(fhb_run_one_body_crop_and_infer) int fhb_run_one_body_crop_and_in
             if (!z8_fp_bird_snapshot_l0(&tap_seq, &lw, &lh, &cfid, &cw, &ch)) break;
         }
         crop_ok = 1;
-        for (uint32_t sy = 0u; sy < 96u; sy += 4u) {
+        for (uint32_t sy = 0u; sy < copy_h; sy += 4u) {
             uint32_t shold = 0u;
-            if (!z8_fp_bird_copy_strip_nv12_hd(tap_seq, bx0, by0, bw, bh_px, 48u, 96u,
+            if (!z8_fp_bird_copy_strip_nv12_hd(tap_seq, bx0, by0, bw, bh_px, copy_w, copy_h,
                                                (int32_t)sy, 4, y_strip, uv_strip, &shold)) {
                 crop_ok = 0;
                 break;
             }
             if (shold > hold_max) hold_max = shold;
             for (uint32_t y = 0u; y < 4u; ++y) {
-                const uint8_t *yr  = y_strip  + y * 48u;
-                const uint8_t *uvr = uv_strip + (y >> 1) * 48u;
-                int8_t *dst_row    = in_rgb0 + ((sy + y) * 48u) * 4u;
-                for (uint32_t x = 0u; x < 48u; x += 2u) {
+                const uint8_t *yr  = y_strip  + y * copy_w;
+                const uint8_t *uvr = uv_strip + (y >> 1) * copy_w;
+                uint32_t y_abs = sy + y;
+                for (uint32_t x = 0u; x < copy_w; x += 2u) {
                     int32_t u = (int32_t)uvr[x] - 128, v = (int32_t)uvr[x + 1u] - 128;
                     int32_t rv = (359 * v) >> 8, guv = (-88 * u - 183 * v) >> 8, bu = (454 * u) >> 8;
                     int32_t y0 = (int32_t)yr[x], y1 = (int32_t)yr[x + 1u];
-                    dst_row[x * 4u + 0u] = fhb_u8_to_body_i8(y0 + rv);
-                    dst_row[x * 4u + 1u] = fhb_u8_to_body_i8(y0 + guv);
-                    dst_row[x * 4u + 2u] = fhb_u8_to_body_i8(y0 + bu);
-                    dst_row[x * 4u + 3u] = 0;
-                    dst_row[(x + 1u) * 4u + 0u] = fhb_u8_to_body_i8(y1 + rv);
-                    dst_row[(x + 1u) * 4u + 1u] = fhb_u8_to_body_i8(y1 + guv);
-                    dst_row[(x + 1u) * 4u + 2u] = fhb_u8_to_body_i8(y1 + bu);
-                    dst_row[(x + 1u) * 4u + 3u] = 0;
+                    int8_t r0 = fhb_u8_to_body_i8(y0 + rv);
+                    int8_t g0 = fhb_u8_to_body_i8(y0 + guv);
+                    int8_t b0 = fhb_u8_to_body_i8(y0 + bu);
+                    int8_t r1 = fhb_u8_to_body_i8(y1 + rv);
+                    int8_t g1 = fhb_u8_to_body_i8(y1 + guv);
+                    int8_t b1 = fhb_u8_to_body_i8(y1 + bu);
+                    if (rot_mode == 1u) {
+                        /* CW90 to upright 48x96: (x, y_abs) -> (47 - y_abs, x) */
+                        uint32_t dx = 47u - y_abs;
+                        int8_t *p0 = in_rgb0 + (x * 48u + dx) * 4u;
+                        int8_t *p1 = in_rgb0 + ((x + 1u) * 48u + dx) * 4u;
+                        p0[0] = r0; p0[1] = g0; p0[2] = b0; p0[3] = 0;
+                        p1[0] = r1; p1[1] = g1; p1[2] = b1; p1[3] = 0;
+                    } else if (rot_mode == 2u) {
+                        /* CCW90 to upright 48x96: (x, y_abs) -> (y_abs, 95 - x) */
+                        uint32_t dx = y_abs;
+                        int8_t *p0 = in_rgb0 + ((95u - x) * 48u + dx) * 4u;
+                        int8_t *p1 = in_rgb0 + ((94u - x) * 48u + dx) * 4u;
+                        p0[0] = r0; p0[1] = g0; p0[2] = b0; p0[3] = 0;
+                        p1[0] = r1; p1[1] = g1; p1[2] = b1; p1[3] = 0;
+                    } else {
+                        int8_t *dst_row = in_rgb0 + (y_abs * 48u) * 4u;
+                        dst_row[x * 4u + 0u] = r0;
+                        dst_row[x * 4u + 1u] = g0;
+                        dst_row[x * 4u + 2u] = b0;
+                        dst_row[x * 4u + 3u] = 0;
+                        dst_row[(x + 1u) * 4u + 0u] = r1;
+                        dst_row[(x + 1u) * 4u + 1u] = g1;
+                        dst_row[(x + 1u) * 4u + 2u] = b1;
+                        dst_row[(x + 1u) * 4u + 3u] = 0;
+                    }
                 }
             }
         }
@@ -483,9 +536,10 @@ static FHB_SEC(fhb_probe_bodies_impl) int fhb_probe_bodies_impl(
     }
     if (!db) db = fhb_get_subject_db();
 
+    uint8_t rot_mode = fhb_read_camera_rot_mode();
     fhb_body_cand_t cands[Z8_P0_BODY_MBOX_MAX_CANDS];
     fhb_zero(cands, (uint32_t)sizeof(cands));
-    uint32_t nc = fhb_collect_body_cands(db, l0_w, l0_h, cv_w, cv_h, vip_gid, cands);
+    uint32_t nc = fhb_collect_body_cands(db, l0_w, l0_h, cv_w, cv_h, vip_gid, rot_mode, cands);
     int from_db = (nc > 0u) ? 1 : 0;
     if (nc == 0u) {
         /* Fallback centered torso bench box if SubjectDb currently has 0 humans */
@@ -511,7 +565,7 @@ static FHB_SEC(fhb_probe_bodies_impl) int fhb_probe_bodies_impl(
     for (uint32_t i = 0u; i < nc; ++i) {
         uint32_t cus = 0u, ius = 0u, hus = 0u, hdus = 0u;
         if (!fhb_run_one_body_crop_and_infer(
-                s, &mview, ws, tap_seq, cands[i].x0, cands[i].y0, cands[i].w, cands[i].h,
+                s, &mview, ws, tap_seq, cands[i].x0, cands[i].y0, cands[i].w, cands[i].h, rot_mode,
                 rv.cand_emb_q7[ok_cnt], rv.cand_cloth_sig[ok_cnt],
                 &cus, &ius, &hus, &hdus)) {
             continue;

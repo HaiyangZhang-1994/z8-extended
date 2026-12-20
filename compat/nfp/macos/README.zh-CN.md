@@ -54,8 +54,8 @@ bash compat/nfp/macos/build_macos_app.sh --out /tmp/z8ext-app
 ### 应用主要功能
 
 - **拖放即验原厂固件：** 拖放或浏览官方 Nikon Z8 C 3.11（`Z_8_0311.bin`，99,051,117 字节），界面通过 `CryptoKit` 后台流式校验 SHA-256（`d67413c2...`）。
-- **配置档案与可选模块开关（`C 4.71`，默认 `04.71.p2`）：**
-  - `Full`（`--profile full`）与 `Core (No 3D LUT · 60fps)`（`--profile core-no-lut`）。两套档案均默认内置副路高清加速（Core 2 HD Sub-NPU，默认 `开启 (自动联动)`，覆盖拍照与视频人像）、飞鸟雷达安全联动、VIP 人脸优先（`Z8FaceVault` 零重录自动迁移 + 相册选脸修复）与完整多行 `?` 帮助页（`Page 0x7`）。
+- **配置档案与可选模块开关（`C 4.71`，默认 `04.71.p3`）：**
+  - `Full`（`--profile full`）与 `Core (No 3D LUT · 60fps)`（`--profile core-no-lut`）。两套档案均默认内置副路高清加速（Core 2 HD Sub-NPU，默认 `开启 (自动联动)`，覆盖拍照与视频人像）、飞鸟雷达安全联动、VIP 人脸优先（`Z8FaceVault` 零重录自动迁移、竖拍注册与相册选脸改进）、C64 拍摄库隔离与关机持久化、实时取景双角标共存与完整多行 `?` 帮助页（`Page 0x7`）。
   - `Read-only USB Diagnostics (--enable usb-diag)` —— **默认关闭**（关闭时零 USB ROM Hook，仅在用户显式勾选后编译只读 PTP 诊断模块）。
   - `Stage 3 CJK Font Overlay` 中文叠加字库开关（关闭时自动传 `--skip-fontzh` 仅保留英文菜单；开启时覆盖全部 91 项 4 语言多行 `?` 帮助且 0 缺字），并自动检测 macOS 系统 CJK 字体（如 `STHeiti Medium.ttc` / `PingFang.ttc`）。
 - **外部上游 NFP 组合（非 Fork）：** 勾选后指定本地未修改的 `NikonFirmwarePatch` 仓库目录，即可实时解析上游 `resources/gui-catalog.json` 中的 4 个功能组，并明确标注 `About NFP` 因 Setup Menu 第 0 行兼容而被安全省略，同时提示 `+118.75 KiB` 9-Bank 布局对 `0x40B0E000..0x40B10000` NFP Log 工作区的 100% 保护。
@@ -82,7 +82,7 @@ python3 -B compat/nfp/packager.py --patch \
   --output /tmp/Z_8_0471.bin \
   --profile core-no-lut \
   --enable usb-diag \
-  --version 04.71 --tag p2 \
+  --version 04.71 --tag p3 \
   --dry-run
 
 # 组合构建 z8-extended + 外部未修改上游 NikonFirmwarePatch
@@ -92,7 +92,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 
 # 独立校验任意生成的或原厂 Nikon Z8 .bin 容器（CRC-16、外层 SHA-1、非 EG 模块哈希、版本号、build_id）
 python3 -B compat/nfp/packager.py --verify /tmp/Z_8_0471.bin

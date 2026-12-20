@@ -224,7 +224,7 @@ struct ContentView: View {
                         Text("Tag ([a-z][0-9])")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("p2", text: $vm.tag)
+                        TextField("p3", text: $vm.tag)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
                     }

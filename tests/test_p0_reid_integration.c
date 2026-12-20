@@ -1519,6 +1519,293 @@ static void test_portrait_video_pure_a1a_and_bluebox(void) {
     puts("[PASS] Portrait 16:9 Video Pure-A1A, Plane 3 portrait eye fallback & Open Gate 3:2 full-frame mapping");
 }
 
+static uint64_t g_stale_c0_seq = 100ULL;
+static uint64_t g_stale_c0_us  = 1000000ULL;
+static int host_stale_c0_submit(uint64_t *out_seq, uint64_t *out_us) {
+    if (out_seq) *out_seq = g_stale_c0_seq;
+    if (out_us)  *out_us  = g_stale_c0_us;
+    return 1;
+}
+
+static void test_portrait_120p_grayzone_and_cadence(void) {
+    /* 1. Exact real-silicon REC_5/6/7 repro:
+     *    2-VIP gallery, gid=0 locked on VIP 0 in Portrait Video (Core 2 ON).
+     *    Then gid=0 (same gen16) shifts onto an unregistered lookalike bystander scoring
+     *    FACENP ~0.54 vs ~0.53 (margin ~0.01 < 0.08 -> fn_p == -1) while A1A rejects (~0.0).
+     *    Worker MUST force A1A cross-verify on active_gid and P0 MUST revoke within <= 2 ticks! */
+    hw463_reset(640u, 360u);
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    g_hw.photo_video_sw = 1u;
+    g_hw.hub.router_core2_state = 2u; /* Core 2 ON in Video */
+    g_hw.ai_ui.fp_blue_box_on = 1u;
+    g_hw.ai_ui.fp_sensitivity = Z8_FP_SENS_STANDARD;
+    g_hw.fp_state.sim_thresh_q15 = 15073;
+    g_hw.fp_state.margin_q15     = 2621;
+
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
+    assert(ctx != NULL);
+    uint32_t fn_sz = 0u;
+    uint8_t *fn_blob = hw463_build_synth_facenp_v3(16u, 0, &fn_sz);
+    hw463_mount_models(fn_blob, fn_sz, 0x503000AAu, 1, 1);
+
+    int8_t v0_fn[128], v1_fn[128], v0_a1a[64], v1_a1a[64];
+    hw463_make_unit_vec(v0_fn,  128u, 0u, 127, 1u, 0);
+    hw463_make_unit_vec(v1_fn,  128u, 1u, 127, 0u, 0);
+    hw463_make_unit_vec(v0_a1a,  64u, 2u, 127, 3u, 0);
+    hw463_make_unit_vec(v1_a1a,  64u, 3u, 127, 2u, 0);
+    seed_p0_vip_gallery(ctx, 0x503000AAu, v0_fn, v0_a1a);
+    /* Add VIP 1 (rank 1) so lookalike bystander triggers FACENP margin failure! */
+    ctx->gallery_v2.person_count = 2u;
+    {
+        z8_face_person_v2_t *p1 = &ctx->gallery_v2.persons[1];
+        p1->enabled       = 1u;
+        p1->priority_rank = 1u;
+        p1->embed_dim     = 128u;
+        strcpy(p1->label, "VIP_B");
+        p1->pose_tags[0] = (uint8_t)(Z8_FACE_TAG_BACKEND_FACENP | Z8_FACE_TAG_FRONTAL_BIT | 0u);
+        memcpy(p1->templates[0], v1_fn, 128u);
+        p1->pose_tags[1] = (uint8_t)(Z8_FACE_TAG_BACKEND_A1A | Z8_FACE_TAG_FRONTAL_BIT | 0u);
+        memcpy(p1->templates[1], v1_a1a, 64u);
+        p1->template_count = 2u;
+    }
+    z8_face_gallery_v2_seal_crc(&ctx->gallery_v2);
+    g_hw.fp_state.gallery_persons = 2u;
+    fp_audit_gallery_facenp_trust(&ctx->t463, &ctx->gallery_v2, ctx->gal_v2_loaded, 1);
+
+    hook_rig_t rig;
+    init_hook_rig(&rig);
+    z8_faceprio_worker_set_host_rot_mode(1u);
+
+    /* Cold-lock VIP 0 on gid=0 (gen16=10) */
+    memcpy(g_hw.fn_v3_embed[0], v0_fn, 128u);
+    memcpy(g_hw.a1a_embed[0],  v0_a1a, 64u);
+    int locked = 0;
+    for (int s = 0; s < 4; ++s) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 150, 90, 44, 44, 0, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (ctx->p0_reid.state == (uint8_t)P0_STATE_LOCKED &&
+            rig.p0_mbox.out.blue_box_authorized == 1u &&
+            rig.p0_mbox.out.active_gid == 0) {
+            locked = 1;
+            break;
+        }
+    }
+    assert(locked == 1);
+
+    /* Now switch gid=0 (SAME gen16=10!) to ambiguous lookalike bystander:
+     * FACENP cos(VIP0)=69/127=0.543, cos(VIP1)=67/127=0.528 -> margin=0.015 < 0.08 -> fn_p=-1;
+     * A1A orthogonal -> cos=0.0 (veto!). */
+    int8_t gray_fn[128], rej_a1a[64];
+    memset(gray_fn, 0, sizeof(gray_fn));
+    gray_fn[0] = 69; gray_fn[1] = 67; gray_fn[5] = 84; /* norm ~= 127.8 */
+    hw463_make_unit_vec(rej_a1a, 64u, 8u, 127, 9u, 0);
+    memcpy(g_hw.fn_v3_embed[0], gray_fn, 128u);
+    memcpy(g_hw.a1a_embed[0],  rej_a1a,  64u);
+
+    uint32_t vetoes_before = ctx->t463.telem_a1a_vetoes;
+    int revoked_tick = -1;
+    for (int s = 0; s < 4; ++s) {
+        hw463_advance_tick(60000ULL, 0);
+        clear_db_groups();
+        hw463_add_face(0u, 0, 10u, 150, 90, 44, 44, 0, 1);
+        z8_faceprio_cpu1_worker_tick();
+        if (ctx->p0_reid.state == (uint8_t)P0_STATE_UNLOCKED &&
+            rig.p0_mbox.out.blue_box_authorized == 0u) {
+            revoked_tick = s + 1;
+            break;
+        }
+    }
+    assert(ctx->t463.telem_a1a_vetoes > vetoes_before);
+    assert(revoked_tick >= 1 && revoked_tick <= 2);
+    assert(g_hw.fp_state.reid_out.matched_gid == -1);
+    puts("[PASS] REC_5/6/7 repro: active-GID gray-zone forces A1A veto and revokes in <= 2 ticks");
+
+    /* 2. Direct P0 FSM test: gray-zone margin failure WITHOUT A1A revokes in 3 ticks,
+     *    while A1A confirmation rescues a genuine locked VIP without flicker. */
+    {
+        p0_reid_fsm_ctx_t fsm;
+        p0_reid_fsm_init(&fsm, NULL);
+        p0_tick_in_t tin;
+        p0_face_obs_t obs;
+        p0_tick_out_t tout;
+        uint64_t ts = 1000000ULL;
+        uint32_t fid = 10u;
+
+        /* Lock gid=0 as person 0 */
+        for (int k = 0; k < 2; ++k) {
+            memset(&tin, 0, sizeof(tin));
+            memset(&obs, 0, sizeof(obs));
+            tin.now_us = ts; tin.frame_id = fid; tin.face_count = 1u; tin.faces = &obs;
+            obs.gid = 0; obs.gen16 = 10u;
+            obs.cv_cx = 150; obs.cv_cy = 90;
+            obs.cv_w = 44; obs.cv_h = 44;
+            obs.lv_w = 120; obs.lv_h = 120;
+            obs.has_probe = 1u; obs.probe_fid = fid; obs.probe_ts_us = ts;
+            obs.top_person = 0; obs.prio_rank = 0u;
+            obs.fused_sim_q15 = 26000; obs.second_sim_q15 = 12000;
+            obs.fn_sim_q15 = 26000; obs.a1a_sim_q15 = 26000;
+            obs.a1a_checked = 1u;
+            p0_reid_fsm_step(&fsm, &tin, &tout);
+            ts += 50000ULL; fid += 2u;
+        }
+        assert(fsm.state == (uint8_t)P0_STATE_LOCKED && tout.blue_box_authorized == 1u);
+
+        /* 2a. 3 consecutive unmatched gray-zone probes without A1A -> MUST revoke! */
+        for (int k = 0; k < 3; ++k) {
+            memset(&tin, 0, sizeof(tin));
+            memset(&obs, 0, sizeof(obs));
+            tin.now_us = ts; tin.frame_id = fid; tin.face_count = 1u; tin.faces = &obs;
+            obs.gid = 0; obs.gen16 = 10u;
+            obs.cv_cx = 150; obs.cv_cy = 90;
+            obs.cv_w = 44; obs.cv_h = 44;
+            obs.lv_w = 120; obs.lv_h = 120;
+            obs.has_probe = 1u; obs.probe_fid = fid; obs.probe_ts_us = ts;
+            obs.top_person = -1; obs.prio_rank = P0_REID_RANK_NONE;
+            obs.fused_sim_q15 = 17500; obs.second_sim_q15 = 17000;
+            obs.fn_sim_q15 = 17500; obs.a1a_sim_q15 = P0_REID_SIM_INVALID;
+            obs.a1a_checked = 0u;
+            p0_reid_fsm_step(&fsm, &tin, &tout);
+            ts += 50000ULL; fid += 2u;
+        }
+        assert(fsm.state == (uint8_t)P0_STATE_UNLOCKED && tout.blue_box_authorized == 0u);
+
+        /* 2b. Re-lock and verify A1A confirmation preserves genuine locked VIP despite tight FN margin */
+        for (int k = 0; k < 2; ++k) {
+            memset(&tin, 0, sizeof(tin));
+            memset(&obs, 0, sizeof(obs));
+            tin.now_us = ts; tin.frame_id = fid; tin.face_count = 1u; tin.faces = &obs;
+            obs.gid = 0; obs.gen16 = 10u;
+            obs.cv_cx = 150; obs.cv_cy = 90;
+            obs.cv_w = 44; obs.cv_h = 44;
+            obs.lv_w = 120; obs.lv_h = 120;
+            obs.has_probe = 1u; obs.probe_fid = fid; obs.probe_ts_us = ts;
+            obs.top_person = 0; obs.prio_rank = 0u;
+            obs.fused_sim_q15 = 26000; obs.second_sim_q15 = 12000;
+            obs.fn_sim_q15 = 26000; obs.a1a_sim_q15 = 26000;
+            obs.a1a_checked = 1u;
+            p0_reid_fsm_step(&fsm, &tin, &tout);
+            ts += 50000ULL; fid += 2u;
+        }
+        assert(fsm.state == (uint8_t)P0_STATE_LOCKED);
+        for (int k = 0; k < 4; ++k) {
+            memset(&tin, 0, sizeof(tin));
+            memset(&obs, 0, sizeof(obs));
+            tin.now_us = ts; tin.frame_id = fid; tin.face_count = 1u; tin.faces = &obs;
+            obs.gid = 0; obs.gen16 = 10u;
+            obs.cv_cx = 150; obs.cv_cy = 90;
+            obs.cv_w = 44; obs.cv_h = 44;
+            obs.lv_w = 120; obs.lv_h = 120;
+            obs.has_probe = 1u; obs.probe_fid = fid; obs.probe_ts_us = ts;
+            obs.top_person = -1; obs.prio_rank = P0_REID_RANK_NONE;
+            obs.fused_sim_q15 = 19000; obs.second_sim_q15 = 17000;
+            obs.fn_sim_q15 = 17500; obs.a1a_sim_q15 = 21000;
+            obs.a1a_checked = 1u; obs.a1a_vetoed = 0u;
+            p0_reid_fsm_step(&fsm, &tin, &tout);
+            assert(fsm.state == (uint8_t)P0_STATE_LOCKED && tout.blue_box_authorized == 1u);
+            ts += 50000ULL; fid += 2u;
+        }
+    }
+    puts("[PASS] P0 FSM revokes gray-zone margin failure without A1A (3 ticks) & honors A1A rescue");
+
+    /* 3. Video 120p stale-C0 fallback to st->tap_frames detects 120 Hz & exits cleanly at 60 Hz */
+    {
+        g_hw.clock_us = 2000000ULL;
+        g_stale_c0_seq = 500ULL;
+        g_stale_c0_us  = 1500000ULL; /* Stale by 500 ms > 200 ms (Video mode after Photo!) */
+        int (*saved_c0_fn)(uint64_t *, uint64_t *) = g_fp_worker_host_env.read_c0_submit;
+        g_fp_worker_host_env.read_c0_submit = host_stale_c0_submit;
+        ctx->c0_prev_seq = 500ULL;
+        ctx->c0_prev_us  = 1500000ULL;
+        ctx->c0_frame_interval_us = 33362u;
+        ctx->is_120hz_halfpress = 0u;
+        ctx->tap_prev_us = 0ULL;
+        g_hw.fp_state.tap_frames = 1000u;
+
+        int have_c0 = 0; uint64_t c0_u = 0u, now_u = 0u;
+        /* Seed anchor */
+        fp_sample_c0_cadence(&g_hw.fp_state, ctx, &have_c0, &c0_u, &now_u);
+        assert(ctx->is_120hz_halfpress == 0u);
+        /* Advance 100 ms with 12 taps (120 Hz -> 8,333 us/frame < 14,000 us) */
+        g_hw.clock_us += 100000ULL;
+        g_hw.fp_state.tap_frames += 12u;
+        fp_sample_c0_cadence(&g_hw.fp_state, ctx, &have_c0, &c0_u, &now_u);
+        assert(ctx->is_120hz_halfpress == 1u);
+        assert(ctx->c0_frame_interval_us >= 8000u && ctx->c0_frame_interval_us <= 9000u);
+        /* Drop back to 60 Hz (+6 taps / 100 ms -> 16,667 us/frame) across 2 windows */
+        for (int w = 0; w < 2; ++w) {
+            g_hw.clock_us += 100000ULL;
+            g_hw.fp_state.tap_frames += 6u;
+            fp_sample_c0_cadence(&g_hw.fp_state, ctx, &have_c0, &c0_u, &now_u);
+        }
+        assert(ctx->is_120hz_halfpress == 0u);
+        assert(ctx->c0_frame_interval_us >= 16000u && ctx->c0_frame_interval_us <= 17000u);
+        g_fp_worker_host_env.read_c0_submit = saved_c0_fn;
+    }
+    puts("[PASS] Video 120p stale-C0 tap_frames fallback detects 120 Hz and exits cleanly at 60 Hz");
+
+    /* 4. Portrait rot_mode=1/2 DV_SCOUT torso exclusion & forehead shift */
+    {
+        z8_fp_roi_slot_t sc;
+        memset(&sc, 0, sizeof(sc));
+        sc.roi_w = 96u; sc.roi_h = 64u; sc.roi_rx0 = 0; sc.roi_ry0 = 0; sc.roi_step = 10;
+        memset(sc.y_buf, 30, sizeof(sc.y_buf));
+        memset(sc.uv_buf, 128, sizeof(sc.uv_buf));
+        /* Paint two skin-colored textured blobs in 96x64 thumbnail (step=10 -> lv=960x640):
+         *   Blob A at ux=24, uy=15 -> lv=(490, 310) (+X torso of detected face at (340, 310))
+         *   Blob B at ux=16, uy=23 -> lv=(330, 470) (+Y adjacent person under rot_mode=1) */
+        const int blobs[2][2] = { {24, 15}, {16, 23} };
+        for (int b = 0; b < 2; ++b) {
+            int cxu = blobs[b][0], cyu = blobs[b][1];
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    int ux = cxu + dx, uy = cyu + dy;
+                    sc.uv_buf[(uint32_t)uy * 96u + (uint32_t)ux * 2u]     = 112u; /* Cb skin */
+                    sc.uv_buf[(uint32_t)uy * 96u + (uint32_t)ux * 2u + 1] = 152u; /* Cr skin */
+                    for (int py = 0; py < 2; ++py) {
+                        for (int px = 0; px < 2; ++px) {
+                            uint8_t yv = ((px + py + dx + dy) & 1) ? 165u : 135u;
+                            sc.y_buf[(uint32_t)(uy * 2 + py) * 96u + (uint32_t)(ux * 2 + px)] = yv;
+                        }
+                    }
+                }
+            }
+        }
+        z8_face_geom_result_t g0;
+        memset(&g0, 0, sizeof(g0));
+        g0.group_id = 0;
+        g0.face_lv.x0 = 300; g0.face_lv.y0 = 270;
+        g0.face_lv.x1 = 380; g0.face_lv.y1 = 350; /* 80x80 face centered at (340, 310) */
+
+        z8_face_coord_cfg_t ccfg;
+        memset(&ccfg, 0, sizeof(ccfg));
+        ccfg.lv_w = 1024; ccfg.lv_h = 576; ccfg.cv_w = 384; ccfg.cv_crop_h = 216; ccfg.lv_crop_h = 576;
+
+        /* Landscape (rot_mode=0): Blob B (+Y) excluded as torso -> Blob A (+X) proposed */
+        ccfg.rot_mode = 0u;
+        fp_dv_extract_scout_proposals(ctx, &sc, &g0, 1u, &ccfg, NULL);
+        assert(ctx->dv_prop_count >= 1u);
+        int32_t px0 = (ctx->dv_prop_lv_x0[0] + ctx->dv_prop_lv_x1[0]) / 2;
+        int32_t py0 = (ctx->dv_prop_lv_y0[0] + ctx->dv_prop_lv_y1[0]) / 2;
+        assert(px0 > 440 && py0 < 360);
+
+        /* Portrait CW90 (rot_mode=1): Blob A (+X) excluded as torso -> Blob B (+Y) proposed & shifted -X! */
+        ccfg.rot_mode = 1u;
+        fp_dv_extract_scout_proposals(ctx, &sc, &g0, 1u, &ccfg, NULL);
+        assert(ctx->dv_prop_count >= 1u);
+        int32_t px1 = (ctx->dv_prop_lv_x0[0] + ctx->dv_prop_lv_x1[0]) / 2;
+        int32_t py1 = (ctx->dv_prop_lv_y0[0] + ctx->dv_prop_lv_y1[0]) / 2;
+        assert(py1 > 420 && px1 < 330);
+    }
+    puts("[PASS] Portrait rot_mode=1/2 DV_SCOUT excludes true torso axis & shifts toward forehead");
+
+    z8_faceprio_worker_set_host_rot_mode(0u);
+    z8_ai_ui_reset_dormant();
+    hw463_free_all();
+}
+
 int main(void) {
     test_rescue_rotation();
     test_portrait_fallback_edges();
@@ -1529,6 +1816,7 @@ int main(void) {
     test_video_reid();
     test_portrait_live_rotation_and_unrot_cv();
     test_portrait_video_pure_a1a_and_bluebox();
+    test_portrait_120p_grayzone_and_cadence();
     photo_area = Z8_SETDB_AF_AREA_WIDE_C1;
     test_p0_abi_and_end_to_end(0);
     photo_area = Z8_SETDB_AF_AREA_WIDE_C2;

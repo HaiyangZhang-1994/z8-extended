@@ -1362,9 +1362,11 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
             return 1;
         }
         uint32_t job = PBF_GET(p->job);
-        if (job == PBJ_READY) {
+        if (job == PBJ_READY || job == PBJ_REPLY) {
             uint64_t dt = (now_us >= p->started) ? (now_us - p->started) : 0u;
             gv->dir_c2.infer_ms      = (dt < UINT64_C(65535000)) ? (uint16_t)(dt / 1000u) : 65535u;
+        }
+        if (job == PBJ_READY) {
             gv->dir_c2.person_1based = p->person;
             gv->dir_c2.flags = (p->view.auto_supp ? Z8_P0_DIR_FLAG_AUTO_SUPP : 0u) |
                                (((uint32_t)(p->view.auto_core_cnt & 7u)) << 1u) |
@@ -1608,6 +1610,8 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
 
     gv->dir_c2.fast_tier = tier;
     gv->dir_c2.decode_ms = decode_ms;
+    /* Last word of direct C2 line. Preserve raw detector count before latch fusion. */
+    gv->dir_c2.reserved[4] = (uint32_t)n;
 
     uint32_t op = (uint32_t)Z8_P0_DIR_OP_NONE;
     if ((dir_c2_pop_btn(gv, &op) && op == (uint32_t)Z8_P0_DIR_OP_CANCEL) || PBF_GET(p->cancel)) {
@@ -1646,7 +1650,12 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
             }
         }
         if (orient != 3u && orient != 6u && orient != 8u) orient = 1u;
-        if (got_snap && l_req == p->request_seq && (l_meta & Z8_P0_NPU_LATCH_VALID) != 0u) {
+        /* The guide retains a missing face for up to nine frames. A stale
+         * crop cannot corroborate or contradict one fresh detection. Run
+         * the original strict photo gates without its eye/head coordinates. */
+        uint32_t missing = (l_meta >> Z8_P0_NPU_LATCH_MISS_SH) & Z8_P0_NPU_LATCH_MISS_MASK;
+        if (got_snap && l_req == p->request_seq && (l_meta & Z8_P0_NPU_LATCH_VALID) != 0u &&
+            !(n == 1 && missing != 0u)) {
             int32_t bx = (int32_t)(l_fxy & 0xFFFFu), by = (int32_t)(l_fxy >> 16u);
             int32_t bw = (int32_t)(l_fwh & 0xFFFFu), bh = (int32_t)(l_fwh >> 16u);
             dir_rot_box_540(orient, &bx, &by, &bw, &bh);
@@ -1695,7 +1704,10 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
                     int32_t mina = (a1 < a2) ? a1 : a2;
                     if (mina > 0 && inter * 10 < mina) {
                         p->started = now_us;
-                        dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, PBF_MULTI_FACE);
+                        /* A single inconsistent box is not evidence of two people.
+                         * Keep rejecting the ambiguous crop. */
+                        dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR,
+                                         n == 1 ? PBF_Q_CROP : PBF_MULTI_FACE);
                         return;
                     }
                 }

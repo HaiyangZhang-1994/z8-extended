@@ -61,10 +61,10 @@ int z8_facenp_validate_container(const uint8_t *buf, uint32_t len, uint32_t *out
     (void)buf; (void)len; if (out_ver) *out_ver = 0u; return 0;
 }
 
-static _Alignas(64) uint8_t g_bounce[Z8_AI_DMA_BOUNCE_BYTES];
-static _Alignas(64) uint8_t g_staging[2u * 1024u * 1024u];
-static _Alignas(64) uint8_t g_target[2u * 1024u * 1024u];
-static _Alignas(64) uint8_t g_rom_bak[2u * 1024u * 1024u];
+_Alignas(64) static uint8_t g_bounce[Z8_AI_DMA_BOUNCE_BYTES];
+_Alignas(64) static uint8_t g_staging[2u * 1024u * 1024u];
+static uint8_t g_target[2u * 1024u * 1024u];
+static uint8_t g_rom_bak[2u * 1024u * 1024u];
 
 static int32_t  g_mock_open_74r_ok = 0;
 static char     g_last_opened_path[64];

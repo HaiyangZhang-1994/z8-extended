@@ -531,14 +531,28 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
                     n=people_run(&p->people,im,p->view.boxes);
                     pb_io_leave();
                 }
+                int npu_n=n;
                 /* Rescue missed profiles and offline IPU sessions. Neither
                  * source bypasses the same pre-display landmark check. */
                 if(n<8){
                     Z8PbfBox extra[8];
                     int k=action==3?z8_pbface_refine(im,extra,8):z8_pbface_detect(im,extra,8);
                     /* Preserve alternative crop sizes until LAND5 has checked
-                     * them. A tight IPU crop can fail where a wider crop passes. */
-                    for(int i=0;i<k && n<8;i++)p->view.boxes[n++]=extra[i];
+                     * them. A tight IPU crop can fail where a wider crop passes.
+                     * In overview mode when NPU 700 already found faces, only keep
+                     * overlapping rescue crops to prevent disjoint Haar false faces. */
+                    for(int i=0;i<k && n<8;i++){
+                        if(action!=3 && npu_n>0){
+                            Z8PbfBox e=extra[i];
+                            int hit=0;
+                            for(int j=0;j<npu_n;j++){
+                                Z8PbfBox a=p->view.boxes[j];
+                                if(e.x<a.x+a.w && a.x<e.x+e.w && e.y<a.y+a.h && a.y<e.y+e.h){hit=1;break;}
+                            }
+                            if(!hit)continue;
+                        }
+                        p->view.boxes[n++]=extra[i];
+                    }
                 }
             }
         }

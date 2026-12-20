@@ -197,6 +197,7 @@ int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
  * ============================================================================ */
 void v71nf_ext_cfg_worker_step(void);
 void v71nf_ext_cfg_on_card_change(void);
+void v71nf_ext_cfg_c64_pre_shutdown_flush(void);
 
 /* Snapshot & instant EL1 apply helpers called from ext_menu_ui.c (0 card I/O!) */
 typedef struct {

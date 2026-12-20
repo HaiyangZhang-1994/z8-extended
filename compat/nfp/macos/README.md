@@ -54,8 +54,8 @@ bash compat/nfp/macos/build_macos_app.sh --out /tmp/z8ext-app
 ### App Features
 
 - **Drag-and-Drop Stock Validation:** Drop or browse official Nikon Z8 C 3.11 (`Z_8_0311.bin`, 99,051,117 bytes); verified live via streaming `CryptoKit` SHA-256 (`d67413c2...`).
-- **Profile & Optional Toggles (`C 4.71`, default `04.71.p2`):**
-  - `Full` (`--profile full`) vs `Core (No 3D LUT · 60fps)` (`--profile core-no-lut`). Both include Core 2 HD Sub-NPU (Photo & Video People, default `On (Auto)`), Bird Radar pairing, VIP Face Priority (`Z8FaceVault` auto-migration + album registration fix), and the full multi-line `?` Help Viewer (`Page 0x7`).
+- **Profile & Optional Toggles (`C 4.71`, default `04.71.p3`):**
+  - `Full` (`--profile full`) vs `Core (No 3D LUT · 60fps)` (`--profile core-no-lut`). Both include Core 2 HD Sub-NPU (Photo & Video People, default `On (Auto)`), Bird Radar pairing, VIP Face Priority (`Z8FaceVault` auto-migration, portrait registration & album fixes), C64 SHOOT-bank isolation & power-off persistence, dual LiveView HUD badges, and the full multi-line `?` Help Viewer (`Page 0x7`).
   - `Read-only USB Diagnostics (--enable usb-diag)` — **default OFF** (zero USB ROM hooks unless explicitly enabled).
   - `Stage 3 CJK Font Overlay` toggle (uncheck to pass `--skip-fontzh` for English-only camera menus; when enabled, covers all 91 multi-line `?` Help items across 4 languages with 0 missing CJK glyphs) + optional custom `.ttc`/`.ttf` picker (macOS system CJK fonts such as `STHeiti Medium.ttc` / `PingFang.ttc` are auto-detected).
 - **External Upstream NFP Composition (Non-Fork):** Toggle external `NikonFirmwarePatch` integration, point to your own unmodified local clone, inspect its `resources/gui-catalog.json` live, and review the `About NFP` Setup Menu Row 0 omission notice plus the `0x40B0E000..0x40B10000` NFP Log workspace protection across the `+118.75 KiB` 9-bank layout.
@@ -82,7 +82,7 @@ python3 -B compat/nfp/packager.py --patch \
   --output /tmp/Z_8_0471.bin \
   --profile core-no-lut \
   --enable usb-diag \
-  --version 04.71 --tag p2 \
+  --version 04.71 --tag p3 \
   --dry-run
 
 # Full build composing z8-extended + external unmodified upstream NikonFirmwarePatch
@@ -92,7 +92,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 
 # Verify any built or stock Nikon Z8 .bin container (CRC-16, outer SHA-1, fixed modules, identity, build_id)
 python3 -B compat/nfp/packager.py --verify /tmp/Z_8_0471.bin

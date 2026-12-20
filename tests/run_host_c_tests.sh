@@ -13,10 +13,8 @@ ASAN_FLAGS=(
   -Wall -Wextra -Wno-unused-function -Wno-unused-parameter
 )
 DARWIN_SEC_FLAG=()
-DEAD_STRIP_FLAG=("-Wl,--gc-sections")
 if [[ "$(uname -s)" == "Darwin" ]]; then
   DARWIN_SEC_FLAG=("-Dsection(x)=unused")
-  DEAD_STRIP_FLAG=("-Wl,-dead_strip")
 fi
 
 echo "Host ASan+UBSan: card directory and model group selection"
@@ -571,7 +569,7 @@ for san_mode in asan tsan; do
     "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \
     "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c" \
     "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
-    "${DEAD_STRIP_FLAG[@]}" -lm -o "$TMPDIR_TESTS/test_track5_${san_mode}"
+    -Wl,-dead_strip -lm -o "$TMPDIR_TESTS/test_track5_${san_mode}"
   "$TMPDIR_TESTS/test_track5_${san_mode}"
 done
 

@@ -9,7 +9,7 @@ enum StockConstants {
     static let expectedBytes: Int64 = 99_051_117
     static let expectedSHA256 = "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
     static let defaultVersion = "04.71"
-    static let defaultTag = "p2"
+    static let defaultTag = "p3"
     static let upstreamCloneCommand = "git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git"
     static let modelsRepoURL = "https://github.com/YCX81/expeed7-models"
     static let homebrewLLVMCommand = "brew install llvm@21"

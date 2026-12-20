@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文** · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md)
 
-`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p2`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
+`z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p3`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
 
 ---
 
@@ -11,7 +11,7 @@
 不想手动折腾工具链和编译命令？把下面这一句话复制发给任意带终端执行能力的 AI 编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），把 `/path/to/Z_8_0311.bin` 换成你本机的官方固件路径即可（**macOS 原生**与 **Linux / WSL2** 均支持）：
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p2，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p3，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
 ```
 
 > 需要纯净版（不含 NFP）、`--profile core-no-lut`（移除 3D LUT 保 60 fps 稳帧）、可选 `--enable usb-diag`，或使用原生 macOS SwiftUI **`Z8 Extended Packager.app`**？详见 [AI 一句话打包提示词与完整执行指引](docs/ai-build-prompt.zh-CN.md) 或 [macOS 图形打包器说明](compat/nfp/macos/README.zh-CN.md)。
@@ -41,24 +41,24 @@
 > [!IMPORTANT]
 > **合规与安全声明**
 > - **不含任何专有文件**：本仓库不含任何尼康官方固件（`.bin` / `.main`）、密钥、`ZF_GRAIN.BIN`、NeuPro-S 模型权重（单独托管于 `YCX81/expeed7-models`）或用户 `.cube` 文件。请自备官方 Nikon Z8 `C 3.11` `Z_8_0311.bin`（`99,051,117` 字节，SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`）。
-> - **刷机前全套安全门禁**：每次 `C 4.71`（`04.71.p2`）构建均强制执行全部不重叠 ROM 区域 0 碰撞检查（含 `+118.75 KiB` 9 个零碰撞 `reserve_*` 扩展区与 100% 零填充守卫的 `0x40B0E000..0x40B10000` NFP Log 录影工作区）、双模式物理地址别名门禁（同时扫描 64 位字面量与 ARM64 `MOVZ+MOVK` 指令对，硬锁 `.ai_ext` 严格 `< 0x4097F000`）、公开版零实验室/写 USB Hook 审计、主机 C11 ASan+UBSan+TSan（含 19-TU RG45 并发压力测试）以及 4 阶段 QEMU 验证。严禁在不可替代的重要商业拍摄任务中使用实验性固件。
+> - **刷机前全套安全门禁**：每次 `C 4.71`（`04.71.p3`）构建均强制执行全部不重叠 ROM 区域 0 碰撞检查（含 `+118.75 KiB` 9 个零碰撞 `reserve_*` 扩展区与 100% 零填充守卫的 `0x40B0E000..0x40B10000` NFP Log 录影工作区）、双模式物理地址别名门禁（同时扫描 64 位字面量与 ARM64 `MOVZ+MOVK` 指令对，硬锁 `.ai_ext` 严格 `< 0x4097F000`）、公开版零实验室/写 USB Hook 审计、主机 C11 ASan+UBSan+TSan（含 19-TU RG45 并发压力测试）以及 4 阶段 QEMU 验证。严禁在不可替代的重要商业拍摄任务中使用实验性固件。
 
 ---
 
-## 功能模块总览（`C 4.71` / `04.71.p2`）
+## 功能模块总览（`C 4.71` / `04.71.p3`）
 
 每个菜单项的详细操作步骤、快捷键、存卡目录与排障方法，请阅读 **[完整功能与菜单使用手册](docs/features-and-usage.zh-CN.md)**。
 
 | 模块 | 可选开关 | 核心亮点 |
 | :--- | :---: | :--- |
 | **`core/`** | 必选 | 纯 EL1 运行时、设定菜单第 0 行（`Page 0x5D5`）、完整多行可滚动 `?` 帮助查看页（`Page 0x7`，91 项 × 4 语言）、0 字节安全旁路（`SAFE.FLAG` / 新旧目录均不存在）、双卡路由器、Layer 0 所见即所得预览引擎、四语 CJK 字库叠加层、独立 `.bin` 编解码器。 |
-| **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：全面支持照片与**视频模式** VIP 识别（**Core 2 `Slot 35 FACENP V3 + A1A`** + **`BODYNP.BIN`** 人体续追，自动适配 `16:9` 黑边与 Open Gate `3:2` 坐标映射并保持平滑 24 Hz 节拍）；P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）；**`Z8FaceVault`** 免重录自动特征迁移 + 三级双模型复核；Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**，已修复相册注册黑屏问题）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理）；暗化遮罩 + 白转绿引导框；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行）。 |
+| **`modules/face-priority`** | 必选 | **VIP 人脸优先重识别与原生交互（`C 4.71`）**：全面支持照片与**视频模式** VIP 识别（**Core 2 `Slot 35 FACENP V3 + A1A`** + **`BODYNP.BIN`** 人体续追，自动适配 `16:9` 黑边与 Open Gate `3:2` 坐标映射并保持平滑 24 Hz / 120p 帧鲜度节拍）；P0 重识别状态机（1–3 有效帧滑动均值、切换迟滞、灰区 `A1A` 二次复核、交叉冲突暂停与影子保持、与尼康 GID 解耦的身份追踪、小脸冷启动快锁）；**`Z8FaceVault`** 免重录自动特征迁移 + 三级双模型复核；Plane 3 天蓝色 VIP 焦点框；统一照片注册入口（**现场拍照注册** / **从相册选择**，支持竖拍人像注册、相册非人脸误检拦截、单人直录陈旧缓存防护并修复相册注册黑屏）；**全屏 2×4 头像网格**（黑底大图、黄框焦点、白色 `#1` 星标、单一 `+` 号入口、`OK` 置顶、`DISP` 管理）；暗化遮罩 + 白转绿引导框；**1620×1080 零回放高速直出确认与双头像追加对比**；**原生照片 `f2` 自定义控制**（`Page 0x1D1` / `0x221` 第 119 行），支持**实时取景双角标共存**（`LIVE`/`S&Q` 与 `60×60` 人脸优先角标同时显示，并在 `i` 菜单、信息显示、快捷覆盖层和菜单内自动隐藏）。 |
 | **`modules/filmsim-hdf`** | 必选 | **胶片模拟与光学 HDF（`C 4.71`）**：三风格光学 HDF（`标准` / `黑柔` / `白柔`）+ 18 档扭曲环面胶片颗粒（**固件内置洁净室算法合成，免外置文件开箱即用**；亦支持卡上自定义 `ZF_GRAIN.BIN` 自动优先覆盖）、**HDA1 后台异步调色**（连拍安全有界任务池 + 回放延迟提交 DCF，连拍与回放零卡顿）、**HIF10 10-bit HEIF XM6 DSP** 加速、**自动图像查看**等比缩放预览以及 **RAW（`.NEF`）预览**支持。 |
 | **`modules/lut-3d`** | **可选** | 流式 `.cube` 解析器、照片拍摄菜单第 47 行（`Page 0x5D6`）、528 KiB L2 常驻实时预览、静态 JPEG 调色（`.NEF` 零差异）。使用 `--disable lut-3d` / `--profile core-no-lut` 关闭可释放 128 KiB ROM 并保证 EVF/AF-C 稳帧 60 fps（同时完整保留光学 HDF + Zf 颗粒）。 |
-| **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.71`）**：**10+5 对焦策略菜单**，新增**第 7 行「副路高清加速」**（默认 **`开启 (自动联动)`**；照片模式支持 `自动` `M1U480.BIN` 480p 30 Hz 全幅高清、`飞鸟` `BIRD_C2.BIN` 局部放大与双 NPU 非对称门控 + 纯整数 Case B 误报剔除、`人物` `FACE_C2.BIN` + `BODYNP.BIN`；视频模式全面支持人物 Core 2 `Slot 35` VIP 与 `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN`，即便 VIP 关闭仍可工作，自动对齐 `16:9` / Open Gate `3:2` 并以 24 Hz 平滑运行；飞鸟与自动高清仅限照片）与**第 8 行「飞鸟主路模型」**（机内菜单实时切换 `稳健单路` `PCNNP744.BIN` ↔ `高召回雷达` `PCNNP74R.BIN`，带 `(RD)`/`(FB)` 角标与安全联锁），配合 RG45 无锁跨核保护、Hook B1 眼部领航 + `37×25` PDAF 景深收敛、CVT1 分模式阈值、Route B 热加载、BirdNP v2 + FaceNP v3（`pcs <= 16`）。 |
+| **`modules/ai-af`** | 必选 | **AI 对焦优化（`C 4.71`）**：**10+5 对焦策略菜单**，新增**第 7 行「副路高清加速」**（默认 **`开启 (自动联动)`**；照片模式支持 `自动` `M1U480.BIN` 480p 30 Hz 全幅高清、`飞鸟` `BIRD_C2.BIN` 局部放大与双 NPU 非对称门控、多鸟追焦迟滞、大鸟防二次缩框 / 严格头眼校验 / Case B 保护及树枝误报抑制、`人物` `FACE_C2.BIN` + `BODYNP.BIN`；视频模式全面支持人物 Core 2 `Slot 35` VIP 与 `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN`，即便 VIP 关闭仍可工作，自动对齐 `16:9` / Open Gate `3:2` 并以 24 Hz 平滑运行；飞鸟与自动高清仅限照片）与**第 8 行「飞鸟主路模型」**（机内菜单实时切换 `稳健单路` `PCNNP744.BIN` ↔ `高召回雷达` `PCNNP74R.BIN`，带 `(RD)`/`(FB)` 角标与安全联锁），配合 RG45 无锁跨核保护、Hook B1 眼部领航 + `37×25` PDAF 景深收敛、CVT1 分模式阈值、Route B 热加载、BirdNP v2 + FaceNP v3（`pcs <= 16`）。 |
 | **`modules/sq-video`** | 必选 | **双通道慢动作与快动作（S&Q）**：A 通道（H.265/H.264/代理）+ B 通道（ProRes 422 HQ / ProRes RAW HQ / N-RAW）、双 VPS+SPS VUI 与 `NCTG` Tag `0x0016`/`0x0017` 改写、慢动作回放净化器、视频菜单第 45 行（`Page 0x551`）、`g2` 第 94 行、`g1` 视频 `i` 菜单第 39 行。 |
-| **`modules/live-photo`** | 必选 | **连续实况照片**：12 Mbps HEVC 环形缓存（`DCIM/100LIVE_` 原生兼容苹果 iOS / macOS 实况导入）、`PAIRQ.BIN/.BAK` 掉电续传、AF-S `EV_C0` 真实曝光门控、`REC` 键机内直播桥。 |
-| **`modules/c64-slots`** | 必选 | **64 槽位自定义优化校准**：`[FC]C-10..C-64` 双卡持久化、`i` 菜单摘要与 `Fn` + 拨盘快切。 |
+| **`modules/live-photo`** | 必选 | **连续实况照片**：12 Mbps HEVC 环形缓存（`DCIM/100LIVE_` 原生兼容苹果 iOS / macOS 实况导入）、`PAIRQ.BIN/.BAK` 掉电续传、AF-S `EV_C0` 真实曝光门控、实时取景双角标共存并在菜单/覆盖层自动隐藏、`REC` 键机内直播桥。 |
+| **`modules/c64-slots`** | 必选 | **64 槽位自定义优化校准**：`[FC]C-10..C-64` 双卡持久化、拍摄库 A/B/C/D 切换隔离、独立轮询防抖与关机前同步落盘（切换优化校准后立刻关机也不丢槽位）、`i` 菜单摘要与 `Fn` + 拨盘快切。 |
 | **`modules/portrait-video`** | 必选 | **9:16 竖屏视频**：持久化竖拍录制、原生竖排 OSD/直方图布局、MP4 `tkhd` 旋转标记与兼容 NFP 的回放比例修正。 |
 | **`modules/usb-diag`** | **可选（默认关闭）** | 严格只读 USB PTP 诊断（仅 `0x95E0..0x95E3`，零写操作/HIL 指令）+ 主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py)。默认构建安装 **0 个 USB PTP ROM Hook**；需显式传 `--enable usb-diag` 启用。 |
 | **`compat/nfp`** | **可选（外部）** | 非 Fork 外部重定位适配器，兼容原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）：Open-Gate 8.3K/4.1K 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF（含机内 HEIF 润饰与视频角标）、4:3/2.39:1/65:24 裁切画幅（含不裁切 FX RAW、HLG 显影、实时遮罩、标记线、润饰剪裁、C120 剪裁）、像素位移合成、C15/C30 RAW 预拍。 |
@@ -128,14 +128,14 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-full/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 
 # B. 高帧率 60 fps 无 3D LUT 版（释放 128 KiB ROM，完整保留 VIP 人脸优先 + AI 对焦 + 三风格 HDF + Zf 颗粒）
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-nolut/Z_8_0471.bin \
   --profile core-no-lut \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 
 # C. 组合 z8-extended C 4.71 + 外部原版 NikonFirmwarePatch v0.5.2（非 Fork）
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
@@ -145,7 +145,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 
 # 校验成品固件包（CRC-16、外层 SHA-1、非 MAIN 原厂区一致性、机型标识与 build_id）
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin

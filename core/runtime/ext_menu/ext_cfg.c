@@ -350,6 +350,7 @@ void ext_fs_cfg_resolve_snapshot_host(Z8FilmSimConfig *out,
 #define ROM_DIR_CLOSE   FN(0x402ddd6c, uint32_t (*)(int32_t))
 #define ROM_HEAP_ALLOC  FN(0x40d2c408, void *(*)(uint32_t, uint32_t))
 #define ROM_HEAP_FREE   FN(0x40d2c448, void (*)(void *))
+#define ROM_DLY_TSK     FN(0x40187b00, int32_t (*)(uint32_t))
 
 #define SLOTS_RECORDS_VA   UINT64_C(0xa1166b080)
 #define SLOTS_PROXY_VA     (Z8_NF_SLOTS_LIMIT_VA + 0x10u)
@@ -431,6 +432,9 @@ typedef struct {
     uint32_t sc_base_crc[SC_SLOTS];
     uint32_t sc_last_sel[2];
     uint32_t sc_legal[2];
+    uint32_t sc_pending_sel[2];
+    uint64_t sc_poll_after, sc_save_after;
+    uint32_t sc_flush_ack;
 
     /* 64B-aligned DMA scratch buffers */
     uint8_t  dma_buf[128] __attribute__((aligned(64)));
@@ -1157,7 +1161,7 @@ static void run_sc_machine(ExtCfgCtx *ctx, char drv) {
     if (fd >= 0) (void)ROM_CARD_CLOSE(fd);
 }
 
-static void save_sc_sel_cfg(ExtCfgCtx *ctx, char drv) {
+static int save_sc_sel_cfg(ExtCfgCtx *ctx, char drv) {
     char p[64];
     uint32_t next_slot = ctx->sc_sel_slot ^ 1u;
     ctx->sc_sel_seq++;
@@ -1170,9 +1174,63 @@ static void save_sc_sel_cfg(ExtCfgCtx *ctx, char drv) {
     if (write_small_file(ctx, p, &ctx->sc_sel_cfg, sizeof(ctx->sc_sel_cfg))) {
         ctx->sc_sel_slot = (uint8_t)next_slot;
         __atomic_fetch_add(&z8_nf_ctrl()->cfg_saves_ok, 1u, __ATOMIC_RELAXED);
-    } else {
-        __atomic_fetch_add(&z8_nf_ctrl()->cfg_saves_err, 1u, __ATOMIC_RELAXED);
+        return 1;
     }
+    __atomic_fetch_add(&z8_nf_ctrl()->cfg_saves_err, 1u, __ATOMIC_RELAXED);
+    return 0;
+}
+
+/* Only restore over the stock value that was left for this selection. */
+static int c64_restore_ok(uint32_t current, uint32_t proxy, uint32_t want, uint32_t base) {
+    return current == proxy && proxy < 0x1000u && want >= base + 9u && want < base + 64u;
+}
+
+static void c64_save_choice(ExtCfgCtx *ctx, char drv, uint32_t photo, uint32_t movie) {
+    ctx->sc_sel_cfg.still_sel = photo;
+    ctx->sc_sel_cfg.video_sel = movie;
+    ctx->sc_sel_cfg.still_proxy = ctx->sc_legal[0];
+    ctx->sc_sel_cfg.video_proxy = ctx->sc_legal[1];
+    if (save_sc_sel_cfg(ctx, drv)) {
+        ctx->sc_last_sel[0] = photo;
+        ctx->sc_last_sel[1] = movie;
+    }
+}
+
+/* CPU2 only. Immediate synchronous flush requested by ev=7 before quiesce/proxy swap. */
+static void c64_flush_choice_now(ExtCfgCtx *ctx, char drv) {
+    if (!ctx->sc_loaded || z8_nf_is_safe_bypass()) return;
+    if (__atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE) <= 9u) return;
+    const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
+    uint32_t p = sel[0], v = sel[1];
+    if (p < 0x1000u) ctx->sc_legal[0] = p;
+    if (v < 0x1000u) ctx->sc_legal[1] = v;
+    hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
+    ctx->sc_pending_sel[0] = p;
+    ctx->sc_pending_sel[1] = v;
+    if (p != ctx->sc_last_sel[0] || v != ctx->sc_last_sel[1]) {
+        c64_save_choice(ctx, drv, p, v);
+    }
+}
+
+/* CPU2 only. Debounce two words separately from the large record CRC scan. */
+static void c64_watch_choice(ExtCfgCtx *ctx, char drv, uint64_t now) {
+    if (!ctx->sc_loaded || now < ctx->sc_poll_after) return;
+    ctx->sc_poll_after = now + UINT64_C(100000);
+    const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
+    uint32_t p = sel[0], v = sel[1];
+    if (p != ctx->sc_pending_sel[0] || v != ctx->sc_pending_sel[1]) {
+        ctx->sc_pending_sel[0] = p;
+        ctx->sc_pending_sel[1] = v;
+        ctx->sc_save_after = now + UINT64_C(250000);
+        return;
+    }
+    if (now < ctx->sc_save_after || (p == ctx->sc_last_sel[0] && v == ctx->sc_last_sel[1])) return;
+    if (nf_quiesced() || p != sel[0] || v != sel[1]) return;
+    if (p < 0x1000u) ctx->sc_legal[0] = p;
+    if (v < 0x1000u) ctx->sc_legal[1] = v;
+    hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
+    ctx->sc_save_after = now + UINT64_C(2500000);
+    c64_save_choice(ctx, drv, p, v);
 }
 
 static void c64_boot_load(ExtCfgCtx *ctx, char drv) {
@@ -1239,20 +1297,19 @@ static void c64_boot_load(ExtCfgCtx *ctx, char drv) {
     uint32_t cur_photo = sel[0], cur_movie = sel[1];
     ctx->sc_legal[0] = (cur_photo < 0x1000u) ? cur_photo : 0x258u;
     ctx->sc_legal[1] = (cur_movie < 0x1000u) ? cur_movie : 0u;
-    int sel_matches_store = (has_sel &&
-                             (best_sel.store_id == 0u || best_sel.store_id == ctx->sc->store_id));
-    uint32_t px0 = (sel_matches_store && best_sel.still_proxy < 0x1000u)
-                       ? best_sel.still_proxy : ctx->sc_legal[0];
-    uint32_t px1 = (sel_matches_store && best_sel.video_proxy < 0x1000u)
-                       ? best_sel.video_proxy : ctx->sc_legal[1];
-    hw_set_proxy(px0, px1);
-
+    /* A selector journal predating the current slot generation is stale. */
+    int sel_matches_store = has_sel && best_sel.store_id == ctx->sc->store_id &&
+                            best_sel.base_gen == ctx->sc->head;
+    uint32_t px0 = sel_matches_store ? best_sel.still_proxy : ctx->sc->proxy[0];
+    uint32_t px1 = sel_matches_store ? best_sel.video_proxy : ctx->sc->proxy[1];
     uint32_t want0 = sel_matches_store ? best_sel.still_sel : ctx->sc->selection[0];
     uint32_t want1 = sel_matches_store ? best_sel.video_sel : ctx->sc->selection[1];
-    if (want0 >= 0x1000u && cur_photo < 0x1000u) (void)hw_apply_selector(0u, want0);
-    if (want1 >= 0x2000u && cur_movie < 0x1000u) (void)hw_apply_selector(1u, want1);
-    ctx->sc_last_sel[0] = sel[0];
-    ctx->sc_last_sel[1] = sel[1];
+    if (c64_restore_ok(cur_photo, px0, want0, 0x1000u)) (void)hw_apply_selector(0u, want0);
+    if (c64_restore_ok(cur_movie, px1, want1, 0x2000u)) (void)hw_apply_selector(1u, want1);
+    hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
+    ctx->sc_poll_after = ctx->sc_save_after = 0u;
+    ctx->sc_pending_sel[0] = ctx->sc_last_sel[0] = sel[0];
+    ctx->sc_pending_sel[1] = ctx->sc_last_sel[1] = sel[1];
 
     ctx->sc_loaded = 1u;
     __atomic_store_n(&c->c64_used_slots, used, __ATOMIC_RELEASE);
@@ -1308,13 +1365,7 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
     }
 
     if (sel_changed || dirty_cnt > 0u || force_limit_commit) {
-        ctx->sc_last_sel[0] = s0;
-        ctx->sc_last_sel[1] = s1;
-        ctx->sc_sel_cfg.still_sel   = s0;
-        ctx->sc_sel_cfg.video_sel   = s1;
-        ctx->sc_sel_cfg.still_proxy = ctx->sc_legal[0];
-        ctx->sc_sel_cfg.video_proxy = ctx->sc_legal[1];
-        save_sc_sel_cfg(ctx, drv);
+        c64_save_choice(ctx, drv, s0, s1);
     }
     __atomic_store_n(&c->c64_used_slots, used, __ATOMIC_RELEASE);
     ctx->c64_dirty_pending = 0u;
@@ -1690,6 +1741,11 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
 
     char drv = active_drv_char();
     char p[64];
+
+    if (dirty & Z8_NF_ACT_C64_SEL_FLUSH) {
+        c64_flush_choice_now(ctx, drv);
+        __atomic_fetch_add(&ctx->sc_flush_ack, 1u, __ATOMIC_RELEASE);
+    }
 
     if (dirty & Z8_NF_ACT_INIT_DIR) {
         __atomic_store_n((volatile uint32_t *)(uintptr_t)Z8_NF_DRIVE_OVERRIDE_VA, 0u, __ATOMIC_RELEASE);
@@ -2153,6 +2209,27 @@ void v71nf_ext_cfg_on_card_change(void) {
     __atomic_fetch_or(&c->save_dirty_mask, Z8_NF_ACT_REPROBE, __ATOMIC_RELEASE);
 }
 
+/* Called on ev=7 (BSShutdown) BEFORE live_runtime_power_off_sync() and fx_slots_shutdown():
+ * mirrors Nikon's Phase-1 shutdown flush by delegating any pending C64 selector change
+ * synchronously to the CPU2 card-I/O worker (0ms fast-path when already saved; <=150ms cap). */
+void v71nf_ext_cfg_c64_pre_shutdown_flush(void) {
+    volatile Z8NfControlState *c = z8_nf_ctrl();
+    if (__atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return;
+    if (__atomic_load_n(&c->safe_bypass, __ATOMIC_ACQUIRE) != 0u) return;
+    if (__atomic_load_n(&c->c64_limit, __ATOMIC_ACQUIRE) <= 9u) return;
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx || !ctx->sc_loaded) return;
+    const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
+    uint32_t p = sel[0], v = sel[1];
+    if (p == ctx->sc_last_sel[0] && v == ctx->sc_last_sel[1]) return;
+    uint32_t before = __atomic_load_n(&ctx->sc_flush_ack, __ATOMIC_ACQUIRE);
+    __atomic_fetch_or(&c->save_dirty_mask, Z8_NF_ACT_C64_SEL_FLUSH, __ATOMIC_RELEASE);
+    for (uint32_t i = 0u; i < 150u; ++i) {
+        if (__atomic_load_n(&ctx->sc_flush_ack, __ATOMIC_ACQUIRE) != before) break;
+        (void)ROM_DLY_TSK(1u);
+    }
+}
+
 void v71nf_ext_cfg_worker_step(void) {
     /* Non-blocking 50 Hz album-entry stage FSM (CPU2 single writer, 0 LL/SC; clears stage on standby) */
     z8_fp_album_tick();
@@ -2187,14 +2264,15 @@ void v71nf_ext_cfg_worker_step(void) {
     /* Non-blocking voice prompt AudioApplicationService FSM & mailbox poll */
     ext_cfg_voice_poll_step(ctx);
 
-    /* Gentle 2.5s C64 dirty-record & selector watch (0 overhead during shooting/movie!) */
+    if (ctx->sc_loaded && __atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE) > 9u)
+        c64_watch_choice(ctx, active_drv_char(), now);
+
+    /* Only the bulk record scan needs the long write delay. */
     if (ctx->sc_loaded && (!ctx->last_c64_poll_us || now - ctx->last_c64_poll_us >= UINT64_C(2500000))) {
         ctx->last_c64_poll_us = now;
         uint32_t lim = __atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE);
         if (lim > 9u) {
             int dirty = 0;
-            const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
-            if (sel[0] != ctx->sc_last_sel[0] || sel[1] != ctx->sc_last_sel[1]) dirty = 1;
             for (uint32_t i = 0u; !dirty && i < SC_SLOTS; ++i) {
                 uint32_t slot = i % 64u;
                 if (slot < 9u || slot >= lim) continue;

@@ -167,6 +167,18 @@ static uint8_t bafsm_det_has_struct_support(
                 continue;
             }
             if (!bafsm_near_support(d, q)) continue;
+            /* k6 Fix 7: Auditing an IPU0 weak box (d_is_c2 == 0) MUST NEVER allow IPU0's own weak
+             * 450 Body/Head boxes to self-corroborate! Require cross-core Core 2 support (>=450
+             * primary / >=600 eye) OR high-confidence same-core Head (>=800) / Eye (>=801). */
+            if (d_is_c2 == 0u && q_is_c2 == 0u) {
+                if (d->cls != Z8_BCLS_HEAD && q->cls == Z8_BCLS_HEAD && q->score >= 800) {
+                    return 1u;
+                }
+                if (bafsm_is_eye_cls(q->cls) && q->score >= 801) {
+                    return 1u;
+                }
+                continue;
+            }
             if ((q->cls == Z8_BCLS_BODY || q->cls == Z8_BCLS_FULLBODY) && q->score >= 450) {
                 return 1u;
             }
@@ -378,7 +390,28 @@ uint32_t z8_bafsm_xed_validate_eyes_dual(
                     }
                 }
                 int32_t b_long = bh_max32(kept[k].w, kept[k].h);
-                if ((soft_h && e->score >= 835) || (e->score >= 905 && b_long >= 28 && e_long * 100 <= b_long * 45)) {
+                /* k7 Fix 2: On large close-up birds (>=110 px), NEVER allow headless body-only
+                 * eyes (which cause 20.7% feather false-eyes on giant birds!). Require either
+                 * a confirmed HEAD (above) or a strong corroborating soft head (>=550, eye>=850). */
+                if (b_long >= 110) {
+                    uint8_t strong_soft_h = 0u;
+                    for (uint32_t r = 0u; r < n_primary_raw && !strong_soft_h; ++r) {
+                        if (primary_raw[r].cls == Z8_BCLS_HEAD && primary_raw[r].score >= 550 &&
+                            bafsm_pt_in_box(e->cx, e->cy, &primary_raw[r], 18)) {
+                            strong_soft_h = 1u;
+                        }
+                    }
+                    for (uint32_t r = 0u; r < n_aux_raw && !strong_soft_h; ++r) {
+                        if (aux_raw[r].cls == Z8_BCLS_HEAD && aux_raw[r].score >= 550 &&
+                            bafsm_pt_in_box(e->cx, e->cy, &aux_raw[r], 18)) {
+                            strong_soft_h = 1u;
+                        }
+                    }
+                    if (strong_soft_h && e->score >= 850) {
+                        ok = 1u;
+                        break;
+                    }
+                } else if ((soft_h && e->score >= 835) || (e->score >= 905 && b_long >= 28 && e_long * 100 <= b_long * 45)) {
                     ok = 1u;
                     break;
                 }
@@ -554,64 +587,112 @@ void z8_bafsm_asym_arbitrate(
             }
         }
     } else {
-        /* AF-ON (Frame-1 Fast-Lock):
-         * Tier 1: Accept strong IPU0 (>=701 or HEAD or structurally supported >600)
-         *         AND Core 2 HD primary (source != 0: >=650 or HEAD or IPU0-corroborated >=430,
-         *         plus borderline Core 2 >600 for 2-frame ACQUIRE confirmation!).
-         *         When Core 2 IS HD-zoomed (!is_zoom_1x) directly onto an IPU0 primary and
-         *         sees NO corroborating bird (<450), Core 2 authoritatively vetoes that ROI FP!
+        /* AF-ON (k6 Fix 6a/6b/6c — Core-2 Vetted Fast-Lock + 1-Frame HD Verify):
+         *   - When covered by Core 2 (including 1x full-frame!):
+         *       * If Core 2 spatially corroborates (>=450 primary), accept immediately!
+         *       * If !is_zoom_1x (Core 2 was HD-zoomed on this ROI and saw <450): VETO!
+         *       * If is_zoom_1x (Core 2 was only at 1x): only extreme-confidence IPU0
+         *         (Head >= 880 or Body >= 860) fast-locks; uncorroborated 601..859 steers
+         *         next_crop HD zoom for 1-frame Core 2 verification without FP spam!
+         *   - When !is_zoom_1x && !covered (outside current zoomed crop):
+         *       * High-confidence IPU0 (Head >= 850 or Body >= 840) fast-locks immediately;
+         *       * Mid-score 601..839 steers next_crop over for 1-frame HD verify!
+         *   - Core 2 primaries (c2_prim > 600):
+         *       * At !is_zoom_1x (HD zoomed): preserve HD rescue (strong_acq >=650 / HEAD / ipu_near).
+         *       * At is_zoom_1x (1x full-frame): require IPU0 weak cue (>=430) OR HEAD (>800) OR >=820
+         *         to prevent 1x OR-gate FP inflation.
          */
         for (uint32_t i = 0u; i < nip && n_acq < Z8_BAFSM_MAX_DETS; ++i) {
+            uint8_t covered = is_zoom_1x;
             if (!is_zoom_1x) {
                 int32_t px = (int32_t)ipu_prim[i].cx;
                 int32_t py = (int32_t)ipu_prim[i].cy;
-                uint8_t covered = (px >= crop_x0 - 12 && px <= crop_x0 + crop_w + 12 &&
-                                   py >= crop_y0 - 12 && py <= crop_y0 + crop_h + 12) ? 1u : 0u;
-                if (covered) {
-                    uint8_t c2_corrob = 0u;
-                    for (uint32_t j = 0u; j < n_c2_raw; ++j) {
-                        if (bafsm_is_primary_cls(c2_raw[j].cls) && c2_raw[j].score >= 450 &&
-                            bafsm_boxes_corrob(&ipu_prim[i], &c2_raw[j])) {
-                            c2_corrob = 1u;
-                            break;
-                        }
-                    }
-                    if (!c2_corrob) continue;
-                }
+                covered = (px >= crop_x0 - 12 && px <= crop_x0 + crop_w + 12 &&
+                           py >= crop_y0 - 12 && py <= crop_y0 + crop_h + 12) ? 1u : 0u;
             }
-            if (ipu_prim[i].cls == Z8_BCLS_HEAD || ipu_prim[i].score >= 701 ||
-                bafsm_det_has_struct_support(&ipu_prim[i], 0u, ipu_raw, n_ipu_raw, c2_raw, n_c2_raw)) {
+            if (covered) {
+                uint8_t c2_corrob = 0u;
+                for (uint32_t j = 0u; j < n_c2_raw; ++j) {
+                    if (bafsm_is_primary_cls(c2_raw[j].cls) && c2_raw[j].score >= 450 &&
+                        bafsm_boxes_corrob(&ipu_prim[i], &c2_raw[j])) {
+                        c2_corrob = 1u;
+                        break;
+                    }
+                }
+                if (c2_corrob) {
+                    bh_copy_bdet(&pool_out->acq_pool[n_acq++], &ipu_prim[i]);
+                    n_prim_accepted++;
+                } else if (is_zoom_1x &&
+                           ((ipu_prim[i].cls == Z8_BCLS_HEAD && ipu_prim[i].score >= 880) ||
+                            (ipu_prim[i].cls != Z8_BCLS_HEAD && ipu_prim[i].score >= 860))) {
+                    bh_copy_bdet(&pool_out->acq_pool[n_acq++], &ipu_prim[i]);
+                    n_prim_accepted++;
+                }
+                continue;
+            }
+            /* !is_zoom_1x && !covered: high-confidence fast-locks; mid-score guides next_crop! */
+            if ((ipu_prim[i].cls == Z8_BCLS_HEAD && ipu_prim[i].score >= 850) ||
+                (ipu_prim[i].cls != Z8_BCLS_HEAD && ipu_prim[i].score >= 840)) {
                 bh_copy_bdet(&pool_out->acq_pool[n_acq++], &ipu_prim[i]);
                 n_prim_accepted++;
             }
         }
         if (!eff_bnp2_veto) {
             for (uint32_t j = 0u; j < ncp && n_acq < Z8_BAFSM_MAX_DETS; ++j) {
-                /* Pass all AF-ON Core 2 primaries (>600) into acq_pool; strong_acq inside
-                 * z8_bafsm_step fast-locks >=650 / HEAD / IPU0-corroborated on frame 1,
-                 * while uncorroborated 601..649 cleanly confirms on frame 2 via ACQUIRE! */
+                uint8_t ipu_near = 0u;
+                for (uint32_t i = 0u; i < n_ipu_raw; ++i) {
+                    if (bafsm_is_cue_cls(ipu_raw[i].cls) && ipu_raw[i].score >= 430 &&
+                        bafsm_boxes_corrob(&c2_prim[j], &ipu_raw[i])) {
+                        ipu_near = 1u;
+                        break;
+                    }
+                }
+                if (is_zoom_1x) {
+                    if (!ipu_near && c2_prim[j].cls != Z8_BCLS_HEAD && c2_prim[j].score < 820) {
+                        continue;
+                    }
+                } else {
+                    /* k7 Fix 4: Blind zoomed Core 2 patrol (!ipu_near && !HEAD) — a >=52 px box
+                     * that IPU0 completely missed at 1x is almost always a zoomed twig/branch
+                     * hallucination (S4_Twigs med 105 px @ 731..819); require >=820 for >=52 px
+                     * and >=750 for tiny (<52 px) blind-patrol birds (IPU0>=430 corroborated
+                     * or HEAD>800 still passes at >600!). */
+                    int32_t c2_span = bh_max32((int32_t)c2_prim[j].w, (int32_t)c2_prim[j].h);
+                    int16_t min_solo = (c2_span >= 52) ? 820 : 750;
+                    if (!ipu_near && c2_prim[j].cls != Z8_BCLS_HEAD && c2_prim[j].score < min_solo) {
+                        continue;
+                    }
+                }
                 bh_copy_bdet(&pool_out->acq_pool[n_acq++], &c2_prim[j]);
                 n_prim_accepted++;
             }
         }
 
         /* Tier 2 Fallback (ONLY when Tier 1 is empty):
-         * Structurally supported IPU0 soft AF-ON Head (score > 600, supported by overlapping
-         * Body0/4 >= 450, Eye >= 600, or cross-core primary >= 450). Whole5 stays crop-guide only.
-         */
+         * Structurally supported IPU0 soft AF-ON Head (score > 600, requiring cross-core Core 2 >= 450
+         * when covered by Core 2, or Fix-7 non-self structural support when uncovered). */
         if (n_prim_accepted == 0u) {
             for (uint32_t i = 0u; i < n_ipu_raw && n_acq < Z8_BAFSM_MAX_DETS; ++i) {
                 if (ipu_raw[i].cls == Z8_BCLS_HEAD && ipu_raw[i].score > 600 &&
                     bafsm_extent_ok(&ipu_raw[i]) &&
                     bafsm_det_has_struct_support(&ipu_raw[i], 0u, ipu_raw, n_ipu_raw, c2_raw, n_c2_raw)) {
+                    uint8_t covered = is_zoom_1x;
                     if (!is_zoom_1x) {
                         int32_t px = (int32_t)ipu_raw[i].cx;
                         int32_t py = (int32_t)ipu_raw[i].cy;
-                        if (px >= crop_x0 - 12 && px <= crop_x0 + crop_w + 12 &&
-                            py >= crop_y0 - 12 && py <= crop_y0 + crop_h + 12 &&
-                            max_c2_any_raw < 450) {
-                            continue;
+                        covered = (px >= crop_x0 - 12 && px <= crop_x0 + crop_w + 12 &&
+                                   py >= crop_y0 - 12 && py <= crop_y0 + crop_h + 12) ? 1u : 0u;
+                    }
+                    if (covered) {
+                        uint8_t c2_corrob = 0u;
+                        for (uint32_t j = 0u; j < n_c2_raw; ++j) {
+                            if (bafsm_is_primary_cls(c2_raw[j].cls) && c2_raw[j].score >= 450 &&
+                                bafsm_boxes_corrob(&ipu_raw[i], &c2_raw[j])) {
+                                c2_corrob = 1u;
+                                break;
+                            }
                         }
+                        if (!c2_corrob) continue;
                     }
                     z8_bafsm_det_t d;
                     bh_copy_bdet(&d, &ipu_raw[i]);
@@ -619,6 +700,35 @@ void z8_bafsm_asym_arbitrate(
                     bh_copy_bdet(&pool_out->acq_pool[n_acq++], &d);
                     n_prim_accepted++;
                 }
+            }
+        }
+
+        /* AF-ON 1-Frame HD Verification Cue: when an uncorroborated 1x or out-of-crop IPU0
+         * candidate was held back from blind Frame-1 lock, steer next_crop right onto it so
+         * Core 2 HD-verifies it on the next frame! */
+        if (n_prim_accepted == 0u) {
+            int32_t best_cue = -1;
+            int32_t best_cue_rank = -1;
+            for (uint32_t i = 0u; i < n_ipu_raw; ++i) {
+                if (!bafsm_extent_ok(&ipu_raw[i])) continue;
+                uint8_t cl = ipu_raw[i].cls;
+                int16_t sc = ipu_raw[i].score;
+                int32_t rank = -1;
+                if (cl == Z8_BCLS_HEAD && sc >= 540) rank = 2000 + (int32_t)sc;
+                else if ((cl == Z8_BCLS_BODY || cl == Z8_BCLS_FULLBODY) && sc >= 430) rank = 1000 + (int32_t)sc;
+                else if (cl == Z8_BCLS_BODYAUX && sc > 400) rank = (int32_t)sc;
+                if (rank > best_cue_rank) {
+                    best_cue_rank = rank;
+                    best_cue = (int32_t)i;
+                }
+            }
+            if (best_cue >= 0) {
+                pool_out->has_idle_prewarm_cue = 1u;
+                pool_out->idle_prewarm_cls     = ipu_raw[best_cue].cls;
+                pool_out->idle_prewarm_cx      = ipu_raw[best_cue].cx;
+                pool_out->idle_prewarm_cy      = ipu_raw[best_cue].cy;
+                pool_out->idle_prewarm_w       = ipu_raw[best_cue].w;
+                pool_out->idle_prewarm_h       = ipu_raw[best_cue].h;
             }
         }
     }
@@ -684,8 +794,8 @@ void z8_bafsm_asym_arbitrate(
 
 static uint8_t bafsm_mammal_guard(const z8_bafsm_det_t *box, uint8_t has_head, const z8_bafsm_bnp2_t *bnp) {
     if (!box) return 0u;
-    if (bh_max32(box->w, box->h) <= 74 || has_head || (bnp && bnp->frame_luma < 58u)) return 1u;
-    if (bnp && bnp->valid && bnp->bird_logit_q8 >= (int16_t)(-64)) return 1u;
+    if (bh_max32(box->w, box->h) <= 74 || has_head || !bnp || !bnp->valid || bnp->frame_luma < 58u) return 1u;
+    if (bnp->bird_logit_q8 >= (int16_t)(-64)) return 1u;
     return 0u;
 }
 
@@ -700,7 +810,19 @@ static void bafsm_enter_lock(
     st->pred_cx = body->cx;   st->pred_cy = body->cy;
     st->anchor_cx = body->cx; st->anchor_cy = body->cy;
     st->has_anchor = 1u;
-    st->cur_zoom_q8 = (uint16_t)bh_min32((int32_t)cfg->max_zoom_q8, (int32_t)Z8_BAFSM_ZOOM_1P5X);
+    /* k7 Fix 3 & Fix 5: Size-aware initial lock zoom:
+     *   - Large close-up bird (>=120 px): start at 1.0x full-frame so Core 2 sees the whole bird!
+     *   - Ultra-tiny bird (<=28 px): start at 2.25x (576, floor 2.0x) so Core 2 resolves 12-28 px sky birds!
+     *   - Normal bird: 1.5x (384). */
+    int32_t bspan = bh_max32((int32_t)body->w, (int32_t)body->h);
+    if (bspan >= 120) {
+        st->cur_zoom_q8 = Z8_BAFSM_ZOOM_1X;
+    } else if (bspan > 0 && bspan <= 28) {
+        int32_t tz = bh_min32((int32_t)cfg->max_zoom_q8, 576);
+        st->cur_zoom_q8 = (uint16_t)bh_max32((int32_t)Z8_BAFSM_ZOOM_1X, tz);
+    } else {
+        st->cur_zoom_q8 = (uint16_t)bh_min32((int32_t)cfg->max_zoom_q8, (int32_t)Z8_BAFSM_ZOOM_1P5X);
+    }
     st->reacq_cooldown = 0u;
     st->allow_hys_latched = bafsm_mammal_guard(body, has_head, bnp);
     st->idle_prewarm_active = 0u;
@@ -752,9 +874,17 @@ static void bafsm_update_active_zoom_crop(
         des_z = z8_bafsm_size_zoom_q8((int32_t)st->body_box.w);
         if (cfg->crop_mode == Z8_BAFSM_CROP_ADAPTIVE_FULL) {
             uint16_t vc = z8_bafsm_vel_zoom_cap_q8((int32_t)eff_spd);
+            /* k7 Fix 5: Ultra-tiny fast sky birds (<=28 px) keep >=2.0x velocity floor so Core 2
+             * never widens to 1.37x and loses sight of 12-28 px targets during fast BIF passes! */
+            int32_t bspan = st->has_body ? bh_max32((int32_t)st->body_box.w, (int32_t)st->body_box.h) : 0;
+            if (bspan > 0 && bspan <= 28 && vc < Z8_BAFSM_ZOOM_2X) {
+                vc = Z8_BAFSM_ZOOM_2X;
+            }
             if (vc < des_z) des_z = vc;
             if (st->reacq_cooldown > 0u) {
-                if (des_z > cfg->occl_widen_zoom_q8) des_z = cfg->occl_widen_zoom_q8;
+                uint16_t occl_cap = (bspan > 0 && bspan <= 28 && cfg->occl_widen_zoom_q8 < Z8_BAFSM_ZOOM_2X)
+                    ? Z8_BAFSM_ZOOM_2X : cfg->occl_widen_zoom_q8;
+                if (des_z > occl_cap) des_z = occl_cap;
                 out->flags |= Z8_BAFSM_FLAG_POST_OCCL_RAMP;
             }
         }
@@ -922,9 +1052,8 @@ void z8_bafsm_step(
             }
             if (c2_confirmed) strong_acq = 1u;
         } else {
-            /* AF-ON Frame-1 Fast-Lock */
+            /* AF-ON Frame-1 Fast-Lock (k6 Fix 6a/6b/6c aligned with asym_arbitrate) */
             if (pk->source != 0u) {
-                /* Core 2 HD primary: immediate frame-1 lock if HEAD, >=650, or IPU0-corroborated >=430 */
                 uint8_t ipu_near = 0u;
                 for (uint32_t i = 0u; i < n_primary_raw; ++i) {
                     if (bafsm_is_cue_cls(primary_raw[i].cls) && primary_raw[i].score >= 430 &&
@@ -933,15 +1062,40 @@ void z8_bafsm_step(
                         break;
                     }
                 }
-                if (pk->cls == Z8_BCLS_HEAD || sc >= 650 || ipu_near) {
+                if (cfg->is_zoom_1x) {
+                    if (pk->cls == Z8_BCLS_HEAD || sc >= 820 || ipu_near) {
+                        strong_acq = 1u;
+                        c2_fast_lock = 1u;
+                    }
+                } else if (pk->cls == Z8_BCLS_HEAD || ipu_near || sc >= 780) {
+                    /* k7 Fix 4: Blind zoomed Core 2 patrol Body (!ipu_near && !HEAD) requires >=780
+                     * for Frame-1 fast-lock (601..779 cleanly verifies on Frame 2 via ACQUIRE,
+                     * slashing S4_Twigs unilateral Case A FPs without hurting corroborated hits!). */
                     strong_acq = 1u;
                     c2_fast_lock = 1u;
                 }
             } else {
-                /* IPU0 primary: immediate frame-1 lock if HEAD >800, Body >=701, or structurally supported >600 */
-                if ((pk->cls == Z8_BCLS_HEAD && sc > 800) || sc >= 701 ||
-                    (sc > 600 && bafsm_det_has_struct_support(pk, 0u, primary_raw, n_primary_raw, aux_pool_raw, n_aux_pool_raw))) {
+                uint8_t c2_near = 0u;
+                for (uint32_t j = 0u; j < n_aux_pool_raw; ++j) {
+                    if (bafsm_is_primary_cls(aux_pool_raw[j].cls) && aux_pool_raw[j].score >= 450 &&
+                        bafsm_boxes_corrob(pk, &aux_pool_raw[j])) {
+                        c2_near = 1u;
+                        break;
+                    }
+                }
+                if (c2_near) {
                     strong_acq = 1u;
+                } else if (cfg->is_zoom_1x) {
+                    if ((pk->cls == Z8_BCLS_HEAD && sc >= 880) ||
+                        (pk->cls != Z8_BCLS_HEAD && sc >= 860)) {
+                        strong_acq = 1u;
+                    }
+                } else {
+                    if ((pk->cls == Z8_BCLS_HEAD && sc >= 850) ||
+                        (pk->cls != Z8_BCLS_HEAD && sc >= 840) ||
+                        (sc > 600 && bafsm_det_has_struct_support(pk, 0u, primary_raw, n_primary_raw, aux_pool_raw, n_aux_pool_raw))) {
+                        strong_acq = 1u;
+                    }
                 }
             }
         }
@@ -1265,15 +1419,55 @@ void z8_bafsm_asym_frame_step(
         bnp, out
     );
 
-    /* Idle Silent Pre-Warm: silently aim next_crop onto IPU0 weak cue / Whole5 without emitting a box! */
-    if (!eff_cfg.af_on && !out->has_active_target && !out->has_real_nn && pool.has_idle_prewarm_cue) {
-        uint16_t pw_z = (eff_cfg.crop_mode == Z8_BAFSM_CROP_FIXED_ZOOM)
-            ? (uint16_t)bh_clamp32((int32_t)eff_cfg.fixed_zoom_q8, (int32_t)Z8_BAFSM_ZOOM_1X, (int32_t)eff_cfg.max_zoom_q8)
-            : (uint16_t)bh_min32((int32_t)eff_cfg.max_zoom_q8,
-                                 bh_max32((int32_t)Z8_BAFSM_ZOOM_2X, (int32_t)z8_bafsm_size_zoom_q8((int32_t)pool.idle_prewarm_w)));
-        bafsm_compute_crop(pool.idle_prewarm_cx, pool.idle_prewarm_cy, pw_z, pool.idle_prewarm_h, &out->next_crop);
+    /* Silent Pre-Warm / AF-ON 1-Frame HD Verification Cue: aim next_crop onto IPU0 cue without
+     * emitting an unverified box when FSM is in SEARCH!
+     * k7 Fix 6: NEVER feed a 20 px HEAD width into z8_bafsm_size_zoom_q8(body_w) (which created
+     * 3.33x 114x76 postage-stamp crops in SEARCH!). Look up overlapping BODY width if cue is HEAD,
+     * use 1.0x full-frame for large birds (>=120 px), and cap unconfirmed SEARCH prewarm at <=2.0x! */
+    if (!out->has_active_target && !out->has_real_nn &&
+        st->state == Z8_BAFSM_SEARCH && pool.has_idle_prewarm_cue) {
+        int32_t cue_cx = (int32_t)pool.idle_prewarm_cx;
+        int32_t cue_cy = (int32_t)pool.idle_prewarm_cy;
+        int32_t cue_bw = (int32_t)pool.idle_prewarm_w;
+        int32_t cue_bh = (int32_t)pool.idle_prewarm_h;
+        int32_t is_giant_bird_cue = 0;
+        if (pool.idle_prewarm_cls == Z8_BCLS_HEAD) {
+            int32_t head_span = bh_max32(cue_bw, cue_bh);
+            if (head_span >= 60) {
+                is_giant_bird_cue = 1;
+            } else if (head_span >= 36) {
+                z8_bafsm_det_t hcue;
+                bh_zero(&hcue, (uint32_t)sizeof(hcue));
+                hcue.cx = pool.idle_prewarm_cx; hcue.cy = pool.idle_prewarm_cy;
+                hcue.w  = pool.idle_prewarm_w;  hcue.h  = pool.idle_prewarm_h;
+                for (uint32_t i = 0u; i < n_ipu_raw; ++i) {
+                    if ((ipu_raw[i].cls == Z8_BCLS_BODY || ipu_raw[i].cls == Z8_BCLS_FULLBODY) &&
+                        ipu_raw[i].score >= 700 && bafsm_extent_ok(&ipu_raw[i]) &&
+                        (bafsm_pt_in_box(hcue.cx, hcue.cy, &ipu_raw[i], 20) || bafsm_boxes_corrob(&hcue, &ipu_raw[i]))) {
+                        int32_t bspan = bh_max32((int32_t)ipu_raw[i].w, (int32_t)ipu_raw[i].h);
+                        if (bspan >= 150 && bspan <= head_span * 4) {
+                            is_giant_bird_cue = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (bh_max32(cue_bw, cue_bh) >= 150) {
+            is_giant_bird_cue = 1;
+        }
+        uint16_t pw_z;
+        if (eff_cfg.crop_mode == Z8_BAFSM_CROP_FIXED_ZOOM) {
+            pw_z = (uint16_t)bh_clamp32((int32_t)eff_cfg.fixed_zoom_q8, (int32_t)Z8_BAFSM_ZOOM_1X, (int32_t)eff_cfg.max_zoom_q8);
+        } else if (is_giant_bird_cue) {
+            pw_z = Z8_BAFSM_ZOOM_1X;
+        } else {
+            pw_z = (uint16_t)bh_clamp32((int32_t)z8_bafsm_size_zoom_q8(cue_bw),
+                                        (int32_t)Z8_BAFSM_ZOOM_1X,
+                                        (int32_t)eff_cfg.max_zoom_q8);
+        }
+        bafsm_compute_crop(cue_cx, cue_cy, pw_z, cue_bh, &out->next_crop);
         out->next_crop.target_zoom_q8 = pw_z;
-        out->flags |= Z8_BAFSM_FLAG_IDLE_SILENT_PREWARM;
+        if (!eff_cfg.af_on) out->flags |= Z8_BAFSM_FLAG_IDLE_SILENT_PREWARM;
 
         st->next_crop_x0        = out->next_crop.x0;
         st->next_crop_y0        = out->next_crop.y0;

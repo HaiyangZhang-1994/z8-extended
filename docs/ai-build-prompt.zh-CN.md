@@ -11,19 +11,19 @@
 ### 方案 A：纯净版 `z8-extended` `C 4.71`（全套原生扩展，零 USB Hook）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，为我的 Nikon Z8 编译并通过全套安全校验，生成纯净版 z8-extended C 4.71（04.71.p2，--profile full）的 Z_8_0471.bin，完成后把成品路径、SHA-256 和存储卡拷卡步骤告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，为我的 Nikon Z8 编译并通过全套安全校验，生成纯净版 z8-extended C 4.71（04.71.p3，--profile full）的 Z_8_0471.bin，完成后把成品路径、SHA-256 和存储卡拷卡步骤告诉我。
 ```
 
 ### 方案 B：`z8-extended` `C 4.71` + 外部原版 `NikonFirmwarePatch v0.5.2` 合体版（推荐全功能）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p2，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的尼康官方固件 /path/to/Z_8_0311.bin，拉取外部原版 XinmiaoZhao/NikonFirmwarePatch v0.5.2 并与 z8-extended C 4.71（04.71.p3，--profile full）自动重定位合体打包，跑完所有校验后生成 Z_8_0471.bin，并把成品路径、SHA-256 和存卡目录清单告诉我。
 ```
 
 ### 方案 C：高帧率 60 fps 精简版（移除 3D LUT：`--profile core-no-lut`）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p2）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留副路高清加速（Core 2 HD Sub-NPU 拍照与视频人像）、飞鸟雷达、VIP 人脸优先、多行 ? 帮助、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p3）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留副路高清加速（Core 2 HD Sub-NPU 拍照与视频人像）、飞鸟雷达、VIP 人脸优先、多行 ? 帮助、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
 ```
 
 > [!TIP]
@@ -123,7 +123,7 @@ python3 -B build.py --plan --profile full --with-nfp /tmp/NikonFirmwarePatch
 
 ---
 
-### 第五步：编译生成 `Z_8_0471.bin`（`C 4.71`，Tag `p2`）
+### 第五步：编译生成 `Z_8_0471.bin`（`C 4.71`，Tag `p3`）
 
 根据用户要求的配置（`full` 或 `core-no-lut`、纯净版或 `--with-nfp`、是否附加 `--enable usb-diag` / `--skip-fontzh`）执行打包。`build.py` 与 NFP 兼容打包器 `compat/nfp/packager.py` 共享同一套 Stage 0–3 编译与防砖门禁管线。
 
@@ -134,7 +134,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p2 \
+  --version 04.71 --tag p3 \
   --dry-run
 ```
 
@@ -145,7 +145,7 @@ python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
   --profile full \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 ```
 
 *（高帧率无 3D LUT 版把 `--profile full` 改为 `--profile core-no-lut`；仅当用户明确要求只读 USB 诊断时再追加 `--enable usb-diag`；英文界面无需中文字库可追加 `--skip-fontzh`。）*
@@ -159,7 +159,7 @@ python3 -B compat/nfp/packager.py --patch \
   --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p2
+  --version 04.71 --tag p3
 ```
 
 *（如果希望严格输出与 NFP App 一致的 3 文件目录结构 `Z_8_0471.bin` + `manifest.json` + `SHA256SUMS.txt`，可将 `--output` 指向新目录并追加 `--nfp-clean-dir`。）*
@@ -195,7 +195,7 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 必须逐项确认通过：
 - 外层固件包体积精确为 **`99,051,117` 字节**。
 - 内层 `MAIN` 体积精确为 **`81,807,709` 字节**。
-- 外层 SHA-1、内层全部 CRC-16、全部非 `MAIN` 分区（与原厂逐字节一致）、机型标识（`Z 8`）及版本标记（`04.71.p2`）全部通过。
+- 外层 SHA-1、内层全部 CRC-16、全部非 `MAIN` 分区（与原厂逐字节一致）、机型标识（`Z 8`）及版本标记（`04.71.p3`）全部通过。
 - 构建日志确认 `z8-extended` 全部 ROM Bank（含 `+118.75 KiB` 9-Bank `reserve_*` 扩容与 6 张共享语言表）**0 字节碰撞**、双模式物理地址别名 **0 碰撞**（`.ai_ext` 严格 `< 0x4097F000`）、**`0x40B0E000..0x40B10000` NFP Log 工作区 100% 零污染保护**（`.auto_hd_aux` 位于 `0x401E1000..0x401E2000`），且默认公开构建包含 **0 个 USB PTP ROM Hook**（除非用户主动开启 `--enable usb-diag`）。
 
 ---

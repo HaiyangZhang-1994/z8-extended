@@ -139,6 +139,7 @@ _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlap
 #define Z8_NF_ACT_RELOAD_FACE      (1u << 16)
 #define Z8_NF_ACT_FACE_START       (1u << 17)
 #define Z8_NF_SAVE_FACEVAULT       (1u << 18)
+#define Z8_NF_ACT_C64_SEL_FLUSH    (1u << 19)
 
 /* C64 status codes */
 #define Z8_NF_C64_IDLE             0u

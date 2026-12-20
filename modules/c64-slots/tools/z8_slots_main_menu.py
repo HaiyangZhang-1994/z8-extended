@@ -413,6 +413,17 @@ def build_main_menu_plan(source, layout=Layout(), *, core_plan=None, extend_copy
             str x11,[x9]; strh wzr,[x9,#8];
             ready: {operation}; ldr x11,[sp,#16]; ldp x9,x10,[sp],#32; b #{resume};
             original: ldr x11,[sp,#16]; ldp x9,x10,[sp],#32; {old}; b #{resume};''',0x180)
+    # On SHOOT bank change, 410DB194 has already applied the incoming
+    # 07000633. The second pass restores the old 01001E28 scratch value.
+    # Bank 2 codes 40..94 map to photo selectors in the dial adapter, so
+    # routing them through 410D95D8 here would select the old photo again.
+    # Restore only the scratch key with the native single-item writer.
+    bank_scratch = MAIN_CODE + 0x1E00
+    instruction(0x410DB2B0, 'bl #0x410aabc0', f'bl #{bank_scratch}')
+    emit(bank_scratch, f'''sub w8,w0,#40; cmp w8,#{COUNT-10}; b.hi stock;
+        mov w1,w0; mov w0,#0x1e28; movk w0,#0x100,lsl #16;
+        bl #0x410df0b4; cmn w0,#1; cset w0,ne; b #0x410db2bc;
+        stock: b #0x410aabc0;''',0x80)
     deferred_photo,deferred_movie=MAIN_CODE+0x1300,MAIN_CODE+0x1380
     instruction(0x410AB09C,'cmp w0,#39',f'b #{deferred_photo}')
     emit(deferred_photo,f'''sub w8,w0,#40; cmp w8,#{COUNT-10}; b.hi old;

@@ -151,21 +151,22 @@ class PackagerCliTests(unittest.TestCase):
 
     def test_dry_run_profiles_and_flags(self):
         # 1. full profile (default: lut-3d ON, usb-diag OFF)
-        r_full = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--version', '04.71', '--tag', 'p1', '--dry-run')
+        r_full = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--version', '04.71', '--tag', 'p3', '--dry-run')
         self.assertEqual(r_full.returncode, 0, r_full.stderr)
         d_full = json.loads(r_full.stdout)
         self.assertEqual(d_full['mode'], 'dry-run')
         self.assertTrue(d_full['ok'])
-        self.assertEqual(d_full['identity'], '04.71.p1')
+        self.assertEqual(d_full['identity'], '04.71.p3')
         self.assertTrue(d_full['plan']['lut_3d_enabled'])
         self.assertFalse(d_full['plan']['usb_diag_enabled'])
         self.assertFalse(d_full['plan']['compat_nfp_enabled'])
 
-        # 2. core-no-lut profile (lut-3d OFF, usb-diag OFF)
+        # 2. core-no-lut profile (lut-3d OFF, usb-diag OFF; verifies default identity 04.71.p3)
         r_core = self._run_py(PACKAGER_PY, '--patch', '--profile', 'core-no-lut', '--skip-fontzh', '--dry-run')
         self.assertEqual(r_core.returncode, 0, r_core.stderr)
         d_core = json.loads(r_core.stdout)
         self.assertTrue(d_core['ok'])
+        self.assertEqual(d_core['identity'], '04.71.p3')
         self.assertFalse(d_core['plan']['lut_3d_enabled'])
         self.assertFalse(d_core['plan']['usb_diag_enabled'])
         self.assertFalse(d_core['plan']['font_cjk_enabled'])
@@ -255,7 +256,7 @@ class MacOSBridgeTests(unittest.TestCase):
             [
                 '/tmp/Z_8_0311.bin',
                 '--features', 'video-recording', 'log-colour', 'still-photo-tools', 'raw-precapture',
-                '--version', '04.71', '--tag', 'p1',
+                '--version', '04.71', '--tag', 'p3',
                 '--output', '/tmp/nfp-out-dir',
             ],
             cfg,
@@ -277,7 +278,7 @@ class MacOSBridgeTests(unittest.TestCase):
                 [
                     '/tmp/Z_8_0311.bin',
                     '--features', 'video-recording',
-                    '--version', '04.71', '--tag', 'p1',
+                    '--version', '04.71', '--tag', 'p3',
                     '--output', '/tmp/nfp-out-dir',
                 ],
                 cfg,
@@ -289,7 +290,7 @@ class MacOSBridgeTests(unittest.TestCase):
             [
                 '/tmp/Z_8_0311.bin',
                 '--features', 'video-recording',
-                '--version', '04.71', '--tag', 'p1',
+                '--version', '04.71', '--tag', 'p3',
                 '--output', '/tmp/nfp-out-dir',
             ],
             cfg_super,
@@ -302,7 +303,7 @@ class MacOSBridgeTests(unittest.TestCase):
             [
                 '/tmp/Z_8_0311.bin', '/tmp/out/Z_8_0471.bin',
                 '--features', 'video-recording', 'log-colour', 'still-photo-tools', 'raw-precapture',
-                '--version', '04.71', '--tag', 'p1',
+                '--version', '04.71', '--tag', 'p3',
             ],
             cfg,
         )
@@ -310,7 +311,7 @@ class MacOSBridgeTests(unittest.TestCase):
         self.assertIn('--check-stock', tx['stock_cmd'])
         self.assertIn('--verify', tx['verify_cmd'])
         self.assertIn('04.71', tx['verify_cmd'])
-        self.assertIn('p1', tx['verify_cmd'])
+        self.assertIn('p3', tx['verify_cmd'])
 
     def test_toolchain_probe_cli(self):
         proc = subprocess.run(

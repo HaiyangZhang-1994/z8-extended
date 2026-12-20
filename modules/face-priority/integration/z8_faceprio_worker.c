@@ -2506,7 +2506,8 @@ static FP_EXT_SECTION void fp_sample_c0_cadence(
     uint64_t now = w_now_us();
 
     uint32_t measured_iv = 0u;
-    if (have_c0 && c0_us != 0u) {
+    int c0_fresh = (have_c0 && c0_us != 0u && now >= c0_us && (now - c0_us) <= UINT64_C(200000)) ? 1 : 0;
+    if (c0_fresh) {
         if (ctx->c0_prev_us != 0u && c0_seq > ctx->c0_prev_seq && c0_us > ctx->c0_prev_us) {
             uint64_t df = c0_seq - ctx->c0_prev_seq;
             uint64_t dt = c0_us - ctx->c0_prev_us;
@@ -2520,7 +2521,7 @@ static FP_EXT_SECTION void fp_sample_c0_cadence(
             ctx->c0_prev_us  = c0_us;
         }
     } else {
-        /* Secondary cadence fallback ONLY when C0 IRQ timestamp is unavailable */
+        /* Secondary cadence fallback when C0 IRQ timestamp is unavailable or stale (e.g. Video 120p!) */
         uint32_t cur_taps = st->tap_frames;
         if (ctx->tap_prev_us != 0u && cur_taps > ctx->tap_prev_frames && now > ctx->tap_prev_us) {
             uint32_t tdf = cur_taps - ctx->tap_prev_frames;
@@ -2530,8 +2531,11 @@ static FP_EXT_SECTION void fp_sample_c0_cadence(
                 ctx->c0_frame_interval_us = measured_iv;
                 ctx->tap_prev_frames = cur_taps;
                 ctx->tap_prev_us     = now;
+            } else if (tdt >= UINT64_C(2000000)) {
+                ctx->tap_prev_frames = cur_taps;
+                ctx->tap_prev_us     = now;
             }
-        } else if (ctx->tap_prev_us == 0u) {
+        } else if (ctx->tap_prev_us == 0u || now < ctx->tap_prev_us || cur_taps < ctx->tap_prev_frames) {
             ctx->tap_prev_frames = cur_taps;
             ctx->tap_prev_us     = now;
         }
@@ -4020,24 +4024,48 @@ static FP_R116_SECTION void fp_dv_extract_scout_proposals(
             int32_t ly = s_ry0 + (uy * 2 + 1) * s_step;
 
             int skip = 0;
+            uint8_t sc_rot = cfg ? cfg->rot_mode : 0u;
             for (uint32_t g = 0u; g < cand_count; ++g) {
                 int32_t bx0 = geom_res[g].face_lv.x0, by0 = geom_res[g].face_lv.y0;
                 int32_t bx1 = geom_res[g].face_lv.x1, by1 = geom_res[g].face_lv.y1;
                 int32_t bw  = bx1 - bx0, bh = by1 - by0;
-                /* Leave adjacent small faces searchable, keep the detected box excluded. */
-                int32_t pad_x = (bw * 9 < cfg->lv_w) ? (bw >> 2) + ((cfg->lv_w >= 768) ? 8 : 4) : (bw >> 1) + ((cfg->lv_w >= 768) ? 20 : 8);
-                int32_t pad_y = (cfg->lv_w >= 768) ? 16 : 6;
-                if (lx >= (bx0 - pad_x) && lx <= (bx1 + pad_x) &&
-                    ly >= (by0 - bh - pad_y) && ly <= (by1 + bh * 2 + pad_y)) {
+                /* Leave adjacent small faces searchable, keep the detected face+torso excluded along true vertical axis. */
+                int32_t side_ref = (sc_rot == 1u || sc_rot == 2u) ? bh : bw;
+                int32_t pad_side = (side_ref * 9 < cfg->lv_w) ? (side_ref >> 2) + ((cfg->lv_w >= 768) ? 8 : 4)
+                                                              : (side_ref >> 1) + ((cfg->lv_w >= 768) ? 20 : 8);
+                int32_t pad_axis = (cfg->lv_w >= 768) ? 16 : 6;
+                int in_excl = 0;
+                if (sc_rot == 1u) {
+                    /* CW90 to upright (gs=2): head at -X, torso at +X */
+                    in_excl = (lx >= (bx0 - bw - pad_axis) && lx <= (bx1 + bw * 2 + pad_axis) &&
+                               ly >= (by0 - pad_side) && ly <= (by1 + pad_side));
+                } else if (sc_rot == 2u) {
+                    /* CCW90 to upright (gs=1): head at +X, torso at -X */
+                    in_excl = (lx >= (bx0 - bw * 2 - pad_axis) && lx <= (bx1 + bw + pad_axis) &&
+                               ly >= (by0 - pad_side) && ly <= (by1 + pad_side));
+                } else {
+                    in_excl = (lx >= (bx0 - pad_side) && lx <= (bx1 + pad_side) &&
+                               ly >= (by0 - bh - pad_axis) && ly <= (by1 + bh * 2 + pad_axis));
+                }
+                if (in_excl) {
                     skip = 1;
                     break;
                 }
             }
             if (skip) continue;
-            if (dv_lv_r > 0 &&
-                lx >= (dv_lv_cx - dv_lv_r) && lx <= (dv_lv_cx + dv_lv_r) &&
-                ly >= (dv_lv_cy - dv_lv_r) && ly <= (dv_lv_cy + dv_lv_r * 2)) {
-                continue;
+            if (dv_lv_r > 0) {
+                int in_dv = 0;
+                if (sc_rot == 1u) {
+                    in_dv = (lx >= (dv_lv_cx - dv_lv_r) && lx <= (dv_lv_cx + dv_lv_r * 2) &&
+                             ly >= (dv_lv_cy - dv_lv_r) && ly <= (dv_lv_cy + dv_lv_r));
+                } else if (sc_rot == 2u) {
+                    in_dv = (lx >= (dv_lv_cx - dv_lv_r * 2) && lx <= (dv_lv_cx + dv_lv_r) &&
+                             ly >= (dv_lv_cy - dv_lv_r) && ly <= (dv_lv_cy + dv_lv_r));
+                } else {
+                    in_dv = (lx >= (dv_lv_cx - dv_lv_r) && lx <= (dv_lv_cx + dv_lv_r) &&
+                             ly >= (dv_lv_cy - dv_lv_r) && ly <= (dv_lv_cy + dv_lv_r * 2));
+                }
+                if (in_dv) continue;
             }
 
             int32_t y_sum = 0, yc_sum = 0, y_min = 255, y_max = 0;
@@ -4242,7 +4270,14 @@ static FP_R116_SECTION void fp_dv_extract_scout_proposals(
         int32_t clx = (sum_w > 0) ? (sum_x / sum_w) : (s_rx0 + (pux * 2 + 1) * s_step);
         int32_t cly = (sum_w > 0) ? (sum_y / sum_w) : (s_ry0 + (puy * 2 + 1) * s_step);
         if (!is_mono) {
-            cly -= (est_side * 10) / 100;
+            int32_t shift_head = (est_side * 10) / 100;
+            if (cfg && cfg->rot_mode == 1u) {
+                clx -= shift_head;
+            } else if (cfg && cfg->rot_mode == 2u) {
+                clx += shift_head;
+            } else {
+                cly -= shift_head;
+            }
         }
 
         int32_t x0 = fp_clamp_i32(clx - half, 0, cfg->lv_w - 16);
@@ -7304,8 +7339,11 @@ static int fp_cpu1_worker_tick_body(
                                ? Z8_FP_R8_DEFAULT_SIM_THRESH_Q15
                                : base_thresh;
             int32_t match_fn_thr = eff_fn_thr;
-            if (ctx->p0_reid.state == (uint8_t)P0_STATE_LOCKED &&
-                slot->group_id >= 0 && slot->group_id == ctx->p0_reid.active_gid &&
+            int is_locked_active_gid = (ctx->p0_reid.state == (uint8_t)P0_STATE_LOCKED &&
+                                        ctx->p0_reid.active_person >= 0 &&
+                                        slot->group_id >= 0 &&
+                                        slot->group_id == ctx->p0_reid.active_gid) ? 1 : 0;
+            if (is_locked_active_gid &&
                 (int32_t)ctx->p0_reid.cfg.t_track_q15 < match_fn_thr) {
                 match_fn_thr = (int32_t)ctx->p0_reid.cfg.t_track_q15;
             }
@@ -7328,21 +7366,31 @@ static int fp_cpu1_worker_tick_body(
                 roi_fused_sim  = m_sim;
                 roi_pub_sec    = m_sec;
                 roi_pub_thresh = (uint32_t)eff_fn_thr;
+                /* Unconditional A1A cross-verify: also run when the currently locked active_gid
+                 * falls into the FACENP gray zone (fn_sim >= t_track but m_person == -1 due to
+                 * tight margin) so impostor bystanders cannot skip A1A veto and stall P0 revoke! */
+                int32_t a1a_target_person = m_person;
+                int active_gray_a1a = 0;
+                if (a1a_target_person < 0 && is_locked_active_gid && roi_fn_sim >= match_fn_thr) {
+                    a1a_target_person = ctx->p0_reid.active_person;
+                    active_gray_a1a   = 1;
+                }
                 if (m_person >= 0) {
                     roi_ft_flags |= (uint16_t)Z8_FP_FTF_FN_MATCH;
-                    /* Unconditional A1A verification (NO upper-score bypass, fail-closed, reuses l5_lm_q8!) */
+                }
+                if (a1a_target_person >= 0) {
                     if (ctx->gal_v2_loaded != 0u && a1a_mdl != (const z8_a1a_model_t *)0 &&
                         z8_face_gallery_v2_person_has_backend(
-                            &ctx->gallery_v2, (uint32_t)m_person, Z8_FACE_TAG_BACKEND_A1A)) {
+                            &ctx->gallery_v2, (uint32_t)a1a_target_person, Z8_FACE_TAG_BACKEND_A1A)) {
                         roi_a1a_chk   = 1u;
                         roi_ft_flags |= (uint16_t)Z8_FP_FTF_A1A_CHECKED;
                         fp_a1a_probe_t ap;
                         ap.l5_lm_q8 = l5_lm_q8; ap.a1a_emb128 = a1a_emb;
                         ap.dual_floor = fp_acquire_dual_floor(
-                            ctx, m_person, roi_fn_sim, eff_fn_thr, a1a_dual_floor);
+                            ctx, a1a_target_person, roi_fn_sim, eff_fn_thr, a1a_dual_floor);
                         ap.have_l5_lm = (uint8_t)have_l5_lm; ap.have_a1a_emb = (uint8_t)have_a1a_emb;
                         int v_ok = fp_a1a_verify_candidate(
-                            ctx, ui, land5_mdl, a1a_mdl, &roi_frame, slot, m_person, &ap
+                            ctx, ui, land5_mdl, a1a_mdl, &roi_frame, slot, a1a_target_person, &ap
                         );
                         have_a1a_emb   = (int)ap.have_a1a_emb;
                         roi_a1a_person = ap.a1a_person;
@@ -7358,9 +7406,11 @@ static int fp_cpu1_worker_tick_body(
                                               : ((eff_fn_thr + a1a_dual_floor) >> 1);
                             if (fused_thr < 1) fused_thr = 1;
                             roi_pub_thresh = (uint32_t)fused_thr;
-                            roi_pub_sec = (roi_a1a_sec > roi_fn_sec) ? roi_a1a_sec : roi_fn_sec;
-                            if (roi_pub_sec > roi_fused_sim - margin) {
-                                roi_pub_sec = roi_fused_sim - margin;
+                            if (!active_gray_a1a) {
+                                roi_pub_sec = (roi_a1a_sec > roi_fn_sec) ? roi_a1a_sec : roi_fn_sec;
+                                if (roi_pub_sec > roi_fused_sim - margin) {
+                                    roi_pub_sec = roi_fused_sim - margin;
+                                }
                             }
                             m_sim = roi_fused_sim;
                             m_sec = roi_pub_sec;
@@ -13331,6 +13381,7 @@ static PBF_462 int pbf_verify_detailed(const uint8_t *tile,const int32_t *lm,Z8P
         dg->mean_y   = (uint8_t)(mean_y > 255u ? 255u : mean_y);
         dg->pos_cnt  = (uint8_t)pos_cnt;
     }
+    if (v_no_raw < 0 && v_lip_raw < -1200) return 0;
     return (pos_cnt >= 2 && ver_cl >= 500 && ver_norm >= 32 &&
             (ver_cl >= 1200 || ver_norm >= 52)) ? 1 : 0;
 }

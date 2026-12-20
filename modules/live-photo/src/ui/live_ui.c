@@ -25,6 +25,7 @@ extern const FxNativeDisplayProfile fx_native_display_profile;
 extern int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
                                       const uint16_t **text_out, uint32_t *bytes_out);
 extern void v71nf_ext_cfg_on_card_change(void);
+extern void v71nf_ext_cfg_c64_pre_shutdown_flush(void);
 extern void z8_nf_ptp_poll(void);
 extern void z8_nf_ptp_quiesce(void);
 extern uint32_t z8_sq_osd_status(void);
@@ -87,6 +88,12 @@ typedef struct {
     _Atomic uint32_t standby_pause;
     uint32_t c64_saved_photo_pc,c64_saved_video_pc;
     _Atomic uint32_t storage_target;
+    /* Dual-badge auxiliary 60x60 Face Priority overlay (coexists with LIVE / S&Q). */
+    FxDemoScene aux_scene;
+    FxSceneCommand aux_commands[4];
+    _Alignas(4) uint8_t aux_badge_data[sizeof(FxSceneImage)+60u*60u*4u];
+    uint32_t aux_active,aux_status;
+    uintptr_t aux_backing;
 } UiState;
 _Static_assert(sizeof(FxSceneImage)==24u,"image ABI");
 _Static_assert(offsetof(UiState,badge_data)%4u==0u,"pixel alignment");
@@ -180,6 +187,7 @@ uint64_t live_ui_system_dispatch(void *message,uint32_t sync) {
      * straight into stock system_dispatch (via pb_system_entry at 0x40d60ecc). */
     if(u&&event==7u) {
         z8_nf_ptp_quiesce();
+        v71nf_ext_cfg_c64_pre_shutdown_flush();
         live_runtime_power_off_sync();
         u->c64_saved_photo_pc=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa02983cf8);
         u->c64_saved_video_pc=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa02983cfc);
@@ -394,6 +402,7 @@ static __attribute__((noinline,minsize)) void hide(UiState *u) {
         z8_face_insp_release_heap_buf();
     }
     u->display_status=UINT32_MAX;u->icon_retry=0u;u->icon_fallback_until=0u;
+    u->aux_active=0u;u->aux_status=0u;
 }
 #ifdef __clang__
 #pragma clang attribute push (__attribute__((minsize)), apply_to = function)
@@ -412,7 +421,7 @@ static void icon32_unlock(void) {
 /* Original callback's gate contract; caller already holds the GUI mutex.
  * The pinned public is_current wrapper takes that mutex before calling
  * 0x401a29c4. Use just its under-lock predicate here. */
-static __attribute__((minsize)) uint32_t icon32_shoot_draw(void *object,void *unused) {
+static __attribute__((section(".reserve_slot_a"),noinline,minsize)) uint32_t icon32_shoot_draw(void *object,void *unused) {
     (void)unused;
     FxNativeDisplay *d=object;
     UiState *u=(UiState *)((uint8_t *)d - offsetof(UiState,display));
@@ -425,8 +434,16 @@ static __attribute__((minsize)) uint32_t icon32_shoot_draw(void *object,void *un
     if(atomic_load_explicit(d->gate,memory_order_seq_cst)==ticket &&
        fx_native_display_is_current_locked(d)) {
         result=icon32_paint(d,&fx_native_display_profile,0,&u->icon_backing);
+        uint32_t blocked=(result==2u);
+        if(result!=0u && u->aux_active) {
+            uint32_t cb_save=d->callbacks;
+            uint32_t r2=icon32_paint_scene(d,&fx_native_display_profile,0,&u->aux_backing,&u->aux_scene);
+            d->callbacks=cb_save;
+            if(r2==2u)blocked=1u;
+            else if(r2==0u)result=0u;
+        }
         atomic_store_explicit(&u->evf_diag.result,result,memory_order_relaxed);
-        atomic_store_explicit(&u->icon_blocked,result==2u,memory_order_release);
+        atomic_store_explicit(&u->icon_blocked,blocked,memory_order_release);
         if(result==2u){d->callbacks++;result=1;}
     }
     atomic_fetch_sub_explicit(&d->readers,1u,memory_order_release);
@@ -539,8 +556,35 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     }
     u->scene.count=n;
 }
+static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_compose_aux(UiState *u,uint32_t aux_st) {
+    uint32_t vw=u->display.viewport[2]-u->display.viewport[0];
+    uint32_t vh=u->display.viewport[3]-u->display.viewport[1];
+    Icon32Rect b=icon32_face_badge(vw,vh);
+    u->aux_scene.width=vw;u->aux_scene.height=vh;
+    u->aux_scene.capacity=4u;u->aux_scene.commands=u->aux_commands;
+    u->aux_scene.data=u->aux_badge_data;
+    u->aux_scene.data_capacity=sizeof(u->aux_badge_data);
+    u->aux_commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0u,0u,0u,0u};
+    u->aux_commands[1]=(FxSceneCommand){FX_SCENE_RECT,b.x,b.y,b.w,b.h,0u};
+    FxSceneImage im={60u,60u,240u,FX_SCENE_RGBA8,sizeof(FxSceneImage),0u};
+    for(size_t j=0;j<sizeof(im);j++)u->aux_badge_data[j]=((const uint8_t *)&im)[j];
+    z8_ai_hud_compose_rgba(aux_st,0u,u->aux_badge_data+sizeof(im));
+    u->aux_scene.data_bytes=sizeof(im)+60u*60u*4u;
+    u->aux_commands[2]=(FxSceneCommand){FX_SCENE_IMAGE,b.x,b.y,b.w,b.h,0u};
+    u->aux_scene.count=3u;
+}
+/* Pure LiveView page gate: hide corner badges on i-Menu (0x5D8/0x61F), Info Display
+ * (0x665/0x666), Picture Control / WB / ISO / AF shortcut overlays, and menus. */
+static __attribute__((section(".reserve_slot_a"),noinline,minsize)) int live_ui_pure_lv_page(void) {
+    uintptr_t pg=(uintptr_t)FN(0x403dbdb4,void *(*)(void))();
+    if(!pg)return 1;
+    int in_a=!(pg&3u)&&pg>=UINT64_C(0xa00000000)&&pg<=UINT64_C(0xa40000000)-0x60u;
+    int in_e=!(pg&3u)&&pg>=UINT64_C(0xe00000000)&&pg<=UINT64_C(0xe40000000)-0x60u;
+    if(!in_a&&!in_e)return 1;
+    return ((*(const volatile uint32_t *)pg)>>16u)==0x5D7u;
+}
 /* Normal exit: retire just this attachment. No full-backing clear. */
-static __attribute__((noinline,minsize)) void icon32_hide_display(UiState *u,int reflow) {
+static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_hide_display(UiState *u,int reflow) {
     FxNativeDisplay *d=&u->display;
     const FxNativeDisplayProfile *p=&fx_native_display_profile;
     icon32_lock();
@@ -552,8 +596,10 @@ static __attribute__((noinline,minsize)) void icon32_hide_display(UiState *u,int
         if(FN(0x403f0b58,void *(*)(uint32_t,void *))(0x7fe0u,d->surface)!=d->object) {
             valid=valid&&icon32_owner(d,p);
             if(valid) {
-                uint32_t previously_painted=u->icon_backing!=0;
-                published=icon32_paint(d,p,1,&u->icon_backing)==1u;
+                uint32_t previously_painted=(u->icon_backing!=0)||(u->aux_backing!=0);
+                uint32_t pub_main=icon32_paint(d,p,1,&u->icon_backing)==1u;
+                uint32_t pub_aux=(u->aux_backing!=0)?(icon32_paint_scene(d,p,1,&u->aux_backing,&u->aux_scene)==1u):0u;
+                published=pub_main||pub_aux;
                 if((published || (!previously_painted && fx_native_display_is_current_locked(d))) &&
                    !ICON32_VG(p,native_list_count,uint32_t (*)(void *))((uint8_t *)d->surface+0xc8u)) {
                     ICON32_VG(p,gui_set_visible,void (*)(void *,uint32_t))(d->surface,d->original_visible);
@@ -562,7 +608,7 @@ static __attribute__((noinline,minsize)) void icon32_hide_display(UiState *u,int
                     published=1;
                 }
             }
-            u->icon_backing=0;
+            u->icon_backing=0;u->aux_backing=0;
             atomic_store_explicit(&d->attached,0u,memory_order_release);
         }
     }
@@ -574,6 +620,7 @@ static __attribute__((noinline,minsize)) void icon32_unlink_stale(UiState *u) {
     atomic_store_explicit(&u->gate,(atomic_load(&u->gate)&~UINT64_C(1))+2u,memory_order_release);
     icon32_hide_display(u,1);
     u->display_status=UINT32_MAX;u->icon_retry=0u;u->icon_fallback_until=0u;u->icon_fail_streak=0u;
+    u->aux_active=0u;u->aux_status=0u;
 }
 /* v37: an attachment the native GUI silently dropped (menu, playback, monitor
  * rotation, mode switch) keeps failing to present. After this many consecutive
@@ -594,26 +641,39 @@ static __attribute__((noinline,minsize)) int overlay_target_off(const UiState *u
 static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t status) {
     uint32_t photo=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03bd062c)==0u;
     if(atomic_load(&u->shutdown)||atomic_load(&u->standby_pause)){hide(u);return;}
-    uint32_t is_sq=0u, is_ai=0u;
+    uint32_t is_sq=0u, is_ai=0u, aux_st=0u;
     uint32_t ai_st=z8_ai_hud_status();
-    if((ai_st&UINT32_C(0x10000000))!=0u) {
-        /* Sample Inspector Wall works seamlessly in BOTH Photo and Video LiveView! */
+    int ai_panel=(ai_st!=0u)&&(((ai_st&UINT32_C(0x30000000))!=0u)||
+                               ((ai_st&~UINT32_C(0xFF))==UINT32_C(0x48000000))||
+                               ((ai_st&~UINT32_C(0x00FFFFFF))==UINT32_C(0x4C000000)));
+    if(ai_panel) {
+        /* Large AI panels (Inspector/Grid/Enroll Card/Guide/Direct Confirm) take priority. */
         status=ai_st;
         is_ai=1u;
-    } else if(photo) {
-        if(ai_st) {
-            status=ai_st;
-            is_ai=1u;
-        } else if(!(status&LIVE_REQUESTED)){hide(u);return;}
     } else {
-        status=z8_sq_osd_status();
-        if(status) {
-            is_sq=1u;
-        } else if(ai_st) {
-            status=ai_st;
-            is_ai=1u;
+        /* Corner badges (LIVE / S&Q / 60x60 Face Priority) show ONLY on pure LiveView! */
+        if(!live_ui_pure_lv_page()){hide(u);return;}
+        if(photo) {
+            if(status&LIVE_REQUESTED) {
+                aux_st=ai_st; /* Coexist: LIVE (top-left) + 60x60 Face Priority (top-right). */
+            } else if(ai_st) {
+                status=ai_st;
+                is_ai=1u;
+            } else {
+                hide(u);return;
+            }
         } else {
-            hide(u);return;
+            uint32_t sq_st=z8_sq_osd_status();
+            if(sq_st) {
+                status=sq_st;
+                is_sq=1u;
+                aux_st=ai_st; /* Coexist: S&Q (top-left) + 60x60 Face Priority (top-right). */
+            } else if(ai_st) {
+                status=ai_st;
+                is_ai=1u;
+            } else {
+                hide(u);return;
+            }
         }
     }
     struct live_runtime *rt=atomic_load_explicit(&u->engine,memory_order_acquire);
@@ -640,7 +700,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         pose|=(1u<<22)|((status&UINT32_C(0x20000000))?(1u<<23):0u)|((status&UINT32_C(0x10000000))?(1u<<24):0u);
     }
     uint32_t saved=(is_sq||is_ai)?0u:atomic_load(&u->save_error);
-    int changed=status!=u->display_status||saved!=u->icon_save_error||pose!=u->icon_pose;
+    int changed=status!=u->display_status||saved!=u->icon_save_error||pose!=u->icon_pose||aux_st!=u->aux_status;
     int probe=u->icon_fallback_until&&t>=u->icon_fallback_until;
     int animate=busy&&!saved&&!(status&LIVE_ERROR)&&!u->icon_fallback_until&&phase!=u->icon_phase;
     int refresh=every&&t-u->last_present_us>=(uint64_t)every*1000u;
@@ -652,7 +712,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     if(u->display.attached&&!fx_native_display_is_current(&u->display)){u->not_current++;icon32_unlink_stale(u);return;}
     if(overlay_target_off(u)){u->target_lost++;icon32_unlink_stale(u);return;}
     if(u->display.attached&&!changed&&!animate&&!refresh&&!probe&&!u->icon_retry)return;
-    if(u->display.attached&&pose!=u->icon_pose&&(is_sq||is_ai||(u->icon_pose>>22u))){hide(u);if(u->display.attached)return;}
+    if(u->display.attached&&((pose!=u->icon_pose&&(is_sq||is_ai||(u->icon_pose>>22u)||aux_st||u->aux_status))||(u->aux_status&&!aux_st))){hide(u);if(u->display.attached)return;}
     if(u->icon_retry&&t-u->last_present_us<ICON32_FRAME_US)return;
     /* Advance epoch even when a previous update left the gate disabled. */
     uint64_t epoch=(atomic_load_explicit(&u->gate,memory_order_acquire)&~UINT64_C(1))+2u;
@@ -684,6 +744,13 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
      * this callback; stock objects and the shared core keep their renderer. */
     *(uintptr_t *)(void *)(u->display.object+0x48u)=(uintptr_t)icon32_shoot_draw;
     if(probe)u->icon_fallback_until=0u;
+    if(aux_st) {
+        icon32_compose_aux(u,aux_st);
+        u->aux_active=1u;
+    } else {
+        u->aux_active=0u;
+        u->aux_backing=0u;
+    }
     icon32_compose(u,status,phase);u->display.error=0u;
     atomic_store_explicit(&u->gate,epoch|1u,memory_order_release);
     icon32_unlock(); /* present/attach acquire GUI exclusion themselves. */
@@ -696,6 +763,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     u->last_present_us=t;
     if(r==FX_OK&&!u->display.error) {
         u->display_status=status;u->icon_save_error=saved;u->icon_phase=phase;u->icon_pose=pose;
+        u->aux_status=aux_st;
         u->icon_retry=0u;u->icon_fail_streak=0u;u->presents++;if(refresh)u->refreshes++;
     } else {
         u->present_fail++;u->icon_retry=1u;

@@ -26,7 +26,8 @@
  *   z8_bird_caseb_veto_in_t vin;
  *   vin.subj_veto_en   = ((cf & Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO) != 0u) ? 1u : 0u;
  *   vin.c2_fresh_real  = (age <= max_age && (mb.flags & Z8_BHAF_FLAG_HOLD_ONLY) == 0u) ? 1u : 0u;
- *   vin.c2_has_primary = ((mb.flags & Z8_BHAF_FLAG_HAS_PRIMARY) != 0u) ? 1u : 0u;
+ *   vin.c2_has_primary = ((mb.flags & Z8_BHAF_FLAG_C2_CONFIRMED_PRIM) != 0u) ? 1u : 0u;
+ *   (so IPU0-only detections with Core 2 empty NEVER falsely set pos=1 or farm cstk)
  *   vin.cstk_in        = st->_pad_fsm[0];
  *   vin.c2_top_score   = mb.c2_top_score;
  *   vin.head_conf      = head_conf;
@@ -81,7 +82,7 @@ enum {
 typedef struct z8_bird_caseb_veto_in {
     uint8_t  subj_veto_en;   /* 1 if Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO is enabled */
     uint8_t  c2_fresh_real;  /* 1 if age <= max_age && !(flags & HOLD_ONLY) */
-    uint8_t  c2_has_primary; /* 1 if (flags & Z8_BHAF_FLAG_HAS_PRIMARY) != 0 */
+    uint8_t  c2_has_primary; /* 1 if (flags & Z8_BHAF_FLAG_C2_CONFIRMED_PRIM) != 0 */
     uint8_t  cstk_in;        /* Previous Core-2 confirmation streak (st->_pad_fsm[0]) */
     uint16_t c2_top_score;   /* Core 2 top score in [0, 1000] */
     int32_t  head_conf;      /* IPU0 Bird Head confidence (0 if absent) */

@@ -1681,9 +1681,13 @@ P0_BODY_SEC(p0_reid_body_fsm_step) void p0_reid_body_fsm_step(
             if (ae->probed_now) {
                 int switched_other = (ao->top_person >= 0 && ao->top_person != ctx->active_person &&
                                       !ao->a1a_vetoed && ao->fused_sim_q15 >= cfg->t_lock_q15) ? 1 : 0;
-                int single_model_supports = (!ao->a1a_vetoed &&
-                                             ((ao->a1a_checked != 0u && ao->a1a_sim_q15 >= cfg->t_track_q15) ||
-                                              (ao->fn_sim_q15 >= cfg->t_track_q15))) ? 1 : 0;
+                int a1a_confirmed = (ao->a1a_checked != 0u && !ao->a1a_vetoed &&
+                                     ao->a1a_sim_q15 >= cfg->t_track_q15) ? 1 : 0;
+                int fn_confirmed  = (!ao->a1a_vetoed && ao->top_person == ctx->active_person &&
+                                     ao->fn_sim_q15 >= cfg->t_track_q15) ? 1 : 0;
+                int single_model_supports = (a1a_confirmed || fn_confirmed) ? 1 : 0;
+                int probe_id_ok   = ((ao->top_person == ctx->active_person && ae->margin_ok) ||
+                                     a1a_confirmed) ? 1 : 0;
                 int32_t raw_s = ao->a1a_vetoed
                               ? ((ao->a1a_sim_q15 > P0_REID_SIM_INVALID) ? (int32_t)ao->a1a_sim_q15 : 0)
                               : (int32_t)ao->fused_sim_q15;
@@ -1697,7 +1701,7 @@ P0_BODY_SEC(p0_reid_body_fsm_step) void p0_reid_body_fsm_step(
                 }
                 if (ctx->active_deep_rej_streak >= 2u) {
                     ctx->active_rej_streak = cfg->revoke_rej_streak;
-                } else if (!ae->vetoed && !switched_other && act_avg >= cfg->t_track_q15) {
+                } else if (!ae->vetoed && !switched_other && probe_id_ok && act_avg >= cfg->t_track_q15) {
                     ctx->active_rej_streak = 0u;
                 } else if (ctx->active_rej_streak < 255u) {
                     ctx->active_rej_streak++;

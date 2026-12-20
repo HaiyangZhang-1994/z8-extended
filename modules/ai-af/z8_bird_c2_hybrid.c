@@ -148,6 +148,7 @@ static const uint16_t k_anc_h[5]      = { 7u, 60u, 80u, 140u, 200u };
 static const uint16_t k_p3_anc[2]     = { 5u, 28u };
 
 static inline int32_t bh_abs32(int32_t v) { return (v < 0) ? -v : v; }
+static inline int32_t bh_min32(int32_t a, int32_t b) { return (a < b) ? a : b; }
 static inline int32_t bh_max32(int32_t a, int32_t b) { return (a > b) ? a : b; }
 static inline int32_t bh_clamp32(int32_t v, int32_t lo, int32_t hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
@@ -701,6 +702,60 @@ BH_BNP_SEC int z8_bhaf_mbox_read(const volatile z8_bhaf_mbox_t *src, z8_bhaf_mbo
     return 0;
 }
 
+static BH_P0_SEC int bh_boxes_corrob_c2(const z8_bafsm_det_t *a, const z8_bafsm_det_t *b) {
+    int32_t ax1 = (int32_t)a->cx - ((int32_t)a->w >> 1), ay1 = (int32_t)a->cy - ((int32_t)a->h >> 1);
+    int32_t ax2 = (int32_t)a->cx + ((int32_t)a->w >> 1), ay2 = (int32_t)a->cy + ((int32_t)a->h >> 1);
+    int32_t bx1 = (int32_t)b->cx - ((int32_t)b->w >> 1), by1 = (int32_t)b->cy - ((int32_t)b->h >> 1);
+    int32_t bx2 = (int32_t)b->cx + ((int32_t)b->w >> 1), by2 = (int32_t)b->cy + ((int32_t)b->h >> 1);
+    int32_t iw = bh_min32(ax2, bx2) - bh_max32(ax1, bx1);
+    int32_t ih = bh_min32(ay2, by2) - bh_max32(ay1, by1);
+    if (iw > 0 && ih > 0) {
+        int64_t inter = (int64_t)iw * (int64_t)ih;
+        int64_t uni = (int64_t)(ax2 - ax1) * (int64_t)(ay2 - ay1) +
+                      (int64_t)(bx2 - bx1) * (int64_t)(by2 - by1) - inter;
+        if (uni > 0 && inter * 1000 >= uni * 150) return 1;
+    }
+    int32_t dx = (int32_t)a->cx - (int32_t)b->cx;
+    int32_t dy = (int32_t)a->cy - (int32_t)b->cy;
+    int32_t ms = bh_max32(16, bh_max32(bh_max32((int32_t)a->w, (int32_t)a->h),
+                                       bh_max32((int32_t)b->w, (int32_t)b->h)));
+    int64_t lim = ((int64_t)ms * 65) / 100;
+    return ((int64_t)dx * (int64_t)dx + (int64_t)dy * (int64_t)dy <= lim * lim) ? 1 : 0;
+}
+
+static BH_F2_SEC int bh_mbox_read_with_crop(
+    const volatile z8_bhaf_state_t *st,
+    z8_bhaf_mbox_t                 *out,
+    int32_t                        *out_cx0,
+    int32_t                        *out_cy0,
+    int32_t                        *out_cw,
+    int32_t                        *out_ch
+) {
+    if (!st || !out) return 0;
+    const volatile uint32_t *wsrc = (const volatile uint32_t *)&st->mbox;
+    uint32_t *wdst = (uint32_t *)out;
+    for (uint32_t t = 0u; t < 4u; ++t) {
+        uint32_t s1 = __atomic_load_n(&wsrc[0], __ATOMIC_ACQUIRE);
+        if (s1 == 0u || (s1 & 1u) != 0u) continue;
+        wdst[0] = s1;
+        for (uint32_t w = 1u; w < (uint32_t)(sizeof(z8_bhaf_mbox_t) / 4u); ++w) {
+            wdst[w] = __atomic_load_n(&wsrc[w], __ATOMIC_RELAXED);
+        }
+        uint32_t pxy = __atomic_load_n(&st->last_coarse_head_sample[Z8_BHAF_PUB_CROP_XY_IDX], __ATOMIC_RELAXED);
+        uint32_t pwh = __atomic_load_n(&st->last_coarse_head_sample[Z8_BHAF_PUB_CROP_WH_IDX], __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        uint32_t s2 = __atomic_load_n(&wsrc[0], __ATOMIC_ACQUIRE);
+        if (s1 == s2) {
+            if (out_cx0) *out_cx0 = (int32_t)(pxy & 0xFFFFu);
+            if (out_cy0) *out_cy0 = (int32_t)((pxy >> 16) & 0xFFFFu);
+            if (out_cw)  *out_cw  = (int32_t)(pwh & 0xFFFFu);
+            if (out_ch)  *out_ch  = (int32_t)((pwh >> 16) & 0xFFFFu);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 BH_P0_SEC
 void z8_bhaf_fuse_and_publish(
     z8_bhaf_state_t     *st,
@@ -861,11 +916,28 @@ void z8_bhaf_fuse_and_publish(
     uint32_t fl = 0u;
     uint8_t ptype = 0u;
     int used_c2_rescue = (!ipu_has_prim && fout.has_real_nn && fout.real_nn_primary.source != 0u) ? 1 : 0;
+    int c2_confirmed_prim = 0;
+    if (fout.has_active_target && !fout.is_hold) {
+        if (fout.has_real_nn && fout.real_nn_primary.source != 0u) {
+            c2_confirmed_prim = 1;
+        } else if (nc_raw > 0u) {
+            const z8_bafsm_det_t *ref_t = st->bafsm.has_body ? &st->bafsm.body_box : &fout.active_target;
+            for (uint32_t j = 0u; j < nc_raw; ++j) {
+                if (bafsm_is_primary_cls(c2_raw[j].cls) && c2_raw[j].score >= 450 &&
+                    (bh_boxes_corrob_c2(ref_t, &c2_raw[j]) ||
+                     (fout.has_real_nn && bh_boxes_corrob_c2(&fout.real_nn_primary, &c2_raw[j])))) {
+                    c2_confirmed_prim = 1;
+                    break;
+                }
+            }
+        }
+    }
 
     if (fout.has_active_target) {
         fl |= Z8_BHAF_FLAG_HAS_PRIMARY;
-        if (used_c2_rescue) fl |= Z8_BHAF_FLAG_C2_RESCUE;
-        if (fout.is_hold)   fl |= Z8_BHAF_FLAG_HOLD_ONLY;
+        if (c2_confirmed_prim) fl |= Z8_BHAF_FLAG_C2_CONFIRMED_PRIM;
+        if (used_c2_rescue)    fl |= Z8_BHAF_FLAG_C2_RESCUE;
+        if (fout.is_hold)      fl |= Z8_BHAF_FLAG_HOLD_ONLY;
     }
     if (st->bafsm.has_head && !fout.is_hold) { fl |= Z8_BHAF_FLAG_HAS_HEAD; ptype = 1u; }
     if (fout.eye_emitted) {
@@ -919,12 +991,16 @@ void z8_bhaf_fuse_and_publish(
 
     uint32_t *mdst = (uint32_t *)&st->mbox;
     const uint32_t *msrc = (const uint32_t *)&loc;
+    uint32_t pub_xy = ((uint32_t)crop_x0 & 0xFFFFu) | (((uint32_t)crop_y0 & 0xFFFFu) << 16);
+    uint32_t pub_wh = ((uint32_t)crop_w  & 0xFFFFu) | (((uint32_t)crop_h  & 0xFFFFu) << 16);
     uint32_t s = __atomic_load_n(&mdst[0], __ATOMIC_RELAXED);
     if ((s & 1u) != 0u) s++;
     __atomic_store_n(&mdst[0], s + 1u, __ATOMIC_RELEASE);
     for (uint32_t w = 1u; w < (uint32_t)(sizeof(z8_bhaf_mbox_t) / 4u); ++w) {
         __atomic_store_n(&mdst[w], msrc[w], __ATOMIC_RELAXED);
     }
+    __atomic_store_n(&st->last_coarse_head_sample[Z8_BHAF_PUB_CROP_XY_IDX], pub_xy, __ATOMIC_RELAXED);
+    __atomic_store_n(&st->last_coarse_head_sample[Z8_BHAF_PUB_CROP_WH_IDX], pub_wh, __ATOMIC_RELAXED);
     __atomic_store_n(&mdst[0], s + 2u, __ATOMIC_RELEASE);
 }
 
@@ -989,7 +1065,8 @@ uint32_t z8_bhaf_b1_apply_with_state(
     if ((cf & Z8_BHAF_CTRL_ARMED) == 0u || (cf & Z8_BHAF_CTRL_SHADOW_ONLY) != 0u) return 0u;
 
     z8_bhaf_mbox_t mb;
-    if (!z8_bhaf_mbox_read(&st->mbox, &mb)) return 0u;
+    int32_t pub_cx0 = 0, pub_cy0 = 0, pub_cw = 0, pub_ch = 0;
+    if (!bh_mbox_read_with_crop(st, &mb, &pub_cx0, &pub_cy0, &pub_cw, &pub_ch)) return 0u;
 
     z8_af_subject_packet_t *pkt = (z8_af_subject_packet_t *)pkt_void;
     z8_af_subject_entry_t *e0 = &pkt->entries[0];
@@ -1141,10 +1218,35 @@ uint32_t z8_bhaf_b1_apply_with_state(
         uint32_t max_hb_u16 = (max_hb_conf <= 0) ? 0u : ((max_hb_conf > 65535) ? 65535u : (uint32_t)max_hb_conf);
         uint32_t act_bits = (1u << 26); /* bit26 = Case B entered */
 
+        /* Multi-bird crop coverage guard (k6 Fix 3a): use the exact seqlock-published crop ROI
+         * (pub_crop) that produced `mb` so async Core 2 crop updates for Frame N+1 NEVER tear
+         * against Frame N's mailbox! Fallback to st->last_crop_* only if pub_cw==0 (legacy tests). */
+        int e0_in_c2_crop = 1;
+        {
+            const z8_af_subject_part_t *ref_p = bird_head ? bird_head : bird_body;
+            if (!ref_p && (cur_slot == 2 || cur_slot == 3)) {
+                ref_p = (cur_slot == 2) ? &e0->eye_left : &e0->eye_right;
+            }
+            int32_t lc_x0 = (pub_cw > 0 && pub_ch > 0) ? pub_cx0 : (int32_t)st->last_crop_x0;
+            int32_t lc_y0 = (pub_cw > 0 && pub_ch > 0) ? pub_cy0 : (int32_t)st->last_crop_y0;
+            int32_t lc_w  = (pub_cw > 0 && pub_ch > 0) ? pub_cw  : (int32_t)st->last_crop_w;
+            int32_t lc_h  = (pub_cw > 0 && pub_ch > 0) ? pub_ch  : (int32_t)st->last_crop_h;
+            if (ref_p && ref_p->w > 0 && ref_p->h > 0 && lc_w > 0 && lc_h > 0 && lc_w < 380) {
+                int32_t e0_cx = ((int32_t)ref_p->cx * 384 + (fw >> 1)) / fw;
+                int32_t e0_cy = ((int32_t)ref_p->cy * 256 + (fh >> 1)) / fh;
+                if (e0_cx < lc_x0 + 4 || e0_cx > lc_x0 + lc_w - 4 ||
+                    e0_cy < lc_y0 + 4 || e0_cy > lc_y0 + lc_h - 4) {
+                    e0_in_c2_crop = 0;
+                }
+            }
+        }
+
         z8_bird_caseb_veto_in_t vin;
         vin.subj_veto_en   = ((cf & Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO) != 0u) ? 1u : 0u;
-        vin.c2_fresh_real  = (age <= max_age && (mb.flags & Z8_BHAF_FLAG_HOLD_ONLY) == 0u) ? 1u : 0u;
-        vin.c2_has_primary = ((mb.flags & Z8_BHAF_FLAG_HAS_PRIMARY) != 0u) ? 1u : 0u;
+        vin.c2_fresh_real  = (e0_in_c2_crop && age <= max_age && (mb.flags & Z8_BHAF_FLAG_HOLD_ONLY) == 0u) ? 1u : 0u;
+        /* k6 Fix 5: require Z8_BHAF_FLAG_C2_CONFIRMED_PRIM so IPU0-only detections with Core 2 empty
+         * NEVER falsely set c2_fresh_pos=1 or farm cstk>=2 immunity! */
+        vin.c2_has_primary = ((mb.flags & Z8_BHAF_FLAG_C2_CONFIRMED_PRIM) != 0u) ? 1u : 0u;
         vin.cstk_in        = st->_pad_fsm[0];
         vin.c2_top_score   = mb.c2_top_score;
         vin.head_conf      = head_conf;
@@ -1152,6 +1254,23 @@ uint32_t z8_bhaf_b1_apply_with_state(
 
         z8_bird_caseb_veto_out_t vout;
         z8_bird_caseb_veto_step(&vin, &vout);
+
+        /* k7 Fix 3: Large close-up bird dual-part protection (v5 misses 22.8% of >=240px birds!).
+         * Require BOTH large Body (>=120 px @ >=840) AND valid Head (>=800), OR giant close-up
+         * Head (>=90 px @ >=880) so close-up trunks/dogs/kites stay 100% vetoed while real giant
+         * birds are never falsely cleared when Core 2 v5 drops out on feathers! */
+        int32_t bw384 = bird_body ? (((int32_t)bird_body->w * 384 + (fw >> 1)) / fw) : 0;
+        int32_t bh256 = bird_body ? (((int32_t)bird_body->h * 256 + (fh >> 1)) / fh) : 0;
+        int32_t hw384 = bird_head ? (((int32_t)bird_head->w * 384 + (fw >> 1)) / fw) : 0;
+        int32_t hh256 = bird_head ? (((int32_t)bird_head->h * 256 + (fh >> 1)) / fh) : 0;
+        int32_t body_span384 = bh_max32(bw384, bh256);
+        int32_t head_span384 = bh_max32(hw384, hh256);
+        int large_bird_dual_part =
+            ((body_span384 >= 120 && body_conf >= 840 && bird_head != (z8_af_subject_part_t *)0 && head_conf >= 800) ||
+             (head_span384 >= 90  && head_conf >= 880)) ? 1 : 0;
+        if (large_bird_dual_part && vout.veto_subject != 0u) {
+            vout.veto_subject = 0u;
+        }
 
         int c2_fresh_real   = (int)vin.c2_fresh_real;
         int c2_fresh_pos    = (int)vout.c2_fresh_pos;
@@ -1212,6 +1331,10 @@ uint32_t z8_bhaf_b1_apply_with_state(
                     int32_t bdy = bh_abs32((int32_t)ep->cy - (int32_t)bird_body->cy);
                     if (bdx > ((int32_t)bird_body->w >> 1) + 8 || bdy > ((int32_t)bird_body->h >> 1) + 8) {
                         strict_eye_bad = 1;
+                    } else if (body_span384 >= 110 && (mb.flags & Z8_BHAF_FLAG_HAS_HEAD) == 0u) {
+                        /* k7 Fix 2: On large close-up birds (>=110 px) with NO Head box at all,
+                         * reject body-only feather eyes and fall back cleanly to Body! */
+                        strict_eye_bad = 1;
                     }
                 }
                 /* j7 fix #2: Match strict_eye age window to c2_fresh_real (<=max_age) instead of hardcoded <=2 */
@@ -1229,7 +1352,8 @@ uint32_t z8_bhaf_b1_apply_with_state(
                         }
                     }
                 }
-                if ((mb.flags & Z8_BHAF_FLAG_XED_VETO_EYE) != 0u || geom_bad || strict_eye_bad) {
+                /* k6 Fix 3b: XED_VETO_EYE only applies when e0 actually fell inside Core 2's crop! */
+                if ((e0_in_c2_crop && (mb.flags & Z8_BHAF_FLAG_XED_VETO_EYE) != 0u) || geom_bad || strict_eye_bad) {
                     e0->eye_left.detect_status  = 8u;
                     e0->eye_right.detect_status = 8u;
                     if (bird_head_slot >= 0)      *io_final_slot = bird_head_slot;
@@ -1257,13 +1381,20 @@ uint32_t z8_bhaf_b1_apply_with_state(
                 (mb.flags & Z8_BHAF_FLAG_HAS_EYE) != 0u &&
                 (mb.flags & Z8_BHAF_FLAG_HOLD_ONLY) == 0u &&
                 mb.eye_w > 0 && mb.eye_h > 0 && age <= (pan_now ? 3 : 4)) {
-                z8_af_subject_part_t *sp = (cur_slot == 0) ? &e0->face
-                                         : (cur_slot == 1) ? &e0->head : &e0->body;
+                /* k7 Fix 2: Anchor Eye Refine strictly to bird_head when present; on large birds
+                 * (>=110 px) without bird_head, require Core 2 HAS_HEAD so feather spots on a
+                 * giant torso never hijack Eye AF! */
+                int allow_refine = (bird_head != (z8_af_subject_part_t *)0 ||
+                                    body_span384 < 110 ||
+                                    (mb.flags & Z8_BHAF_FLAG_HAS_HEAD) != 0u) ? 1 : 0;
+                z8_af_subject_part_t *sp = bird_head ? bird_head
+                                         : ((cur_slot == 0) ? &e0->face
+                                         :  (cur_slot == 1) ? &e0->head : &e0->body);
                 int32_t ecx = ((int32_t)mb.eye_cx * fw + 192) / 384;
                 int32_t ecy = ((int32_t)mb.eye_cy * fh + 128) / 256;
                 int32_t dx = bh_abs32(ecx - (int32_t)sp->cx);
                 int32_t dy = bh_abs32(ecy - (int32_t)sp->cy);
-                if (sp->w > 0 && sp->h > 0 &&
+                if (allow_refine && sp->w > 0 && sp->h > 0 &&
                     dx <= ((int32_t)sp->w * 5) / 8 + 12 &&
                     dy <= ((int32_t)sp->h * 5) / 8 + 12) {
                     int is_r = ((mb.flags & Z8_BHAF_FLAG_RIGHT_EYE) != 0u);
@@ -1284,7 +1415,13 @@ uint32_t z8_bhaf_b1_apply_with_state(
             }
         }
 
-        /* Panasonic S5 Adaptive AF Zone + 14x14 Tiny-Eye Floor emitting SKIP_DOWNSTREAM_SHRINK */
+        /* Panasonic S5 Adaptive AF Zone + 14x14 Tiny-Eye Floor emitting SKIP_DOWNSTREAM_SHRINK.
+         * k7 Fix 1:
+         *   - NEVER let a tiny eye/sub-head mb.af_w overwrite a large Head/Body box! Only apply
+         *     mb.af_w/h when mb.part_type matches the same part tier (Head<->Head or Body<->Body)
+         *     and never crush sp below 0.72x of its original size.
+         *   - ALWAYS emit Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK once AF_ZONE shrinks sp so Hook B1
+         *     NEVER double-shrinks Body by 68% on top of 75%! */
         if ((cf & Z8_BHAF_CTRL_ALLOW_AF_ZONE) != 0u) {
             int32_t fs = *io_final_slot;
             if (fs == 0 || fs == 1 || fs == 5) {
@@ -1292,13 +1429,17 @@ uint32_t z8_bhaf_b1_apply_with_state(
                 int32_t min_d = (18 * fw + 192) / 384;
                 int32_t thr_d = (28 * fw + 192) / 384;
                 if (sp->w >= thr_d && sp->h >= thr_d) {
-                    int32_t zw = bh_clamp32(((int32_t)sp->w * 192 + 128) >> 8, min_d, fw);
-                    int32_t zh = bh_clamp32(((int32_t)sp->h * 192 + 128) >> 8, min_d, fh);
-                    if ((mb.flags & Z8_BHAF_FLAG_HAS_AF_ZONE) != 0u && mb.af_w > 0 && mb.af_h > 0) {
+                    int32_t fl_w = bh_max32(min_d, ((int32_t)sp->w * 184 + 128) >> 8); /* >= 72% floor */
+                    int32_t fl_h = bh_max32(min_d, ((int32_t)sp->h * 184 + 128) >> 8);
+                    int32_t zw = bh_clamp32(((int32_t)sp->w * 192 + 128) >> 8, fl_w, fw);
+                    int32_t zh = bh_clamp32(((int32_t)sp->h * 192 + 128) >> 8, fl_h, fh);
+                    int same_tier = ((fs == bird_head_slot && mb.part_type == 1u) ||
+                                     (fs == bird_body_slot && mb.part_type == 0u)) ? 1 : 0;
+                    if (same_tier && (mb.flags & Z8_BHAF_FLAG_HAS_AF_ZONE) != 0u && mb.af_w > 0 && mb.af_h > 0) {
                         int32_t mzw = ((int32_t)mb.af_w * fw + 192) / 384;
                         int32_t mzh = ((int32_t)mb.af_h * fh + 128) / 256;
-                        if (mzw >= min_d && mzw < zw) zw = mzw;
-                        if (mzh >= min_d && mzh < zh) zh = mzh;
+                        if (mzw >= fl_w && mzw < zw) zw = mzw;
+                        if (mzh >= fl_h && mzh < zh) zh = mzh;
                     }
                     if (zw < sp->w || zh < sp->h) {
                         sp->w = (int16_t)zw; sp->h = (int16_t)zh;
@@ -1306,7 +1447,8 @@ uint32_t z8_bhaf_b1_apply_with_state(
                                          __atomic_load_n((const uint32_t *)&st->b1_afzone_hits, __ATOMIC_RELAXED) + 1u,
                                          __ATOMIC_RELAXED);
                         act_bits |= (1u << 30);
-                        ret_flags |= (Z8_BHAF_B1_RET_MUTATED | Z8_BHAF_B1_RET_AFZONE_SHRUNK);
+                        ret_flags |= (Z8_BHAF_B1_RET_MUTATED | Z8_BHAF_B1_RET_AFZONE_SHRUNK |
+                                      Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK);
                     }
                 }
             } else if (fs == 2 || fs == 3) {
@@ -1812,15 +1954,17 @@ void z8_bhaf_poll_hil_arm(void) {
         }
     }
 
-    /* Native Page 0x5D5 menu-driven Core 2 HD Sub-NPU sync (when no lab M1DIAG.REQ override) */
+    /* Native Page 0x5D5 menu-driven Core 2 HD Sub-NPU sync (when no lab M1DIAG.REQ override).
+     * k6 Fix 8: store (mep, mode) in dedicated last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX]
+     * instead of _pad_fsm[1..2], which Hook B1 overwrites with empty_streak=0 on every bird frame! */
     if (nfc_ready) {
         uint32_t c2w = __atomic_load_n(&nfc->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
         if ((c2w & Z8_NF_C2_BIT_REQ_OVRD) == 0u) {
             uint8_t mep  = (uint8_t)z8_nf_c2_word_epoch(c2w);
             uint8_t mode = (uint8_t)z8_nf_c2_word_mode(c2w);
-            if (mep != st->_pad_fsm[1] || mode != st->_pad_fsm[2]) {
-                st->_pad_fsm[1] = mep;
-                st->_pad_fsm[2] = mode;
+            uint32_t want_sync = ((uint32_t)mep & 0xFFu) | (((uint32_t)mode & 0xFFu) << 8) | (1u << 16);
+            if (st->last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX] != want_sync) {
+                st->last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX] = want_sync;
                 bh_apply_menu_c2_mode(st, (uint32_t)mode);
             }
         }
@@ -1890,25 +2034,38 @@ static uint32_t bh_collect_ipu_bird_dets(
     static const uint8_t k_cids[4] = {
         Z8_BHAF_CLS_BODY, Z8_BHAF_CLS_HEAD, Z8_BHAF_CLS_LEYE, Z8_BHAF_CLS_REYE
     };
-    for (uint32_t g = 0u; g < Z8_MAX_GROUPS && n < max_out; ++g) {
-        const z8_subject_group_t *grp = &db->groups[g];
-        if (grp->state != Z8_SUBJ_STATE_ACTIVE || grp->all_parts_expired != 0u || grp->group_id < 0) continue;
-        for (uint32_t k = 0u; k < 4u && n < max_out; ++k) {
-            int8_t slot = grp->part_slot[k_cats[k]];
-            if (slot < 0 || slot >= (int8_t)Z8_MAX_PARTS_PER_CAT) continue;
-            const z8_subject_part_t *p = &db->banks[k_cats[k]].parts[(uint32_t)slot];
-            if (p->state != Z8_SUBJ_STATE_ACTIVE || p->expired_flag != 0u) continue;
-            z8_rect16_t r = z8_part_get_rect(p);
-            if (r.w <= 0 || r.h <= 0) continue;
-            int32_t sc = bh_clamp32(p->confidence_score, 0, 1000);
-            out[n].cx     = (int16_t)bh_clamp32(((int32_t)r.x * 384) / cv_w, 0, 383);
-            out[n].cy     = (int16_t)bh_clamp32(((int32_t)r.y * 256) / cv_h, 0, 255);
-            out[n].w      = (int16_t)bh_clamp32(((int32_t)r.w * 384) / cv_w, 2, 384);
-            out[n].h      = (int16_t)bh_clamp32(((int32_t)r.h * 256) / cv_h, 2, 256);
-            out[n].score  = (uint16_t)sc;
-            out[n].cls_id = k_cids[k];
-            out[n].src    = 0u;
-            n++;
+    int32_t pri_gid = -1;
+    const volatile uint32_t *zsp_p = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A11725000);
+    if (zsp_p[0] == 0x3150535Au) pri_gid = (int32_t)zsp_p[0x40u / 4u];
+    if (pri_gid < 0) {
+        const volatile Z8AfB1State *b1p = (const volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
+        if (b1p && b1p->magic == Z8_AF_B1_MAGIC && b1p->bias_gid >= 0) pri_gid = b1p->bias_gid;
+    }
+    /* Pass 0: emit locked primary bird first so multi-bird flocks never truncate it; Pass 1: remaining birds */
+    for (uint32_t pass = 0u; pass < 2u && n < max_out; ++pass) {
+        if (pass == 0u && pri_gid < 0) continue;
+        for (uint32_t g = 0u; g < Z8_MAX_GROUPS && n < max_out; ++g) {
+            const z8_subject_group_t *grp = &db->groups[g];
+            if (grp->state != Z8_SUBJ_STATE_ACTIVE || grp->all_parts_expired != 0u || grp->group_id < 0) continue;
+            if (pass == 0u && grp->group_id != pri_gid) continue;
+            if (pass == 1u && grp->group_id == pri_gid) continue;
+            for (uint32_t k = 0u; k < 4u && n < max_out; ++k) {
+                int8_t slot = grp->part_slot[k_cats[k]];
+                if (slot < 0 || slot >= (int8_t)Z8_MAX_PARTS_PER_CAT) continue;
+                const z8_subject_part_t *p = &db->banks[k_cats[k]].parts[(uint32_t)slot];
+                if (p->state != Z8_SUBJ_STATE_ACTIVE || p->expired_flag != 0u) continue;
+                z8_rect16_t r = z8_part_get_rect(p);
+                if (r.w <= 0 || r.h <= 0) continue;
+                int32_t sc = bh_clamp32(p->confidence_score, 0, 1000);
+                out[n].cx     = (int16_t)bh_clamp32(((int32_t)r.x * 384) / cv_w, 0, 383);
+                out[n].cy     = (int16_t)bh_clamp32(((int32_t)r.y * 256) / cv_h, 0, 255);
+                out[n].w      = (int16_t)bh_clamp32(((int32_t)r.w * 384) / cv_w, 2, 384);
+                out[n].h      = (int16_t)bh_clamp32(((int32_t)r.h * 256) / cv_h, 2, 256);
+                out[n].score  = (uint16_t)sc;
+                out[n].cls_id = k_cids[k];
+                out[n].src    = 0u;
+                n++;
+            }
         }
     }
     return n;
@@ -2166,6 +2323,67 @@ int z8_bhaf_worker_tick(void) {
         st->reserved_tail[Z8_BHAF_RT_ZOOM_Q8] = (uint32_t)((384u * 256u) / (uint32_t)cw);
     } else {
         z8_bhaf_select_hd_crop((z8_bhaf_state_t *)(uintptr_t)st, &cx0, &cy0, &cw, &ch);
+        /* Multi-bird primary anchor: keep Core 2's HD crop centered on the currently locked
+         * primary bird (ZSP1 active_gid / AFB1 bias_gid) instead of drifting to another bird! */
+        if ((st->ctrl_flags & Z8_BHAF_CTRL_FULL_1X) == 0u) {
+            int32_t pri_gid = -1;
+            const volatile uint32_t *zsp_p = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A11725000);
+            if (zsp_p[0] == 0x3150535Au) {
+                pri_gid = (int32_t)zsp_p[0x40u / 4u];
+            }
+            if (pri_gid < 0) {
+                const volatile Z8AfB1State *b1p = (const volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
+                if (b1p && b1p->magic == Z8_AF_B1_MAGIC && b1p->bias_gid >= 0) {
+                    pri_gid = b1p->bias_gid;
+                }
+            }
+            if (pri_gid >= 0 && pri_gid < (int32_t)Z8_MAX_GROUPS) {
+                uint64_t db_r0 = *(const volatile uint64_t *)(uintptr_t)Z8_DRAM_SUBJECT_DB_PTR;
+                if (db_r0 >= UINT64_C(0x0E00000000) && db_r0 < UINT64_C(0x0E80000000)) db_r0 -= UINT64_C(0x400000000);
+                if (db_r0 >= UINT64_C(0x0A00000000) && db_r0 < UINT64_C(0x0A80000000)) {
+                    const z8_subject_db_t *db0 = (const z8_subject_db_t *)(uintptr_t)db_r0;
+                    for (uint32_t g = 0u; g < Z8_MAX_GROUPS; ++g) {
+                        const z8_subject_group_t *grp = &db0->groups[g];
+                        if (grp->state != Z8_SUBJ_STATE_ACTIVE || grp->all_parts_expired != 0u || grp->group_id != pri_gid) continue;
+                        z8_rect16_t pr = { 0, 0, 0, 0 };
+                        int found_p = 0;
+                        int8_t hs = grp->part_slot[Z8_CAT_ANIMAL_HEAD];
+                        int8_t bs = grp->part_slot[Z8_CAT_ANIMAL_ENTIRE];
+                        if (bs >= 0 && bs < (int8_t)Z8_MAX_PARTS_PER_CAT) {
+                            const z8_subject_part_t *bp = &db0->banks[Z8_CAT_ANIMAL_ENTIRE].parts[(uint32_t)bs];
+                            if (bp->state == Z8_SUBJ_STATE_ACTIVE && bp->expired_flag == 0u) {
+                                pr = z8_part_get_rect(bp);
+                                if (pr.w > 0 && pr.h > 0) found_p = 1;
+                            }
+                        }
+                        if (!found_p && hs >= 0 && hs < (int8_t)Z8_MAX_PARTS_PER_CAT) {
+                            const z8_subject_part_t *hp = &db0->banks[Z8_CAT_ANIMAL_HEAD].parts[(uint32_t)hs];
+                            if (hp->state == Z8_SUBJ_STATE_ACTIVE && hp->expired_flag == 0u) {
+                                pr = z8_part_get_rect(hp);
+                                if (pr.w > 0 && pr.h > 0) found_p = 1;
+                            }
+                        }
+                        if (found_p && cv_w > 0 && cv_h > 0) {
+                            int32_t pcx = bh_clamp32(((int32_t)pr.x * 384) / cv_w, 0, 383);
+                            int32_t pcy = bh_clamp32(((int32_t)pr.y * 256) / cv_h, 0, 255);
+                            int32_t pw  = bh_clamp32(((int32_t)pr.w * 384) / cv_w, 8, 384);
+                            int32_t ph  = bh_clamp32(((int32_t)pr.h * 256) / cv_h, 8, 256);
+                            if (pcx < cx0 + 24 || pcx > cx0 + cw - 24 ||
+                                pcy < cy0 + 16 || pcy > cy0 + ch - 16 ||
+                                pw * 4 > cw * 3 || ph * 4 > ch * 3) {
+                                int32_t need_w = bh_max32(192, (bh_max32(pw, (ph * 3) / 2) * 9) / 4);
+                                if (need_w > 384) need_w = 384;
+                                cw = need_w & ~1;
+                                ch = bh_clamp32(((cw * 2) / 3 + 1) & ~1, 128, 256);
+                                cx0 = bh_clamp32(pcx - (cw >> 1), 0, 384 - cw) & ~1;
+                                cy0 = bh_clamp32(pcy - (ch >> 1), 0, 256 - ch) & ~1;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
     }
     st->last_crop_x0 = (uint32_t)cx0;
     st->last_crop_y0 = (uint32_t)cy0;

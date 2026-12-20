@@ -1878,18 +1878,26 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
 #endif
     int active_is_live = (active_ci >= 0 && cands[active_ci].all_expired == 0u);
 
-    /* Separate genuine camera reframe pan from smooth follow-panning on People/Vehicles
-     * (preserving 0-delay whip-pan handoff on Animal L2T1 traces when gyro == Z8_GYRO_STATE_PAN!) */
-    int is_animal_whip = (st->active_family == (uint32_t)Z8_POL_FAM_ANIMAL && gyro == Z8_GYRO_STATE_PAN);
+    /* Separate genuine camera reframe pan from smooth follow-panning AND Nikon Z8's
+     * stationary/AF-ON gyro==1 false-PAN reading:
+     *   - Only allow bird whip-pan bypass when the locked bird is actually leaving center
+     *     (or already absent), so multi-bird scenes keep full stickiness when steady! */
+    int is_animal_whip = 0;
     int pan_reframe = pan_detected;
-    if (pan_detected && !is_animal_whip && active_is_live && st->active_seen_frames >= 5u) {
+    if (pan_detected && active_is_live && st->active_seen_frames >= 5u) {
         const pol_cand_t *ac = &cands[active_ci];
         int sp_entering = (stock_pri_ci >= 0 && stock_pri_ci != active_ci &&
                            cands[stock_pri_ci].has_prev != 0u &&
                            cands[stock_pri_ci].dist_q12 + 32 < (int32_t)cands[stock_pri_ci].prev_dist_q12);
         int leaving_center = (ac->dist_q12 > 1050 && ac->dist_q12 > st->track_last_dist_q12 + 24) ||
                              (sp_entering && ac->dist_q12 > 460 && ac->dist_q12 > st->track_last_dist_q12 + 32);
-        if (!leaving_center) pan_reframe = 0;
+        if (!leaving_center) {
+            pan_reframe = 0;
+        } else if (st->active_family == (uint32_t)Z8_POL_FAM_ANIMAL && gyro == Z8_GYRO_STATE_PAN) {
+            is_animal_whip = 1;
+        }
+    } else if (st->active_family == (uint32_t)Z8_POL_FAM_ANIMAL && gyro == Z8_GYRO_STATE_PAN && !active_is_live) {
+        is_animal_whip = 1;
     }
 
     int32_t best_ci = -1;
@@ -2389,6 +2397,16 @@ static uint8_t pol_on_commit_core(z8_subject_policy_state_t *st, z8_commit_ctx_t
                 req_margin = base_margin + (anat_head_hold ? 32u : 20u);
                 req_confirm = st->decoy_confirm_frames ? st->decoy_confirm_frames : Z8_POL_DEF_DECOY_CONFIRM;
                 if (anat_head_hold && req_confirm < 18u) req_confirm = 18u;
+            }
+
+            /* Multi-bird flock stability: when locked onto an in-frame bird and another bird
+             * challenges without a genuine reframe, enforce >=30% margin and >=6 frames (~200 ms)
+             * confirmation so the AF box never ping-pongs randomly across a flock. */
+            if (!reframe_intent && !in_af_preempt && !prof_upgrade && !near_border &&
+                cur->family == (uint32_t)Z8_POL_FAM_ANIMAL &&
+                chl->family == (uint32_t)Z8_POL_FAM_ANIMAL) {
+                if (req_margin < 30u) req_margin = 30u;
+                if (req_confirm < 6u) req_confirm = 6u;
             }
 
             /* Never relax a decoy/occluder guard, explicit reframe or category change. */

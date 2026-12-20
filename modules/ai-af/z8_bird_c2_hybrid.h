@@ -69,6 +69,17 @@ extern "C" {
 #define Z8_BHAF_FLAG_POST_OCCL_RAMP         (1u << 11) /* Post-occlusion lower-zoom re-acquire ramp    */
 #define Z8_BHAF_FLAG_EYE_TO_HEAD_FALLBACK   (1u << 12) /* Clean TRACK_EYE -> TRACK_HEAD fallback       */
 #define Z8_BHAF_FLAG_DEPTH_FREEZE           (1u << 13) /* Freeze depth EMA during hold/occlusion       */
+#define Z8_BHAF_FLAG_C2_CONFIRMED_PRIM      (1u << 14) /* Core 2 itself detected/corroborated primary  */
+
+/* Dedicated slot indices inside z8_bhaf_state_t.last_coarse_head_sample[4]:
+ *   [0] = Menu sync latch: (mep & 0xFFu) | ((mode & 0xFFu) << 8) | (1u << 16)
+ *         (MUST NEVER alias st->_pad_fsm[0..1], which Hook B1 owns for cstk & empty_streak!)
+ *   [2] = (crop_x0 & 0xFFFFu) | ((crop_y0 & 0xFFFFu) << 16)
+ *   [3] = (crop_w  & 0xFFFFu) | ((crop_h  & 0xFFFFu) << 16)
+ * Published inside the mbox seqlock odd-to-even window so Hook B1 reads zero-tear crop ROI. */
+#define Z8_BHAF_MENU_SYNC_IDX               0u
+#define Z8_BHAF_PUB_CROP_XY_IDX             2u
+#define Z8_BHAF_PUB_CROP_WH_IDX             3u
 
 /* Hook B1 z8_bhaf_b1_apply() return bitmask */
 #define Z8_BHAF_B1_RET_MUTATED              (1u << 0)

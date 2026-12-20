@@ -725,6 +725,29 @@ static void test_face_reg_bugfixes_and_batch(void) {
             assert(q.view.boxes[0].w==(reject?75:50));
         }
 
+        /* DSC_0630 regression: left-to-right spatial order preserved, but initial sel
+         * defaults to the largest face (real face 133x133 over small left 62x62), and
+         * both Left/Right and Up/Down cycle cleanly in PBF_SELECT. */
+        {
+            Z8Pbf q=p;
+            q.view.image=im;
+            q.view.boxes[0]=(Z8PbfBox){250,171,133,133};
+            q.view.boxes[1]=(Z8PbfBox){268,65,62,62};
+            z8_pbf_finish(&q,1,2);
+            assert(z8_pbf_advance(&q,100,media_ep,1,1100)==1 && q.job==PBJ_LOAD);
+            q.job=PBJ_REPLY; q.result=0;
+            assert(z8_pbf_advance(&q,100,media_ep,1,1200)==1 && q.job==PBJ_QUEUE);
+            q.job=PBJ_REPLY; q.result=0;
+            assert(z8_pbf_advance(&q,100,media_ep,1,1300)==1);
+            assert(q.visible==PBF_SELECT && q.view.count==2);
+            assert(q.view.boxes[0].w==62 && q.view.boxes[1].w==133);
+            assert(q.view.sel==1u);
+            q.armed=PBF_SELECT; q.event=PBK_UP;
+            assert(z8_pbf_advance(&q,100,media_ep,1,1400)==1 && q.view.sel==0u);
+            q.armed=PBF_SELECT; q.event=PBK_DOWN;
+            assert(z8_pbf_advance(&q,100,media_ep,1,1500)==1 && q.view.sel==1u);
+        }
+
         /* Simulate save completion of sample 1/4 -> PBF_DONE with batch_cont=1 */
         p.view.phase = PBF_SAVING;
         p.gen = 10u; p.vgen = 20u; p.person = 1u; p.pose = 0u;

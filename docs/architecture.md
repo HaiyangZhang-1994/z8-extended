@@ -9,11 +9,11 @@ z8-extended/
 └── compat/nfp/         # External non-fork compatibility adapter & packager for upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2
 ```
 
-## Disjoint ROM Bank Allocation (`MAIN` Base `0x40160000`, `C 4.71` / `04.71.p2`)
+## Disjoint ROM Bank Allocation (`MAIN` Base `0x40160000`, `C 4.71` / `04.71.p3`)
 
 Every module and optional external compatibility layer owns strictly non-overlapping ROM caves enforced by `core/pipeline/registry.py`, `core/pipeline/builder.py`, and `verify.py`.
 
-In `C 4.71` (`04.71.p2`), **`+118.75 KiB`** of additional zero-collision ROM capacity is unlocked across **9 `reserve_*` banks** while strictly guarding the NFP Log recording workspace:
+In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM capacity is unlocked across **9 `reserve_*` banks** while strictly guarding the NFP Log recording workspace:
 
 - **CJK Font Tail Trim (`reserve_font_a/b`, 44.0 KiB)**: Reclaims unused trailing padding from `cjk_ext_1` (`0x4094B000..0x40951000`, `24.0 KiB`) and `cjk_ext_2` (`0x40BFB000..0x40C00000`, `20.0 KiB`).
 - **6 Duplicate Language Table Sharing (`share_tables.py` → `reserve_lang_a/b/c`)**: Deduplicates 6 byte-identical stock language tables (`DUP = 25, 28, 29, 30, 31, 35`) by redirecting their table/data descriptors to language `0` after verifying exact content parity across both stock and NFP builds, reclaiming `reserve_lang_a` (`0x40ACFB00..0x40AD2E00`, `12.75 KiB`), `reserve_lang_b` (`0x40AD9400..0x40ADD000`, `15.0 KiB` inside the `0x40AD9400..0x40AE6000` shared span), and `reserve_lang_c` (`0x40AEF900..0x40AF2C00`, `12.75 KiB`).

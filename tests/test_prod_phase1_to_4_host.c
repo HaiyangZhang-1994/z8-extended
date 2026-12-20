@@ -336,6 +336,10 @@ static void test_bird_async_and_auto_hd_56ch(void) {
     pkt_twig.entries[0].eye_right.cx = 264; pkt_twig.entries[0].eye_right.cy = 84;
     pkt_twig.entries[0].eye_right.w = 10;   pkt_twig.entries[0].eye_right.h = 10;
     pkt_twig.entries[0].eye_right.conf = 860;
+    /* Move Core 2 crop over (260,90) so e0_in_c2_crop==1 before testing B1 StrictEye-Twig */
+    st_v5.last_crop_x0 = 160u; st_v5.last_crop_y0 = 32u; st_v5.last_crop_w = 192u; st_v5.last_crop_h = 128u;
+    st_v5.last_coarse_head_sample[Z8_BHAF_PUB_CROP_XY_IDX] = (160u & 0xFFFFu) | ((32u & 0xFFFFu) << 16);
+    st_v5.last_coarse_head_sample[Z8_BHAF_PUB_CROP_WH_IDX] = (192u & 0xFFFFu) | ((128u & 0xFFFFu) << 16);
     st_v5.mbox.flags = 0u; /* Clear XED flag to test B1 StrictEye-Twig independently */
     st_v5.mbox.c2_top_score = 320u;
     int32_t twig_slot = 3;
@@ -690,10 +694,13 @@ static void test_j3_subj_veto_and_fc2z_b1_bridge(void) {
             memset(f1_ipu, 0, sizeof(f1_ipu));
             f1_ipu[0].cx = 300; f1_ipu[0].cy = 180; f1_ipu[0].w = 34; f1_ipu[0].h = 28;
             f1_ipu[0].score = 760u; f1_ipu[0].cls_id = Z8_BHAF_CLS_BODY;
-            /* Frame 1: candidate at (300,180) is outside initial [0,0,192,128] patrol ROI -> AF-ON fast-locks & steers next_crop */
+            /* Frame 1 (k6 Fix 6c): mid-score 760 outside [0,0,192,128] patrol ROI steers next_crop
+             * onto (300,180) for 1-frame HD verify without emitting an unverified Frame-1 primary! */
             z8_bhaf_fuse_and_publish(&st_t14, f1_ipu, 1u, NULL, 0u, 800u, 1u /* af_on */, 128u, 0);
-            assert((st_t14.mbox.flags & Z8_BHAF_FLAG_HAS_PRIMARY) != 0u);
+            assert((st_t14.mbox.flags & Z8_BHAF_FLAG_HAS_PRIMARY) == 0u);
+            assert((st_t14.mbox.flags & Z8_BHAF_FLAG_C2_CONFIRMED_PRIM) == 0u);
             assert(st_t14.bafsm.next_crop_valid != 0u);
+            assert(st_t14.bafsm.next_crop_x0 <= 300 && st_t14.bafsm.next_crop_x0 + st_t14.bafsm.next_crop_w >= 300);
 
             /* Frame 2: Core 2 zoomed HD crop now covers (300,180) and sees NO bird (c2_top_score = 480 < 550) */
             st_t14.last_crop_x0 = (uint32_t)st_t14.bafsm.next_crop_x0;
@@ -701,6 +708,11 @@ static void test_j3_subj_veto_and_fc2z_b1_bridge(void) {
             st_t14.last_crop_w  = (uint32_t)st_t14.bafsm.next_crop_w;
             st_t14.last_crop_h  = (uint32_t)st_t14.bafsm.next_crop_h;
             z8_bhaf_state_t st_b1 = st_t14;
+            /* Refresh pub_crop to match st_b1's new zoomed ROI (300,180) */
+            st_b1.last_coarse_head_sample[Z8_BHAF_PUB_CROP_XY_IDX] =
+                (st_b1.last_crop_x0 & 0xFFFFu) | ((st_b1.last_crop_y0 & 0xFFFFu) << 16);
+            st_b1.last_coarse_head_sample[Z8_BHAF_PUB_CROP_WH_IDX] =
+                (st_b1.last_crop_w  & 0xFFFFu) | ((st_b1.last_crop_h  & 0xFFFFu) << 16);
             st_b1.mbox.frame_id = 801u;
             st_b1.mbox.flags = 0u; /* Core 2 fresh negative */
             st_b1.mbox.c2_top_score = 480u; /* Previously leaked via >=400 allow_strong_bypass backdoor! */
@@ -721,7 +733,8 @@ static void test_j3_subj_veto_and_fc2z_b1_bridge(void) {
             assert((brc & Z8_BHAF_B1_RET_EYE_VETOED) != 0u && bslot == -1 && bpkt.entries[0].priority_inv == 2u);
 
             /* Confirmed bird at exact cstk == 2 (2 Core-2 positive frames) MUST survive 1-frame occlusion! */
-            st_b1.mbox.flags = Z8_BHAF_FLAG_HAS_PRIMARY; st_b1.mbox.c2_top_score = 780u;
+            st_b1.mbox.flags = Z8_BHAF_FLAG_HAS_PRIMARY | Z8_BHAF_FLAG_C2_CONFIRMED_PRIM;
+            st_b1.mbox.c2_top_score = 780u;
             for (int k = 0; k < 2; ++k) {
                 bpkt.entries[0].priority_inv = 0u;
                 bpkt.entries[0].head.detect_status = 1u; bpkt.entries[0].head.conf = 760;
@@ -736,6 +749,112 @@ static void test_j3_subj_veto_and_fc2z_b1_bridge(void) {
             bslot = 1;
             brc = z8_bhaf_b1_apply_with_state(&st_b1, &bpkt, &bslot, 384, 256, 803u, 0, 1u);
             assert(bslot == 1 && bpkt.entries[0].priority_inv == 0u && st_b1._pad_fsm[0] == 1u);
+
+            /* (g) k6 Fix 5: IPU0-only high-score (880) at 1x with Core 2 empty (nc_raw=0, c2_top=0)
+             * MUST set HAS_PRIMARY=1 yet C2_CONFIRMED_PRIM=0 -> Hook B1 MUST NOT increment cstk
+             * and MUST veto the uncorroborated subject! */
+            z8_bhaf_state_t st_k6;
+            memset(&st_k6, 0, sizeof(st_k6));
+            st_k6.magic = Z8_BHAF_MAGIC; st_k6.version = Z8_BHAF_VERSION; st_k6.active = 1u;
+            st_k6.ctrl_flags = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_ALLOW_XED | Z8_BHAF_CTRL_EYE_VETO_V2 |
+                               Z8_BHAF_CTRL_STRICT_EYE | Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
+            st_k6.last_crop_x0 = 0u; st_k6.last_crop_y0 = 0u; st_k6.last_crop_w = 384u; st_k6.last_crop_h = 256u;
+            z8_bhaf_det_t ipu_hi[1];
+            memset(ipu_hi, 0, sizeof(ipu_hi));
+            ipu_hi[0].cx = 160; ipu_hi[0].cy = 120; ipu_hi[0].w = 36; ipu_hi[0].h = 30;
+            ipu_hi[0].score = 880u; ipu_hi[0].cls_id = Z8_BHAF_CLS_BODY;
+            z8_bhaf_fuse_and_publish(&st_k6, ipu_hi, 1u, NULL, 0u, 900u, 1u, 128u, 0);
+            assert((st_k6.mbox.flags & Z8_BHAF_FLAG_HAS_PRIMARY) != 0u);
+            assert((st_k6.mbox.flags & Z8_BHAF_FLAG_C2_CONFIRMED_PRIM) == 0u);
+            assert(st_k6.mbox.c2_top_score == 0u);
+            z8_af_subject_packet_t fpkt;
+            memset(&fpkt, 0, sizeof(fpkt));
+            fpkt.entry_count = 1u;
+            fpkt.entries[0].subject_type = 1u; fpkt.entries[0].aux_code = 2u;
+            fpkt.entries[0].head.detect_status = 1u; fpkt.entries[0].head.cx = 160; fpkt.entries[0].head.cy = 120;
+            fpkt.entries[0].head.w = 36; fpkt.entries[0].head.h = 30; fpkt.entries[0].head.conf = 880;
+            fpkt.entries[0].face.detect_status = 8u; fpkt.entries[0].body.detect_status = 8u;
+            fpkt.entries[0].eye_left.detect_status = 8u; fpkt.entries[0].eye_right.detect_status = 8u;
+            int32_t fslot = 1;
+            uint32_t frc = z8_bhaf_b1_apply_with_state(&st_k6, &fpkt, &fslot, 384, 256, 901u, 0, 1u);
+            assert((frc & Z8_BHAF_B1_RET_EYE_VETOED) != 0u && fslot == -1 && st_k6._pad_fsm[0] == 0u);
+
+            /* (h) k6 Fix 3a + 3b: Synchronized pub_crop + out-of-crop XED_VETO_EYE protection!
+             * Frame N published from crop=(192,0,192,128) with c2=0 & XED_VETO_EYE; CPU1 already
+             * moved st.last_crop_* to (0,0,192,128) for Frame N+1! Primary Bird A at (80,120) on
+             * Eye (slot 2) MUST be recognized as OUTSIDE pub_crop -> NEVER vetoed by Case B OR XED! */
+            z8_bhaf_state_t st_sync;
+            memset(&st_sync, 0, sizeof(st_sync));
+            st_sync.magic = Z8_BHAF_MAGIC; st_sync.version = Z8_BHAF_VERSION; st_sync.active = 1u;
+            st_sync.ctrl_flags = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_ALLOW_XED | Z8_BHAF_CTRL_EYE_VETO_V2 |
+                                 Z8_BHAF_CTRL_STRICT_EYE | Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
+            st_sync.last_crop_x0 = 192u; st_sync.last_crop_y0 = 0u;
+            st_sync.last_crop_w  = 192u; st_sync.last_crop_h  = 128u;
+            z8_bhaf_det_t ipu_eye_b[2];
+            memset(ipu_eye_b, 0, sizeof(ipu_eye_b));
+            ipu_eye_b[0].cx = 260; ipu_eye_b[0].cy = 60; ipu_eye_b[0].w = 30; ipu_eye_b[0].h = 26;
+            ipu_eye_b[0].score = 870u; ipu_eye_b[0].cls_id = Z8_BHAF_CLS_BODY;
+            ipu_eye_b[1].cx = 258; ipu_eye_b[1].cy = 55; ipu_eye_b[1].w = 8; ipu_eye_b[1].h = 8;
+            ipu_eye_b[1].score = 860u; ipu_eye_b[1].cls_id = Z8_BHAF_CLS_LEYE;
+            z8_bhaf_fuse_and_publish(&st_sync, ipu_eye_b, 2u, NULL, 0u, 950u, 1u, 128u, 0);
+            st_sync.mbox.flags |= Z8_BHAF_FLAG_XED_VETO_EYE; /* Force XED veto flag from Bird B's crop */
+            /* Simulate async tear: CPU1 moved last_crop_* onto Bird A before Frame N+1 finishes! */
+            st_sync.last_crop_x0 = 0u; st_sync.last_crop_y0 = 0u;
+            st_sync.last_crop_w  = 192u; st_sync.last_crop_h = 128u;
+            z8_af_subject_packet_t apkt;
+            memset(&apkt, 0, sizeof(apkt));
+            apkt.entry_count = 1u;
+            apkt.entries[0].subject_type = 1u; apkt.entries[0].aux_code = 2u;
+            apkt.entries[0].face.detect_status = 1u; apkt.entries[0].face.cx = 80; apkt.entries[0].face.cy = 112;
+            apkt.entries[0].face.w = 28; apkt.entries[0].face.h = 24; apkt.entries[0].face.conf = 890;
+            apkt.entries[0].head.detect_status = 1u; apkt.entries[0].head.cx = 80; apkt.entries[0].head.cy = 120;
+            apkt.entries[0].head.w = 56; apkt.entries[0].head.h = 44; apkt.entries[0].head.conf = 900;
+            apkt.entries[0].eye_left.detect_status = 1u; apkt.entries[0].eye_left.cx = 78; apkt.entries[0].eye_left.cy = 110;
+            apkt.entries[0].eye_left.w = 8; apkt.entries[0].eye_left.h = 8; apkt.entries[0].eye_left.conf = 880;
+            apkt.entries[0].eye_right.detect_status = 8u; apkt.entries[0].body.detect_status = 8u;
+            int32_t aslot = 2;
+            uint32_t arc = z8_bhaf_b1_apply_with_state(&st_sync, &apkt, &aslot, 384, 256, 951u, 0, 1u);
+            assert((arc & Z8_BHAF_B1_RET_EYE_VETOED) == 0u && aslot == 2 && apkt.entries[0].eye_left.detect_status == 1u);
+
+            /* (i) k7 Fixes 1, 2, 3: Large close-up bird (>=120 px) protection!
+             *   1) Dual-part giant bird (Body 160x130 @ 860 + Head 64x56 @ 840) MUST survive v5 empty (c2=0),
+             *      AND AF_ZONE MUST NOT crush Body to tiny 14x14 eye zone AND MUST emit SKIP_DOWNSTREAM_SHRINK!
+             *   2) Headless giant bird (>=110 px) eye MUST be rejected (strict_eye_bad -> fallback to Body)! */
+            z8_bhaf_state_t st_lb;
+            memset(&st_lb, 0, sizeof(st_lb));
+            st_lb.magic = Z8_BHAF_MAGIC; st_lb.version = Z8_BHAF_VERSION; st_lb.active = 1u;
+            st_lb.ctrl_flags = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_ALLOW_XED | Z8_BHAF_CTRL_ALLOW_AF_ZONE |
+                               Z8_BHAF_CTRL_STRICT_EYE | Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
+            st_lb.last_crop_w = 384u; st_lb.last_crop_h = 256u;
+            st_lb.mbox.seq = 2u; st_lb.mbox.frame_id = 1000u; st_lb.mbox.flags = Z8_BHAF_FLAG_HAS_AF_ZONE;
+            st_lb.mbox.part_type = 2u; /* Eye-tier af_zone 14x14 must NOT crush Body! */
+            st_lb.mbox.af_w = 14; st_lb.mbox.af_h = 14; st_lb.mbox.c2_top_score = 0u;
+            z8_af_subject_packet_t lbpkt;
+            memset(&lbpkt, 0, sizeof(lbpkt));
+            lbpkt.entry_count = 1u;
+            lbpkt.entries[0].subject_type = 1u; lbpkt.entries[0].aux_code = 2u;
+            lbpkt.entries[0].face.detect_status = 1u; lbpkt.entries[0].face.cx = 160; lbpkt.entries[0].face.cy = 96;
+            lbpkt.entries[0].face.w = 64; lbpkt.entries[0].face.h = 56; lbpkt.entries[0].face.conf = 840;
+            lbpkt.entries[0].head.detect_status = 1u; lbpkt.entries[0].head.cx = 190; lbpkt.entries[0].head.cy = 140;
+            lbpkt.entries[0].head.w = 160; lbpkt.entries[0].head.h = 130; lbpkt.entries[0].head.conf = 860;
+            lbpkt.entries[0].body.detect_status = 8u;
+            lbpkt.entries[0].eye_left.detect_status = 8u; lbpkt.entries[0].eye_right.detect_status = 8u;
+            int32_t lbslot = 1;
+            uint32_t lbrc = z8_bhaf_b1_apply_with_state(&st_lb, &lbpkt, &lbslot, 384, 256, 1001u, 0, 1u);
+            assert(lbslot == 1 && (lbrc & Z8_BHAF_B1_RET_EYE_VETOED) == 0u);
+            assert((lbrc & Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK) != 0u);
+            assert(lbpkt.entries[0].head.w >= 115 && lbpkt.entries[0].head.h >= 93);
+
+            /* Headless giant bird (>=110 px) false feather eye MUST fall back to Body (slot 1)! */
+            lbpkt.entries[0].face.detect_status = 8u; /* No Head! */
+            lbpkt.entries[0].head.w = 160; lbpkt.entries[0].head.h = 130;
+            lbpkt.entries[0].eye_left.detect_status = 1u; lbpkt.entries[0].eye_left.cx = 195; lbpkt.entries[0].eye_left.cy = 150;
+            lbpkt.entries[0].eye_left.w = 10; lbpkt.entries[0].eye_left.h = 10; lbpkt.entries[0].eye_left.conf = 920;
+            st_lb.mbox.flags = Z8_BHAF_FLAG_HAS_PRIMARY | Z8_BHAF_FLAG_C2_CONFIRMED_PRIM;
+            st_lb.mbox.c2_top_score = 800u; /* Core 2 sees body only, NO head */
+            lbslot = 2;
+            lbrc = z8_bhaf_b1_apply_with_state(&st_lb, &lbpkt, &lbslot, 384, 256, 1001u, 0, 1u);
+            assert((lbrc & Z8_BHAF_B1_RET_EYE_VETOED) != 0u && lbslot == 1 && lbpkt.entries[0].eye_left.detect_status == 8u);
         }
     }
     printf("  [PASS] j7 Bird Case B 4-Bug Fixes + Track 1+4 Case B Backdoor Elimination + FC2Z->B1 + 64B NEON\n");

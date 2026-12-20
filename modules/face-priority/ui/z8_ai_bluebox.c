@@ -166,7 +166,7 @@ static inline int ai_in_any_lv(void) {
     void *pg = ((void *(*)(void))(uintptr_t)UINT64_C(0x403DBDB4))();
     if (ai_valid_ram_ptr((uintptr_t)pg, 0x60u)) {
         uint32_t pid = (*(const volatile uint32_t *)pg) >> 16u;
-        if (pid == 0x5D8u || pid == 0x61Fu || pid == 0x5D5u || pid == 0x297u) return 0;
+        if (pid != 0x5D7u) return 0;
     }
     uintptr_t v = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xA032280C8);
     if (!ai_valid_ram_ptr(v, 0x100u)) return 0;
@@ -1994,7 +1994,12 @@ static P0_UX_P0_SEC __attribute__((noinline)) int pbf_screen(Z8Pbf *p,unsigned j
         v->sel++;
     }
     p->screening=0;
-    v->count=p->passed;v->sel=0;
+    v->count=p->passed;
+    uint32_t best=0u;
+    for(uint32_t i=1u;i<v->count;i++){
+        if(v->boxes[i].w>v->boxes[best].w)best=i;
+    }
+    v->sel=best;
     if(v->count)pbf_page(p,PBF_SELECT,0u);
     else if(v->detail){*v=p->overview;pbf_page(p,PBF_MOVE,PBF_NOFACE);}
     else pbf_move(p,PBK_OPEN);
@@ -2137,8 +2142,9 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
             } else pbf_move(p,PBK_OPEN);
             return 1;
         }
-        if(event==PBK_LEFT || event==PBK_RIGHT){
-            v->sel=(v->sel+(event==PBK_LEFT?v->count-1u:1u))%v->count;
+        if(event==PBK_LEFT || event==PBK_RIGHT || event==PBK_UP || event==PBK_DOWN){
+            int prev=(event==PBK_LEFT || event==PBK_UP);
+            v->sel=(v->sel+(prev?v->count-1u:1u))%v->count;
             pbf_page(p,PBF_SELECT,0u);
         } else if(event==PBK_OK){
             if(!v->detail && !v->auto_tried){

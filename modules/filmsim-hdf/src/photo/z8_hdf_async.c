@@ -1624,6 +1624,13 @@ HDA_ID void z8_hdf_async_on_engine_capture(Z8HdfAsyncEngine *eng, uint64_t outer
     cap.valid = 1u;
     cap.engine_id = engine_id & 1u;
     memcpy(cap.params, params, sizeof(cap.params));
+    /* Strip ephemeral Lane 6 stack pointers: params+0x40 (burst rc_aux set when
+     * inter-shot gap <= 499 ms by 0x40e824c0) and params+0x48 (status_buf).
+     * Passing a dead stack pointer at +0x40 into 0x40e82090 causes 0x40eb772c
+     * to skip validation for job_kind 1/2/3 (MPF[1] 640x424, MPF[2] 1620x1080,
+     * Thumb) and clamp DQT to 255 (blocky mosaic), and can also corrupt Main.
+     * NULL selects clean stock single-shot rate control for the graded plane. */
+    memset(cap.params + 0x40u, 0, 0x10u);
     cap.out_cap = hda_u32_le(cap.params + 0x18u);
     uint64_t desc = hda_u64_le(cap.params + 8u);
     hda_lock(eng);

@@ -618,6 +618,12 @@ static int host_hw_jpeg_encode(void *ctx, uint32_t engine_id,
     (void)engine_id; (void)out_dma;
     atomic_fetch_add(&e->hw_encode_calls, 1u);
     assert(cap && cap->valid);
+    /* Burst <=499ms regression guard: ephemeral Lane 6 stack pointers at
+     * params+0x40 (rc_aux) and params+0x48 (status_buf) MUST be stripped at
+     * capture time so 0x40eb772c never dereferences dead stack on MPF[1]/MPF[2]/Thumb/Main! */
+    for (size_t k = 0x40u; k < 0x50u; ++k) {
+        assert(cap->params[k] == 0u);
+    }
     struct z8_photo_descriptor d;
     assert(z8_photo_decode(desc40, Z8_PHOTO_DESCRIPTOR_BYTES, &d));
     const uint8_t *y_ptr = host_dma_to_cpu(e, d.y_address, (uint32_t)d.y_stride * d.storage_height);
@@ -902,15 +908,22 @@ static int run_stock_shot(TestEnv *e, uint32_t shot_id, const Z8FilmSimConfig *c
             build_mock_hw_jpeg(s.stock_buf + 49152u, 512u, shot_id, 0u, s.orig_y_mean, 120u)};
         write_u64(p_main, 0x10, (uint64_t)(uintptr_t)out_desc);
         wr32_le(p_main + 0x18u, 512u);
+        /* Simulate <=499ms continuous-burst Lane 6 stack pointers at +0x40 (rc_aux) & +0x48 (status_buf) */
+        write_u64(p_main, 0x40, UINT64_C(0x0000000A03BEEF60));
+        write_u64(p_main, 0x48, UINT64_C(0x0000000A03BEEF00));
 
         write_u64(p_thumb, 0x08, (uint64_t)(uintptr_t)(s.res_thumb + 0x70u));
         wr32_le(p_thumb + 0x24u, shot_id);
+        write_u64(p_thumb, 0x40, UINT64_C(0x0000000A03BEEF60));
+        write_u64(p_thumb, 0x48, UINT64_C(0x0000000A03BEEF00));
 
         write_u64(p_nef, 0x08, (uint64_t)(uintptr_t)(s.res_main + 0x30u));
         wr32_le(p_nef + 0x24u, shot_id | 0x40000000u);
 
         write_u64(p_mpf, 0x08, (uint64_t)(uintptr_t)s.desc_mpf);
         wr32_le(p_mpf + 0x24u, shot_id | 0x20000000u);
+        write_u64(p_mpf, 0x40, UINT64_C(0x0000000A03BEEF20));
+        write_u64(p_mpf, 0x48, UINT64_C(0x0000000A03BEEF40));
 
         /* Fire ALL 4 stock engine calls including Job 2 (NEF preview) and MPF secondary! */
         z8_hdf_async_on_engine_capture(e->eng, outer_va, 0u, p_main, Z8_NFSP_SLOT_DEFAULT);
@@ -1454,13 +1467,21 @@ static void run_3mpf_shot_and_check(TestEnv *e, uint32_t shot_id, const Z8FilmSi
         build_mock_hw_jpeg(s.stock_buf + 49152u, 512u, shot_id, 0u, s.orig_y_mean, 120u)};
     write_u64(p_main, 0x10, (uint64_t)(uintptr_t)out_desc);
     wr32_le(p_main + 0x18u, 512u);
+    write_u64(p_main, 0x40, UINT64_C(0x0000000A03BEEF60));
+    write_u64(p_main, 0x48, UINT64_C(0x0000000A03BEEF00));
 
     write_u64(p_prev, 0x08, (uint64_t)(uintptr_t)d_prev);
     wr32_le(p_prev + 0x24u, shot_id | 0x10000000u);
+    write_u64(p_prev, 0x40, UINT64_C(0x0000000A03BEEF20));
+    write_u64(p_prev, 0x48, UINT64_C(0x0000000A03BEEF40));
     write_u64(p_small, 0x08, (uint64_t)(uintptr_t)d_small);
     wr32_le(p_small + 0x24u, shot_id | 0x20000000u);
+    write_u64(p_small, 0x40, UINT64_C(0x0000000A03BEEF20));
+    write_u64(p_small, 0x48, UINT64_C(0x0000000A03BEEF40));
     write_u64(p_thumb, 0x08, (uint64_t)(uintptr_t)(s.res_thumb + 0x70u));
     wr32_le(p_thumb + 0x24u, shot_id);
+    write_u64(p_thumb, 0x40, UINT64_C(0x0000000A03BEEF60));
+    write_u64(p_thumb, 0x48, UINT64_C(0x0000000A03BEEF00));
 
     z8_hdf_async_on_engine_capture(e->eng, outer_va, 0u, p_main,  Z8_NFSP_SLOT_DEFAULT);
     z8_hdf_async_on_engine_capture(e->eng, outer_va, 0u, p_prev,  Z8_NFSP_SLOT_DEFAULT);
@@ -1932,7 +1953,9 @@ static void test_overflow_burst_flag_queue_and_pairq_barrier(void)
         wr32_le(pm + 0x24u, sid);
         uint64_t od[3] = {0u, TEST_STOCK_DMA + 49152u, (uint64_t)sm_len};
         write_u64(pm, 0x10, (uint64_t)(uintptr_t)od); wr32_le(pm + 0x18u, 512u);
+        write_u64(pm, 0x40, UINT64_C(0x0000000A03BEEF60)); write_u64(pm, 0x48, UINT64_C(0x0000000A03BEEF00));
         write_u64(pt, 0x08, (uint64_t)(uintptr_t)(s.res_thumb + 0x70u)); wr32_le(pt + 0x24u, sid);
+        write_u64(pt, 0x40, UINT64_C(0x0000000A03BEEF60)); write_u64(pt, 0x48, UINT64_C(0x0000000A03BEEF00));
         z8_hdf_async_on_engine_capture(&eng, ov, 0u, pm, Z8_NFSP_SLOT_DEFAULT);
         z8_hdf_async_on_engine_capture(&eng, ov, 1u, pt, Z8_NFSP_SLOT_DEFAULT);
         z8_hdf_async_on_cleanup(&eng, ov);

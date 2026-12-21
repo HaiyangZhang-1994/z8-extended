@@ -2504,6 +2504,7 @@ static int fs_hda_hw_jpeg_encode(void *opaque, uint32_t engine_id,
      * - params+0x08 = input 40B NV16 descriptor ptr
      * - params+0x10 = out_desc ptr ([+0x08]=out_dma, [+0x10]=written JPEG bytes)
      * - params+0x18 = out_cap
+     * - params+0x40 = burst rc_aux ptr (MUST be NULL: stock sets Lane 6 stack ptr on <=499ms bursts!)
      * - params+0x48 = non-NULL 0x60B status buffer (REQUIRED by 0x40e82230!) */
     _Alignas(16) uint8_t local_params[0x50];
     _Alignas(16) uint8_t local_desc[Z8_PHOTO_DESCRIPTOR_BYTES];
@@ -2518,10 +2519,12 @@ static int fs_hda_hw_jpeg_encode(void *opaque, uint32_t engine_id,
     out_desc[1] = out_dma;
     uint64_t p_desc = (uint64_t)(uintptr_t)local_desc;
     uint64_t p_out  = (uint64_t)(uintptr_t)out_desc;
+    uint64_t p_rc   = 0u;
     uint64_t p_stat = (uint64_t)(uintptr_t)status_buf;
     memcpy(local_params + 0x08u, &p_desc, 8u);
     memcpy(local_params + 0x10u, &p_out, 8u);
     memcpy(local_params + 0x18u, &out_cap, 4u);
+    memcpy(local_params + 0x40u, &p_rc, 8u);
     memcpy(local_params + 0x48u, &p_stat, 8u);
 
     uint64_t r = FN(0x40e82090, uint64_t (*)(uint64_t, void *))(engine_id & 1u, local_params);

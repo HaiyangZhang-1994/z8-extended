@@ -543,42 +543,12 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
  * 3. 600x380 Flagship Nikon-Aesthetic 2x4 Avatar Grid Renderer
  * ============================================================================ */
 
-/* Crisp 16x18 geometric Nikon trash-can glyph (0 font ROM bytes!) */
-static P0_UX_FONT_SEC void grid_draw_trash_icon(uint8_t *rgba, uint32_t w, uint32_t h,
-                                                int32_t x0, int32_t y0,
-                                                uint8_t r, uint8_t g, uint8_t b) {
-    static const uint16_t k_trash[18] = {
-        0x07E0u, /* .....######..... handle top */
-        0x0420u, /* .....#....#..... handle sides */
-        0x3FFCu, /* ..############.. lid */
-        0x3FFCu, /* ..############.. lid */
-        0x0000u, /* ................ gap */
-        0x1FF8u, /* ...##########... rim */
-        0x1818u, /* ...##......##... */
-        0x1998u, /* ...##..##..##... */
-        0x1998u, /* ...##..##..##... */
-        0x1998u, /* ...##..##..##... */
-        0x1998u, /* ...##..##..##... */
-        0x0DB0u, /* ....##.##.##.... */
-        0x0DB0u, /* ....##.##.##.... */
-        0x0DB0u, /* ....##.##.##.... */
-        0x0DB0u, /* ....##.##.##.... */
-        0x0C30u, /* ....##....##.... */
-        0x0FF0u, /* ....########.... base */
-        0x07E0u  /* .....######..... */
-    };
-    for (int32_t row = 0; row < 18; ++row) {
-        int32_t py = y0 + row;
-        if ((uint32_t)py >= h) continue;
-        uint16_t bits = k_trash[row];
-        for (int32_t col = 0; col < 16; ++col) {
-            if ((bits & (1u << (15 - col))) == 0u) continue;
-            int32_t px = x0 + col;
-            if ((uint32_t)px >= w) continue;
-            uint8_t *q = rgba + 4u * ((uint32_t)py * w + (uint32_t)px);
-            q[0] = r; q[1] = g; q[2] = b; q[3] = 255u;
-        }
-    }
+static P0_UX_FONT_SEC int key_strip_icon_id(const char *s) {
+    if (s[0]=='O' && s[1]=='K' && s[2]=='\0') return (int)Z8_FACE_ICON_OK;
+    if (s[0]=='D' && s[1]=='I' && s[2]=='S' && s[3]=='P' && s[4]=='\0') return (int)Z8_FACE_ICON_DISP;
+    if (s[0]=='D' && s[1]=='E' && s[2]=='L' && s[3]=='\0') return (int)Z8_FACE_ICON_TRASH;
+    if (s[0]=='M' && s[1]=='E' && s[2]=='N' && s[3]=='U' && s[4]=='\0') return (int)Z8_FACE_ICON_MENU;
+    return -1;
 }
 
 static P0_UX_FONT_SEC void grid_draw_keycap(uint8_t *rgba, uint32_t w, uint32_t h,
@@ -613,9 +583,9 @@ static P0_UX_FONT_SEC void grid_draw_keycap(uint8_t *rgba, uint32_t w, uint32_t 
 /* Stock Nikon Z8 Playback Page 0x5CA translucent "是否删除?" confirmation modal:
  *   - Centered 420x166 box, 80% translucent black (#000000CC) over underlying canvas
  *   - 2px solid medium-gray border (#787878)
- *   - Top centered bright-red (#F04848) circled exclamation mark (!)
+ *   - Top centered stock ROM bmp[0x1478] red (#F04848) thin-ring (!) warning icon
  *   - Centered pure-white (#FFFFFF) prompt "是否删除?"
- *   - Bottom light-gray (#BEBEBE) split guide: [MENU] 取消    [🗑] 是
+ *   - Bottom light-gray (#BEBEBE) split guide: stock [MENU] 取消    stock [🗑] 是
  */
 P0_UX_FONT_SEC void p0_draw_delete_confirm_overlay(uint8_t *rgba, uint32_t w, uint32_t h) {
     if (!rgba || w < 440u || h < 200u) return;
@@ -651,79 +621,66 @@ P0_UX_FONT_SEC void p0_draw_delete_confirm_overlay(uint8_t *rgba, uint32_t w, ui
         }
     }
 
-    /* 3. Top centered red circled (!) warning icon (ROM 0x1478, pal[0x34] = #F04848) */
+    /* 3. Top centered stock ROM bmp[0x1478] red (!) warning icon (pal[0x34] = #F04848) */
     const int32_t cx = bx + bw / 2;
-    const int32_t cy = by + 32;
-    const int32_t rad = 20;
-    for (int32_t dy = -rad - 1; dy <= rad + 1; ++dy) {
-        int32_t py = cy + dy;
-        if ((uint32_t)py >= h) continue;
-        for (int32_t dx = -rad - 1; dx <= rad + 1; ++dx) {
-            int32_t px = cx + dx;
-            if ((uint32_t)px >= w) continue;
-            int32_t d2 = dx * dx + dy * dy;
-            int32_t cov = (rad * rad + rad - d2) * 255 / (2 * rad);
-            if (cov <= 0) continue;
-            if (cov > 255) cov = 255;
-            uint8_t *q = rgba + 4u * ((uint32_t)py * w + (uint32_t)px);
-            int32_t inv = 255 - cov;
-            q[0] = (uint8_t)((240 * cov + (int32_t)q[0] * inv + 127) / 255);
-            q[1] = (uint8_t)(( 72 * cov + (int32_t)q[1] * inv + 127) / 255);
-            q[2] = (uint8_t)(( 72 * cov + (int32_t)q[2] * inv + 127) / 255);
-            q[3] = 255u;
-        }
-    }
-    /* White exclamation stem + dot inside red circle */
-    for (int32_t y = cy - 11; y <= cy + 2; ++y) {
-        for (int32_t x = cx - 2; x <= cx + 2; ++x) {
-            uint8_t *q = rgba + 4u * ((uint32_t)y * w + (uint32_t)x);
-            q[0] = q[1] = q[2] = q[3] = 255u;
-        }
-    }
-    for (int32_t y = cy + 6; y <= cy + 10; ++y) {
-        for (int32_t x = cx - 2; x <= cx + 2; ++x) {
-            uint8_t *q = rgba + 4u * ((uint32_t)y * w + (uint32_t)x);
-            q[0] = q[1] = q[2] = q[3] = 255u;
+    if (!z8_face_icon(rgba, w, h, cx - 20, by + 16, Z8_FACE_ICON_WARN, 240u, 72u, 72u)) {
+        /* Clean-room hollow red ring + red '!' fallback (non-HIF host tests) */
+        const int32_t cy = by + 36;
+        for (int32_t dy = -19; dy <= 19; ++dy) {
+            for (int32_t dx = -19; dx <= 19; ++dx) {
+                int32_t d2 = dx * dx + dy * dy;
+                int ring = (d2 >= 16 * 16 && d2 <= 19 * 19);
+                int excl = (dx >= -2 && dx <= 2 && ((dy >= -10 && dy <= 2) || (dy >= 6 && dy <= 10)));
+                if (!ring && !excl) continue;
+                uint8_t *q = rgba + 4u * ((uint32_t)(cy + dy) * w + (uint32_t)(cx + dx));
+                q[0] = 240u; q[1] = 72u; q[2] = 72u; q[3] = 255u;
+            }
         }
     }
 
     /* 4. Centered white "是否删除?" prompt (ROM tid=0x03C5, pal[0x38] = #FFFFFF) */
     const int32_t q_size = 28;
     int32_t qw = z8_face_width(P0_F20_DEL_CONFIRM_Q, q_size);
-    z8_face_text_rgb(rgba, w, h, cx - qw / 2, by + 68, bx + bw - 12,
+    z8_face_text_rgb(rgba, w, h, cx - qw / 2, by + 72, bx + bw - 12,
                      P0_F20_DEL_CONFIRM_Q, q_size, 255u, 255u, 255u);
 
-    /* 5. Bottom light-gray (#BEBEBE) split guide: left [MENU] 取消, right [🗑] 是 */
+    /* 5. Bottom light-gray (#BEBEBE) split guide: stock [MENU] 取消, stock [🗑] 是 */
     const int32_t gy = by + 126;
     const int32_t g_size = 22;
     const uint8_t lg = 190u;
 
     /* Left half: [MENU] 取消 */
-    int32_t mw = z8_face_width("MENU", g_size);
+    int32_t mw_ic = z8_face_icon_width(Z8_FACE_ICON_MENU);
+    int32_t m_box = (mw_ic > 0) ? mw_ic : (z8_face_width("MENU", g_size) + 10);
     int32_t cw_txt = z8_face_width(P0_F20_DEL_CONFIRM_CANCEL, g_size);
-    int32_t l_total = (mw + 10) + 10 + cw_txt;
-    int32_t lx = bx + bw / 4 - l_total / 2;
-    grid_draw_keycap(rgba, w, h, lx, gy, mw + 10, 6, lg);
-    z8_face_text_rgb(rgba, w, h, lx + 5, gy + (20 - g_size) / 2, bx + bw / 2,
-                     "MENU", g_size, lg, lg, lg);
-    z8_face_text_rgb(rgba, w, h, lx + mw + 20, gy + (20 - g_size) / 2, bx + bw / 2,
+    int32_t lx = bx + bw / 4 - (m_box + 8 + cw_txt) / 2;
+    if (!z8_face_icon(rgba, w, h, lx, gy, Z8_FACE_ICON_MENU, lg, lg, lg)) {
+        grid_draw_keycap(rgba, w, h, lx, gy, m_box, 6, lg);
+        z8_face_text_rgb(rgba, w, h, lx + 5, gy + (20 - g_size) / 2, bx + bw / 2,
+                         "MENU", g_size, lg, lg, lg);
+    }
+    z8_face_text_rgb(rgba, w, h, lx + m_box + 8, gy + (20 - g_size) / 2, bx + bw / 2,
                      P0_F20_DEL_CONFIRM_CANCEL, g_size, lg, lg, lg);
 
     /* Right half: [🗑] 是 */
+    int32_t dw_ic = z8_face_icon_width(Z8_FACE_ICON_TRASH);
+    int32_t d_box = (dw_ic > 0) ? dw_ic : (z8_face_width("DEL", g_size) + 10);
     int32_t yw_txt = z8_face_width(P0_F20_DEL_CONFIRM_YES, g_size);
-    int32_t r_total = 28 + 10 + yw_txt;
-    int32_t rx = bx + (bw * 3) / 4 - r_total / 2;
-    grid_draw_keycap(rgba, w, h, rx, gy, 28, 6, lg);
-    grid_draw_trash_icon(rgba, w, h, rx + 6, gy + 1, lg, lg, lg);
-    z8_face_text_rgb(rgba, w, h, rx + 38, gy + (20 - g_size) / 2, bx + bw - 10,
+    int32_t rx = bx + (bw * 3) / 4 - (d_box + 8 + yw_txt) / 2;
+    if (!z8_face_icon(rgba, w, h, rx, gy, Z8_FACE_ICON_TRASH, lg, lg, lg)) {
+        grid_draw_keycap(rgba, w, h, rx, gy, d_box, 6, lg);
+        z8_face_text_rgb(rgba, w, h, rx + 5, gy + (20 - g_size) / 2, bx + bw - 10,
+                         "DEL", g_size, lg, lg, lg);
+    }
+    z8_face_text_rgb(rgba, w, h, rx + d_box + 8, gy + (20 - g_size) / 2, bx + bw - 10,
                      P0_F20_DEL_CONFIRM_YES, g_size, lg, lg, lg);
 }
 
 /* Space-separated key / action pairs. Right align to the safe area.
- * Special token "DEL" renders a Nikon trash-can keycap icon. */
+ * Key tokens OK / DISP / DEL / MENU render genuine stock Nikon Z8 pill icons. */
 P0_UX_FONT_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels) {
     char words[8][32];
-    int widths[8], n=0, total=0;
+    int widths[8], icons[8], n=0, total=0;
     while (*labels && n<8) {
         while (*labels==' ') ++labels;
         if (!*labels) break;
@@ -733,35 +690,36 @@ P0_UX_FONT_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, c
             ++labels;
         }
         words[n][len]=0;
+        icons[n]=key_strip_icon_id(words[n]);
         ++n;
     }
-    int size=24;
+    int size=22;
     do {
-        total=10;
+        total=12;
         for(int i=0;i<n;i++) {
-            int is_del = (words[i][0]=='D' && words[i][1]=='E' && words[i][2]=='L' && words[i][3]=='\0');
-            widths[i] = is_del ? 18 : z8_face_width(words[i],size);
-            total+=widths[i]+16;
+            int iw = (icons[i]>=0) ? z8_face_icon_width((unsigned)icons[i]) : 0;
+            int badge = (iw>0) || (words[i][0]>='A' && words[i][0]<='Z');
+            widths[i] = (iw>0) ? iw : (z8_face_width(words[i],size) + (badge ? 10 : 0));
+            total += widths[i] + ((i+1<n) ? (badge ? 6 : 18) : 0);
         }
         if(total<=(int)w || size==18) break;
         size-=2;
     } while(1);
     int x=(int)w-total;
-    if(x<0) x=0;
+    if(x<4) x=4;
     for(int i=0;i<n;i++) {
-        int is_del = (words[i][0]=='D' && words[i][1]=='E' && words[i][2]=='L' && words[i][3]=='\0');
-        int badge=words[i][0]>='A' && words[i][0]<='Z';
-        if(badge) {
-            int width=widths[i]+10;
+        int iw = (icons[i]>=0) ? z8_face_icon_width((unsigned)icons[i]) : 0;
+        int badge = (iw>0) || (words[i][0]>='A' && words[i][0]<='Z');
+        if(iw>0 && z8_face_icon(rgba,w,h,x,y,(unsigned)icons[i],242u,242u,242u)) {
+            /* Genuine stock Nikon Z8 pill icon drawn */
+        } else if(badge) {
             int radius=words[i][0]=='O'?15:6;
-            grid_draw_keycap(rgba,w,h,x,y,width,radius,247);
-        }
-        if(is_del) {
-            grid_draw_trash_icon(rgba,w,h,x+6,y+1,248,248,248);
-        } else {
+            grid_draw_keycap(rgba,w,h,x,y,widths[i],radius,247);
             z8_face_text(rgba,w,h,x+5,y+(20-size)/2,w-2,words[i],size,248);
+        } else {
+            z8_face_text(rgba,w,h,x,y+(20-size)/2,w-2,words[i],size,242);
         }
-        x+=widths[i]+16;
+        x += widths[i] + ((i+1<n) ? (badge ? 6 : 18) : 0);
     }
 }
 
@@ -780,7 +738,9 @@ static void grid_render_tile(uint8_t *rgba, const Z8FaceVault *vault,
         else grid_draw_text(rgba,tx+49,ty+45,tx+tw,P0_F20_NO_PHOTO,0,190,190,190);
         if (slot==0u) {
             uint8_t sv = enabled ? 255u : 136u;
-            grid_draw_star9(rgba,tx+4,ty+9,sv,sv,sv);
+            if (!z8_face_icon(rgba, P0_GRID_W, P0_GRID_H, tx+4, ty+8, Z8_FACE_ICON_STAR, sv, sv, sv)) {
+                grid_draw_star9(rgba,tx+4,ty+9,sv,sv,sv);
+            }
         }
         P0GStr lbl;
         gstr_init(&lbl);

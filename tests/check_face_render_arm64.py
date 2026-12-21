@@ -42,7 +42,7 @@ def check(build, reference=None):
 
     # Render every indexed glyph. Check nonempty ink and use more than 4 levels.
     table = symbols['k_z8_enroll_font20_table']
-    for i in range(279):
+    for i in range(282):
         cp, advance, _, _, width = struct.unpack('<H4B', cpu.mem_read(table+10*i, 6))
         cpu.mem_write(text, chr(cp).encode()+b'\0')
         cpu.mem_write(buf, bytes(4096))
@@ -93,7 +93,7 @@ def check(build, reference=None):
         assert cpu.mem_read(buf+4*(140*600+210),4)==bytes([255,0,0,255])
         assert cpu.mem_read(buf+4*(140*600+390),4)==bytes([0,255,0,255])
         assert cpu.mem_read(buf+n,64)==canary
-    print('279 glyphs, 25 registration scenes and 6 supplement scenes passed')
+    print('282 glyphs, 25 registration scenes and 6 supplement scenes passed')
 
 
 if __name__ == '__main__':

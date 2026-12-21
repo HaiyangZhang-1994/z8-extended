@@ -177,6 +177,43 @@ FACE_DRAW int z8_face_width(const char *s,int size) {
     return width;
 }
 
+FACE_DRAW int z8_face_icon_width(unsigned id) {
+#ifdef Z8_FACE_STOCK_ICONS
+    if(id < (unsigned)(sizeof(face_icon_meta)/sizeof(*face_icon_meta))) {
+        return (int)face_icon_meta[id].w;
+    }
+#else
+    (void)id;
+#endif
+    return 0;
+}
+
+FACE_DRAW int z8_face_icon(uint8_t *rgba,uint32_t w,uint32_t h,int x,int y,unsigned id,
+                           uint8_t r,uint8_t g,uint8_t b) {
+#ifdef Z8_FACE_STOCK_ICONS
+    if(!rgba || id >= (unsigned)(sizeof(face_icon_meta)/sizeof(*face_icon_meta))) return 0;
+    unsigned iw=face_icon_meta[id].w, ih=face_icon_meta[id].h;
+    const uint8_t *p=face_icon_rle+face_icon_meta[id].off;
+    unsigned total=iw*ih, pos=0;
+    while(pos<total) {
+        uint8_t code=*p++;
+        uint8_t a=(uint8_t)((code>>4)*17u);
+        unsigned run=(code&15u)+1u;
+        if(a) {
+            for(unsigned k=0;k<run && pos<total;++k,++pos) {
+                font20_blend_buf_px(rgba,w,h,x+(int)(pos%iw),y+(int)(pos/iw),r,g,b,a);
+            }
+        } else {
+            pos+=run;
+        }
+    }
+    return 1;
+#else
+    (void)rgba; (void)w; (void)h; (void)x; (void)y; (void)id; (void)r; (void)g; (void)b;
+    return 0;
+#endif
+}
+
 /* Replace square corners with an antialiased arc over black or the LV scrim.
  * The straight edges and interior have already been drawn by the caller. */
 FACE_DRAW void z8_face_corners(uint8_t *rgba,int w,int h,int x,int y,int bw,int bh,

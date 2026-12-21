@@ -258,11 +258,22 @@ int  z8_face_insp_compose_scene_img(uint32_t status,
                                     uint32_t *out_scene_bytes);
 void z8_face_insp_release_heap_buf(void);
 
-/* Shared font20 drawer exported by z8_enroll_hud_card.c (0 duplicate font .rodata!) */
+/* Shared font20 & stock-icon drawer exported by z8_enroll_hud_card.c (0 duplicate .rodata!) */
+#define Z8_FACE_ICON_WARN   0u
+#define Z8_FACE_ICON_OK     1u
+#define Z8_FACE_ICON_DISP   2u
+#define Z8_FACE_ICON_TRASH  3u
+#define Z8_FACE_ICON_MENU   4u
+#define Z8_FACE_ICON_STAR   5u
+#define Z8_FACE_ICON_COUNT  6u
+
 void z8_face_corners(uint8_t *,int,int,int,int,int,int,int,int,uint32_t);
 void z8_face_text_rgb(uint8_t *,uint32_t,uint32_t,int,int,int,const char *,int,uint8_t,uint8_t,uint8_t);
 void z8_face_text(uint8_t *,uint32_t,uint32_t,int,int,int,const char *,int,uint8_t);
 int z8_face_width(const char *,int);
+int z8_face_icon_width(unsigned id);
+int z8_face_icon(uint8_t *rgba,uint32_t w,uint32_t h,int x,int y,unsigned id,
+                 uint8_t r,uint8_t g,uint8_t b);
 void     z8_font20_draw_utf8_buf(uint8_t *rgba, uint32_t w, uint32_t h,
                                  int32_t x, int32_t y, int32_t max_x,
                                  const char *s, int32_t tracking_delta,

@@ -1329,9 +1329,15 @@ static void test_trash_delete_confirm_and_ok_disp_flow(void) {
     /* Border pixel at (90, 107) must be #787878 (120,120,120) */
     const uint8_t *bp = rgba + (107u * P0_GRID_W + 90u) * 4u;
     assert(bp[0] == 120u && bp[1] == 120u && bp[2] == 120u);
-    /* Red (!) icon at (312, 139) (inside red circle right of white stem) must be #F04848 */
-    const uint8_t *rp = rgba + (139u * P0_GRID_W + 312u) * 4u;
-    assert(rp[0] == 240u && rp[1] == 72u && rp[2] == 72u);
+    /* Red (!) warning icon bbox (280..320, 123..163) must contain #F04848 pixels */
+    unsigned red_px = 0u;
+    for (uint32_t yy = 123u; yy <= 163u; ++yy) {
+        for (uint32_t xx = 280u; xx <= 320u; ++xx) {
+            const uint8_t *rp = rgba + (yy * P0_GRID_W + xx) * 4u;
+            if (rp[0] >= 200u && rp[1] <= 90u && rp[2] <= 90u) red_px++;
+        }
+    }
+    assert(red_px >= 60u);
 
     /* 2nd Trash press confirms & deletes slot #2! */
     assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 320u, &ev));

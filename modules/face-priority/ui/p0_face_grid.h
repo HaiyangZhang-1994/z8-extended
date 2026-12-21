@@ -25,7 +25,7 @@ extern "C" {
     !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST) && !defined(P0_UX_HOST_TEST)
 #define P0_UX_P0_SEC   __attribute__((section(".face_ux_p0")))
 #define P0_UX_GRID_SEC __attribute__((section(".face_ux_grid")))
-#define P0_UX_FONT_SEC __attribute__((section(".face_ux_font.del")))
+#define P0_UX_FONT_SEC __attribute__((section(".face_reid_p0.text.del")))
 #else
 #define P0_UX_P0_SEC
 #define P0_UX_GRID_SEC

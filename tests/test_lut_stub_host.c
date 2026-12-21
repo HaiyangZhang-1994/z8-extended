@@ -20,7 +20,7 @@
 #include "neon_sentinel.h"
 
 /* Host DRAM mock backing region required by V71R7_HOST_TEST */
-uint8_t v71r7_host_dram_region[0x4000];
+_Alignas(64) uint8_t v71r7_host_dram_region[0x4000];
 
 /* Minimal mock callbacks for lut_hooks.S stock trampolines in host mode */
 uint32_t v71r7_stock_layer0_enqueue(uint32_t route, const void *pkt, const void *rect,

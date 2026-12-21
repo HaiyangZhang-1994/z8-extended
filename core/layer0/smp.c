@@ -6,6 +6,9 @@
  * del_tsk (0x4018543C), dly_tsk (0x40187B00), and semaphores (0x40180E50/102C/11E8/15CC).
  * Host builds (V71R7_HOST_TEST) use POSIX pthreads for real parallel ASan+UBSan testing.
  */
+#if defined(V71R7_HOST_TEST) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

@@ -20,7 +20,7 @@ static uint32_t viewport(uint32_t a,uint32_t b,uint32_t c,void *out) {
 static uint32_t remove_object(void *s,void *o) {assert(s==surface&&o);assert(!step);step=1;removed=!keep_link;if(drop_owner)state=4;return removed;}
 static void *find_object(uint32_t id,void *s) {assert(id==0x7fe2&&s==surface&&step==1);return keep_link?(void *)current_view:0;}
 static void bind_target(void *o) {assert(removed&&step>=1&&o);step=2;}
-static void paint(const void *r,const void *s,const void *b,void *p) {(void)r;(void)s;(void)b;(void)p;assert(removed&&step==2);paints++;}
+static void paint(const uint16_t *r,const uint32_t *s,const void *b,void *p) {(void)r;(void)s;(void)b;(void)p;assert(removed&&step==2);paints++;}
 static void graphics(void) {assert(removed&&step>=2);}
 static uint32_t geti(uint32_t k) {(void)k;return 1;}
 static void getfv(uint32_t k,int32_t n,void *v) {(void)k;assert(n==4);memset(v,0,16);}

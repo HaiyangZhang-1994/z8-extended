@@ -8283,7 +8283,9 @@ static int fp_cpu1_worker_tick_body(
                                                   : (gal ? gal->person_count : 0u);
         ctx->last_seen_frame_id = db_frame_id;
 
-        if (ui && z8_enroll_shared_state()->check_result==1u) {
+        volatile Z8EnrollSharedBlock *esh = z8_enroll_shared_state();
+        if (ui && __atomic_load_n(&esh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
+            __atomic_load_n(&esh->check_result, __ATOMIC_ACQUIRE) == 1u) {
             int fresh=cand_count==1u && roi_ok_count==1u && single_fn_valid &&
                 single_gid>=0 && !ctx->rois[0].tear_flag &&
                 en_epoch(st,db,tap.seq,db_frame_id);

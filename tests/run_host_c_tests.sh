@@ -9,12 +9,14 @@ TMPDIR_TESTS="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_TESTS"' EXIT
 
 ASAN_FLAGS=(
-  -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+  -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
   -Wall -Wextra -Wno-unused-function -Wno-unused-parameter
 )
 DARWIN_SEC_FLAG=()
+GC_LD_FLAGS=(-ffunction-sections -fdata-sections -Wl,--gc-sections)
 if [[ "$(uname -s)" == "Darwin" ]]; then
   DARWIN_SEC_FLAG=("-Dsection(x)=unused")
+  GC_LD_FLAGS=(-Wl,-dead_strip)
 fi
 
 echo "Host ASan+UBSan: card directory and model group selection"
@@ -510,7 +512,7 @@ echo "[Track 2/5] Host ASan+UBSan + TSan: Bird HD 480/576 Decoupled L1-NEON Crop
   "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
   -o "$TMPDIR_TESTS/test_track2_asan"
 "$TMPDIR_TESTS/test_track2_asan"
-"$CC" -std=c11 -O1 -g -pthread -fsanitize=thread -DZ8_BHC_STANDALONE_NEON=1 \
+"$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -pthread -fsanitize=thread -DZ8_BHC_STANDALONE_NEON=1 \
   -I"$ROOT/modules/ai-af" \
   "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
   "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
@@ -569,7 +571,7 @@ for san_mode in asan tsan; do
     "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \
     "$ROOT/modules/face-priority/bodynp/z8_bodynp_neon.c" \
     "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
-    -Wl,-dead_strip -lm -o "$TMPDIR_TESTS/test_track5_${san_mode}"
+    "${GC_LD_FLAGS[@]}" -lm -o "$TMPDIR_TESTS/test_track5_${san_mode}"
   "$TMPDIR_TESTS/test_track5_${san_mode}"
 done
 
@@ -617,7 +619,7 @@ for san_mode in asan tsan; do
   else
     SFLAGS=(-fsanitize=thread)
   fi
-  "$CC" -std=c11 -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  "$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
     -DZ8_AF_B1_HOST_TEST=1 -DZ8_B1_TEST_PRE_OVERRIDE=1 -DZ8_BHAF_HOST_TEST=1 -DZ8_FC2Z_HOST_TEST=1 -DZ8_BHC_STANDALONE_NEON=1 -DV71R7_HOST_TEST=1 \
     -I"$ROOT/core/include" \
     -I"$ROOT/modules/ai-af" \

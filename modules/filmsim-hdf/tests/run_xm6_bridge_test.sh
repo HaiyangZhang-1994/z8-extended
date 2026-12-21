@@ -19,7 +19,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 COMMON_CFLAGS=(
-    -std=c11 -O2 -g
+    -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -g
     -Wall -Wextra -Werror
     -fsanitize=address,undefined -fno-omit-frame-pointer
     -DFILMSIM_HOST_TEST=1

@@ -2811,6 +2811,7 @@ static void test_group_g_silicon_hardening(void)
     assert(env.ext_work_zero_violations == 0U);
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (g)\n");
@@ -3115,12 +3116,14 @@ static void test_group_h_v71r7_r4_deliverables(const uint8_t *zf_raw,
             uint32_t _hdr[4] = { (MAG), (uint32_t)(REQLEN), 0U, 0U }; \
             memcpy(q_pkt + 0x0cU, &_qb, 4U); \
             memcpy(q_pkt + 0x30U, _hdr, sizeof(_hdr)); \
-            if ((REQ) && (REQLEN) > 0U) memcpy(q_pkt + 0x30U + Z8_FS_SLOTS_HDR_BYTES, (REQ), (REQLEN)); \
+            const void *_req_p = (REQ); \
+            if (_req_p && (REQLEN) > 0U) memcpy(q_pkt + 0x30U + Z8_FS_SLOTS_HDR_BYTES, _req_p, (REQLEN)); \
             fx = filmsim_slots_svc_dispatch((ZOP), q_pkt, a_pkt); \
             uint32_t _ab = 0U; \
             memcpy(&_ab, a_pkt + 0x08U, 4U); \
             if (RESPLEN_P) *(RESPLEN_P) = _ab; \
-            if ((RESP) && _ab > 0U && _ab <= sizeof(a_pkt) - 0x30U) memcpy((RESP), a_pkt + 0x30U, _ab); \
+            void *_resp_p = (RESP); \
+            if (_resp_p && _ab > 0U && _ab <= sizeof(a_pkt) - 0x30U) memcpy(_resp_p, a_pkt + 0x30U, _ab); \
         } while (0)
 
         uint32_t fx = 99U;
@@ -3212,6 +3215,7 @@ static void test_group_h_v71r7_r4_deliverables(const uint8_t *zf_raw,
     }
 
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (h)\n");
@@ -3398,6 +3402,7 @@ static void test_group_i_v71r7_r7_fluency_fixes(const uint8_t *zf_raw,
 
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (i)\n");
@@ -3827,6 +3832,7 @@ static void test_group_j_v71r8_async_xm6_and_fused_tee(const uint8_t *zf_raw)
 
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (j)\n");
@@ -4112,6 +4118,7 @@ static void test_group_k_v71r9_still_wait_and_fresh_lbuf(const uint8_t *zf_raw,
 
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (k)\n");
@@ -4414,6 +4421,7 @@ static void test_group_l_v71r10_evf_post_grain_tee_and_grace(const uint8_t *zf_r
     }
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (l)\n");
@@ -4842,6 +4850,7 @@ static void test_group_m_v71r12_fused_grain_tee_and_30fps_throttle(const uint8_t
     }
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (m)\n");
@@ -5350,6 +5359,7 @@ static void test_group_n_v71r13_perf_and_cadence_fixes(const uint8_t *zf_raw,
 
     atomic_store_explicit(&g_ctx_slot, NULL, memory_order_release);
     z8_xm6_release_ext_ws(&rt->xm6);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
     mock_env_destroy(&env);
     printf("  PASS (n)\n");
@@ -7218,7 +7228,9 @@ static void test_group_t_hif10_sdr_pb_burst_fixes(uint8_t *zf_raw, const z8_zf_g
     if (rt->live_stack) { filmsim_host_free(rt->live_stack); rt->live_stack = NULL; }
     if (rt->photo_stack) { filmsim_host_free(rt->photo_stack); rt->photo_stack = NULL; }
     atomic_store(live_ui_filmsim_context_slot(), NULL);
+    if (rt->zf_grain_buf) { filmsim_host_free(rt->zf_grain_buf); rt->zf_grain_buf = NULL; }
     filmsim_host_free(rt);
+    mock_env_destroy(&env);
     printf("  PASS (t)\n");
 }
 

@@ -157,6 +157,7 @@ _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlap
 
 /* Fixed Z8 C3.11 DRAM hardware gates (same addresses as Stage 0 stubs) */
 #define Z8_NF_SLOTS_LIMIT_VA       UINT64_C(0xA116D3400)
+#define Z8_NF_SLOTS_HIDE_C20_VA    UINT64_C(0xA116D3404)
 #define Z8_NF_PORTRAIT_GATE_VA     UINT64_C(0xA116D3480)
 #define Z8_NF_SLOTS_INVALIDATE     UINT64_C(0x40B53400)
 

@@ -125,7 +125,9 @@ def build_main_menu_plan(source, layout=Layout(), *, core_plan=None, extend_copy
     native_valid = 0x410DB078
     instruction(native_valid, 'cmp w0,#39', f'b #{MAIN_CODE}')
     valid = _assemble(decode_asm(L,'w0','custom','old','valid')+f'''
-        custom: {record_asm(L)} ldr w8,[x10]; cmp w8,#1; cset w0,eq; ret;
+        custom: {_constant('x10', L.address('status') + 0x400)} ldr w10,[x10]; cmp w8,w10; b.hs bad_lim;
+        {record_asm(L)} ldr w8,[x10]; cmp w8,#1; cset w0,eq; ret;
+        bad_lim: mov w0,#0; ret;
         old: cmp w0,#39; b #{native_valid+4};''',MAIN_CODE)
     if len(valid)>0x200:raise ValueError('Validity adapter exceeds reservation')
     code[:len(valid)]=valid
@@ -309,20 +311,82 @@ def build_main_menu_plan(source, layout=Layout(), *, core_plan=None, extend_copy
                 raise ValueError('Unexpected copy-destination pair getter')
             change(at, _assemble(new, at), 'Copy-destination pair getter uses the configured table')
         instruction(0x4060171C, f'mov w9,#{copy_count_old}', f'mov w9,#{COUNT}')
-        # Two shared row loops still map row keys through the old 9-pair table:
+        # Native Photo Delete (Page 0x061) & Video Delete (Page 0x138): extend
+        # from 9 -> COUNT rows so in-camera C10..C64 deletion works directly in
+        # Manage Picture Control -> Delete without touching any .NP3 file on card.
+        del_pages = []
+        for dbank, ddef, dpairs_old, dgetter, drk_base in (
+            (0, 0xA028CDB00, 0x42B2BFF8, 0x4060174C, 0x7B00),
+            (1, 0xA028C24D0, 0x42B2BF20, 0x4060182C, 0x7C00),
+        ):
+            ddesc = original(ddef, 0x22)[1]
+            drows_old, devs_old, dcnt = struct.unpack_from('<QQH', ddesc, 0x10)
+            if dcnt != copy_count_old:
+                raise ValueError('Original delete page changed')
+            drows = original(drows_old, dcnt * 44)[1]
+            devs = original(devs_old, dcnt * 8)[1]
+            dpairs = original(dpairs_old, dcnt * 8)[1]
+            if [struct.unpack_from('<I', dpairs, i * 8)[0] for i in range(dcnt)] != [L.selector(s, dbank) for s in range(1, 10)]:
+                raise ValueError('Original delete selectors changed')
+            if len(set(devs[i:i + 8] for i in range(0, len(devs), 8))) != 1:
+                raise ValueError('Delete rows no longer share one native event list')
+            dkeys = {struct.unpack_from('<I', drows, i * 44 + 0x18)[0] for i in range(dcnt)}
+            dadded_rows, dadded_pairs = bytearray(), bytearray()
+            for slot in range(10, COUNT + 1):
+                key = drk_base + slot
+                if key in dkeys:
+                    raise ValueError('Delete row key collision')
+                row = bytearray(drows[-44:]); struct.pack_into('<II', row, 0x14, L.label_id(slot), key)
+                dadded_rows += row; dadded_pairs += struct.pack('<II', L.selector(slot, dbank), key)
+            dpairs_new = allocate(dpairs + dadded_pairs)
+            drows_new = allocate(drows + dadded_rows)
+            devs_new = allocate(devs + devs[-8:] * (COUNT - 9))
+            change(ddef + 0x10, struct.pack('<QQH', drows_new, devs_new, COUNT),
+                   'Delete page: configured C10-C64 rows with original row event')
+            for shift in (0, 16, 32, 48):
+                op = 'movz' if shift == 0 else 'movk'; suffix = '' if shift == 0 else f',lsl #{shift}'
+                at = dgetter + shift // 4
+                old = f'{op} x0,#{dpairs_old >> shift & 0xFFFF}{suffix}'
+                new = f'{op} x0,#{dpairs_new >> shift & 0xFFFF}{suffix}'
+                _at, expected = original(at, 4)
+                if expected != _assemble(old, at):
+                    raise ValueError('Unexpected delete pair getter')
+                change(at, _assemble(new, at), 'Delete pair getter uses configured table')
+            instruction(dgetter + 0x10, f'mov w9,#{copy_count_old}', f'mov w9,#{COUNT}')
+            del_pages.append(dict(bank=dbank, definition=ddef, pairs_old=dpairs_old, pairs_new=dpairs_new,
+                                  rows=drows_new, events=devs_new, count=COUNT))
+        # Extend Manage PC Delete row-enable & menu-enable loop (0x405FF32C, w20==6)
+        relocate_literal(0x405FF3D0, 8, del_pages[0]['pairs_old'], del_pages[0]['pairs_new'])
+        relocate_literal(0x405FF3D4, 9, del_pages[1]['pairs_old'], del_pages[1]['pairs_new'])
+        del_loop_end = MAIN_CODE + 0x2700
+        instruction(0x405FF4CC, f'cmp x24,#{copy_count_old * 8}', f'b #{del_loop_end}')
+        emit(del_loop_end, f'''{_constant('x8', del_pages[0]['pairs_new'])} cmp x23,x8; b.eq del_ext;
+            {_constant('x8', del_pages[1]['pairs_new'])} cmp x23,x8; b.ne del_orig;
+            del_ext: mov x8,#{COUNT * 8}; cmp x24,x8; b #0x405ff4d0;
+            del_orig: cmp x24,#{copy_count_old * 8}; b #0x405ff4d0;''', 0x100)
+        # Two shared row loops still map row keys through the old 9-pair tables:
         # row label draw (table in x21, count w22 at 405fef34) and row validity
-        # (table in x22, count w8 at 405ff7ac). Both `mov #9` are shared with
-        # other 9-row pages, so only an exact 0x42B2BE48 table is switched to
-        # the configured pairs and count; every other table resumes unchanged.
-        # Extended selectors in the label loop are already labelled by
-        # LCD_LABEL_ROW (405ff058) before any selector-0x1f table index.
-        copy_draw, copy_valid = MAIN_CODE + 0x2200, MAIN_CODE + 0x2280
+        # (table in x22, count w8 at 405ff7ac). Switch copy-dest and Photo/Video
+        # delete pair tables to their extended COUNT-row tables; leave others at 9.
+        copy_draw, copy_valid = MAIN_CODE + 0x2500, MAIN_CODE + 0x2600
         instruction(0x405FEF34, f'mov w22,#{copy_count_old}', f'b #{copy_draw}')
-        emit(copy_draw, f'''mov w22,#{copy_count_old}; {_constant('x8', copy_pairs_old)} cmp x21,x8; b.ne back;
-            {_constant('x21', copy_pairs_new)} mov w22,#{COUNT}; back: b #0x405fef38;''', 0x80)
+        emit(copy_draw, f'''mov w22,#{copy_count_old};
+            {_constant('x8', copy_pairs_old)} cmp x21,x8; b.ne cd_d0;
+            {_constant('x21', copy_pairs_new)} mov w22,#{COUNT}; b cd_back;
+            cd_d0: {_constant('x8', del_pages[0]['pairs_old'])} cmp x21,x8; b.ne cd_d1;
+            {_constant('x21', del_pages[0]['pairs_new'])} mov w22,#{COUNT}; b cd_back;
+            cd_d1: {_constant('x8', del_pages[1]['pairs_old'])} cmp x21,x8; b.ne cd_back;
+            {_constant('x21', del_pages[1]['pairs_new'])} mov w22,#{COUNT};
+            cd_back: b #0x405fef38;''', 0x100)
         instruction(0x405FF7AC, f'mov w8,#{copy_count_old}', f'b #{copy_valid}')
-        emit(copy_valid, f'''mov w8,#{copy_count_old}; {_constant('x9', copy_pairs_old)} cmp x22,x9; b.ne back;
-            {_constant('x22', copy_pairs_new)} mov w8,#{COUNT}; back: b #0x405ff7b0;''', 0x80)
+        emit(copy_valid, f'''mov w8,#{copy_count_old};
+            {_constant('x9', copy_pairs_old)} cmp x22,x9; b.ne cv_d0;
+            {_constant('x22', copy_pairs_new)} mov w8,#{COUNT}; b cv_back;
+            cv_d0: {_constant('x9', del_pages[0]['pairs_old'])} cmp x22,x9; b.ne cv_d1;
+            {_constant('x22', del_pages[0]['pairs_new'])} mov w8,#{COUNT}; b cv_back;
+            cv_d1: {_constant('x9', del_pages[1]['pairs_old'])} cmp x22,x9; b.ne cv_back;
+            {_constant('x22', del_pages[1]['pairs_new'])} mov w8,#{COUNT};
+            cv_back: b #0x405ff7b0;''', 0x100)
         # Card source (mode 8), both empty destination and overwrite.
         # The native helper silently skips a failed curve read. Retry the
         # read once, then use the corresponding native failure exit before
@@ -355,11 +419,18 @@ def build_main_menu_plan(source, layout=Layout(), *, core_plan=None, extend_copy
             owned: mov w1,#{TOTAL}; cmp w3,#40; b.ne original; mov w3,#{TOTAL};
             original: b #{entry+4};''',0x200)
 
-    # Explicit selector membership replaces the 64-bit position bitmap.
+    # Explicit selector membership replaces the 64-bit position bitmap,
+    # and optionally hides stock Creative 20 Picture Controls (11..30 / 61..80).
     classify=MAIN_CODE+0x1400
     instruction(0x405FE734,'sub w8,w0,#0x1af',f'b #{classify}')
-    emit(classify,decode_asm(L,'w0','custom','old','classify',extended_only=True)+
-        'custom: b #0x405fe75c; old: sub w8,w0,#0x1af; b #0x405fe738;',0x100)
+    emit(classify,f'''{_constant('x8', L.address('status') + 0x404)} ldr w8,[x8]; cbz w8,cl_ext;
+        sub w8,w0,#11; cmp w8,#19; b.ls cl_hide;
+        sub w8,w0,#61; cmp w8,#19; b.ls cl_hide;
+        cl_ext: {decode_asm(L,'w0','custom','old','classify',extended_only=True)}
+        custom: {_constant('x9', L.address('status') + 0x400)} ldr w9,[x9]; cmp w8,w9; b.hs cl_hide;
+        b #0x405fe75c;
+        cl_hide: b #0x405fe764;
+        old: sub w8,w0,#0x1af; b #0x405fe738;''',0x100)
     membership=[]
     for index,(entry,reg,yes) in enumerate(((0x405FEA70,'w0',0x405FEA88),
         (0x406011B4,'w23',0x406011D8),(0x40601408,'w23',0x4060142C),(0x406015B8,'w22',0x406015DC))):

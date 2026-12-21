@@ -49,10 +49,49 @@ def data_spans(data,gap=64):
     return spans
 
 
+def _encode_init_ops(data, gap=64):
+    """Encode nonzero 8-byte spans into (dest, word) ops + literal payload.
+
+    word bit 31 == 0: literal copy of `word` bytes from payload to dest.
+    word bit 31 == 1: back-copy `word & 0xFFFF` bytes from `dest - ((word >> 16) & 0x7FFF)`.
+    Never back-copies >= 0xA4000 (labels/status) so Stage 0 post-patchers find them verbatim.
+    """
+    ops = []
+    payload = bytearray()
+    for start, length in data_spans(data, gap=gap):
+        pos = start
+        end = start + length
+        lit_start = pos
+        while pos < end:
+            best_s, best_n = 0, 0
+            if pos < 0xA4000:
+                for stride in (8, 24, 0x200):
+                    if pos < stride:
+                        continue
+                    n = 0
+                    max_n = min(end - pos, 0xFFF8)
+                    while n + 8 <= max_n and data[pos + n:pos + n + 8] == data[pos + n - stride:pos + n - stride + 8]:
+                        n += 8
+                    if n >= 32 and n > best_n:
+                        best_s, best_n = stride, n
+            if best_n:
+                if pos > lit_start:
+                    ops.append((lit_start, pos - lit_start))
+                    payload += data[lit_start:pos]
+                ops.append((pos, 0x80000000 | (best_s << 16) | best_n))
+                pos += best_n
+                lit_start = pos
+            else:
+                pos += 8
+        if end > lit_start:
+            ops.append((lit_start, end - lit_start))
+            payload += data[lit_start:end]
+    return ops, bytes(payload)
+
+
 def build_boot_init(L,data):
-    spans=data_spans(data)
-    table=b''.join(struct.pack('<II',a,n) for a,n in spans)+bytes(8)
-    payload=b''.join(data[a:a+n] for a,n in spans)
+    ops,payload=_encode_init_ops(data)
+    table=b''.join(struct.pack('<II',a,w) for a,w in ops)+bytes(8)
     address=L.boot_init;capacity=0x200
     table_at=address+capacity;payload_at=table_at+len(table)
     # DRAM taken from the General heap tail is not zero on hardware, and hooks treat
@@ -64,14 +103,17 @@ def build_boot_init(L,data):
         mov x13,x10; {c('x12',L.reserved_bytes)}
         clear: stp xzr,xzr,[x13],#16; subs x12,x12,#16; b.ne clear;
         next: ldp w11,w12,[x9],#8; cbz w12,done; add x13,x10,x11;
+        tbnz w12,#31,bcopy;
         copy: ldr x14,[x15],#8; str x14,[x13],#8; subs w12,w12,#8; b.ne copy; b next;
+        bcopy: ubfx w14,w12,#16,#15; sub x16,x13,x14; and w12,w12,#0xffff;
+        bc_loop: ldr x14,[x16],#8; str x14,[x13],#8; subs w12,w12,#8; b.ne bc_loop; b next;
         done: ldp x19,x30,[sp],#16; .word {int.from_bytes(HOOK_INSN,'little')}; b #{HOOK+4};
         fail: brk #0x323;''',address)
     if len(code)>capacity:raise ValueError('Boot init exceeds its slot')
     blob=code.ljust(capacity,b'\0')+table+payload
     if len(blob)%8:blob+=bytes(8-len(blob)%8)
     if address+len(blob)>L.section_end:raise ValueError('Init image exceeds the text section')
-    return blob,dict(spans=len(spans),payload_bytes=len(payload),blob_bytes=len(blob))
+    return blob,dict(spans=len(ops),payload_bytes=len(payload),blob_bytes=len(blob))
 
 
 def compose(source,layout=Layout(),*,extend_copy_page=True):

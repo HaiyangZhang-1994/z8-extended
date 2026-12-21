@@ -98,7 +98,8 @@ enum ExtViewId {
     VIEW_FACE_DETAIL = 9u,
     VIEW_AF_OPT      = 10u,
     VIEW_AF_MORE     = 11u,
-    VIEW_PHOTO_SOURCE = 12u
+    VIEW_PHOTO_SOURCE = 12u,
+    VIEW_C64_DEL     = 13u
 };
 
 /* ============================================================================
@@ -206,6 +207,12 @@ static const ExtLabel4 k_lt_cur      = LABEL4("Active", "当前", "目前", "現
 
 /* C64 & Card sub-view */
 static const ExtLabel4 k_c64_lim     = LABEL4("C64 Slot Limit", "C64 槽位上限", "C64 槽位上限", "C64 上限");
+static const ExtLabel4 k_c64_hide20  = LABEL4("Hide Stock C20", "屏蔽原厂 C20", "隱藏內建 C20", "内蔵 C20 非表示");
+static const ExtLabel4 k_c64_del     = LABEL4("Delete C10-64", "删除机内 C10-64", "刪除機內 C10-64", "機内 C10-64 削除");
+static const ExtLabel4 k_c64_del_emp = LABEL4("(No C10-C64 slots)", "(机内暂无 C10-64 槽位)", "(機內暫無 C10-64 槽位)", "(機内に C10-C64 なし)");
+static const ExtLabel4 k_c64_del_cfm = LABEL4("Tap OK to delete:", "再按 OK 删除(不删卡)", "再按 OK 刪除(不刪卡)", "もう一度 OK で削除:");
+static const ExtLabel4 k_c64_prev    = LABEL4("< Prev Page", "< 上一页", "< 上一頁", "< 前のページ");
+static const ExtLabel4 k_c64_next    = LABEL4("Next Page >", "下一页 >", "下一頁 >", "次のページ >");
 static const ExtLabel4 k_c64_drv     = LABEL4("Preferred Card", "首选存储卡", "首選記憶卡", "優先カード");
 static const ExtLabel4 k_c64_sync    = LABEL4("Sync C64 to Card", "立即同步到存储卡", "立即同步到記憶卡", "カードへ同期");
 static const ExtLabel4 k_c64_info    = LABEL4("Slots", "已载入", "已載入", "読込数");
@@ -360,6 +367,32 @@ static const ExtLabel4 k_sq_short[Z8_SQ_MODE_COUNT] = {
     LABEL4("Fast 30x", "快 30x",  "快 30x",  "30x"),
 };
 
+enum { C64_DEL_PAGE_SIZE = 10u };
+
+static uint32_t c64_del_layout(uint32_t total, uint32_t page,
+                               uint32_t *start_out, uint32_t *items_out,
+                               uint32_t *has_prev_out, uint32_t *has_next_out) {
+    if (total == 0u) {
+        if (start_out) *start_out = 0u;
+        if (items_out) *items_out = 0u;
+        if (has_prev_out) *has_prev_out = 0u;
+        if (has_next_out) *has_next_out = 0u;
+        return 2u; /* Row 0 = Back, Row 1 = Empty notice */
+    }
+    uint32_t max_page = (total - 1u) / C64_DEL_PAGE_SIZE;
+    if (page > max_page) page = max_page;
+    uint32_t start = page * C64_DEL_PAGE_SIZE;
+    uint32_t rem = total - start;
+    uint32_t items = (rem > C64_DEL_PAGE_SIZE) ? C64_DEL_PAGE_SIZE : rem;
+    uint32_t has_prev = (page > 0u) ? 1u : 0u;
+    uint32_t has_next = (start + items < total) ? 1u : 0u;
+    if (start_out) *start_out = start;
+    if (items_out) *items_out = items;
+    if (has_prev_out) *has_prev_out = has_prev;
+    if (has_next_out) *has_next_out = has_next;
+    return 1u + items + has_prev + has_next;
+}
+
 static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     if (s->safe_bypass && view == VIEW_ROOT) return 4u;
     switch (view) {
@@ -367,7 +400,8 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_LIVE:        return 7u;
     case VIEW_FILMSIM:     return 13u;
     case VIEW_LUT:         return 8u;
-    case VIEW_C64:         return 6u;
+    case VIEW_C64:         return 8u;
+    case VIEW_C64_DEL:     return c64_del_layout(s->c64_used_slots, 0u, NULL, NULL, NULL, NULL);
     case VIEW_SQ:          return 7u;
     case VIEW_FACEPRIO:    return 10u;
     case VIEW_FACE_LIST: {
@@ -476,6 +510,10 @@ typedef struct {
     const ExtMenuEventEntry *events;
     uint32_t help_safe, help_empty;
     uint32_t help_pending, help_saved_view, help_saved_row;
+    uint32_t c64_del_page;
+    uint32_t c64_del_armed_idx; /* 0 = none, else (slot_idx + 1) */
+    uint32_t c64_del_count;
+    ExtC64SlotSummary c64_del_items[110];
 } ExtUiCtx;
 
 /* Exact Nikon Z8 C3.11 action request ABI (0x403DB910 -> 0x40508DA0 -> 0x40508E04). */
@@ -777,10 +815,15 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
             if (ch) ROM_DYNAMIC(ch, 0u);
         }
     }
-    st_u16(page + 0x30u, (uint16_t)ROM_ROW_COUNT(page));
+    uint32_t rc = ROM_ROW_COUNT(page);
+    /* Stock ROM_LIST_LAYOUT (0x403ae8b0) adds a 1-row top indent when row_count <= 2,
+     * while ROM_VIEW_LAYOUT clips the viewport to row_count rows (hiding row 1).
+     * Clamp page+0x30 >= 3 across ROM_LIST_LAYOUT so 1-2 row views start flush at top. */
+    st_u16(page + 0x30u, (uint16_t)(rc <= 2u ? 3u : rc));
     st_u16(page + 0x32u, restore_root ? u->root_row : 0u);
     st_u16(page + 0x58u, restore_root ? u->root_scroll : 0u);
     ROM_LIST_LAYOUT(page);
+    st_u16(page + 0x30u, (uint16_t)rc);
     for (uint32_t i = 0u; i < EXT_CHILD_ROWS; ++i) {
         uint8_t *w = (uint8_t *)ROM_FIND_WIDGET(EXT_ROW_BASE_ITEM + i, page + 0x18u);
         if (!w) continue;
@@ -951,13 +994,18 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             wb_cat_a(b, ": ");
             wb_cat_u32(b, s->c64_limit ? s->c64_limit : 9u);
         } else if (row == 2u) {
+            wb_kv_lbl(b, &k_c64_hide20, s->c64_hide_c20 ? &k_on : &k_off, lang);
+        } else if (row == 3u) {
+            wb_cat_w(b, pick4(&k_c64_del, lang));
+            wb_cat_a(b, " ("); wb_cat_u32(b, s->c64_used_slots); wb_cat_a(b, ") >");
+        } else if (row == 4u) {
             wb_cat_w(b, pick4(&k_c64_drv, lang));
             wb_cat_a(b, ": ");
             if (s->pref_drive == SC_DRIVE_A) wb_cat_a(b, "CFx (A)");
             else if (s->pref_drive == SC_DRIVE_B) wb_cat_a(b, "SD (B)");
             else wb_cat_w(b, pick4(&k_auto, lang));
-        } else if (row == 3u) wb_cat_w(b, pick4(&k_c64_sync, lang));
-        else if (row == 4u) {
+        } else if (row == 5u) wb_cat_w(b, pick4(&k_c64_sync, lang));
+        else if (row == 6u) {
             wb_cat_w(b, pick4(&k_c64_info, lang));
             wb_cat_a(b, ": "); wb_cat_u32(b, s->c64_used_slots);
             wb_cat_a(b, "  Gen "); wb_cat_u32(b, s->c64_head_gen);
@@ -966,6 +1014,40 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             wb_kv_a(b, &k_c64_card, s->active_drive == 2u ? "B: (SD)" : "A: (CFx)", lang);
         }
         break;
+
+    case VIEW_C64_DEL: {
+        if (row == 0u) {
+            wb_cat_w(b, pick4(&k_back_up, lang));
+            break;
+        }
+        uint32_t start = 0u, items = 0u, has_prev = 0u, has_next = 0u;
+        (void)c64_del_layout(u->c64_del_count, u->c64_del_page, &start, &items, &has_prev, &has_next);
+        if (u->c64_del_count == 0u) {
+            wb_cat_w(b, pick4(&k_c64_del_emp, lang));
+            break;
+        }
+        if (row >= 1u && row <= items) {
+            const ExtC64SlotSummary *it = &u->c64_del_items[start + (row - 1u)];
+            if (u->c64_del_armed_idx == (uint32_t)it->idx + 1u) {
+                wb_cat_w(b, pick4(&k_c64_del_cfm, lang));
+                wb_cat_a(b, " ");
+                wb_cat_a(b, it->bank ? "V" : "P");
+                wb_cat_a(b, " C-"); wb_cat_u32(b, it->slot_num);
+            } else {
+                wb_cat_a(b, it->bank ? "[V] " : "[P] ");
+                wb_cat_a(b, "C-"); wb_cat_u32(b, it->slot_num);
+                if (it->name[0]) {
+                    wb_cat_a(b, "  ");
+                    wb_cat_a(b, it->name);
+                }
+            }
+        } else if (has_prev && row == 1u + items) {
+            wb_cat_w(b, pick4(&k_c64_prev, lang));
+        } else if (has_next) {
+            wb_cat_w(b, pick4(&k_c64_next, lang));
+        }
+        break;
+    }
 
     case VIEW_SQ:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
@@ -1251,6 +1333,13 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
     u->help_safe = !snap.safe_bypass ? 0u : (snap.bypass_reason == Z8_NF_BYPASS_SAFE_FLAG ? 2u : 1u);
     u->help_empty = !snap.fp_person_count;
     uint32_t cnt = view_row_count(u->view, &snap);
+    if (u->view == VIEW_C64_DEL) {
+        u->c64_del_count = ext_cfg_list_c64_slots(u->c64_del_items, 110u);
+        if (u->c64_del_count > 110u) u->c64_del_count = 110u;
+        uint32_t max_p = (u->c64_del_count > 0u) ? ((u->c64_del_count - 1u) / C64_DEL_PAGE_SIZE) : 0u;
+        if (u->c64_del_page > max_p) u->c64_del_page = max_p;
+        cnt = c64_del_layout(u->c64_del_count, u->c64_del_page, NULL, NULL, NULL, NULL);
+    }
 
     /* Do not dirty the native touch-scroll backing surface on unrelated AF counters.
      * Hash the actual localized rows and header, never struct padding. */
@@ -1261,7 +1350,8 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
         h = (h * 16777619u) ^ ext_crc32_ieee((const uint8_t *)row.buf, (row.len+1u)*2u);
     }
     h ^= (u->view << 24u) ^ (lang << 16u) ^ (u->reset_armed << 8u) ^
-         (u->face_sel_slot << 4u) ^ (u->face_video_warn << 3u) ^ (u->face_del_armed << 2u) ^ u->reset_done;
+         (u->face_sel_slot << 4u) ^ (u->face_video_warn << 3u) ^ (u->face_del_armed << 2u) ^ u->reset_done ^
+         (u->c64_del_page << 12u) ^ (u->c64_del_armed_idx << 5u);
 
     if (!u->bound || relayout || cnt != u->row_count || lang != u->language || h != u->last_hash) {
         if (lang != u->language && u->bound) {
@@ -1401,6 +1491,13 @@ static void leave_subview(ExtUiCtx *u) {
     u->reset_done = 0u;
     u->face_del_armed = 0u;
     u->face_video_warn = 0u;
+    u->c64_del_armed_idx = 0u;
+    if (u->view == VIEW_C64_DEL) {
+        u->c64_del_page = 0u;
+        u->view = VIEW_C64;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
     if (u->view == VIEW_AF_MORE) {
         u->view = VIEW_AF_OPT;
         render_view(u, u->page, 1, 0);
@@ -1602,12 +1699,47 @@ int ext_menu_activate(void *action_arg) {
             uint32_t next = (s.c64_limit == 64u) ? 32u : (s.c64_limit == 32u) ? 9u : 64u;
             ext_cfg_apply_c64_limit(next);
         } else if (row == 2u) {
+            ext_cfg_apply_c64_hide_c20(s.c64_hide_c20 ? 0u : 1u);
+        } else if (row == 3u) {
+            u->c64_del_page = 0u;
+            u->c64_del_armed_idx = 0u;
+            u->view = VIEW_C64_DEL;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        } else if (row == 4u) {
             uint32_t next = (s.pref_drive + 1u) % 3u;
             ext_cfg_apply_pref_drive(next);
-        } else if (row == 3u) {
+        } else if (row == 5u) {
             ext_cfg_request_action(Z8_NF_ACT_C64_SYNC);
         }
         break;
+
+    case VIEW_C64_DEL: {
+        uint32_t start = 0u, items = 0u, has_prev = 0u, has_next = 0u;
+        (void)c64_del_layout(u->c64_del_count, u->c64_del_page, &start, &items, &has_prev, &has_next);
+        if (u->c64_del_count == 0u) break;
+        if (row >= 1u && row <= items) {
+            uint32_t idx = u->c64_del_items[start + (row - 1u)].idx;
+            if (u->c64_del_armed_idx == idx + 1u) {
+                u->c64_del_armed_idx = 0u;
+                (void)ext_cfg_delete_c64_slot(idx);
+                render_view(u, u->page, 1, 0);
+                return 0;
+            }
+            u->c64_del_armed_idx = idx + 1u;
+        } else if (has_prev && row == 1u + items) {
+            u->c64_del_armed_idx = 0u;
+            if (u->c64_del_page > 0u) --u->c64_del_page;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        } else if (has_next) {
+            u->c64_del_armed_idx = 0u;
+            ++u->c64_del_page;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        break;
+    }
 
     case VIEW_SQ:
         if (row == 1u) {

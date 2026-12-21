@@ -17,6 +17,7 @@
 #define SC_WALKBACK 64u
 #define SC_MAX_GEN 0x7fffffffu
 #define SC_NO_SELECTOR 0u
+#define SC_FLAG_HIDE_C20 (1u << 0)
 
 enum {SC_IO_OPEN_READ=1,SC_IO_CREATE,SC_IO_READ,SC_IO_WRITE,SC_IO_CLOSE,SC_IO_SCAN,SC_IO_DELETE};
 enum {SC_R_OK,SC_R_MISSING,SC_R_FAILED};     /* MISSING: native 0x80000010, FX_EMPTY */
@@ -34,6 +35,7 @@ typedef struct {
     uint32_t table[SC_SLOTS];       /* generation holding each slot; 0 = empty */
     uint32_t selection[2],proxy[2]; /* wanted selector; stock-legal value kept in settings */
     uint32_t limit,next_limit;      /* slot limit chosen in the menu, 0 = not set */
+    uint32_t flags,next_flags;      /* header +60 persistent flags (SC_FLAG_*) */
     uint8_t used[SC_SLOTS],bad[SC_SLOTS];
     uint8_t records[SC_SLOTS][SC_RECORD];
     /* pending commit */
@@ -62,6 +64,7 @@ uint32_t sc_next(Sc *,const ScReply *,ScIo *); /* first call: reply ignored */
 void sc_name(uint32_t gen,char out[16]);
 uint32_t sc_crc32(uint32_t crc,const void *,uint32_t);
 void sc_put_record(Sc *,uint32_t slot,const uint8_t *data);
+void sc_delete_record(Sc *,uint32_t slot);
 
 /* Selection policy. Native get/set is abstract so the host test can model it. */
 typedef struct {

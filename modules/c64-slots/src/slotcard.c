@@ -147,11 +147,17 @@ void sc_init(Sc *s,uint64_t entropy,uint32_t use_scan) {
 void sc_put_record(Sc *s,uint32_t slot,const uint8_t *data) {
     if(slot<SC_SLOTS){bytes_copy(s->records[slot],data,SC_RECORD);s->dirty[slot]=1u;}
 }
+void sc_delete_record(Sc *s,uint32_t slot) {
+    if(slot<SC_SLOTS){
+        s->table[slot]=0u;s->used[slot]=0u;s->bad[slot]=0u;s->dirty[slot]=0u;
+        bytes_zero(s->records[slot],SC_RECORD);
+    }
+}
 static void forget(Sc *s) {
     s->store_id=0u;s->head=0u;s->next_gen=1u;
     for(uint32_t i=0u;i<SC_SLOTS;++i){s->table[i]=0u;s->used[i]=0u;s->bad[i]=0u;s->dirty[i]=0u;}
     for(uint32_t b=0u;b<2u;++b){s->selection[b]=0u;s->proxy[b]=0u;s->next_selection[b]=0u;s->next_proxy[b]=0u;}
-    s->limit=0u;s->next_limit=0u;
+    s->limit=0u;s->next_limit=0u;s->flags=0u;s->next_flags=0u;
     s->files_skipped=0u;s->bad_slots=0u;
 }
 enum {M_NONE,M_LOAD,M_COMMIT,M_CHECK,M_GC};
@@ -232,6 +238,7 @@ static void build_file(Sc *s,uint32_t gen,uint32_t *out_size) {
     }
     put32(f+36,n);put32(f+40,s->next_selection[0]);put32(f+44,s->next_selection[1]);
     put32(f+48,s->next_proxy[0]);put32(f+52,s->next_proxy[1]);put32(f+56,s->next_limit);
+    put32(f+60,s->next_flags);
     for(uint32_t i=0u;i<SC_SLOTS;++i) {
         uint32_t g=s->table[i];
         /* In-file dirty entries refer to this generation. */
@@ -288,6 +295,7 @@ static uint32_t load_step(Sc *s,ScIo *io) {
         s->head=s->cand;s->store_id=get64(s->file+24);
         s->selection[0]=get32(s->file+40);s->selection[1]=get32(s->file+44);
         s->proxy[0]=get32(s->file+48);s->proxy[1]=get32(s->file+52);s->limit=get32(s->file+56);
+        s->flags=get32(s->file+60);
         for(uint32_t i=0u;i<SC_SLOTS;++i){s->table[i]=get32(s->file+64u+4u*i);if(s->table[i]>s->head)s->table[i]=0u;}
         /* Fetch each referenced generation once, newest first. */
         for(;;) {
@@ -362,6 +370,7 @@ static uint32_t commit_step(Sc *s,ScIo *io) {
         }
         s->selection[0]=s->next_selection[0];s->selection[1]=s->next_selection[1];
         s->proxy[0]=s->next_proxy[0];s->proxy[1]=s->next_proxy[1];s->limit=s->next_limit;
+        s->flags=s->next_flags;
         s->head=s->a;s->last_gen_written=s->a;s->next_gen=s->a+1u;
         for(uint32_t i=0u;i<SC_SLOTS;++i)if(s->dirty[i])goto next_file;
         FINISH(SC_OK);

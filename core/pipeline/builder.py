@@ -797,11 +797,6 @@ def run_build(
     new_blob = next(p for p in new_c64['patches'] if p['address'] == Moved.boot_init)
     nbo = new_blob['source_offset']
     blob_copy = bytearray(img[nbo:nbo + len(new_blob['replacement'])])
-    first_style_off = 0x40B37214 - Layout.boot_init
-    for k in range(275):
-        p_off = first_style_off + k * 32
-        assert struct.unpack_from('<H', blob_copy, p_off)[0] == 0x21F
-        struct.pack_into('<H', blob_copy, p_off, 0x229)
     p_tbl = 0x200
     tbl_entries = []
     while True:
@@ -810,18 +805,32 @@ def run_build(
         if not sz:
             break
         tbl_entries.append((dest, sz))
-    p_data = 0x608
-    limit_ram_off = 0xA116D3400 - 0xA1162B000
-    for dest, sz in tbl_entries:
-        if dest <= limit_ram_off < dest + sz:
-            lo = p_data + (limit_ram_off - dest)
-            assert struct.unpack_from('<I', blob_copy, lo)[0] == 0x40
-            struct.pack_into('<I', blob_copy, lo, 9)
-            break
-        p_data += sz
+
+    def _blob_off_for_ram(ram_off):
+        pos = p_tbl
+        for dest, sz in tbl_entries:
+            if sz & 0x80000000:
+                continue  # back-copy op consumes 0 bytes from payload
+            if dest <= ram_off < dest + sz:
+                return pos + (ram_off - dest)
+            pos += sz
+        raise AssertionError(f'RAM offset {ram_off:#x} not found in C64 boot_init table')
+
+    moved_layout = Moved(64)
+    first_style_ram_off = (moved_layout.address('labels') + 0x1200 + 12) - Moved.data_base
+    first_style_off = _blob_off_for_ram(first_style_ram_off)
+    for k in range(275):
+        p_off = first_style_off + k * 32
+        assert struct.unpack_from('<H', blob_copy, p_off)[0] == 0x21F
+        struct.pack_into('<H', blob_copy, p_off, 0x229)
+    limit_ram_off = (moved_layout.address('status') + 0x400) - Moved.data_base
+    lo = _blob_off_for_ram(limit_ram_off)
+    assert struct.unpack_from('<I', blob_copy, lo)[0] == 0x40
+    struct.pack_into('<I', blob_copy, lo, 9)
     img[nbo:nbo + len(blob_copy)] = blob_copy
+    assert new_c64['copy_end'] <= 0x40B8A000, f"C64 boot_init overlaps CJK_EXT_2: {new_c64['copy_end']:#x}"
     copy_at = COPY_END_SITE - BASE
-    end_addr = max(new_c64['copy_end'], decode_copy_end(img[copy_at:copy_at + 8]))
+    end_addr = max(0x40B8A000, new_c64['copy_end'], decode_copy_end(img[copy_at:copy_at + 8]))
     img[copy_at:copy_at + 8] = copy_end_bytes(end_addr)
 
     # Portrait gate (tkhd/policy @ 0x401FE264) + OSD table B fix
@@ -1540,6 +1549,7 @@ SECTIONS {{
   .reserve_slot_d 0x40b63000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd_aux.j4)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
+    *v71nf_ext_ext_menu_ui.c.o(.menu_render)
     *(.reserve_slot_d .reserve_slot_d.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_d) <= 0x1000, "reserve_slot_d overflow")
@@ -1561,7 +1571,7 @@ SECTIONS {{
 
   /* Shared extension language blocks end below this page-aligned bank. */
   .menu_aux 0x40a78000 : {{
-    *v71nf_ext_ext_menu_ui.c.o(.menu_help.index .menu_help.zh .menu_help.tc .menu_help.ja .menu_render)
+    *v71nf_ext_ext_menu_ui.c.o(.menu_help.index .menu_help.zh .menu_help.tc .menu_help.ja)
     *v71nf_aicore_z8_faceprio_hook.c.o(.text.fp_sync_shadow_from_dv)
     *v71nf_ext_ext_menu_ui.c.o(.text.ext_menu_activate)
     *live_runtime.c.o(.text.live_event_wrap)
@@ -1818,7 +1828,7 @@ SECTIONS {{
     *v71nf_reid_*.o(.text*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_get_ext)
     *filmsim_10-z8_hdf_async.c.o(.af_r113.r116.text.hda_compact)
-    *(.face_reid_p0 .face_reid_p0.text*)
+    *(EXCLUDE_FILE(*v71nf_p0ux_p0_face_grid.c.o) .face_reid_p0 .face_reid_p0.text*)
     . = ALIGN(16);
     *v71nf_reid_*.o(.rodata*)
     *(.face_reid_p0.rodata*)
@@ -1842,6 +1852,7 @@ SECTIONS {{
 
   .face_ux_font 0x40b1b000 : {{
     *(.face_ux_font.draw)
+    *v71nf_p0ux_p0_face_grid.c.o(.face_reid_p0.text.del)
     *filmsim_10-z8_hdf_async.c.o(.ai_core.r111.hda_commit .face_vault.hda_review)
     *filmsim_14-filmsim_runtime.c.o(.af_r113.r116.text.hda_guard)
     *v71nf_reid_p0_reid_body_fsm.c.o(.face_c2_zoom .face_c2_zoom.*)

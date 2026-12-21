@@ -180,7 +180,8 @@ def build_menu_plan(source, layout=Layout()):
          .replace(f'bl #{ORIGINAL_CONSTRUCT}', f'bl #{ORIGINAL_ALT}'), 0x380)
 
     emit(RECORD_ENTRY,decode_asm(L,'w0','record_custom','record_bad','record')+f'''
-        record_custom: {record_asm(L,'x0')} ldr w8,[x0]; cmp w8,#1; b.ne record_bad; ret;
+        record_custom: {c('x10', L.address('status') + 0x400)} ldr w10,[x10]; cmp w8,w10; b.hs record_bad;
+        {record_asm(L,'x0')} ldr w8,[x0]; cmp w8,#1; b.ne record_bad; ret;
         record_bad: mov x0,#0; ret;''',0x100)
     instruction(0x403F95D8,f'b #{VALID_ENTRY}','Owned custom validity with original fallback')
     emit(VALID_ENTRY,decode_asm(L,'w0','custom','old','valid')+f'''
@@ -258,10 +259,20 @@ def build_menu_plan(source, layout=Layout()):
         s2_desc_copy: ldr x11,[x8],#8; str x11,[x9],#8;
         subs x10,x10,#1; b.ne s2_desc_copy;
         {c('x20',S2_ROWS0)} {c('x8',S2_ROWS1)} cmp x28,#1; csel x20,x8,x20,eq;
-        ldr x26,[x19,#0x10]; mov x8,x26; mov x9,x20; mov x10,#220;
+        ldr x26,[x19,#0x10]; mov x8,x26; mov x9,x20;
+        {c('x10',L.address('status')+0x404)} ldr w10,[x10]; cbnz w10,s2_rows_hide;
+        mov x10,#220;
         s2_rows_copy: ldr x11,[x8],#8; str x11,[x9],#8;
         subs x10,x10,#1; b.ne s2_rows_copy;
-        str x20,[x19,#0x10]; mov w22,#40; mov w21,#10;
+        mov w22,#40; b s2_rows_done;
+        s2_rows_hide: mov x10,#121;
+        s2_rows_h0: ldr w11,[x8],#4; str w11,[x9],#4;
+        subs x10,x10,#1; b.ne s2_rows_h0;
+        add x8,x26,#1364; mov x10,#99;
+        s2_rows_h1: ldr w11,[x8],#4; str w11,[x9],#4;
+        subs x10,x10,#1; b.ne s2_rows_h1;
+        mov w22,#20;
+        s2_rows_done: str x20,[x19,#0x10]; mov w21,#10;
         {c('x8',0xA032F69DC)} ldr w8,[x8]; cmp w8,#2; cset w23,eq;
         {c('x27',TEMP)}
         s2_loop: {c('x8',L.address('status')+0x400)} ldr w8,[x8];
@@ -300,6 +311,22 @@ def build_menu_plan(source, layout=Layout()):
         stp x8,x9,[sp,#-16]!; ldr x8,[x20,#0x50]; ldrh w9,[x8,#0x20];
         cmp w27,w9; ldp x8,x9,[sp],#16; b #0x404b1520;
     ''',0x100)
+    # When hide_c20 is enabled, skip Creative 20 indices (11..30) while dialing
+    # across the i-Menu quick strip (0x404E51C8: add w8, w9, w25).
+    # Placed strictly below 0x1F18 (patch_c64_imenu_ui.py RX tail cave start).
+    STRIP_SKIP = MENU_CODE + 0xE00
+    if original(0x404E51C8, 4) != _assemble('add w8,w9,w25', 0x404E51C8):
+        raise ValueError('i-menu quick strip step instruction changed')
+    instruction(0x404E51C8, f'b #{STRIP_SKIP}', 'Skip stock Creative 20 in i-menu strip when hide_c20 is set')
+    emit(STRIP_SKIP, f'''
+        add w8,w9,w25;
+        stp x10,x11,[sp,#-16]!;
+        {c('x10', L.address('status') + 0x404)} ldr w10,[x10]; cbz w10,strip_done;
+        cmp w21,#30; b.ne strip_chk; mov w21,#10;
+        strip_chk: sub w11,w8,#11; cmp w11,#19; b.hi strip_done;
+        cmp w9,#0; mov w10,#31; mov w11,#10; csel w8,w10,w11,ge;
+        strip_done: ldp x10,x11,[sp],#16; b #0x404e51cc;
+    ''', 0x100)
     spans = sorted((p['address'], p['address'] + len(p['expected'])) for p in patches)
     if any(a[1] > b[0] for a, b in zip(spans, spans[1:])):
         raise ValueError('Overlapping menu patches')

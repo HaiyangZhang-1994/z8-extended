@@ -639,4 +639,12 @@ for san_mode in asan tsan; do
   "$TMPDIR_TESTS/test_b1_l4_three_bugs_${san_mode}"
 done
 
-echo "ALL 19 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4) PASSED!"
+echo "Host ASan+UBSan: C64 in-camera delete & Hide Stock C20 persistence (slotcard.c)"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -I"$ROOT/modules/c64-slots/src" \
+  "$ROOT/tests/test_c64_delete_hide_c20_host.c" \
+  "$ROOT/modules/c64-slots/src/slotcard.c" \
+  -o "$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
+"$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
+
+echo "ALL 20 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20) PASSED!"

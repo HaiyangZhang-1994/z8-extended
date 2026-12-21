@@ -356,6 +356,10 @@ void ext_fs_cfg_resolve_snapshot_host(Z8FilmSimConfig *out,
 #define SLOTS_PROXY_VA     (Z8_NF_SLOTS_LIMIT_VA + 0x10u)
 #define SLOTS_SELECTORS_VA UINT64_C(0xa02983cf8)
 #define SLOTS_NATIVE_SEL   FN(0x403f96a8, uint32_t (*)(uint32_t))
+#define SLOTS_DELETE_FN    FN(0x403f9e8c, uint32_t (*)(uint32_t))
+#define SLOTS_PHOTO_SEL_FN FN(0x410a7bcc, uint32_t (*)(uint32_t))
+#define SLOTS_MOVIE_SEL_FN FN(0x410a7d84, uint32_t (*)(uint32_t))
+#define SLOTS_REPUBLISH_FN FN(0x410d951c, void (*)(void))
 #define SLOTS_NATIVE_GET   FN(0x410df224, uint32_t (*)(uint32_t))
 #define SLOTS_NATIVE_SET   FN(0x41015d6c, uint32_t (*)(uint32_t, uint32_t, void *))
 #define SLOTS_INVAL_FN     ((void (*)(void))(uintptr_t)Z8_NF_SLOTS_INVALIDATE)
@@ -979,6 +983,22 @@ static void hw_set_c64_limit(uint32_t limit) {
     __atomic_store_n(&z8_nf_ctrl()->c64_limit, limit, __ATOMIC_RELEASE);
 }
 
+static void hw_set_c64_hide_c20(uint32_t on, int republish) {
+    uint32_t v = on ? 1u : 0u;
+    __atomic_store_n((volatile uint32_t *)(uintptr_t)Z8_NF_SLOTS_HIDE_C20_VA, v, __ATOMIC_RELEASE);
+    __asm__ volatile("dmb ish" ::: "memory");
+    if (v && republish) {
+        const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
+        uint32_t p = sel[0], m = sel[1];
+        if (p >= 11u && p <= 30u) (void)SLOTS_PHOTO_SEL_FN(1u);
+        if (m >= 61u && m <= 80u) (void)SLOTS_MOVIE_SEL_FN(51u);
+    }
+    if (republish) {
+        SLOTS_REPUBLISH_FN();
+        SLOTS_INVAL_FN();
+    }
+}
+
 static uint8_t *hw_slot_rec(uint32_t idx) {
     return (uint8_t *)(uintptr_t)(SLOTS_RECORDS_VA + (uint64_t)idx * SC_RECORD);
 }
@@ -1306,6 +1326,7 @@ static void c64_boot_load(ExtCfgCtx *ctx, char drv) {
     uint32_t want1 = sel_matches_store ? best_sel.video_sel : ctx->sc->selection[1];
     if (c64_restore_ok(cur_photo, px0, want0, 0x1000u)) (void)hw_apply_selector(0u, want0);
     if (c64_restore_ok(cur_movie, px1, want1, 0x2000u)) (void)hw_apply_selector(1u, want1);
+    hw_set_c64_hide_c20((ctx->sc->flags & SC_FLAG_HIDE_C20) ? 1u : 0u, 1);
     hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
     ctx->sc_poll_after = ctx->sc_save_after = 0u;
     ctx->sc_pending_sel[0] = ctx->sc_last_sel[0] = sel[0];
@@ -1329,18 +1350,26 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
     uint32_t dirty_cnt = 0u, used = 0u;
     for (uint32_t i = 0u; i < SC_SLOTS; ++i) {
         uint32_t slot = i % 64u;
-        if (slot < 9u || slot >= lim) continue;
+        if (slot < 9u) continue;
         const uint8_t *rec = hw_slot_rec(i);
         uint32_t crc = sc_crc32(0u, rec, SC_RECORD);
-        if (rd_u32(rec) == 1u) ++used;
+        if (slot < lim && rd_u32(rec) == 1u) ++used;
         if (crc != ctx->sc_base_crc[i]) {
-            if (hw_slot_rec_valid(i, rec)) {
+            if (slot < lim && hw_slot_rec_valid(i, rec)) {
                 sc_put_record(ctx->sc, i, rec);
+                ctx->sc_base_crc[i] = crc;
+                ++dirty_cnt;
+            } else if (rd_u32(rec) == 0u && (ctx->sc->used[i] || ctx->sc->table[i] != 0u)) {
+                sc_delete_record(ctx->sc, i);
                 ctx->sc_base_crc[i] = crc;
                 ++dirty_cnt;
             }
         }
     }
+
+    uint32_t hide_c20 = __atomic_load_n((const volatile uint32_t *)(uintptr_t)Z8_NF_SLOTS_HIDE_C20_VA,
+                                        __ATOMIC_ACQUIRE) ? SC_FLAG_HIDE_C20 : 0u;
+    int flags_changed = ((ctx->sc->flags & SC_FLAG_HIDE_C20) != hide_c20);
 
     const volatile uint32_t *sel = (const volatile uint32_t *)(uintptr_t)SLOTS_SELECTORS_VA;
     uint32_t s0 = sel[0], s1 = sel[1];
@@ -1349,12 +1378,13 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
     if (s1 < 0x1000u) ctx->sc_legal[1] = s1;
     hw_set_proxy(ctx->sc_legal[0], ctx->sc_legal[1]);
 
-    if (dirty_cnt > 0u || force_limit_commit) {
+    if (dirty_cnt > 0u || force_limit_commit || flags_changed) {
         ctx->sc->next_selection[0] = s0;
         ctx->sc->next_selection[1] = s1;
         ctx->sc->next_proxy[0] = ctx->sc_legal[0];
         ctx->sc->next_proxy[1] = ctx->sc_legal[1];
         ctx->sc->next_limit = lim;
+        ctx->sc->next_flags = hide_c20;
         sc_begin_commit(ctx->sc);
         run_sc_machine(ctx, drv);
         if (ctx->sc->status == SC_OK) {
@@ -1364,7 +1394,7 @@ static void c64_commit_dirty(ExtCfgCtx *ctx, char drv, int force_limit_commit) {
         }
     }
 
-    if (sel_changed || dirty_cnt > 0u || force_limit_commit) {
+    if (sel_changed || dirty_cnt > 0u || force_limit_commit || flags_changed) {
         c64_save_choice(ctx, drv, s0, s1);
     }
     __atomic_store_n(&c->c64_used_slots, used, __ATOMIC_RELEASE);
@@ -1804,6 +1834,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_publish_c2_word(Z8_AF_C2_AUTO, Z8_AF_BIRD_MDL_BALANCED, 1, 1);
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
+        ext_cfg_apply_c64_hide_c20(0u);
         dirty |= Z8_NF_SAVE_LIVEPHOTO | Z8_NF_SAVE_FILMSIM | Z8_NF_SAVE_LUT |
                  Z8_NF_SAVE_PORTRAIT | Z8_NF_SAVE_SQ | Z8_NF_SAVE_FACEPRIO |
                  Z8_NF_SAVE_AFOPT | Z8_NF_SAVE_SLTCARD | Z8_NF_ACT_C64_SYNC;
@@ -2092,6 +2123,7 @@ static void boot_probe_step(ExtCfgCtx *ctx, uint64_t now) {
         file_exists_raw("B:\\SAFE.FLAG") || file_exists_raw("B:\\FWEXT\\SAFE.FLAG")) {
         hw_set_portrait(0u);
         hw_set_c64_limit(9u);
+        hw_set_c64_hide_c20(0u, 0);
         z8_sq_runtime_reset_dormant();
         z8_faceprio_reset_dormant();
         z8_allinone_on_safe_or_eject();
@@ -2301,6 +2333,8 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     out->active_drive   = __atomic_load_n(&c->active_drive, __ATOMIC_ACQUIRE);
     out->pref_drive     = __atomic_load_n(&c->preferred_drive, __ATOMIC_ACQUIRE);
     out->c64_limit      = __atomic_load_n(&c->c64_limit, __ATOMIC_ACQUIRE);
+    out->c64_hide_c20   = __atomic_load_n((const volatile uint32_t *)(uintptr_t)Z8_NF_SLOTS_HIDE_C20_VA,
+                                          __ATOMIC_ACQUIRE) ? 1u : 0u;
     out->c64_used_slots = __atomic_load_n(&c->c64_used_slots, __ATOMIC_ACQUIRE);
     out->c64_head_gen   = __atomic_load_n(&c->c64_head_gen, __ATOMIC_ACQUIRE);
     out->c64_commits    = __atomic_load_n(&c->c64_commits, __ATOMIC_ACQUIRE);
@@ -2771,6 +2805,53 @@ void ext_cfg_apply_c64_limit(uint32_t limit) {
     if (limit != 9u && limit != 32u && limit != 64u) limit = 64u;
     hw_set_c64_limit(limit);
     ext_cfg_request_action(Z8_NF_ACT_C64_SYNC);
+}
+
+void ext_cfg_apply_c64_hide_c20(uint32_t on) {
+    hw_set_c64_hide_c20(on ? 1u : 0u, 1);
+    ext_cfg_request_action(Z8_NF_ACT_C64_SYNC);
+}
+
+uint32_t ext_cfg_list_c64_slots(ExtC64SlotSummary *out, uint32_t cap) {
+    uint32_t lim = __atomic_load_n(&z8_nf_ctrl()->c64_limit, __ATOMIC_ACQUIRE);
+    if (lim < 9u || lim > 64u) lim = 64u;
+    uint32_t found = 0u;
+    for (uint32_t bank = 0u; bank < 2u; ++bank) {
+        for (uint32_t slot = 9u; slot < lim; ++slot) {
+            uint32_t idx = bank * 64u + slot;
+            const uint8_t *rec = hw_slot_rec(idx);
+            if (!hw_slot_rec_valid(idx, rec)) continue;
+            if (out && found < cap) {
+                ExtC64SlotSummary *e = &out[found];
+                e->idx = (uint8_t)idx;
+                e->bank = (uint8_t)bank;
+                e->slot_num = (uint8_t)(slot + 1u);
+                uint32_t ptype = (uint32_t)rec[0x120] | ((uint32_t)rec[0x121] << 8u);
+                e->is_fc = (ptype == 0x20u) ? 1u : 0u;
+                uint32_t n = 0u;
+                for (; n < 20u; ++n) {
+                    uint8_t ch = rec[0x10u + n];
+                    if (ch == 0u) break;
+                    e->name[n] = (ch >= 0x20u && ch <= 0x7eu) ? (char)ch : ' ';
+                }
+                while (n > 0u && e->name[n - 1u] == ' ') --n;
+                e->name[n] = '\0';
+            }
+            ++found;
+        }
+    }
+    return found;
+}
+
+int ext_cfg_delete_c64_slot(uint32_t idx) {
+    if (idx >= SC_SLOTS || (idx % 64u) < 9u) return 0;
+    uint32_t sel = sc_selector_of(idx);
+    uint32_t ok = SLOTS_DELETE_FN(sel);
+    if (!ok) return 0;
+    uint32_t used = ext_cfg_list_c64_slots(NULL, 0u);
+    __atomic_store_n(&z8_nf_ctrl()->c64_used_slots, used, __ATOMIC_RELEASE);
+    ext_cfg_request_action(Z8_NF_ACT_C64_SYNC);
+    return 1;
 }
 
 void ext_cfg_apply_pref_drive(uint32_t pref_drive) {

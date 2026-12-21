@@ -219,6 +219,7 @@ typedef struct {
 
     uint32_t portrait_on;
     uint32_t c64_limit;
+    uint32_t c64_hide_c20;
     uint32_t c64_used_slots;
     uint32_t c64_head_gen;
     uint32_t c64_commits;
@@ -319,7 +320,18 @@ void ext_cfg_follow_subject(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
 void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode);
+typedef struct {
+    uint8_t  idx;       /* 0..127: 9..63 = Photo C-10..C-64, 73..127 = Video C-10..C-64 */
+    uint8_t  bank;      /* 0 = Photo, 1 = Video */
+    uint8_t  slot_num;  /* 10..64 */
+    uint8_t  is_fc;     /* 1 = Flexible Color (type 0x20), 0 = standard custom */
+    char     name[24];  /* NUL-terminated sanitized ASCII name from record[0x10..0x23] */
+} ExtC64SlotSummary;
+
 void ext_cfg_apply_c64_limit(uint32_t limit);
+void ext_cfg_apply_c64_hide_c20(uint32_t on);
+uint32_t ext_cfg_list_c64_slots(ExtC64SlotSummary *out, uint32_t cap);
+int  ext_cfg_delete_c64_slot(uint32_t idx);
 void ext_cfg_apply_pref_drive(uint32_t pref_drive);
 void ext_cfg_request_action(uint32_t act_bit);
 

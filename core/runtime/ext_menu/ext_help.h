@@ -26,7 +26,8 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         [VIEW_LIVE] = {H_back,H_live,H_mute,H_key,H_store,H_log,H_lstat},
         [VIEW_FILMSIM] = {H_back,H_grain,H_strength,H_size,H_sharp,H_hdf,H_mist,H_scope,H_raw,H_flive,H_preview,H_engine,H_test},
         [VIEW_LUT] = {H_back,H_master,H_lp,H_jpeg,H_clip,H_clear,H_pool,H_path},
-        [VIEW_C64] = {H_back,H_limit,H_drive,H_sync,H_usage,H_card},
+        [VIEW_C64] = {H_back,H_limit,H_hide_c20,H_c64_del,H_drive,H_sync,H_usage,H_card},
+        [VIEW_C64_DEL] = {H_back,H_c64_del_item},
         [VIEW_SQ] = {H_back,H_speed,H_rate,H_normal,H_g2,H_g1,H_sstat},
         [VIEW_FACEPRIO] = {H_back,H_priority,H_enroll,H_list,H_blue,H_match,H_multi,H_learn,H_reload,H_models},
         [VIEW_FACE_LIST] = {H_back,H_person},
@@ -43,6 +44,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         return &help_labels[row == 1 && safe == 2 ? H_flag : bypass[row]];
     }
     if (view == VIEW_FACE_LIST && row) return &help_labels[empty ? H_enroll : H_person];
+    if (view == VIEW_C64_DEL && row) return &help_labels[H_c64_del_item];
     if (view == VIEW_AF_OPT || view == VIEW_AF_MORE) {
         row = af_row(view, row);
         view = VIEW_AF_OPT;

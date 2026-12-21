@@ -187,16 +187,33 @@ def build_plan(source, layout=Layout()):
         mov x0,#0; bl #0x410aac98;
         {c('x0',A('list0'))} add x0,x0,x19,lsl #10; b done;
         bad: mov x0,#0; done: ldp x19,x30,[sp],#16; ret;''',0x200)
-    frame=(L.slots+16+15)&~15
+    frame=(L.slots+48+15)&~15
     emit('list_adapter',f'''cmp w1,#1; b.hi original;
-        str x30,[sp,#-{frame}]!; {c('x8',A('records')+128)} add x8,x8,x1,lsl #16;
-        mov x12,x0; mov x9,#0; add x11,sp,#16;
-        scan: cmp x9,#9; b.hs extended; cbz x12,none; ldrb w10,[x12,x9]; b store;
+        stp x19,x20,[sp,#-{frame}]!; stp x21,x30,[sp,#16];
+        mov x19,x0; mov w20,w1;
+        {c('x8',A('records')+128)} add x8,x8,x20,lsl #16;
+        {c('x13',A('status')+0x400)} ldr w13,[x13];
+        mov x9,#0; add x21,sp,#32;
+        scan: cmp x9,#9; b.hs extended; cbz x19,none; ldrb w10,[x19,x9]; b store;
         none: mov w10,#0; b store;
-        extended: ldr w10,[x8]; cmp w10,#1; cset w10,eq;
-        store: strb w10,[x11,x9];
+        extended: cmp w9,w13; b.hs none; ldr w10,[x8]; cmp w10,#1; cset w10,eq;
+        store: strb w10,[x21,x9];
         add x8,x8,#0x400; add x9,x9,#1; cmp x9,#{L.slots}; b.ne scan;
-        mov x0,x11; bl #{E['list_trampoline']}; ldr x30,[sp],#{frame}; ret;
+        {c('x8',A('status')+0x404)} ldr w8,[x8]; cbnz w8,la_hide_c20;
+        {c('x8',A('list0'))} add x8,x8,x20,lsl #10; add x8,x8,#0x2c; mov w9,#8;
+        la_rest: str w9,[x8],#4; add w9,w9,#1; cmp w9,#28; b.ne la_rest;
+        mov x0,x21; mov w1,w20; bl #{E['list_trampoline']}; b la_done;
+        la_hide_c20: {c('x0',0xA047027C0)} bl #0x40d2c674;
+        {c('x10',A('codes'))} {c('x11',A('list0'))} add x11,x11,x20,lsl #10;
+        add x12,x11,#0x2c; mov x9,#0; mov w8,#0;
+        la_hloop: ldrb w13,[x21,x9]; cbz w13,la_hnext;
+        ldr w14,[x10,x9,lsl #2]; str w14,[x12,w8,uxtw #2]; add w8,w8,#1;
+        la_hnext: add x9,x9,#1; cmp x9,#{L.slots}; b.ne la_hloop;
+        add w8,w8,#11;
+        {c('x0',0xA02983CB0)} mov x9,#24; madd x0,x20,x9,x0;
+        str w8,[x0,#8]; bl #0x41014b0c;
+        {c('x0',0xA047027C0)} bl #0x40d2c660;
+        la_done: ldp x21,x30,[sp,#16]; ldp x19,x20,[sp],#{frame}; ret;
         original: b #{E['list_trampoline']};''',0x300)
     displaced=original(0x410AAC98,4)[0]
     emit('list_trampoline',f".word {int.from_bytes(displaced,'little')}; b #0x410aac9c;",0x40)
@@ -212,17 +229,24 @@ def build_plan(source, layout=Layout()):
     displaced=original(0x410D9968,4)[0]
     if displaced!=_assemble('sub sp,sp,#0x1f0',0x410D9968):raise ValueError('Original main writer prologue changed')
     emit('main_write_trampoline',f".word {int.from_bytes(displaced,'little')}; b #0x410d996c;",0x40)
-    emit('main_write',f'''stp x19,x20,[sp,#-32]!; str x30,[sp,#16]; mov w19,w0;
-        cbz x1,original;
+    emit('main_write',f'''stp x19,x20,[sp,#-32]!; stp x21,x30,[sp,#16]; mov w19,w0;
         {decode_asm(L,'w0','extended','original','mainext',extended_only=True)}
-        extended: {record_asm(L)} ldr w11,[x10,#4]; ubfx w12,w11,#8,#8; sub w12,w12,#0x7c; cmp w12,#1; b.hi original;
-        mov x20,x10; mov x2,x1; mov w0,w11; mov w1,#0x114; bl #0x41015ec0; cbz w0,failed;
+        extended: mov w21,w9; {record_asm(L)} ldr w11,[x10,#4]; ubfx w12,w11,#8,#8; sub w12,w12,#0x7c; cmp w12,#1; b.hi original;
+        mov x20,x10; cbz x1,ext_delete;
+        mov x2,x1; mov w0,w11; mov w1,#0x114; bl #0x41015ec0; cbz w0,failed;
         mov w8,#1; str w8,[x20]; mov w20,#1; b done;
+        ext_delete: str wzr,[x20]; add x8,x20,#0x10; mov w9,#0x3f0;
+        del_zero: stp xzr,xzr,[x8],#16; subs w9,w9,#16; b.ne del_zero;
+        bl #{E['cache_invalidate']};
+        {c('x8',0xA02983CF8)} ldr w9,[x8,x21,lsl #2]; cmp w9,w19; b.ne del_repub;
+        cbnz w21,del_fb_vid; mov w0,#1; bl #0x410a7bcc; b del_repub;
+        del_fb_vid: mov w0,#51; bl #0x410a7d84;
+        del_repub: bl #0x410d951c; mov w20,#1; b done;
         failed: mov w20,#0; b done;
         original: bl #{E['main_write_trampoline']}; mov w20,w0; tbz w0,#0,done;
         {decode_asm(L,'w19','custom','done','mainwrite')}
         custom: {record_asm(L)} mov w8,#1; str w8,[x10];
-        done: mov w0,w20; ldr x30,[sp,#16]; ldp x19,x20,[sp],#32; ret;''',0x200)
+        done: mov w0,w20; ldp x21,x30,[sp,#16]; ldp x19,x20,[sp],#32; ret;''',0x200)
     ins(0x410D9968,f"b #{E['main_write']}",'Original main writer registers configured custom record')
 
     # The experimental input is active only while import_np3 owns params (it

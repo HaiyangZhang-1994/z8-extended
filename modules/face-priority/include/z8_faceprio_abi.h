@@ -73,6 +73,58 @@ extern "C" {
 /* Retain identity for recovery longer than coordinates for AF and drawing. */
 #define Z8_FP_DV_COORD_MAX_AGE         2
 #define Z8_FP_DV_MAX_FRAME_AGE         48u             /* Max CV frame_id age (~800ms@60Hz) */
+#define Z8_FP_L5_EYE_MBOX_VA           0x0A11723640ULL /* 144 B lock-free 4-slot LAND5 eye mailbox ('L5E1') */
+#define Z8_FP_L5_EYE_HYST_VA           0x0A117236E0ULL /* 32 B per-group eye suppression hysteresis ('L5HY') */
+#define Z8_FP_L5_EYE_MAGIC             0x3145354Cu     /* 'L5E1'                                    */
+#define Z8_FP_L5_HYST_MAGIC            0x5948354Cu     /* 'L5HY'                                    */
+#define Z8_FP_L5_EYE_MAX_SLOTS         4u
+#define Z8_FP_L5_FL_VALID              (1u << 0)       /* Entry populated with valid 5-pt eyes      */
+#define Z8_FP_L5_FL_NEAR_RIGHT         (1u << 1)       /* Nose-selected near eye is right eye       */
+#define Z8_FP_L5_FL_RESCUE_OK          (1u << 2)       /* High-conf geometry + contrast for B1 AF   */
+#define Z8_FP_L5_FL_HAS_FACE_REF       (1u << 3)       /* face_cx/face_cy populated for live dx/dy  */
+
+typedef struct z8_fp_l5_eye_entry {
+    int32_t  gid;           /* +0x00: SubjectGroup.group_id (-1 = empty)        */
+    uint32_t frame_id;      /* +0x04: per-entry SubjectDb.frame_id              */
+    uint16_t gen16;         /* +0x08: low-16 of SubjectGroup.generation_id      */
+    uint8_t  flags;         /* +0x0A: Z8_FP_L5_FL_*                             */
+    uint8_t  rot_mode;      /* +0x0B: 0=landscape, 1=cw90, 2=ccw90              */
+    int16_t  leye_cx;       /* +0x0C: LAND5 left eye X (CV 384x256)             */
+    int16_t  leye_cy;       /* +0x0E: LAND5 left eye Y (CV 384x256)             */
+    int16_t  reye_cx;       /* +0x10: LAND5 right eye X (CV 384x256)            */
+    int16_t  reye_cy;       /* +0x12: LAND5 right eye Y (CV 384x256)            */
+    int16_t  near_cx;       /* +0x14: nose-selected near eye X (CV 384x256)     */
+    int16_t  near_cy;       /* +0x16: nose-selected near eye Y (CV 384x256)     */
+    int16_t  face_cx;       /* +0x18: SubjectDb Face cx when computed           */
+    int16_t  face_cy;       /* +0x1A: SubjectDb Face cy when computed           */
+    int16_t  eye_dim;       /* +0x1C: suggested eye box dim (CV px)             */
+    uint16_t iod_px;        /* +0x1E: inter-ocular distance (CV px)             */
+} z8_fp_l5_eye_entry_t;
+
+_Static_assert(sizeof(z8_fp_l5_eye_entry_t) == 32u, "z8_fp_l5_eye_entry_t must be 32 B");
+
+typedef struct z8_fp_l5_eye_mbox {
+    uint32_t             seq;       /* +0x00: seqlock (even=stable, odd=writing) */
+    uint32_t             magic;     /* +0x04: Z8_FP_L5_EYE_MAGIC ('L5E1')        */
+    uint32_t             frame_id;  /* +0x08: latest publish SubjectDb.frame_id  */
+    uint8_t              count;     /* +0x0C: 0..4 valid entries                 */
+    uint8_t              _pad[3];   /* +0x0D..+0x0F                              */
+    z8_fp_l5_eye_entry_t entries[Z8_FP_L5_EYE_MAX_SLOTS]; /* +0x10..+0x8F (128 B) */
+} z8_fp_l5_eye_mbox_t;
+
+_Static_assert(sizeof(z8_fp_l5_eye_mbox_t) == 144u, "z8_fp_l5_eye_mbox_t must be 144 B");
+_Static_assert((Z8_FP_L5_EYE_MBOX_VA + sizeof(z8_fp_l5_eye_mbox_t)) <= Z8_FP_L5_EYE_HYST_VA,
+               "L5E1 must fit strictly before L5HY");
+
+typedef struct z8_fp_l5_eye_hyst {
+    uint32_t magic;      /* +0x00: Z8_FP_L5_HYST_MAGIC ('L5HY') */
+    uint8_t  hold[26];   /* +0x04..+0x1D: remaining suppression hold frames per gid 0..25 */
+    uint8_t  _pad[2];    /* +0x1E..+0x1F */
+} z8_fp_l5_eye_hyst_t;
+
+_Static_assert(sizeof(z8_fp_l5_eye_hyst_t) == 32u, "z8_fp_l5_eye_hyst_t must be 32 B");
+_Static_assert((Z8_FP_L5_EYE_HYST_VA + sizeof(z8_fp_l5_eye_hyst_t)) <= UINT64_C(0x0A11724400),
+               "L5HY must fit strictly before HIL1 @ 0x0A11724400");
 
 #define Z8_FP_A0B_HANDOFF_DEFINED      1
 typedef struct z8_fp_a0b_handoff {
@@ -574,8 +626,11 @@ _Static_assert(sizeof(z8_face_gallery_t) == 4480u, "z8_face_gallery_t must be 4,
 
 #ifdef Z8_FACEPRIO_HOST_TEST
 void z8_faceprio_hook_set_host_mailboxes(z8_fp_a0_state_t *a0, z8_fp_dv_mbox_t *dv);
+void z8_faceprio_hook_set_host_l5_eye_mbox(z8_fp_l5_eye_mbox_t *l5);
+void z8_faceprio_hook_set_host_rot_mode(uint8_t rot_mode);
 void z8_faceprio_worker_set_host_dv_mbox(z8_fp_dv_mbox_t *dv);
 void z8_faceprio_worker_set_host_face_telem(z8_fp_face_telem_t *ft);
+void z8_faceprio_worker_set_host_l5_eye_mbox(z8_fp_l5_eye_mbox_t *l5);
 #endif
 
 struct z8_c2_video_state;

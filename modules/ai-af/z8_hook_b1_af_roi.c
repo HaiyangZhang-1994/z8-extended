@@ -29,6 +29,7 @@
 #define B1_R124_HIL_SECTION  __attribute__((section(".af_r113.r116.r124"), noinline))
 #define B1_R137_FV_SECTION   __attribute__((section(".face_vault.r137"), noinline))
 #define B1_AHD_AUX_SECTION   __attribute__((section(".auto_hd_aux.text.b1"), noinline))
+#define B1_L5_EYE_SECTION    __attribute__((section(".reserve_slot_a.b1_l5eye"), noinline, minsize))
 #else
 #define B1_R117_AUX_SECTION  __attribute__((noinline))
 #define B1_R117_LUT_SECTION  __attribute__((noinline))
@@ -37,6 +38,7 @@
 #define B1_R124_HIL_SECTION  __attribute__((noinline))
 #define B1_R137_FV_SECTION   __attribute__((noinline))
 #define B1_AHD_AUX_SECTION   __attribute__((noinline))
+#define B1_L5_EYE_SECTION    __attribute__((noinline))
 #endif
 
 /* r124 runtime toggle in Z8AfB1State.flags (+0x10): bit 3 = 0 (default ON) enforces
@@ -73,8 +75,20 @@ _Static_assert(offsetof(z8_subject_policy_state_t, reserved) + offsetof(z8_pol_v
 #ifdef Z8_AF_B1_HOST_TEST
 
 static z8_af_b1_host_env_t g_b1_host_env;
+static z8_fp_l5_eye_mbox_t *g_b1_host_l5_eye_ptr = (z8_fp_l5_eye_mbox_t *)0;
 
-void z8_af_b1_set_host_env(const z8_af_b1_host_env_t *env) { g_b1_host_env = *env; }
+void z8_af_b1_set_host_env(const z8_af_b1_host_env_t *env) {
+    g_b1_host_env = *env;
+    g_b1_host_l5_eye_ptr = (z8_fp_l5_eye_mbox_t *)0;
+}
+
+void z8_af_b1_set_host_l5_eye_mbox(z8_fp_l5_eye_mbox_t *l5) {
+    g_b1_host_l5_eye_ptr = l5;
+}
+
+static inline const volatile z8_fp_l5_eye_mbox_t *b1_l5_eye_mbox(void) {
+    return (const volatile z8_fp_l5_eye_mbox_t *)g_b1_host_l5_eye_ptr;
+}
 
 void z8_af_b1_read_user_af_center_q12(int32_t *out_cx_q12, int32_t *out_cy_q12) {
     int32_t cx = 2048, cy = 2048;
@@ -177,6 +191,9 @@ static inline const z8_subject_db_t *b1_subject_db(void) {
 static inline const z8_pdaf_depth_grid_t *b1_depth_grid(void) {
     uint64_t p = *(const volatile uint64_t *)(uintptr_t)Z8_DRAM_PDAF_ACTIVE_GRID_PTR_VA;
     return b1_valid_dram_ptr(p) ? (const z8_pdaf_depth_grid_t *)(uintptr_t)p : NULL;
+}
+static inline const volatile z8_fp_l5_eye_mbox_t *b1_l5_eye_mbox(void) {
+    return (const volatile z8_fp_l5_eye_mbox_t *)(uintptr_t)Z8_FP_L5_EYE_MBOX_VA;
 }
 static inline uint8_t b1_read_manual_active(void)  { return *(const volatile uint8_t *)(uintptr_t)Z8_DRAM_SS_MANUAL_SWITCH_ACTIVE; }
 static inline uint32_t b1_read_manual_override(void) { return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_SS_MANUAL_OVERRIDE_STATE; }
@@ -3579,6 +3596,106 @@ B1_R117_AUX_SECTION static void b1_vip_passthrough_only(
 }
 #endif
 
+static B1_L5_EYE_SECTION int b1_l5_eye_rescue(
+    z8_af_subject_packet_t *pkt,
+    int32_t                *io_final_slot,
+    int32_t                 fw,
+    int32_t                 fh,
+    uint32_t                ref_fid,
+    int                     pan_now
+) {
+    if (!pkt || !io_final_slot || *io_final_slot != 0 || fw <= 0 || fh <= 0) return 0;
+    z8_af_subject_entry_t *e0 = &pkt->entries[0];
+    int is_human_e0 = (e0->subject_type == 0u) ||
+                      (e0->subject_type == 1u &&
+                       (e0->aux_code == 0u || e0->aux_code == (uint32_t)Z8_CAT_FACE_IND));
+    if (!is_human_e0 || e0->group_id < 0) return 0;
+    if (e0->face.detect_status == 8u || e0->face.w < 12 || e0->face.h < 12) return 0;
+
+    const volatile z8_fp_l5_eye_mbox_t *src = b1_l5_eye_mbox();
+    if (!src) return 0;
+    z8_fp_l5_eye_mbox_t snap;
+    int got = 0;
+    for (uint32_t attempt = 0u; attempt < 4u; ++attempt) {
+        uint32_t s1 = __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE);
+        if ((s1 & 1u) != 0u) continue;
+        if (src->magic != Z8_FP_L5_EYE_MAGIC) return 0;
+        snap.seq      = s1;
+        snap.magic    = src->magic;
+        snap.frame_id = src->frame_id;
+        snap.count    = src->count;
+        for (uint32_t k = 0u; k < Z8_FP_L5_EYE_MAX_SLOTS; ++k) {
+            snap.entries[k] = src->entries[k];
+        }
+        if (__atomic_load_n(&src->seq, __ATOMIC_ACQUIRE) == s1) {
+            got = (snap.count > 0u && snap.count <= Z8_FP_L5_EYE_MAX_SLOTS) ? 1 : 0;
+            break;
+        }
+    }
+    if (!got) return 0;
+
+    (void)pan_now;
+    const z8_fp_l5_eye_entry_t *ent = NULL;
+    for (uint32_t k = 0u; k < (uint32_t)snap.count; ++k) {
+        const z8_fp_l5_eye_entry_t *ce = &snap.entries[k];
+        if (ce->gid != e0->group_id) continue;
+        if ((ce->flags & (Z8_FP_L5_FL_VALID | Z8_FP_L5_FL_RESCUE_OK)) !=
+                (Z8_FP_L5_FL_VALID | Z8_FP_L5_FL_RESCUE_OK)) continue;
+        if (ref_fid != 0u && ce->frame_id != 0u) {
+            int32_t age = (int32_t)(ref_fid - ce->frame_id);
+            if (age < -4 || age > 48) continue;
+        }
+        ent = ce;
+        break;
+    }
+    if (!ent || ent->eye_dim <= 0) return 0;
+
+    /* Scale CV 384x256 -> AF packet (fw, fh) with live Face (dx, dy) motion compensation */
+    int32_t fcx = (int32_t)e0->face.cx, fcy = (int32_t)e0->face.cy;
+    int32_t f_w = (int32_t)e0->face.w,  f_h = (int32_t)e0->face.h;
+    int32_t nx = ((int32_t)ent->near_cx * fw + 192) / 384;
+    int32_t ny = ((int32_t)ent->near_cy * fh + 128) / 256;
+    if ((ent->flags & Z8_FP_L5_FL_HAS_FACE_REF) != 0u) {
+        int32_t rfx = ((int32_t)ent->face_cx * fw + 192) / 384;
+        int32_t rfy = ((int32_t)ent->face_cy * fh + 128) / 256;
+        int32_t dx = fcx - rfx, dy = fcy - rfy;
+        int32_t adx = (dx < 0) ? -dx : dx, ady = (dy < 0) ? -dy : dy;
+        if (adx > (f_w * 5) / 10 + 12 || ady > (f_h * 5) / 10 + 12) return 0;
+        nx += dx;
+        ny += dy;
+    }
+    int32_t ew = ((int32_t)ent->eye_dim * fw + 192) / 384;
+    int32_t eh = ((int32_t)ent->eye_dim * fh + 128) / 256;
+    int32_t fx0 = fcx - (f_w >> 1), fx1 = fx0 + f_w;
+    int32_t fy0 = fcy - (f_h >> 1), fy1 = fy0 + f_h;
+    int32_t mx = f_w / 10, my = f_h / 10;
+    if (nx < fx0 + mx || nx > fx1 - mx || ny < fy0 + my || ny > fy1 - my) return 0;
+    if (ent->rot_mode == 0u && ny > fy0 + (f_h * 68) / 100) return 0;
+
+    int32_t fl_w = (fw * 3 + 63) >> 6;
+    int32_t fl_h = (fh * 3 + 63) >> 6;
+    if (fl_w < 12) fl_w = 12;
+    if (fl_h < 12) fl_h = 12;
+    if (ew < fl_w) ew = fl_w;
+    if (eh < fl_h) eh = fl_h;
+    if (ew > (f_w >> 1)) ew = f_w >> 1;
+    if (eh > (f_h >> 1)) eh = f_h >> 1;
+    if (ew < 12) ew = 12;
+    if (eh < 12) eh = 12;
+
+    int is_r = ((ent->flags & Z8_FP_L5_FL_NEAR_RIGHT) != 0u) ? 1 : 0;
+    z8_af_subject_part_t *ep = is_r ? &e0->eye_right : &e0->eye_left;
+    ep->detect_status = 1u;
+    ep->cx            = (int16_t)nx;
+    ep->cy            = (int16_t)ny;
+    ep->w             = (int16_t)ew;
+    ep->h             = (int16_t)eh;
+    ep->conf          = 800;
+    b1_clamp_part_box(ep, fw, fh);
+    *io_final_slot = is_r ? 3 : 2;
+    return 1;
+}
+
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     Z8AfB1State *st = b1_state();
     if (!st || !pkt) return;
@@ -4059,6 +4176,16 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 }
             }
 #endif
+            /* Layer B: Zero-cost LAND5 verified real-eye AF rescue when Face has no active eye
+             * (e.g. glasses occlusion or temple false-eye suppressed in Hook A0). */
+            if (final_slot == 0) {
+                const z8_subject_db_t *l5_db = b1_subject_db();
+                uint32_t l5_fid = (l5_db != NULL && l5_db->frame_id != 0u) ? l5_db->frame_id : pkt->frame_id;
+                if (b1_l5_eye_rescue(pkt, &final_slot, fw, fh, l5_fid, pan_now)) {
+                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
+                    bh_skip_shrink = 1;
+                }
+            }
 
             if (final_slot >= 0) {
                 uint32_t s = (uint32_t)final_slot;

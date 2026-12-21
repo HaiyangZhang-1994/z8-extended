@@ -583,6 +583,8 @@ static z8_fp_face_telem_t *g_fp_host_telem_ptr = &g_fp_host_telem_fallback;
 #endif
 static Z8FaceP0ReidMbox  g_fp_host_p0_reid_fallback;
 static Z8FaceP0ReidMbox *g_fp_host_p0_reid_ptr = &g_fp_host_p0_reid_fallback;
+static z8_fp_l5_eye_mbox_t  g_fp_host_l5_eye_fallback;
+static z8_fp_l5_eye_mbox_t *g_fp_host_l5_eye_ptr = &g_fp_host_l5_eye_fallback;
 uint8_t  g_fp_host_af_in_focus      = 1u; /* Default 1 in host tests; set 0 to test AF lock gate */
 uint32_t g_fp_host_gyro_state       = 0u; /* Default 0 (STATIC) in host tests */
 uint8_t  g_fp_host_ss_manual_active = 0u; /* r124 host override: 1 = user L/R active */
@@ -616,6 +618,10 @@ void z8_faceprio_worker_set_host_env(const z8_fp_worker_host_env_t *env) {
         ((uint32_t *)&g_fp_host_p0_reid_fallback)[i] = 0u;
     }
     g_fp_host_p0_reid_ptr = &g_fp_host_p0_reid_fallback;
+    for (uint32_t i = 0u; i < sizeof(g_fp_host_l5_eye_fallback) / 4u; ++i) {
+        ((uint32_t *)&g_fp_host_l5_eye_fallback)[i] = 0u;
+    }
+    g_fp_host_l5_eye_ptr = &g_fp_host_l5_eye_fallback;
 }
 
 void z8_faceprio_worker_set_host_p0_reid_mbox(Z8FaceP0ReidMbox *mb) {
@@ -632,6 +638,14 @@ void z8_faceprio_worker_set_host_dv_mbox(z8_fp_dv_mbox_t *dv) {
 
 static inline volatile z8_fp_dv_mbox_t *w_dv_mbox(void) {
     return (volatile z8_fp_dv_mbox_t *)g_fp_host_dv_ptr;
+}
+
+void z8_faceprio_worker_set_host_l5_eye_mbox(z8_fp_l5_eye_mbox_t *l5) {
+    g_fp_host_l5_eye_ptr = l5 ? l5 : &g_fp_host_l5_eye_fallback;
+}
+
+static inline volatile z8_fp_l5_eye_mbox_t *w_l5_eye_mbox(void) {
+    return (volatile z8_fp_l5_eye_mbox_t *)g_fp_host_l5_eye_ptr;
 }
 
 #ifdef Z8_FP_FACE_TELEM_VA
@@ -906,6 +920,9 @@ static inline z8_face_gallery_t *w_fp_gallery(void) {
 }
 static inline volatile z8_fp_dv_mbox_t *w_dv_mbox(void) {
     return (volatile z8_fp_dv_mbox_t *)(uintptr_t)Z8_FP_DV_MBOX_VA;
+}
+static inline volatile z8_fp_l5_eye_mbox_t *w_l5_eye_mbox(void) {
+    return (volatile z8_fp_l5_eye_mbox_t *)(uintptr_t)Z8_FP_L5_EYE_MBOX_VA;
 }
 #ifdef Z8_FP_FACE_TELEM_VA
 static inline volatile z8_fp_face_telem_t *fp_telem_ptr(void) {
@@ -3793,6 +3810,219 @@ static FP_463_ENRU int fp_dv_any_db_face_near(
         if (dx <= tol_x && dy <= tol_y) return 1;
     }
     return 0;
+}
+
+static FP_P0_REID_SEC void fp_collect_l5_eye_entry(
+    const z8_subject_db_t     *db,
+    const z8_nv12_frame_t     *roi_frame,
+    const z8_fp_roi_slot_t    *slot,
+    const z8_face_coord_cfg_t *cfg,
+    int                        has_fn96_lm,
+    const int16_t             *lm5_v2_q12,
+    const z8_sim_xform_q12_t  *xf,
+    int                        has_l5_lm,
+    const int32_t              lm_q8[10],
+    z8_fp_l5_eye_entry_t      *out
+) {
+    if (!out || !slot || !cfg || slot->group_id < 0 || slot->tear_flag != 0u) return;
+    if (!has_l5_lm && !(has_fn96_lm && xf && xf->valid != 0)) return;
+
+    int32_t px[5], py[5];
+    int32_t l5_px[5], l5_py[5];
+    int have_l5_cv = 0, have_fn_cv = 0;
+
+    if (has_l5_lm) {
+        for (uint32_t p = 0u; p < 5u; ++p) {
+            int64_t u_q12 = (int64_t)lm_q8[2u * p + 0u] << 4;
+            int64_t v_q12 = (int64_t)lm_q8[2u * p + 1u] << 4;
+            int64_t sx_q12 = u_q12, sy_q12 = v_q12;
+            fp_roi_unrot_q12(slot, u_q12, v_q12, &sx_q12, &sy_q12);
+            int64_t lv_x_q12 = ((int64_t)slot->roi_rx0 << 12) + sx_q12 * (int64_t)slot->roi_step;
+            int64_t lv_y_q12 = ((int64_t)slot->roi_ry0 << 12) + sy_q12 * (int64_t)slot->roi_step;
+            fp_lv_q12_to_cv(cfg, lv_x_q12, lv_y_q12, &l5_px[p], &l5_py[p]);
+        }
+        have_l5_cv = 1;
+    }
+    if (has_fn96_lm && lm5_v2_q12 && xf && xf->valid != 0) {
+        fp_umeyama_pts_to_cv(slot, cfg, lm5_v2_q12, xf, (has_fn96_lm > 1) ? (int64_t)has_fn96_lm : 64LL, 5u, px, py);
+        have_fn_cv = 1;
+    } else if (have_l5_cv) {
+        for (uint32_t p = 0u; p < 5u; ++p) { px[p] = l5_px[p]; py[p] = l5_py[p]; }
+    } else {
+        return;
+    }
+
+    int32_t em_x = (px[0] + px[1]) >> 1;
+    int32_t em_y = (py[0] + py[1]) >> 1;
+    int32_t mm_x = (px[3] + px[4]) >> 1;
+    int32_t mm_y = (py[3] + py[4]) >> 1;
+    int32_t dx = px[1] - px[0]; if (dx < 0) dx = -dx;
+    int32_t dy = py[1] - py[0]; if (dy < 0) dy = -dy;
+    int32_t iod = (dx >= dy) ? (dx + (dy >> 1)) : (dy + (dx >> 1));
+    int32_t em_h = (slot->rot_mode == 2u) ? (em_x - mm_x)
+                 : (slot->rot_mode == 1u) ? (mm_x - em_x)
+                                          : (mm_y - em_y);
+    int32_t nose_v = (slot->rot_mode == 2u) ? (em_x - px[2])
+                   : (slot->rot_mode == 1u) ? (px[2] - em_x)
+                                            : (py[2] - em_y);
+    int32_t em_lim = (slot->rot_mode != 0u) ? (cfg->cv_w >> 1) : (cfg->cv_h >> 1);
+    if (iod < 4 || em_h < 4 || iod > (cfg->cv_w >> 1) || em_h > em_lim) return;
+    if (px[0] < 0 || px[0] >= cfg->cv_w || py[0] < 0 || py[0] >= cfg->cv_h ||
+        px[1] < 0 || px[1] >= cfg->cv_w || py[1] < 0 || py[1] >= cfg->cv_h) return;
+
+    int32_t d_le = (slot->rot_mode != 0u) ? (py[2] - py[0]) : (px[2] - px[0]);
+    int32_t d_re = (slot->rot_mode != 0u) ? (py[1] - py[2]) : (px[1] - px[2]);
+    if (d_le < 0) d_le = -d_le;
+    if (d_re < 0) d_re = -d_re;
+    uint32_t pick_r = (d_re > d_le) ? 1u : 0u;
+
+    /* High-confidence rescue gate: valid 5-pt proportions + nose between eyes & mouth
+     * + optional FACENP<->LAND5 agreement + non-flat near-eye Y contrast (blocks glare). */
+    int rescue_ok = (iod >= 8 &&
+                     em_h * 10 >= iod * 6 && em_h * 10 <= iod * 22 &&
+                     nose_v * 100 >= em_h * 15 && nose_v * 100 <= em_h * 85) ? 1 : 0;
+    if (rescue_ok && have_fn_cv && have_l5_cv) {
+        int32_t cdx = px[pick_r] - l5_px[pick_r]; if (cdx < 0) cdx = -cdx;
+        int32_t cdy = py[pick_r] - l5_py[pick_r]; if (cdy < 0) cdy = -cdy;
+        int32_t agree_tol = (iod >> 1) + 4;
+        if (cdx + cdy > agree_tol) rescue_ok = 0;
+    }
+    if (rescue_ok && roi_frame && roi_frame->y_plane && has_l5_lm) {
+        int32_t rx = (lm_q8[2u * pick_r + 0u] + 128) >> 8;
+        int32_t ry = (lm_q8[2u * pick_r + 1u] + 128) >> 8;
+        int32_t rw = (int32_t)roi_frame->width, rh = (int32_t)roi_frame->height;
+        if (rx >= 2 && rx < rw - 2 && ry >= 2 && ry < rh - 2) {
+            uint32_t sum = 0u, sum2 = 0u;
+            for (int32_t oy = -2; oy <= 2; ++oy) {
+                const uint8_t *row = roi_frame->y_plane + (uint32_t)(ry + oy) * roi_frame->y_stride;
+                for (int32_t ox = -2; ox <= 2; ++ox) {
+                    uint32_t v = (uint32_t)row[rx + ox];
+                    sum += v; sum2 += v * v;
+                }
+            }
+            /* var * 625 = 25 * sum2 - sum^2; std >= 12 <=> var >= 144 <=> 25*sum2 - sum^2 >= 90000 */
+            int64_t var_num = 25LL * (int64_t)sum2 - (int64_t)sum * (int64_t)sum;
+            if (var_num < 90000LL) rescue_ok = 0;
+        }
+    }
+
+    uint16_t gen16 = 0u;
+    int16_t  ref_fcx = 0, ref_fcy = 0;
+    uint8_t  has_fref = 0u;
+    if (db) {
+        for (uint32_t g = 0u; g < Z8_MAX_GROUPS; ++g) {
+            if (db->groups[g].state == Z8_SUBJ_STATE_ACTIVE && db->groups[g].group_id == slot->group_id) {
+                gen16 = (uint16_t)db->groups[g].generation_id;
+                int8_t fsl = db->groups[g].part_slot[Z8_CAT_FACE_IND];
+                if (fsl >= 0 && fsl < (int8_t)Z8_MAX_PARTS_PER_CAT) {
+                    const z8_subject_part_t *fp = &db->banks[Z8_CAT_FACE_IND].parts[(uint32_t)fsl];
+                    if (fp->state == Z8_SUBJ_STATE_ACTIVE && fp->expired_flag == 0u) {
+                        z8_rect16_t fr = z8_part_get_rect(fp);
+                        if (fr.w >= 8 && fr.h >= 8) {
+                            ref_fcx = fr.x; ref_fcy = fr.y; has_fref = 1u;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    int32_t fl_w = (cfg->cv_w * 3 + 63) >> 6;
+    if (fl_w < 12) fl_w = 12;
+    int32_t ew = fp_clamp_i32(iod >> 1, fl_w, cfg->cv_w >> 2);
+
+    out->gid      = slot->group_id;
+    out->frame_id = db ? db->frame_id : 0u;
+    out->gen16    = gen16;
+    out->flags    = (uint8_t)(Z8_FP_L5_FL_VALID |
+                              (pick_r ? Z8_FP_L5_FL_NEAR_RIGHT : 0u) |
+                              (rescue_ok ? Z8_FP_L5_FL_RESCUE_OK : 0u) |
+                              (has_fref ? Z8_FP_L5_FL_HAS_FACE_REF : 0u));
+    out->rot_mode = slot->rot_mode;
+    out->leye_cx  = (int16_t)px[0];
+    out->leye_cy  = (int16_t)py[0];
+    out->reye_cx  = (int16_t)px[1];
+    out->reye_cy  = (int16_t)py[1];
+    out->near_cx  = (int16_t)px[pick_r];
+    out->near_cy  = (int16_t)py[pick_r];
+    out->face_cx  = ref_fcx;
+    out->face_cy  = ref_fcy;
+    out->eye_dim  = (int16_t)ew;
+    out->iod_px   = (uint16_t)iod;
+}
+
+static FP_P0_REID_SEC void fp_publish_l5_eye_mbox(
+    volatile z8_fp_l5_eye_mbox_t *mb,
+    uint32_t                      frame_id,
+    const z8_fp_l5_eye_entry_t   *cands,
+    uint32_t                      cand_n,
+    int32_t                       pri_gid
+) {
+    (void)pri_gid;
+    if (!mb || !cands || cand_n == 0u) return;
+
+    /* Check if this tick produced at least one valid entry */
+    uint32_t valid_new = 0u;
+    for (uint32_t i = 0u; i < cand_n; ++i) {
+        if ((cands[i].flags & Z8_FP_L5_FL_VALID) != 0u && cands[i].gid >= 0) valid_new++;
+    }
+    if (valid_new == 0u) return;
+
+    /* Copy existing valid entries (upsert by gid so round-robin multi-face ticks never wipe g1!) */
+    z8_fp_l5_eye_entry_t merged[Z8_FP_L5_EYE_MAX_SLOTS];
+    uint32_t m_cnt = 0u;
+    if (mb->magic == Z8_FP_L5_EYE_MAGIC && mb->count <= Z8_FP_L5_EYE_MAX_SLOTS) {
+        for (uint32_t k = 0u; k < (uint32_t)mb->count; ++k) {
+            z8_fp_l5_eye_entry_t ex = mb->entries[k];
+            if ((ex.flags & Z8_FP_L5_FL_VALID) == 0u || ex.gid < 0) continue;
+            if (frame_id != 0u && ex.frame_id != 0u) {
+                int32_t age = (int32_t)(frame_id - ex.frame_id);
+                if (age < -4 || age > 90) continue;
+            }
+            merged[m_cnt++] = ex;
+        }
+    }
+
+    for (uint32_t i = 0u; i < cand_n; ++i) {
+        if ((cands[i].flags & Z8_FP_L5_FL_VALID) == 0u || cands[i].gid < 0) continue;
+        z8_fp_l5_eye_entry_t ne = cands[i];
+        ne.frame_id = frame_id;
+        int found = -1;
+        for (uint32_t k = 0u; k < m_cnt; ++k) {
+            if (merged[k].gid == ne.gid) { found = (int)k; break; }
+        }
+        if (found >= 0) {
+            merged[found] = ne;
+        } else if (m_cnt < Z8_FP_L5_EYE_MAX_SLOTS) {
+            merged[m_cnt++] = ne;
+        } else {
+            /* Evict oldest entry by frame_id */
+            uint32_t oldest = 0u;
+            for (uint32_t k = 1u; k < m_cnt; ++k) {
+                if ((int32_t)(merged[k].frame_id - merged[oldest].frame_id) < 0) oldest = k;
+            }
+            merged[oldest] = ne;
+        }
+    }
+
+    uint32_t s = __atomic_load_n(&mb->seq, __ATOMIC_RELAXED);
+    if ((s & 1u) != 0u) s++;
+    __atomic_store_n(&mb->seq, s + 1u, __ATOMIC_RELEASE);
+    w_dmb_ishst();
+    mb->magic    = Z8_FP_L5_EYE_MAGIC;
+    mb->frame_id = frame_id;
+    mb->count    = (uint8_t)m_cnt;
+    mb->_pad[0]  = 0u; mb->_pad[1] = 0u; mb->_pad[2] = 0u;
+    for (uint32_t k = 0u; k < Z8_FP_L5_EYE_MAX_SLOTS; ++k) {
+        if (k < m_cnt) {
+            mb->entries[k] = merged[k];
+        } else {
+            mb->entries[k].gid   = -1;
+            mb->entries[k].flags = 0u;
+        }
+    }
+    w_dmb_ishst();
+    __atomic_store_n(&mb->seq, s + 2u, __ATOMIC_RELEASE);
 }
 
 static FP_R116_SECTION void fp_slot_to_cv_face_eye(
@@ -7155,9 +7385,12 @@ static int fp_cpu1_worker_tick_body(
         uint8_t _pad[2];
     } fp_fn96_eye_cand_t;
     fp_fn96_eye_cand_t fn96_cands[Z8_FP_MAX_ROIS_PER_TICK];
+    z8_fp_l5_eye_entry_t l5_eye_cands[Z8_FP_MAX_ROIS_PER_TICK];
     for (uint32_t i = 0u; i < Z8_FP_MAX_ROIS_PER_TICK; ++i) {
         fn96_cands[i].gid = -1;
         fn96_cands[i].valid = 0u;
+        l5_eye_cands[i].gid = -1;
+        l5_eye_cands[i].flags = 0u;
     }
 
     int32_t  best_gid     = -1;
@@ -7330,6 +7563,13 @@ static int fp_cpu1_worker_tick_body(
         }
 
         if (!do_reid) {
+            if (slot->group_id >= 0 && (have_l5_lm || (has_lm5 != 0u && xf.valid != 0))) {
+                fp_collect_l5_eye_entry(
+                    db, &roi_frame, slot, &coord_cfg,
+                    has_lm5 ? ((fn_emb_dim == Z8_FACENP_V3_EMB_DIM) ? 96 : 64) : 0,
+                    has_lm5 ? lm5_v2_q12 : (const int16_t *)0, &xf,
+                    have_l5_lm, l5_lm_q8, &l5_eye_cands[i]);
+            }
             continue;
         }
 
@@ -7493,6 +7733,15 @@ static int fp_cpu1_worker_tick_body(
                     }
                 }
             }
+        }
+
+        /* Publish zero-cost LAND5/FACENP dual-eye snapshot candidate for Layer B cross-check & rescue */
+        if (slot->group_id >= 0 && (have_l5_lm || (has_lm5 != 0u && xf.valid != 0))) {
+            fp_collect_l5_eye_entry(
+                db, &roi_frame, slot, &coord_cfg,
+                has_lm5 ? ((fn_emb_dim == Z8_FACENP_V3_EMB_DIM) ? 96 : 64) : 0,
+                has_lm5 ? lm5_v2_q12 : (const int16_t *)0, &xf,
+                have_l5_lm, l5_lm_q8, &l5_eye_cands[i]);
         }
 
         /* Path C: Legacy r3 FACEMDL.BIN ('Z8FM') fallback */
@@ -7868,6 +8117,14 @@ static int fp_cpu1_worker_tick_body(
                 fn96_published = 1;
             }
         }
+    }
+
+    /* 4c. Publish zero-cost LAND5/FACENP dual-eye mailbox ('L5E1' @ 0x0A11723640) */
+    if (allow_reid_pub || allow_w2_pub) {
+        int32_t l5_pri_gid = best_gid;
+        if (l5_pri_gid < 0) l5_pri_gid = st->hyst_active_gid;
+        if (l5_pri_gid < 0) l5_pri_gid = fp_read_ss_selected_gid();
+        fp_publish_l5_eye_mbox(w_l5_eye_mbox(), db_frame_id, l5_eye_cands, roi_ok_count, l5_pri_gid);
     }
 
     ctx->last_reid_run_us = t0;

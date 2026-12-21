@@ -136,18 +136,18 @@ typedef struct z8_face_vault_ctrl {
     uint32_t insp_active;         /* +0x2C: 1 = 600x380 Inspector Wall active     */
     uint32_t insp_person_slot;    /* +0x30: 0..7 inspected VIP slot               */
     uint32_t insp_sel_sample;     /* +0x34: 0..7 highlighted sample slot          */
-    uint32_t insp_del_armed;      /* +0x38: 1 = waiting 2nd DISP tap to delete    */
+    uint32_t insp_del_armed;      /* +0x38: 0=off, 1=armed via Trash, 2=armed via DISP */
     uint32_t insp_del_err;        /* +0x3C: 1 = cannot delete sole anchor         */
     uint32_t insp_dirty_seq;      /* +0x40: bumped on nav / delete / load         */
     uint32_t insp_reenter_enroll; /* +0x44: pending re-shoot person_slot+1        */
     uint64_t bmp_dirty_mask;      /* +0x48: bit (p*8+s) = rewrite/unlink BMP      */
     uint8_t  insp_seen_lv;        /* +0x50: 1 once Shooting LV observed           */
-    uint8_t  insp_nav_prev;       /* +0x51: key edge bits (L/R/U/D/OK/DISP/MENU)  */
+    uint8_t  insp_nav_prev_lo;    /* +0x51: reserved (superseded by 16-bit +0x56) */
     uint8_t  last_cap_valid;      /* +0x52: 1 = recent enroll thumb ready for HUD */
     uint8_t  last_cap_person;     /* +0x53: 0..7                                  */
     uint8_t  last_cap_slot;       /* +0x54: 0..7                                  */
     uint8_t  insp_s2_latched;     /* +0x55: 1 = S2 pressed inside inspector       */
-    uint8_t  _pad0[2];            /* +0x56..+0x57                                 */
+    uint16_t insp_nav_prev;       /* +0x56..+0x57: 16-bit key edge bits           */
     uint32_t bmp_exports_ok;      /* +0x58: cumulative BMP exports                */
     uint32_t vault_saves_ok;      /* +0x5C: cumulative FACETHM.BIN saves          */
     uint32_t reserved[40];        /* +0x60..+0xFF: zero                           */

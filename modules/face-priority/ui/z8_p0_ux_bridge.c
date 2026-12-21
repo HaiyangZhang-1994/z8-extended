@@ -144,7 +144,7 @@ void z8_p0_grid_open_source_pick_slot(uint8_t target_slot, uint8_t replace_pose_
     st.mode                = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
     st.source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
     st.source_target_slot  = (int8_t)slot;
-    st.source_from_actions = 0u;
+    st.ui_flags           &= (uint8_t)~P0_GRID_FLAG_SRC_FROM_ACT;
     st.source_replace_pose = (replace_pose_1based <= 4u) ? replace_pose_1based : 0u;
     gv->c0.grid       = st;
     gv->c0.sub_mode   = st.mode;
@@ -284,7 +284,7 @@ int z8_p0_grid_handle_keys(int               in_any_lv,
     P0GridPersonSlot slots[P0_GRID_SLOTS];
     z8_p0_grid_build_slots(slots, vault);
 
-    uint8_t cur_mask = p0_face_grid_decode_hw_keys(raw_body, decoded_words, 1);
+    uint16_t cur_mask = p0_face_grid_decode_hw_keys(raw_body, decoded_words, 1);
     P0FaceGridState st = gv->c0.grid;
     uint8_t repl_pose = (st.source_replace_pose <= 4u) ? st.source_replace_pose : 0u;
     P0GridEvent ev;
@@ -890,15 +890,15 @@ P0_UX_DIR_SEC int z8_p0_direct_handle_keys(const uint8_t *raw_body, uint32_t *de
         }
     }
 
-    uint8_t cur_mask = p0_face_grid_decode_hw_keys(raw_body, decoded_words, 1);
-    /* Strictly strip all navigation/OK/MENU/PLAY/S2 bits so nothing leaks to LiveView or Menu */
+    uint16_t cur_mask = p0_face_grid_decode_hw_keys(raw_body, decoded_words, 1);
+    /* Strictly strip all navigation/OK/MENU/PLAY/DELETE/S2 bits so nothing leaks to LiveView or Menu */
     decoded_words[0] &= ~UINT32_C(0x400080F0);
-    decoded_words[1] &= ~UINT32_C(0x00008003);
+    decoded_words[1] &= ~UINT32_C(0x0000C003);
     decoded_words[2] &= ~UINT32_C(0x00108000);
 
-    uint8_t prev = (uint8_t)(gv->dir_c0.nav_prev & 0xFFu);
+    uint16_t prev = (uint16_t)(gv->dir_c0.nav_prev & 0xFFFFu);
     gv->dir_c0.nav_prev = (uint32_t)cur_mask;
-    uint8_t edge = (uint8_t)(cur_mask & (uint8_t)(~prev));
+    uint16_t edge = (uint16_t)(cur_mask & (uint16_t)(~prev));
     if (edge == 0u) return 1;
 
     /* Never allow cancellation while card write is in flight */

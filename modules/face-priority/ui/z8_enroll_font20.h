@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Nikon Z8 Face-Registration UI Glyph Metrics Table (read-only metadata only).
- * Glyphs: 279 | Table: 2790 B | Embedded Third-Party Bitmaps: 0 B
+ * Glyphs: 282 | Table: 2820 B | Embedded Third-Party Bitmaps: 0 B
  *
  * Outlines are indexed directly from the firmware's HIF fonts at build time
  * via core/font-cjk/face_outlines.py (no font files or glyph bitmaps in source).
@@ -20,8 +20,8 @@
 #endif
 
 #define Z8_ENROLL_FONT20_HEIGHT      20u
-#define Z8_ENROLL_FONT20_COUNT       279u
-#define Z8_ENROLL_FONT20_TABLE_BYTES 2790u
+#define Z8_ENROLL_FONT20_COUNT       282u
+#define Z8_ENROLL_FONT20_TABLE_BYTES 2820u
 
 typedef struct z8_enroll_glyph20 {
     uint16_t codepoint; /* Unicode BMP codepoint (strictly ascending) */
@@ -60,6 +60,7 @@ static const Z8EnrollGlyph20 k_z8_enroll_font20_table[Z8_ENROLL_FONT20_COUNT] = 
     { 0x0038u, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
     { 0x0039u, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
     { 0x003Au, 10u, 4u, 4u, 2u, 13u, 0u, 0u },
+    { 0x003Fu, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
     { 0x0041u, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
     { 0x0042u, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
     { 0x0043u, 10u, 1u, 3u, 8u, 14u, 0u, 0u },
@@ -169,6 +170,7 @@ static const Z8EnrollGlyph20 k_z8_enroll_font20_table[Z8_ENROLL_FONT20_COUNT] = 
     { 0x540Cu, 19u, 2u, 2u, 15u, 17u, 0u, 0u },
     { 0x540Eu, 19u, 1u, 2u, 17u, 17u, 0u, 0u },
     { 0x5411u, 19u, 2u, 1u, 15u, 18u, 0u, 0u },
+    { 0x5426u, 19u, 1u, 2u, 17u, 17u, 0u, 0u },
     { 0x56FEu, 19u, 2u, 2u, 15u, 17u, 0u, 0u },
     { 0x5728u, 19u, 1u, 2u, 17u, 17u, 0u, 0u },
     { 0x578Bu, 19u, 1u, 1u, 17u, 17u, 0u, 0u },
@@ -227,6 +229,7 @@ static const Z8EnrollGlyph20 k_z8_enroll_font20_table[Z8_ENROLL_FONT20_COUNT] = 
     { 0x65B9u, 19u, 1u, 2u, 17u, 17u, 0u, 0u },
     { 0x65E0u, 19u, 1u, 2u, 17u, 16u, 0u, 0u },
     { 0x65E7u, 19u, 2u, 2u, 15u, 17u, 0u, 0u },
+    { 0x662Fu, 19u, 1u, 1u, 17u, 18u, 0u, 0u },
     { 0x6670u, 19u, 1u, 1u, 17u, 18u, 0u, 0u },
     { 0x6700u, 19u, 1u, 2u, 17u, 17u, 0u, 0u },
     { 0x6709u, 19u, 1u, 1u, 17u, 18u, 0u, 0u },

@@ -25,9 +25,11 @@ extern "C" {
     !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_ENROLL_HOST_TEST) && !defined(P0_UX_HOST_TEST)
 #define P0_UX_P0_SEC   __attribute__((section(".face_ux_p0")))
 #define P0_UX_GRID_SEC __attribute__((section(".face_ux_grid")))
+#define P0_UX_FONT_SEC __attribute__((section(".face_ux_font.del")))
 #else
 #define P0_UX_P0_SEC
 #define P0_UX_GRID_SEC
+#define P0_UX_FONT_SEC
 #endif
 
 /* ============================================================================
@@ -59,7 +61,8 @@ typedef enum p0_enroll_source {
 typedef enum p0_grid_mode {
     P0_GRID_MODE_BROWSE      = 0u, /* 2x4 avatar grid navigation */
     P0_GRID_MODE_ACTIONS     = 1u, /* Quick action bar for occupied slot */
-    P0_GRID_MODE_SOURCE_PICK = 2u  /* Unified 3-source registration/supplement picker */
+    P0_GRID_MODE_SOURCE_PICK = 2u, /* Unified 2-source registration/supplement picker */
+    P0_GRID_MODE_DEL_CONFIRM = 3u  /* Stock Playback Page 0x5CA translucent "是否删除?" overlay */
 } P0GridMode;
 
 typedef enum p0_grid_quick_opt {
@@ -97,6 +100,12 @@ typedef enum p0_grid_toast {
 #define P0_KEY_DISP                (1u << 5)
 #define P0_KEY_MENU                (1u << 6)
 #define P0_KEY_S1                  (1u << 7)
+#define P0_KEY_DELETE              (1u << 8) /* ID_SW1_DELETE: raw_body[0x45] / w1 & 0x4000 */
+
+/* P0FaceGridState.ui_flags bits */
+#define P0_GRID_FLAG_SEEN_LV       (1u << 0) /* 1 once LiveView observed */
+#define P0_GRID_FLAG_SRC_FROM_ACT  (1u << 1) /* 1 if source picker opened from Actions */
+#define P0_GRID_FLAG_DEL_FROM_ACT  (1u << 2) /* 1 if delete confirm opened from Actions */
 
 /* ============================================================================
  * 3. Caller-Owned Snapshot & Controller Structures (Strict Alignment, 0 Globals)
@@ -132,14 +141,13 @@ typedef struct p0_face_grid_state {
     uint8_t  mode;                /* P0GridMode */
     uint8_t  cursor;              /* 0..7 (row = cursor>>2, col = cursor&3) */
     uint8_t  action_cursor;       /* 0..3 inside P0_GRID_MODE_ACTIONS */
-    uint8_t  source_cursor;       /* 0..2 inside P0_GRID_MODE_SOURCE_PICK */
-    uint8_t  del_armed;           /* 1 = waiting 2nd OK tap to delete */
+    uint8_t  source_cursor;       /* 0..1 inside P0_GRID_MODE_SOURCE_PICK */
+    uint8_t  del_armed;           /* 1 = waiting 2nd OK tap to delete in Actions */
     uint8_t  toast;               /* P0GridToast */
-    uint8_t  nav_prev;            /* Edge detector (0xFF on open = anti-leak!) */
-    int8_t   source_target_slot;  /* -1 = new person, 0..7 = target VIP supplement */
-    uint8_t  source_from_actions; /* 1 if picker was opened from Quick Action Bar */
-    uint8_t  seen_lv;             /* 1 once LiveView observed */
     uint8_t  source_replace_pose; /* 0 = auto free slot, 1..4 = explicit replace core slot 0..3 */
+    uint16_t nav_prev;            /* 16-bit edge detector (0xFFFF on open = anti-leak!) */
+    int8_t   source_target_slot;  /* -1 = new person, 0..7 = target VIP supplement */
+    uint8_t  ui_flags;            /* P0_GRID_FLAG_* (seen_lv / src_from_act / del_from_act) */
     uint32_t dirty_seq;           /* Monotonic redraw counter */
     uint64_t toast_until_us;      /* Monotonic expiry for toast pill */
 } P0FaceGridState;
@@ -154,17 +162,17 @@ P0_UX_P0_SEC void    p0_face_grid_open(P0FaceGridState *st, uint8_t initial_curs
 P0_UX_P0_SEC void    p0_face_grid_close(P0FaceGridState *st);
 
 /* Decode Nikon Z8 hardware MCU key frame (raw_body + decoded_words) -> P0_KEY_* mask.
- * When strip_keys != 0, strips nav/OK/DISP/S2 bits from decoded_words so grid keys
- * never leak to AF box movement or shutter release. */
-P0_UX_P0_SEC uint8_t p0_face_grid_decode_hw_keys(const uint8_t *raw_body,
-                                    uint32_t      *decoded_words,
-                                    int            strip_keys);
+ * When strip_keys != 0, strips nav/OK/DISP/DELETE/S2 bits from decoded_words so grid keys
+ * never leak to AF box movement, playback delete, or shutter release. */
+P0_UX_P0_SEC uint16_t p0_face_grid_decode_hw_keys(const uint8_t *raw_body,
+                                                  uint32_t      *decoded_words,
+                                                  int            strip_keys);
 
 /* Feed current key bitmask (rising-edge filtered internally).
  * Returns 1 if grid consumed input, 0 if inactive. */
 P0_UX_P0_SEC int     p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                                      const P0GridPersonSlot  slots[P0_GRID_SLOTS],
-                                     uint8_t                 cur_mask,
+                                     uint16_t                cur_mask,
                                      int                     in_lv,
                                      uint64_t                now_us,
                                      P0GridEvent            *out_ev);
@@ -172,7 +180,8 @@ P0_UX_P0_SEC int     p0_face_grid_handle_key_mask(P0FaceGridState        *st,
 /* Pure 600x380 RGBA8888 renderer (host-testable, 0 heap, 0 globals) */
 /* Display only. Prefer the anchor, then the first available core photo. */
 P0_UX_P0_SEC const uint16_t *p0_core_thumb(const Z8FaceVault *vault, uint32_t slot);
-P0_UX_P0_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels);
+P0_UX_FONT_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels);
+P0_UX_FONT_SEC void p0_draw_delete_confirm_overlay(uint8_t *rgba, uint32_t w, uint32_t h);
 P0_UX_P0_SEC void    p0_face_grid_render_rgba(const P0FaceGridState  *st,
                                  const Z8FaceVault      *vault,
                                  const P0GridPersonSlot  slots[P0_GRID_SLOTS],

@@ -224,7 +224,7 @@ void p0_face_grid_open(P0FaceGridState *st, uint8_t initial_cursor) {
     st->active             = 1u;
     st->mode               = (uint8_t)P0_GRID_MODE_BROWSE;
     st->cursor             = (initial_cursor < P0_GRID_SLOTS) ? initial_cursor : 0u;
-    st->nav_prev           = 0xFFu; /* Ignore held OK/MENU coming out of Setup Menu */
+    st->nav_prev           = 0xFFFFu; /* Ignore held OK/MENU/DEL coming out of Setup Menu */
     st->source_target_slot = -1;
     st->dirty_seq          = prev_seq + 1u;
 }
@@ -239,43 +239,46 @@ void p0_face_grid_close(P0FaceGridState *st) {
     st->toast               = (uint8_t)P0_GRID_TOAST_NONE;
     st->toast_until_us      = 0u;
     st->source_target_slot  = -1;
-    st->source_from_actions = 0u;
-    st->seen_lv             = 0u;
+    st->ui_flags            = 0u;
     st->source_replace_pose = 0u;
     st->dirty_seq++;
 }
 
-uint8_t p0_face_grid_decode_hw_keys(const uint8_t *raw_body,
-                                    uint32_t      *decoded_words,
-                                    int            strip_keys) {
+uint16_t p0_face_grid_decode_hw_keys(const uint8_t *raw_body,
+                                     uint32_t      *decoded_words,
+                                     int            strip_keys) {
     if (!raw_body || !decoded_words) return 0u;
-    uint8_t b_right = ((raw_body[0x22u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000080)) != 0u)) ? 1u : 0u;
-    uint8_t b_left  = ((raw_body[0x23u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000040)) != 0u)) ? 1u : 0u;
-    uint8_t b_up    = ((raw_body[0x24u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000020)) != 0u)) ? 1u : 0u;
-    uint8_t b_down  = ((raw_body[0x25u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000010)) != 0u)) ? 1u : 0u;
-    uint8_t b_ok    = ((raw_body[0x2Au] != 0u) || (raw_body[0x4Au] != 0u) ||
-                       ((decoded_words[0] & UINT32_C(0x00008000)) != 0u) ||
-                       ((decoded_words[1] & UINT32_C(0x00000001)) != 0u) ||
-                       ((decoded_words[2] & UINT32_C(0x00008000)) != 0u)) ? 1u : 0u;
-    uint8_t b_disp  = ((decoded_words[2] & UINT32_C(0x00100000)) != 0u) ? 1u : 0u;
-    uint8_t b_menu  = ((raw_body[0x43u] != 0u) ||
-                       ((decoded_words[1] & UINT32_C(0x00008002)) != 0u)) ? 1u : 0u;
-    uint8_t b_s1    = ((decoded_words[0] & UINT32_C(0x80000000)) != 0u) ? 1u : 0u;
+    uint16_t b_right = ((raw_body[0x22u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000080)) != 0u)) ? 1u : 0u;
+    uint16_t b_left  = ((raw_body[0x23u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000040)) != 0u)) ? 1u : 0u;
+    uint16_t b_up    = ((raw_body[0x24u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000020)) != 0u)) ? 1u : 0u;
+    uint16_t b_down  = ((raw_body[0x25u] != 0u) || ((decoded_words[0] & UINT32_C(0x00000010)) != 0u)) ? 1u : 0u;
+    uint16_t b_ok    = ((raw_body[0x2Au] != 0u) || (raw_body[0x4Au] != 0u) ||
+                        ((decoded_words[0] & UINT32_C(0x00008000)) != 0u) ||
+                        ((decoded_words[1] & UINT32_C(0x00000001)) != 0u) ||
+                        ((decoded_words[2] & UINT32_C(0x00008000)) != 0u)) ? 1u : 0u;
+    uint16_t b_disp  = ((decoded_words[2] & UINT32_C(0x00100000)) != 0u) ? 1u : 0u;
+    uint16_t b_menu  = ((raw_body[0x43u] != 0u) ||
+                        ((decoded_words[1] & UINT32_C(0x00008002)) != 0u)) ? 1u : 0u;
+    uint16_t b_s1    = ((decoded_words[0] & UINT32_C(0x80000000)) != 0u) ? 1u : 0u;
+    /* Nikon Z8 C 3.11 ID_SW1_DELETE (0x41020B90): raw_body[0x45] -> decoded_words[1] & 0x4000 */
+    uint16_t b_del   = ((raw_body[0x45u] != 0u) ||
+                        ((decoded_words[1] & UINT32_C(0x00004000)) != 0u)) ? 1u : 0u;
 
     if (strip_keys) {
         decoded_words[0] &= ~UINT32_C(0x400080F0);
-        decoded_words[1] &= ~UINT32_C(0x00000001);
+        decoded_words[1] &= ~UINT32_C(0x00004001);
         decoded_words[2] &= ~UINT32_C(0x00108000);
         if (b_menu) decoded_words[1] &= ~UINT32_C(0x00008002);
     }
 
-    return (uint8_t)((b_right << 0u) | (b_left << 1u) | (b_up << 2u) | (b_down << 3u) |
-                     (b_ok << 4u) | (b_disp << 5u) | (b_menu << 6u) | (b_s1 << 7u));
+    return (uint16_t)((b_right << 0u) | (b_left << 1u) | (b_up << 2u) | (b_down << 3u) |
+                      (b_ok << 4u) | (b_disp << 5u) | (b_menu << 6u) | (b_s1 << 7u) |
+                      (b_del << 8u));
 }
 
 int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                                  const P0GridPersonSlot  slots[P0_GRID_SLOTS],
-                                 uint8_t                 cur_mask,
+                                 uint16_t                cur_mask,
                                  int                     in_lv,
                                  uint64_t                now_us,
                                  P0GridEvent            *out_ev) {
@@ -283,7 +286,7 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
     if (!st || !slots || !st->active) return 0;
 
     if (!in_lv) {
-        if (st->seen_lv != 0u) {
+        if ((st->ui_flags & P0_GRID_FLAG_SEEN_LV) != 0u) {
             p0_face_grid_close(st);
             if (out_ev) {
                 out_ev->action = (uint32_t)P0_GRID_ACT_CLOSE;
@@ -293,7 +296,7 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
         }
         return 0;
     }
-    st->seen_lv = 1u;
+    st->ui_flags |= P0_GRID_FLAG_SEEN_LV;
 
     /* Auto-expire transient toast */
     if (st->toast != (uint8_t)P0_GRID_TOAST_NONE && st->toast_until_us != 0u &&
@@ -304,9 +307,9 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
         if (out_ev) out_ev->dirty = 1u;
     }
 
-    uint8_t prev = st->nav_prev;
+    uint16_t prev = st->nav_prev;
     st->nav_prev = cur_mask;
-    uint8_t edge = (uint8_t)(cur_mask & (uint8_t)(~prev));
+    uint16_t edge = (uint16_t)(cur_mask & (uint16_t)(~prev));
     if (edge == 0u) return 1;
 
     /* Half-press S1 always exits cleanly without stale state */
@@ -347,44 +350,48 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
         } else if ((edge & P0_KEY_OK) != 0u) {
             if (!occupied) {
                 /* Empty slot -> directly open Unified 2-Source Registration Picker */
-                st->mode                = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
-                st->source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
-                st->source_target_slot  = -1;
-                st->source_from_actions = 0u;
-                st->del_armed           = 0u;
-                dirty = 1;
-            } else if (cur > 0u) {
-                /* Occupied slot #2..#8 -> 1-tap fast-pin as #1 priority VIP! */
-                if (out_ev) {
-                    out_ev->action      = (uint32_t)P0_GRID_ACT_PIN_TOP;
-                    out_ev->target_slot = (int32_t)cur;
-                    out_ev->dirty       = 1u;
-                }
-                st->cursor         = 0u;
-                st->toast          = (uint8_t)P0_GRID_TOAST_PINNED;
-                st->toast_until_us = now_us + P0_GRID_TOAST_DURATION_US;
+                st->mode               = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
+                st->source_cursor      = (uint8_t)P0_SRC_PHOTO_CAPTURE;
+                st->source_target_slot = -1;
+                st->ui_flags          &= (uint8_t)~P0_GRID_FLAG_SRC_FROM_ACT;
+                st->del_armed          = 0u;
                 dirty = 1;
             } else {
-                /* Occupied slot #1 (already top priority): always open Quick Action Bar
-                 * (never silently re-enable a disabled VIP when selecting its avatar!) */
+                /* All occupied slots (#1..#8): OK uniformly opens the 4-item Action Menu! */
                 st->mode          = (uint8_t)P0_GRID_MODE_ACTIONS;
-                st->action_cursor = (uint8_t)(slots[0].enabled ? P0_QACT_ADD_SAMPLE : P0_QACT_PIN_OR_TOGGLE);
+                st->action_cursor = (uint8_t)((cur == 0u && !slots[0].enabled)
+                                              ? P0_QACT_PIN_OR_TOGGLE : P0_QACT_ADD_SAMPLE);
                 st->del_armed     = 0u;
                 dirty = 1;
             }
         } else if ((edge & P0_KEY_DISP) != 0u) {
             if (occupied) {
-                /* Secondary key DISP: open Quick Action Bar (or direct inspector if #1?)
-                 * Always open Quick Action Bar so Add Sample / View Samples / Delete
-                 * are uniformly 1 click away on ANY occupied VIP slot! */
-                st->mode          = (uint8_t)P0_GRID_MODE_ACTIONS;
-                st->action_cursor = (uint8_t)((cur == 0u) ? P0_QACT_VIEW_SAMPLES : P0_QACT_ADD_SAMPLE);
-                st->del_armed     = 0u;
+                /* DISP on any occupied slot (#1..#8): 1-tap direct jump to Sample Inspector */
+                if (out_ev) {
+                    out_ev->action      = (uint32_t)P0_GRID_ACT_OPEN_INSPECTOR;
+                    out_ev->target_slot = (int32_t)cur;
+                    out_ev->dirty       = 1u;
+                }
+                dirty = 1;
+            }
+        } else if ((edge & P0_KEY_DELETE) != 0u) {
+            if (occupied) {
+                /* 1st Trash press: open stock Playback-style "是否删除?" translucent overlay */
+                st->mode      = (uint8_t)P0_GRID_MODE_DEL_CONFIRM;
+                st->ui_flags &= (uint8_t)~P0_GRID_FLAG_DEL_FROM_ACT;
+                st->del_armed = 0u;
                 dirty = 1;
             }
         }
     } else if (st->mode == (uint8_t)P0_GRID_MODE_ACTIONS) {
-        if ((edge & (P0_KEY_MENU | P0_KEY_DISP)) != 0u) {
+        if ((edge & P0_KEY_DELETE) != 0u) {
+            if (occupied) {
+                st->mode      = (uint8_t)P0_GRID_MODE_DEL_CONFIRM;
+                st->ui_flags |= P0_GRID_FLAG_DEL_FROM_ACT;
+                st->del_armed = 0u;
+                dirty = 1;
+            }
+        } else if ((edge & (P0_KEY_MENU | P0_KEY_DISP)) != 0u) {
             st->mode      = (uint8_t)P0_GRID_MODE_BROWSE;
             st->del_armed = 0u;
             dirty = 1;
@@ -416,7 +423,7 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                     st->mode                = (uint8_t)P0_GRID_MODE_SOURCE_PICK;
                     st->source_cursor       = (uint8_t)P0_SRC_PHOTO_CAPTURE;
                     st->source_target_slot  = (int8_t)cur;
-                    st->source_from_actions = 1u;
+                    st->ui_flags           |= P0_GRID_FLAG_SRC_FROM_ACT;
                     st->source_replace_pose = 0u;
                     st->del_armed           = 0u;
                     dirty = 1;
@@ -470,12 +477,38 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
                 }
             }
         }
+    } else if (st->mode == (uint8_t)P0_GRID_MODE_DEL_CONFIRM) {
+        if ((edge & P0_KEY_DELETE) != 0u) {
+            /* 2nd Trash press: immediately confirm & delete (exact stock Page 0x5CA behavior) */
+            st->ui_flags &= (uint8_t)~P0_GRID_FLAG_DEL_FROM_ACT;
+            st->del_armed = 0u;
+            st->mode      = (uint8_t)P0_GRID_MODE_BROWSE;
+            if (occupied) {
+                st->toast          = (uint8_t)P0_GRID_TOAST_DELETED;
+                st->toast_until_us = now_us + P0_GRID_TOAST_DURATION_US;
+                if (out_ev) {
+                    out_ev->action      = (uint32_t)P0_GRID_ACT_DELETE_PERSON;
+                    out_ev->target_slot = (int32_t)cur;
+                    out_ev->dirty       = 1u;
+                }
+            }
+            dirty = 1;
+        } else {
+            /* Any other key (OK, MENU, DISP, D-pad) cancels & dismisses cleanly */
+            st->mode      = ((st->ui_flags & P0_GRID_FLAG_DEL_FROM_ACT) != 0u)
+                            ? (uint8_t)P0_GRID_MODE_ACTIONS
+                            : (uint8_t)P0_GRID_MODE_BROWSE;
+            st->ui_flags &= (uint8_t)~P0_GRID_FLAG_DEL_FROM_ACT;
+            st->del_armed = 0u;
+            dirty = 1;
+        }
     } else if (st->mode == (uint8_t)P0_GRID_MODE_SOURCE_PICK) {
         if ((edge & P0_KEY_MENU) != 0u) {
-            st->mode = st->source_from_actions ? (uint8_t)P0_GRID_MODE_ACTIONS
-                                               : (uint8_t)P0_GRID_MODE_BROWSE;
+            st->mode = ((st->ui_flags & P0_GRID_FLAG_SRC_FROM_ACT) != 0u)
+                       ? (uint8_t)P0_GRID_MODE_ACTIONS
+                       : (uint8_t)P0_GRID_MODE_BROWSE;
             st->source_target_slot  = -1;
-            st->source_from_actions = 0u;
+            st->ui_flags           &= (uint8_t)~P0_GRID_FLAG_SRC_FROM_ACT;
             st->source_replace_pose = 0u;
             st->del_armed           = 0u;
             dirty = 1;
@@ -510,8 +543,185 @@ int p0_face_grid_handle_key_mask(P0FaceGridState        *st,
  * 3. 600x380 Flagship Nikon-Aesthetic 2x4 Avatar Grid Renderer
  * ============================================================================ */
 
-/* Space-separated key / action pairs. Right align to the safe area. */
-void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels) {
+/* Crisp 16x18 geometric Nikon trash-can glyph (0 font ROM bytes!) */
+static P0_UX_FONT_SEC void grid_draw_trash_icon(uint8_t *rgba, uint32_t w, uint32_t h,
+                                                int32_t x0, int32_t y0,
+                                                uint8_t r, uint8_t g, uint8_t b) {
+    static const uint16_t k_trash[18] = {
+        0x07E0u, /* .....######..... handle top */
+        0x0420u, /* .....#....#..... handle sides */
+        0x3FFCu, /* ..############.. lid */
+        0x3FFCu, /* ..############.. lid */
+        0x0000u, /* ................ gap */
+        0x1FF8u, /* ...##########... rim */
+        0x1818u, /* ...##......##... */
+        0x1998u, /* ...##..##..##... */
+        0x1998u, /* ...##..##..##... */
+        0x1998u, /* ...##..##..##... */
+        0x1998u, /* ...##..##..##... */
+        0x0DB0u, /* ....##.##.##.... */
+        0x0DB0u, /* ....##.##.##.... */
+        0x0DB0u, /* ....##.##.##.... */
+        0x0DB0u, /* ....##.##.##.... */
+        0x0C30u, /* ....##....##.... */
+        0x0FF0u, /* ....########.... base */
+        0x07E0u  /* .....######..... */
+    };
+    for (int32_t row = 0; row < 18; ++row) {
+        int32_t py = y0 + row;
+        if ((uint32_t)py >= h) continue;
+        uint16_t bits = k_trash[row];
+        for (int32_t col = 0; col < 16; ++col) {
+            if ((bits & (1u << (15 - col))) == 0u) continue;
+            int32_t px = x0 + col;
+            if ((uint32_t)px >= w) continue;
+            uint8_t *q = rgba + 4u * ((uint32_t)py * w + (uint32_t)px);
+            q[0] = r; q[1] = g; q[2] = b; q[3] = 255u;
+        }
+    }
+}
+
+static P0_UX_FONT_SEC void grid_draw_keycap(uint8_t *rgba, uint32_t w, uint32_t h,
+                                            int32_t x, int32_t y, int32_t width, int32_t radius,
+                                            uint8_t peak) {
+    for (int32_t r = 0; r < 30; ++r) {
+        int32_t py = y - 5 + r;
+        if ((uint32_t)py >= h) continue;
+        int32_t dy = 2 * radius - 1 - 2 * (r < 15 ? r : 29 - r);
+        if (dy < 0) dy = 0;
+        for (int32_t c = 0; c < width; ++c) {
+            if ((uint32_t)(x + c) >= w) continue;
+            int32_t dx = 2 * radius - 1 - 2 * (c < width / 2 ? c : width - 1 - c);
+            if (dx < 0) dx = 0;
+            int32_t d = 4 * radius * radius - dx * dx - dy * dy;
+            if (d < -4 * radius) continue;
+            uint8_t *q = rgba + 4u * ((uint32_t)py * w + (uint32_t)(x + c));
+            int32_t edge = 16 * (radius - 1) - d;
+            if (d < edge) edge = d;
+            int32_t ink = 128 + edge * 28 / radius;
+            if (ink < 0) ink = 0;
+            if (ink > 225) ink = 225;
+            uint8_t v = (uint8_t)(((int32_t)peak * ink + 112) / 225);
+            if (v > q[0]) q[0] = v;
+            if (v > q[1]) q[1] = v;
+            if (v > q[2]) q[2] = v;
+            q[3] = 255u;
+        }
+    }
+}
+
+/* Stock Nikon Z8 Playback Page 0x5CA translucent "是否删除?" confirmation modal:
+ *   - Centered 420x166 box, 80% translucent black (#000000CC) over underlying canvas
+ *   - 2px solid medium-gray border (#787878)
+ *   - Top centered bright-red (#F04848) circled exclamation mark (!)
+ *   - Centered pure-white (#FFFFFF) prompt "是否删除?"
+ *   - Bottom light-gray (#BEBEBE) split guide: [MENU] 取消    [🗑] 是
+ */
+P0_UX_FONT_SEC void p0_draw_delete_confirm_overlay(uint8_t *rgba, uint32_t w, uint32_t h) {
+    if (!rgba || w < 440u || h < 200u) return;
+    const int32_t bw = 420, bh = 166;
+    const int32_t bx = ((int32_t)w - bw) / 2;
+    const int32_t by = ((int32_t)h - bh) / 2;
+
+    /* 1. Alpha-composite #000000CC (80% black = keep 51/256 of underlying RGB) */
+    for (int32_t y = by; y < by + bh; ++y) {
+        if ((uint32_t)y >= h) continue;
+        uint8_t *p = rgba + 4u * ((uint32_t)y * w + (uint32_t)bx);
+        for (int32_t x = 0; x < bw; ++x, p += 4u) {
+            p[0] = (uint8_t)((p[0] * 51u + 128u) >> 8u);
+            p[1] = (uint8_t)((p[1] * 51u + 128u) >> 8u);
+            p[2] = (uint8_t)((p[2] * 51u + 128u) >> 8u);
+            p[3] = 255u;
+        }
+    }
+
+    /* 2. 2px solid #787878 frame */
+    for (int32_t t = 0; t < 2; ++t) {
+        for (int32_t x = bx; x < bx + bw; ++x) {
+            uint8_t *pt = rgba + 4u * ((uint32_t)(by + t) * w + (uint32_t)x);
+            uint8_t *pb = rgba + 4u * ((uint32_t)(by + bh - 1 - t) * w + (uint32_t)x);
+            pt[0] = pt[1] = pt[2] = 120u; pt[3] = 255u;
+            pb[0] = pb[1] = pb[2] = 120u; pb[3] = 255u;
+        }
+        for (int32_t y = by; y < by + bh; ++y) {
+            uint8_t *pl = rgba + 4u * ((uint32_t)y * w + (uint32_t)(bx + t));
+            uint8_t *pr = rgba + 4u * ((uint32_t)y * w + (uint32_t)(bx + bw - 1 - t));
+            pl[0] = pl[1] = pl[2] = 120u; pl[3] = 255u;
+            pr[0] = pr[1] = pr[2] = 120u; pr[3] = 255u;
+        }
+    }
+
+    /* 3. Top centered red circled (!) warning icon (ROM 0x1478, pal[0x34] = #F04848) */
+    const int32_t cx = bx + bw / 2;
+    const int32_t cy = by + 32;
+    const int32_t rad = 20;
+    for (int32_t dy = -rad - 1; dy <= rad + 1; ++dy) {
+        int32_t py = cy + dy;
+        if ((uint32_t)py >= h) continue;
+        for (int32_t dx = -rad - 1; dx <= rad + 1; ++dx) {
+            int32_t px = cx + dx;
+            if ((uint32_t)px >= w) continue;
+            int32_t d2 = dx * dx + dy * dy;
+            int32_t cov = (rad * rad + rad - d2) * 255 / (2 * rad);
+            if (cov <= 0) continue;
+            if (cov > 255) cov = 255;
+            uint8_t *q = rgba + 4u * ((uint32_t)py * w + (uint32_t)px);
+            int32_t inv = 255 - cov;
+            q[0] = (uint8_t)((240 * cov + (int32_t)q[0] * inv + 127) / 255);
+            q[1] = (uint8_t)(( 72 * cov + (int32_t)q[1] * inv + 127) / 255);
+            q[2] = (uint8_t)(( 72 * cov + (int32_t)q[2] * inv + 127) / 255);
+            q[3] = 255u;
+        }
+    }
+    /* White exclamation stem + dot inside red circle */
+    for (int32_t y = cy - 11; y <= cy + 2; ++y) {
+        for (int32_t x = cx - 2; x <= cx + 2; ++x) {
+            uint8_t *q = rgba + 4u * ((uint32_t)y * w + (uint32_t)x);
+            q[0] = q[1] = q[2] = q[3] = 255u;
+        }
+    }
+    for (int32_t y = cy + 6; y <= cy + 10; ++y) {
+        for (int32_t x = cx - 2; x <= cx + 2; ++x) {
+            uint8_t *q = rgba + 4u * ((uint32_t)y * w + (uint32_t)x);
+            q[0] = q[1] = q[2] = q[3] = 255u;
+        }
+    }
+
+    /* 4. Centered white "是否删除?" prompt (ROM tid=0x03C5, pal[0x38] = #FFFFFF) */
+    const int32_t q_size = 28;
+    int32_t qw = z8_face_width(P0_F20_DEL_CONFIRM_Q, q_size);
+    z8_face_text_rgb(rgba, w, h, cx - qw / 2, by + 68, bx + bw - 12,
+                     P0_F20_DEL_CONFIRM_Q, q_size, 255u, 255u, 255u);
+
+    /* 5. Bottom light-gray (#BEBEBE) split guide: left [MENU] 取消, right [🗑] 是 */
+    const int32_t gy = by + 126;
+    const int32_t g_size = 22;
+    const uint8_t lg = 190u;
+
+    /* Left half: [MENU] 取消 */
+    int32_t mw = z8_face_width("MENU", g_size);
+    int32_t cw_txt = z8_face_width(P0_F20_DEL_CONFIRM_CANCEL, g_size);
+    int32_t l_total = (mw + 10) + 10 + cw_txt;
+    int32_t lx = bx + bw / 4 - l_total / 2;
+    grid_draw_keycap(rgba, w, h, lx, gy, mw + 10, 6, lg);
+    z8_face_text_rgb(rgba, w, h, lx + 5, gy + (20 - g_size) / 2, bx + bw / 2,
+                     "MENU", g_size, lg, lg, lg);
+    z8_face_text_rgb(rgba, w, h, lx + mw + 20, gy + (20 - g_size) / 2, bx + bw / 2,
+                     P0_F20_DEL_CONFIRM_CANCEL, g_size, lg, lg, lg);
+
+    /* Right half: [🗑] 是 */
+    int32_t yw_txt = z8_face_width(P0_F20_DEL_CONFIRM_YES, g_size);
+    int32_t r_total = 28 + 10 + yw_txt;
+    int32_t rx = bx + (bw * 3) / 4 - r_total / 2;
+    grid_draw_keycap(rgba, w, h, rx, gy, 28, 6, lg);
+    grid_draw_trash_icon(rgba, w, h, rx + 6, gy + 1, lg, lg, lg);
+    z8_face_text_rgb(rgba, w, h, rx + 38, gy + (20 - g_size) / 2, bx + bw - 10,
+                     P0_F20_DEL_CONFIRM_YES, g_size, lg, lg, lg);
+}
+
+/* Space-separated key / action pairs. Right align to the safe area.
+ * Special token "DEL" renders a Nikon trash-can keycap icon. */
+P0_UX_FONT_SEC void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labels) {
     char words[8][32];
     int widths[8], n=0, total=0;
     while (*labels && n<8) {
@@ -529,7 +739,8 @@ void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labe
     do {
         total=10;
         for(int i=0;i<n;i++) {
-            widths[i]=z8_face_width(words[i],size);
+            int is_del = (words[i][0]=='D' && words[i][1]=='E' && words[i][2]=='L' && words[i][3]=='\0');
+            widths[i] = is_del ? 18 : z8_face_width(words[i],size);
             total+=widths[i]+16;
         }
         if(total<=(int)w || size==18) break;
@@ -538,33 +749,18 @@ void p0_key_strip(uint8_t *rgba, uint32_t w, uint32_t h, int y, const char *labe
     int x=(int)w-total;
     if(x<0) x=0;
     for(int i=0;i<n;i++) {
+        int is_del = (words[i][0]=='D' && words[i][1]=='E' && words[i][2]=='L' && words[i][3]=='\0');
         int badge=words[i][0]>='A' && words[i][0]<='Z';
         if(badge) {
             int width=widths[i]+10;
             int radius=words[i][0]=='O'?15:6;
-            for(int r=0;r<30;r++) {
-                int py=y-5+r;
-                if((unsigned)py>=h) continue;
-                int dy=2*radius-1-2*(r<15?r:29-r);
-                if(dy<0) dy=0;
-                for(int c=0;c<width;c++) {
-                    if((unsigned)(x+c)>=w) continue;
-                    int dx=2*radius-1-2*(c<width/2?c:width-1-c);
-                    if(dx<0) dx=0;
-                    int d=4*radius*radius-dx*dx-dy*dy;
-                    if(d< -4*radius) continue;
-                    uint8_t *q=rgba+4*((unsigned)py*w+(unsigned)(x+c));
-                    int edge=16*(radius-1)-d;
-                    if(d<edge) edge=d;
-                    int ink=128+edge*28/radius;
-                    if(ink<0) ink=0;
-                    if(ink>225) ink=225;
-                    q[0]=q[1]=q[2]=(uint8_t)(22+ink);
-                    q[3]=255;
-                }
-            }
+            grid_draw_keycap(rgba,w,h,x,y,width,radius,247);
         }
-        z8_face_text(rgba,w,h,x+5,y+(20-size)/2,w-2,words[i],size,248);
+        if(is_del) {
+            grid_draw_trash_icon(rgba,w,h,x+6,y+1,248,248,248);
+        } else {
+            z8_face_text(rgba,w,h,x+5,y+(20-size)/2,w-2,words[i],size,248);
+        }
         x+=widths[i]+16;
     }
 }
@@ -691,8 +887,11 @@ void p0_face_grid_render_rgba(const P0FaceGridState  *st,
 
     /* Nikon native menu dark-charcoal chrome */
     grid_fill_rect(rgba_out, 0, 0, W, H, 0u, 0u, 0u, 255u);
-    if (st->mode==P0_GRID_MODE_SOURCE_PICK || st->mode==P0_GRID_MODE_ACTIONS) {
+    int del_confirm = (st->mode == (uint8_t)P0_GRID_MODE_DEL_CONFIRM) ? 1 : 0;
+    int del_from_act = (del_confirm && (st->ui_flags & P0_GRID_FLAG_DEL_FROM_ACT) != 0u) ? 1 : 0;
+    if (st->mode==P0_GRID_MODE_SOURCE_PICK || st->mode==P0_GRID_MODE_ACTIONS || del_from_act) {
         grid_person_page(rgba_out,st,vault,slots);
+        if (del_from_act) p0_draw_delete_confirm_overlay(rgba_out, (uint32_t)W, (uint32_t)H);
         return;
     }
     grid_fill_rect(rgba_out, 0, 0, W, 43, 43u, 43u, 43u, 255u);
@@ -731,11 +930,14 @@ void p0_face_grid_render_rgba(const P0FaceGridState  *st,
     /* Render all 8 slots in 2x4 grid */
     uint32_t cur = st->cursor & 7u;
     for (uint32_t s = 0u; s < P0_GRID_SLOTS; ++s) {
-        int is_sel = (st->mode == (uint8_t)P0_GRID_MODE_BROWSE && s == cur) ? 1 : 0;
+        int is_sel = ((st->mode == (uint8_t)P0_GRID_MODE_BROWSE || del_confirm) && s == cur) ? 1 : 0;
         grid_render_tile(rgba_out, vault, &slots[s], s, is_sel, s == grid_add_slot(slots));
     }
 
     const char *foot=!slots[cur].valid ? P0_F20_FOOT_EMPTY :
                      cur==0u ? P0_F20_FOOT_OCC_TOP : P0_F20_FOOT_OCC_OTHER;
     p0_key_strip(rgba_out,W,H,353,foot);
+    if (del_confirm) {
+        p0_draw_delete_confirm_overlay(rgba_out, (uint32_t)W, (uint32_t)H);
+    }
 }

@@ -369,9 +369,9 @@ static void test_supplement_pages(void) {
         P0FaceGridState st;
         P0GridEvent ev;
         p0_face_grid_open(&st,1);
-        const uint8_t keys[]={0,P0_KEY_DISP,0,P0_KEY_OK,0,P0_KEY_MENU,0,P0_KEY_OK,0,
-                              src?P0_KEY_DOWN:0,0,P0_KEY_OK};
-        for(unsigned i=0;i<sizeof(keys);i++) {
+        const uint16_t keys[]={0,P0_KEY_OK,0,P0_KEY_OK,0,P0_KEY_MENU,0,P0_KEY_OK,0,
+                               src?P0_KEY_DOWN:0,0,P0_KEY_OK};
+        for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++) {
             assert(p0_face_grid_handle_key_mask(&st,slots,keys[i],1,i+1,&ev));
             if(i==1 || i==3 || i==5 || i==9) {
                 assert(st.mode==((i==1 || i==5)?P0_GRID_MODE_ACTIONS:P0_GRID_MODE_SOURCE_PICK));
@@ -1242,11 +1242,197 @@ static void test_f2_physical_edge_long_press_and_grid_sync(void) {
     sh->pb_abort_seq = sh->pb_req_seq;
 }
 
+static void test_trash_delete_confirm_and_ok_disp_flow(void) {
+    /* 1. Verify all new delete-confirm & footer labels have 0 missing glyphs */
+    const char *lbls[] = {
+        P0_F20_DEL_CONFIRM_Q, P0_F20_DEL_CONFIRM_CANCEL, P0_F20_DEL_CONFIRM_YES,
+        P0_F20_FOOT_OCC_TOP, P0_F20_FOOT_OCC_OTHER
+    };
+    for (unsigned i = 0u; i < sizeof(lbls) / sizeof(lbls[0]); ++i) {
+        assert(z8_enroll_hud_count_missing_glyphs(lbls[i]) == 0u);
+    }
+
+    /* 2. Verify hardware decode & strip of ID_SW1_DELETE (raw_body[0x45] / w1 & 0x4000) */
+    {
+        uint8_t raw[0x60];
+        uint32_t dec[8];
+        memset(raw, 0, sizeof(raw));
+        memset(dec, 0, sizeof(dec));
+        raw[0x45u] = 1u;
+        assert((p0_face_grid_decode_hw_keys(raw, dec, 1) & P0_KEY_DELETE) != 0u);
+        raw[0x45u] = 0u;
+        dec[1] = UINT32_C(0x00004000);
+        assert((p0_face_grid_decode_hw_keys(raw, dec, 1) & P0_KEY_DELETE) != 0u);
+        assert((dec[1] & UINT32_C(0x00004000)) == 0u); /* strictly stripped! */
+    }
+
+    /* 3. 2x4 Grid: OK uniformly opens Actions (never accidental pin on #2), DISP opens Inspector,
+     *    Trash opens stock Playback Page 0x5CA overlay (2nd Trash deletes, any other key cancels) */
+    static Z8FaceVault vault;
+    static uint8_t rgba[P0_GRID_BYTES + 16u];
+    z8_face_vault_init(&vault);
+    vault.entries[0][0].meta.valid = 1u;
+    vault.entries[1][0].meta.valid = 1u;
+    for (unsigned i = 0u; i < Z8_FACE_THUMB_PIXELS; ++i) {
+        vault.entries[0][0].rgb565[i] = 0x07E0u;
+        vault.entries[1][0].rgb565[i] = 0x001Fu;
+    }
+    P0GridPersonSlot slots[8];
+    memset(slots, 0, sizeof(slots));
+    slots[0].valid = 1u; slots[0].enabled = 1u; slots[0].core_count = 1u; slots[0].has_thumb = 1u;
+    slots[1].valid = 1u; slots[1].enabled = 1u; slots[1].core_count = 1u; slots[1].has_thumb = 1u;
+
+    P0FaceGridState st;
+    P0GridEvent ev;
+    p0_face_grid_open(&st, 1u);
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 10u, &ev));
+
+    /* On occupied slot #2: OK opens ACTIONS (not PIN_TOP!) */
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_OK, 1, 20u, &ev));
+    assert(ev.action == P0_GRID_ACT_NONE && st.mode == P0_GRID_MODE_ACTIONS);
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 25u, &ev));
+    /* Inside ACTIONS: Trash opens DEL_CONFIRM with DEL_FROM_ACT; OK cancels back to ACTIONS */
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DELETE, 1, 30u, &ev));
+    assert(ev.action == P0_GRID_ACT_NONE && st.mode == P0_GRID_MODE_DEL_CONFIRM);
+    assert((st.ui_flags & P0_GRID_FLAG_DEL_FROM_ACT) != 0u);
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 35u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_OK, 1, 40u, &ev));
+    assert(ev.action == P0_GRID_ACT_NONE && st.mode == P0_GRID_MODE_ACTIONS);
+    /* MENU returns to BROWSE */
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 45u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_MENU, 1, 50u, &ev));
+    assert(st.mode == P0_GRID_MODE_BROWSE);
+
+    /* In BROWSE: DISP on slot #2 directly opens Sample Inspector */
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 55u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DISP, 1, 60u, &ev));
+    assert(ev.action == P0_GRID_ACT_OPEN_INSPECTOR && ev.target_slot == 1);
+
+    /* In BROWSE: Trash on slot #2 opens DEL_CONFIRM; MENU/OK/RIGHT all cancel; 2nd Trash deletes */
+    const uint16_t cancel_keys[] = { P0_KEY_OK, P0_KEY_MENU, P0_KEY_DISP, P0_KEY_RIGHT, P0_KEY_UP };
+    for (unsigned i = 0u; i < sizeof(cancel_keys) / sizeof(cancel_keys[0]); ++i) {
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 100u + i * 20u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DELETE, 1, 105u + i * 20u, &ev));
+        assert(st.mode == P0_GRID_MODE_DEL_CONFIRM && ev.action == P0_GRID_ACT_NONE);
+        assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 110u + i * 20u, &ev));
+        assert(p0_face_grid_handle_key_mask(&st, slots, cancel_keys[i], 1, 115u + i * 20u, &ev));
+        assert(st.mode == P0_GRID_MODE_BROWSE && ev.action == P0_GRID_ACT_NONE && st.cursor == 1u);
+    }
+
+    /* Render DEL_CONFIRM overlay & verify red (!) icon, #787878 border, and 0 OOB */
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 300u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DELETE, 1, 310u, &ev));
+    assert(st.mode == P0_GRID_MODE_DEL_CONFIRM);
+    memset(rgba + P0_GRID_BYTES, 0xA5, 16u);
+    p0_face_grid_render_rgba(&st, &vault, slots, 310u, rgba);
+    for (unsigned j = 0u; j < 16u; ++j) assert(rgba[P0_GRID_BYTES + j] == 0xA5u);
+    /* Border pixel at (90, 107) must be #787878 (120,120,120) */
+    const uint8_t *bp = rgba + (107u * P0_GRID_W + 90u) * 4u;
+    assert(bp[0] == 120u && bp[1] == 120u && bp[2] == 120u);
+    /* Red (!) icon at (312, 139) (inside red circle right of white stem) must be #F04848 */
+    const uint8_t *rp = rgba + (139u * P0_GRID_W + 312u) * 4u;
+    assert(rp[0] == 240u && rp[1] == 72u && rp[2] == 72u);
+
+    /* 2nd Trash press confirms & deletes slot #2! */
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 320u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DELETE, 1, 330u, &ev));
+    assert(ev.action == P0_GRID_ACT_DELETE_PERSON && ev.target_slot == 1);
+    assert(st.mode == P0_GRID_MODE_BROWSE && st.toast == P0_GRID_TOAST_DELETED);
+
+    /* Empty slot #3 (cursor=2): Trash is ignored */
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 340u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_RIGHT, 1, 350u, &ev));
+    assert(st.cursor == 2u);
+    assert(p0_face_grid_handle_key_mask(&st, slots, 0u, 1, 360u, &ev));
+    assert(p0_face_grid_handle_key_mask(&st, slots, P0_KEY_DELETE, 1, 370u, &ev));
+    assert(st.mode == P0_GRID_MODE_BROWSE && ev.action == P0_GRID_ACT_NONE);
+
+    /* 4. Sample Inspector: Trash + legacy DISP compat + empty-slot guard */
+    memset(&z8_face_vault_host_ctrl, 0, sizeof(z8_face_vault_host_ctrl));
+    memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));
+    z8_ai_ui_host_state.magic = Z8_AI_UI_STATE_MAGIC;
+    z8_ai_ui_host_state.person_count = 1u;
+    z8_ai_ui_host_state.persons[0].valid = 1u;
+    z8_ai_ui_host_state.persons[0].angle_count = 1u;
+    z8_face_vault_ctrl_ensure_init()->vault_ptr_va = (uint64_t)(uintptr_t)&vault;
+    z8_face_insp_open(0u);
+    uint8_t raw[0x60];
+    uint32_t dec[8];
+    int32_t reenter = -1;
+    uint32_t del_arg = UINT32_MAX;
+    memset(raw, 0, sizeof(raw));
+    memset(dec, 0, sizeof(dec));
+    /* Idle clears nav_prev=0xFFFF */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    /* Move to empty sample slot 1: Trash & DISP both ignored */
+    dec[0] = UINT32_C(0x00000080); /* Right */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_sel_sample == 1u);
+    memset(dec, 0, sizeof(dec));
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    dec[1] = UINT32_C(0x00004000); /* Trash */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 0u && del_arg == UINT32_MAX);
+    assert((dec[1] & UINT32_C(0x00004000)) == 0u);
+    /* Move back to occupied sample slot 0 */
+    memset(dec, 0, sizeof(dec));
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    dec[0] = UINT32_C(0x00000040); /* Left */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_sel_sample == 0u);
+    /* 1st Trash arms modal (insp_del_armed == 1); MENU cancels without closing inspector! */
+    memset(dec, 0, sizeof(dec));
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    raw[0x45u] = 1u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 1u && del_arg == UINT32_MAX);
+    raw[0x45u] = 0u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    raw[0x43u] = 1u; /* MENU cancels modal only */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_insp_is_active() == 1 && z8_face_vault_host_ctrl.insp_del_armed == 0u);
+    /* Trash -> DISP also cancels (strict Page 0x5CA behavior when opened via Trash!) */
+    raw[0x43u] = 0u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    raw[0x45u] = 1u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 1u);
+    raw[0x45u] = 0u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    dec[2] = UINT32_C(0x00100000); /* DISP */
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 0u && del_arg == UINT32_MAX);
+    /* Trash -> Trash confirms & deletes sample 0! */
+    memset(dec, 0, sizeof(dec));
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    raw[0x45u] = 1u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 1u);
+    raw[0x45u] = 0u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    raw[0x45u] = 1u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 0u && del_arg == 0u);
+    /* Legacy DISP compat: DISP -> DISP confirms & deletes! */
+    raw[0x45u] = 0u;
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    dec[2] = UINT32_C(0x00100000);
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 2u && del_arg == UINT32_MAX);
+    memset(dec, 0, sizeof(dec));
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    dec[2] = UINT32_C(0x00100000);
+    assert(z8_face_insp_handle_keys(1, raw, dec, &reenter, &del_arg) == 1);
+    assert(z8_face_vault_host_ctrl.insp_del_armed == 0u && del_arg == 0u);
+    z8_face_insp_close();
+}
+
 int main(void) {
     test_album_face_fit();
     test_supplement_pages();
     test_registration_panels();
     test_face_reg_bugfixes_and_batch();
+    test_trash_delete_confirm_and_ok_disp_flow();
     test_module_c_enroll_crop_geom_and_gates();
     memset(&z8_nf_host_ctrl, 0, sizeof(z8_nf_host_ctrl));
     memset(&z8_ai_ui_host_state, 0, sizeof(z8_ai_ui_host_state));

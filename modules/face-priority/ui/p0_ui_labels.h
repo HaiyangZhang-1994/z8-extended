@@ -119,10 +119,13 @@ static const P0Label4 k_p0_err_save        = P0_LABEL4("Save Failed", "保存失
 #define P0_F20_SRC_LIVE_ADD        "拍摄照片补充"
 
 /* Footer legends (canvas font20) */
-#define P0_F20_FOOT_OCC_OTHER      "OK 移至首位   DISP 菜单   MENU 关闭"
-#define P0_F20_FOOT_OCC_TOP        "DISP 查看样本   OK 菜单   MENU 关闭"
+#define P0_F20_FOOT_OCC_OTHER      "OK 菜单   DISP 样本   DEL 删除   MENU 关闭"
+#define P0_F20_FOOT_OCC_TOP        "OK 菜单   DISP 样本   DEL 删除   MENU 关闭"
 #define P0_F20_FOOT_EMPTY          "OK 注册人脸   MENU 关闭"
 #define P0_F20_FOOT_MODAL          "OK 确认   MENU 取消"
+#define P0_F20_DEL_CONFIRM_Q       "是否删除?"
+#define P0_F20_DEL_CONFIRM_CANCEL  "取消"
+#define P0_F20_DEL_CONFIRM_YES     "是"
 
 /* Confirm & Auto-Supplement screens (canvas font20) */
 #define P0_F20_CFM_NEW_TITLE       "人物注册"

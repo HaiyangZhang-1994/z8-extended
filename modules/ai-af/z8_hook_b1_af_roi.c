@@ -30,6 +30,8 @@
 #define B1_R137_FV_SECTION   __attribute__((section(".face_vault.r137"), noinline))
 #define B1_AHD_AUX_SECTION   __attribute__((section(".auto_hd_aux.text.b1"), noinline))
 #define B1_L5_EYE_SECTION    __attribute__((section(".reserve_slot_a.b1_l5eye"), noinline, minsize))
+#define B1_REID_AUX_SECTION  __attribute__((section(".face_reid_p0.text.b1_k8"), noinline, minsize))
+#define B1_LANGB_AUX_SECTION __attribute__((section(".reserve_lang_b.b1_lead"), noinline, minsize))
 #else
 #define B1_R117_AUX_SECTION  __attribute__((noinline))
 #define B1_R117_LUT_SECTION  __attribute__((noinline))
@@ -39,6 +41,8 @@
 #define B1_R137_FV_SECTION   __attribute__((noinline))
 #define B1_AHD_AUX_SECTION   __attribute__((noinline))
 #define B1_L5_EYE_SECTION    __attribute__((noinline))
+#define B1_REID_AUX_SECTION  __attribute__((noinline))
+#define B1_LANGB_AUX_SECTION __attribute__((noinline))
 #endif
 
 /* r124 runtime toggle in Z8AfB1State.flags (+0x10): bit 3 = 0 (default ON) enforces
@@ -75,19 +79,51 @@ _Static_assert(offsetof(z8_subject_policy_state_t, reserved) + offsetof(z8_pol_v
 #ifdef Z8_AF_B1_HOST_TEST
 
 static z8_af_b1_host_env_t g_b1_host_env;
-static z8_fp_l5_eye_mbox_t *g_b1_host_l5_eye_ptr = (z8_fp_l5_eye_mbox_t *)0;
+static z8_fp_l5_eye_mbox_t   *g_b1_host_l5_eye_ptr   = (z8_fp_l5_eye_mbox_t *)0;
+static uint8_t               *g_b1_host_l4_hdr_ptr   = (uint8_t *)0;
+static const uint16_t        *g_b1_host_l4_grid4_ptr = (const uint16_t *)0;
+static z8_b1_l4_sync_mbox_t  *g_b1_host_l4_mbox_ptr  = (z8_b1_l4_sync_mbox_t *)0;
+static z8_b1_l4_sync_telem_t *g_b1_host_l4_telem_ptr = (z8_b1_l4_sync_telem_t *)0;
 
 void z8_af_b1_set_host_env(const z8_af_b1_host_env_t *env) {
     g_b1_host_env = *env;
-    g_b1_host_l5_eye_ptr = (z8_fp_l5_eye_mbox_t *)0;
+    g_b1_host_l5_eye_ptr   = (z8_fp_l5_eye_mbox_t *)0;
+    g_b1_host_l4_hdr_ptr   = (uint8_t *)0;
+    g_b1_host_l4_grid4_ptr = (const uint16_t *)0;
+    g_b1_host_l4_mbox_ptr  = (z8_b1_l4_sync_mbox_t *)0;
+    g_b1_host_l4_telem_ptr = (z8_b1_l4_sync_telem_t *)0;
 }
 
 void z8_af_b1_set_host_l5_eye_mbox(z8_fp_l5_eye_mbox_t *l5) {
     g_b1_host_l5_eye_ptr = l5;
 }
 
+void z8_af_b1_set_host_l4_buffers(
+    uint8_t *l4_hdr_buf,
+    const uint16_t *l4_grid_rect4,
+    z8_b1_l4_sync_mbox_t *sync_mbox,
+    z8_b1_l4_sync_telem_t *sync_telem
+) {
+    g_b1_host_l4_hdr_ptr   = l4_hdr_buf;
+    g_b1_host_l4_grid4_ptr = l4_grid_rect4;
+    g_b1_host_l4_mbox_ptr  = sync_mbox;
+    g_b1_host_l4_telem_ptr = sync_telem;
+}
+
 static inline const volatile z8_fp_l5_eye_mbox_t *b1_l5_eye_mbox(void) {
     return (const volatile z8_fp_l5_eye_mbox_t *)g_b1_host_l5_eye_ptr;
+}
+static inline volatile uint8_t *b1_l4_hdr_buf(void) {
+    return (volatile uint8_t *)g_b1_host_l4_hdr_ptr;
+}
+static inline const volatile uint16_t *b1_l4_grid_rect4(void) {
+    return (const volatile uint16_t *)g_b1_host_l4_grid4_ptr;
+}
+static inline volatile z8_b1_l4_sync_mbox_t *b1_l4_sync_mbox(void) {
+    return (volatile z8_b1_l4_sync_mbox_t *)g_b1_host_l4_mbox_ptr;
+}
+static inline volatile z8_b1_l4_sync_telem_t *b1_l4_sync_telem(void) {
+    return (volatile z8_b1_l4_sync_telem_t *)g_b1_host_l4_telem_ptr;
 }
 
 void z8_af_b1_read_user_af_center_q12(int32_t *out_cx_q12, int32_t *out_cy_q12) {
@@ -195,6 +231,18 @@ static inline const z8_pdaf_depth_grid_t *b1_depth_grid(void) {
 static inline const volatile z8_fp_l5_eye_mbox_t *b1_l5_eye_mbox(void) {
     return (const volatile z8_fp_l5_eye_mbox_t *)(uintptr_t)Z8_FP_L5_EYE_MBOX_VA;
 }
+static inline volatile uint8_t *b1_l4_hdr_buf(void) {
+    return (volatile uint8_t *)(uintptr_t)Z8_DRAM_L4_HDR_VA;
+}
+static inline const volatile uint16_t *b1_l4_grid_rect4(void) {
+    return (const volatile uint16_t *)(uintptr_t)Z8_DRAM_L4_GRID_RECT_VA;
+}
+static inline volatile z8_b1_l4_sync_mbox_t *b1_l4_sync_mbox(void) {
+    return (volatile z8_b1_l4_sync_mbox_t *)(uintptr_t)Z8_B1_L4_SYNC_VA;
+}
+static inline volatile z8_b1_l4_sync_telem_t *b1_l4_sync_telem(void) {
+    return (volatile z8_b1_l4_sync_telem_t *)(uintptr_t)Z8_B1_L4_TELEM_VA;
+}
 static inline uint8_t b1_read_manual_active(void)  { return *(const volatile uint8_t *)(uintptr_t)Z8_DRAM_SS_MANUAL_SWITCH_ACTIVE; }
 static inline uint32_t b1_read_manual_override(void) { return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_SS_MANUAL_OVERRIDE_STATE; }
 static inline uint32_t b1_read_manual_reason(void)   { return *(const volatile uint32_t *)(uintptr_t)Z8_DRAM_SS_MANUAL_SWITCH_REASON; }
@@ -288,6 +336,79 @@ static uint32_t b1_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len) 
 
 static inline z8_af_subject_part_t *b1_part(z8_af_subject_entry_t *e, uint32_t s) { return &(&e->face)[s]; }
 static inline int b1_part_valid(const z8_af_subject_part_t *p) { return (p->detect_status != 8u && p->w > 0 && p->h > 0); }
+
+/* Unified Dual-ABI Subject Family Classifier (Stock Nikon Z8 ROM 0x410FAC20 + Legacy 1-Based Host Tests):
+ *   - Stock ROM 0x410FAC20 LUT 0x0A029D72D0 = {0,1,1,2,2,2,2,3}:
+ *       Human       = (st=0, aux=0)   [slot 0=Face, 1=Body, 2/3=Eye, 5=Head]
+ *       Animal/Bird = (st=1, aux=1|2) [slot 0=AnimH, 1=AnimE, 2/3=AnimEye; live Bird=(1,2)]
+ *       Vehicle     = (st=2, aux=3..6)[3=Car/Moto, 4=Airplane(+slot 2 Cockpit), 5=RiderHelmet(slot 0), 6=Train]
+ *       Unknown     = (st=3, aux=7)   [slot 4=Unknown]
+ *   - Legacy 1-based synthetic/host-test packets:
+ *       Unknown=(0,0,slot=4), Human=(1,0,slot!=4), Animal/Bird=(2,0|6|7|10|11|gid=31), Vehicle=(3,aux!=7). */
+static inline uint32_t b1_classify_entry_family(uint32_t st, uint32_t aux, int32_t slot, int32_t gid) {
+    if ((st == 3u && aux == 7u) || (st == 0u && aux == 0u && slot == 4)) {
+        return (uint32_t)Z8_POL_FAM_OTHER;
+    }
+    if (slot != 4 && ((st == 0u && aux == 0u) || (st == 1u && aux == 0u))) {
+        return (uint32_t)Z8_POL_FAM_PEOPLE;
+    }
+    if ((st == 1u && (aux == 1u || aux == 2u)) ||
+        (st == 2u && (aux <= 2u ||
+                      aux == (uint32_t)Z8_CAT_ANIMAL_HEAD ||
+                      aux == (uint32_t)Z8_CAT_ANIMAL_ENTIRE ||
+                      aux == (uint32_t)Z8_CAT_ANIMAL_LEYE ||
+                      aux == (uint32_t)Z8_CAT_ANIMAL_REYE ||
+                      gid == 31))) {
+        return (uint32_t)Z8_POL_FAM_ANIMAL;
+    }
+    if ((st == 2u && aux >= 3u && aux <= 6u) || (st == 3u && aux != 7u)) {
+        return (uint32_t)Z8_POL_FAM_VEHICLE;
+    }
+    return (uint32_t)Z8_POL_FAM_OTHER;
+}
+
+static inline uint32_t b1_classify_coast_family(const z8_b1_coast_cache_t *cc) {
+    if (!cc) return (uint32_t)Z8_POL_FAM_OTHER;
+    return b1_classify_entry_family(cc->subject_type, cc->aux_code, (int32_t)cc->active_slot, cc->group_id);
+}
+
+static inline int b1_is_people_entry(const z8_af_subject_entry_t *e, int32_t slot) {
+    return e != NULL && b1_classify_entry_family(e->subject_type, e->aux_code, slot, e->group_id) == (uint32_t)Z8_POL_FAM_PEOPLE;
+}
+static inline int b1_is_animal_entry(const z8_af_subject_entry_t *e, int32_t slot) {
+    return e != NULL && b1_classify_entry_family(e->subject_type, e->aux_code, slot, e->group_id) == (uint32_t)Z8_POL_FAM_ANIMAL;
+}
+static inline int b1_is_vehicle_entry(const z8_af_subject_entry_t *e, int32_t slot) {
+    return e != NULL && b1_classify_entry_family(e->subject_type, e->aux_code, slot, e->group_id) == (uint32_t)Z8_POL_FAM_VEHICLE;
+}
+static inline int b1_is_unknown_entry(const z8_af_subject_entry_t *e, int32_t slot) {
+    return e == NULL || b1_classify_entry_family(e->subject_type, e->aux_code, slot, e->group_id) == (uint32_t)Z8_POL_FAM_OTHER;
+}
+static inline int b1_is_rider_helmet(const z8_af_subject_entry_t *e, uint32_t slot) {
+    if (!e) return 0;
+    if (slot == 0u && e->subject_type == 2u && e->aux_code == 5u) return 1;
+    if (slot == 5u && ((e->subject_type == 2u && e->aux_code == 5u) ||
+                       (e->subject_type == 3u && e->aux_code != 7u))) return 1;
+    return 0;
+}
+static inline int b1_is_plane_cockpit(const z8_af_subject_entry_t *e, uint32_t slot) {
+    return (slot == 2u && b1_is_vehicle_entry(e, 2));
+}
+static inline int b1_is_veh_main_slot(const z8_af_subject_entry_t *e, uint32_t slot) {
+    if (!e) return 0;
+    if (e->subject_type == 2u && e->aux_code >= 3u && e->aux_code <= 6u) {
+        return (slot == 0u && e->aux_code != 5u) || (slot == 1u);
+    }
+    return (slot == 1u && e->subject_type == 3u && e->aux_code != 7u);
+}
+static inline int32_t b1_bird_eye_floor_w(int32_t fw) {
+    int32_t v = (14 * fw + 192) / 384;
+    return (v < 12) ? 12 : v;
+}
+static inline int32_t b1_bird_eye_floor_h(int32_t fh) {
+    int32_t v = (14 * fh + 128) / 256;
+    return (v < 12) ? 12 : v;
+}
 
 static int32_t b1_pick_active_slot(z8_af_subject_entry_t *e) {
     static const uint8_t k_order[6] = { 2u, 3u, 0u, 1u, 4u, 5u };
@@ -1167,7 +1288,7 @@ static __attribute__((noinline)) uint32_t b1_count_e0_prior_cells(
  *      defocus recovery, and fast whip-pans NEVER false-fire.
  *   2. Shifts onto opposite eye (if unoccluded) or the SINGLE NEAREST clean subject-depth cell (br, bc)
  *      inside Face -> Head -> Body (plus 1-cell halo during full pass-through), minimizing ErrPx & JitPx! */
-static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
+B1_REID_AUX_SECTION static int b1_rescue_occluded_prec_roi(
     const Z8AfB1State *st,
     const z8_pdaf_depth_grid_t *grid,
     const z8_subject_db_t *db,
@@ -1176,11 +1297,16 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
     uint32_t slot,
     z8_af_subject_part_t *sp,
     int32_t fw, int32_t fh, uint32_t dg, int32_t min_roi, int32_t prior_bin,
-    uint32_t vstk, uint8_t af_lock
+    uint32_t vstk, uint8_t af_lock_flags
 ) {
+    int no_shrink = ((af_lock_flags & 0x80u) != 0u);
+    uint8_t af_lock = (uint8_t)(af_lock_flags & 0x7Fu);
     if (!grid || !e0 || !sp || vstk < 3u || prior_bin < 2 || prior_bin >= 26) return 0;
     int is_eye  = (slot == 2u || slot == 3u);
-    int is_prec = (is_eye || (slot == 5u && e0->subject_type == 3u));
+    int is_helm = b1_is_rider_helmet(e0, slot);
+    int is_prec = (is_eye || is_helm);
+    int is_anim = b1_is_animal_entry(e0, (int32_t)slot);
+    int32_t eye_fl = (no_shrink || is_anim) ? b1_bird_eye_floor_w(fw) : ((e0->group_id == 30) ? 12 : 8);
 
     uint32_t val = 0u, subj = 0u, occl = 0u, fbg = 0u;
     if (is_prec) {
@@ -1209,15 +1335,15 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
         if (e0_prior == 0u) return 0;
     } else {
         has_overlap = b1_has_overlapping_other_subj(db, e0->group_id, ov_ref);
-        if (!af_lock && !has_overlap && !(slot == 5u && e0->subject_type == 3u)) return 0;
+        if (!af_lock && !has_overlap && !is_helm) return 0;
         if (!has_overlap) {
-            if (e0->subject_type == 1u || e0_prior == 0u) return 0;
+            if (b1_is_people_entry(e0, (int32_t)slot) || e0_prior == 0u) return 0;
             z8_b1_depth_stats_t ov_ds;
             uint16_t ov_twig = 0u;
             int three_plane_ok = (b1_analyze_box_ex(grid, ov_ref, dg, prior_bin, 18u, &ov_ds, &ov_twig, NULL) &&
                                   ov_ds.valid_cnt > 0u && ov_twig >= 2u &&
                                   ov_ds.far_bin >= prior_bin + 3);
-            if (!three_plane_ok && !(slot == 5u && e0->subject_type == 3u)) {
+            if (!three_plane_ok && !is_helm) {
                 return 0;
             }
         }
@@ -1239,13 +1365,13 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
             b1_zero_words(&tmp_ds, (uint32_t)(sizeof(tmp_ds) / 4u));
             tmp_ds.fg_col0 = lc0; tmp_ds.fg_col1 = lc1;
             tmp_ds.fg_row0 = lr0; tmp_ds.fg_row1 = lr1;
-            int32_t md = is_eye ? ((e0->group_id == 30) ? 12 : 8) : min_roi;
+            int32_t md = is_eye ? eye_fl : min_roi;
             if (b1_apply_fg_box(grid, &tmp_ds, fw, fh, md, los, sp)) return 1;
         }
     }
 
     /* 2. If eye slot, switch to opposite eye when unoccluded (skip on fbg_rescue to avoid 21px glare jump!) */
-    if (!is_fbg_rescue && is_eye && !(slot == 2u && e0->subject_type == 3u)) {
+    if (!is_fbg_rescue && is_eye && !b1_is_plane_cockpit(e0, slot)) {
         uint32_t oslot = (slot == 2u) ? 3u : 2u;
         const z8_af_subject_part_t *oep = b1_part(e0, oslot);
         if (b1_part_valid(oep)) {
@@ -1253,17 +1379,18 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
             b1_probe_exact_roi(grid, oep->cx, oep->cy, oep->w, oep->h, fw, fh, prior_bin, &ov, &os, &oo, &ob);
             if (ov > 0u && oo == 0u && os > 0u) {
                 sp->cx = oep->cx; sp->cy = oep->cy;
-                sp->w  = oep->w;  sp->h  = oep->h;
+                sp->w  = (is_anim && oep->w < eye_fl) ? (int16_t)eye_fl : oep->w;
+                sp->h  = (is_anim && oep->h < eye_fl) ? (int16_t)eye_fl : oep->h;
                 return 1;
             }
         }
     }
 
     /* 3. Nearest-clean-cell search across Face -> Head/VehicleMain -> Body (+ 1-cell halo on 100% pass-through);
-     *    for RiderHelmet (slot 5, subject_type 3), search Helmet itself BEFORE wider VehicleMain! */
+     *    for RiderHelmet, search Helmet itself BEFORE wider VehicleMain! */
     const z8_af_subject_part_t *parents[4];
     z8_af_subject_part_t halo_box;
-    int is_helm_slot = (slot == 5u && e0->subject_type == 3u);
+    int is_helm_slot = is_helm;
     if (is_helm_slot) {
         parents[0] = b1_part_valid(sp) ? sp : NULL;
         parents[1] = (orig_head && b1_part_valid(orig_head)) ? orig_head : (b1_part_valid(&e0->head) ? &e0->head : NULL);
@@ -1288,7 +1415,7 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
 
     const uint8_t *dbin = &grid->depth_bin[0][0];
     const uint8_t *invf = &grid->invalid_flag[0][0];
-    int32_t box_d = is_eye ? ((e0->group_id == 30) ? 12 : 8) : (min_roi < 10 ? 10 : min_roi);
+    int32_t box_d = is_eye ? eye_fl : (min_roi < 10 ? 10 : min_roi);
 
     for (uint32_t pk = 0u; pk < 4u; ++pk) {
         const z8_af_subject_part_t *pb = parents[pk];
@@ -1387,7 +1514,7 @@ static __attribute__((noinline)) int b1_rescue_occluded_prec_roi(
             }
             sp->cx = (int16_t)best_gx;
             sp->cy = (int16_t)best_gy;
-            if (!is_eye || sp->w > 12) {
+            if (!is_eye || (!no_shrink && sp->w > eye_fl)) {
                 if (sp->w > box_d) sp->w = (int16_t)box_d;
                 if (sp->h > box_d) sp->h = (int16_t)box_d;
             }
@@ -1543,8 +1670,8 @@ static __attribute__((noinline)) int b1_stabilize_subbox_aperture(
     int32_t fw, int32_t fh, uint32_t dg, int32_t prior_bin, uint32_t vstk
 ) {
     if (!grid || !e0 || !sp || !b1_part_valid(sp)) return 0;
-    int is_human_or_anim_eye = ((slot == 2u || slot == 3u) && e0->subject_type != 3u);
-    int is_helmet            = (slot == 5u && e0->subject_type == 3u);
+    int is_human_or_anim_eye = ((slot == 2u || slot == 3u) && !b1_is_vehicle_entry(e0, (int32_t)slot));
+    int is_helmet            = b1_is_rider_helmet(e0, slot);
     const z8_af_subject_part_t *par = NULL;
     if (is_human_or_anim_eye) {
         par = b1_part_valid(&e0->face) ? &e0->face : (b1_part_valid(&e0->head) ? &e0->head : NULL);
@@ -1563,9 +1690,12 @@ static __attribute__((noinline)) int b1_stabilize_subbox_aperture(
     const uint8_t *invf = &grid->invalid_flag[0][0];
 
     /* (1) Wide flock AnimalHead (w >= 2*h && w >= 48): if upper head strip hits a -2-bin closer flock neighbor,
-     *     steer onto the clean tracked-depth 2D sub-lobe inside AnimalEntire! */
-    if (slot == 0u && e0->subject_type == 2u && sp->w >= sp->h * 2 && sp->w >= 48 &&
-        prior_bin >= 2 && vstk >= 3u && b1_part_valid(&e0->body)) {
+     *     steer onto the clean tracked-depth 2D sub-lobe inside AnimalEntire (body slot 5 or native head slot 1)! */
+    const z8_af_subject_part_t *anim_ent = b1_part_valid(&e0->body) ? &e0->body
+                                         : ((orig_head && b1_part_valid(orig_head)) ? orig_head
+                                         : (b1_part_valid(&e0->head) ? &e0->head : NULL));
+    if (slot == 0u && b1_is_animal_entry(e0, 0) && sp->w >= sp->h * 2 && sp->w >= 48 &&
+        prior_bin >= 2 && vstk >= 3u && anim_ent != NULL) {
         uint8_t sc0 = 0u, sc1 = 0u, sr0 = 0u, sr1 = 0u;
         b1_span_cells(sp->cx, sp->w, grid->origin_x, grid->cell_w, fw, 37, is_q12, &sc0, &sc1);
         b1_span_cells(sp->cy, sp->h, grid->origin_y, grid->cell_h, fh, 25, is_q12, &sr0, &sr1);
@@ -1582,14 +1712,14 @@ static __attribute__((noinline)) int b1_stabilize_subbox_aperture(
         }
         if (sv >= 4u && s_nearer * 100u >= 20u * sv) {
             uint8_t bc0 = 0u, bc1 = 0u, br0 = 0u, br1 = 0u;
-            b1_span_cells(e0->body.cx, e0->body.w, grid->origin_x, grid->cell_w, fw, 37, is_q12, &bc0, &bc1);
-            b1_span_cells(e0->body.cy, e0->body.h, grid->origin_y, grid->cell_h, fh, 25, is_q12, &br0, &br1);
+            b1_span_cells(anim_ent->cx, anim_ent->w, grid->origin_x, grid->cell_w, fw, 37, is_q12, &bc0, &bc1);
+            b1_span_cells(anim_ent->cy, anim_ent->h, grid->origin_y, grid->cell_h, fh, 25, is_q12, &br0, &br1);
             uint8_t lc0 = 0u, lc1 = 0u, lr0 = 0u, lr1 = 0u, los = 0u;
             if (b1_find_clean_2d_lobe(grid, bc0, bc1, br0, br1,
                                       prior_bin, prior_bin + 1, prior_bin - 2, prior_bin + 3,
                                       3u, 0u, &lc0, &lc1, &lr0, &lr1, &los)) {
                 z8_af_subject_part_t ev;
-                b1_copy_words(&ev, &e0->body, 4u);
+                b1_copy_words(&ev, anim_ent, 4u);
                 z8_b1_depth_stats_t tds;
                 b1_zero_words(&tds, (uint32_t)(sizeof(tds) / 4u));
                 tds.fg_col0 = lc0; tds.fg_col1 = lc1;
@@ -1861,9 +1991,9 @@ B1_R117_AUX_SECTION static int b1_pdaf_zero_lag_refine(
     int active_motion,
     int32_t *io_lx, int32_t *io_ly
 ) {
-    int is_veh_helm = (e0 && e0->subject_type == 3u && sp == &e0->body && orig_head && b1_part_valid(orig_head));
+    int is_veh_helm = (e0 && b1_is_vehicle_entry(e0, 5) && sp == &e0->body && orig_head && b1_part_valid(orig_head));
     if (!st || !grid || !e0 || !sp || prior_bin < 1 || prior_bin > 22 ||
-        e0->subject_type == 0u || (e0->subject_type == 3u && !is_veh_helm)) {
+        b1_is_unknown_entry(e0, -1) || (b1_is_vehicle_entry(e0, -1) && !is_veh_helm)) {
         return 0;
     }
 
@@ -1879,7 +2009,7 @@ B1_R117_AUX_SECTION static int b1_pdaf_zero_lag_refine(
         : ((orig_head && b1_part_valid(orig_head)) ? orig_head : sp));
     const z8_af_subject_part_t *c1p = (!is_veh_helm && b1_part_valid(&e0->body) && &e0->body != c0p) ? &e0->body : NULL;
     if (!c0p || c0p->w < 16 || c0p->h < 16) return 0;
-    if (e0->subject_type == 1u) {
+    if (b1_is_people_entry(e0, -1)) {
         if (b1_has_overlapping_other_subj(db, e0->group_id, c0p)) return 0;
         if (c1p && b1_has_overlapping_other_subj(db, e0->group_id, c1p)) return 0;
     }
@@ -2049,8 +2179,9 @@ B1_R117_AUX_SECTION static int b1_pdaf_zero_lag_refine(
      * strict BOTH-EDGE rigid translation (rmin=5/edge>=3 for nimble animals; rmin=8/edge>=5 for static people
      * so stationary portraits incur 0.000 px perturbation while sudden pet darts & bounces lock on frame 1!). */
     if (!active_motion && !static_off_subj) {
-        int32_t rmin = (e0->subject_type == 2u) ? 5 : 8;
-        int32_t emin = (e0->subject_type == 2u) ? 3 : 5;
+        int is_anim_z = b1_is_animal_entry(e0, -1);
+        int32_t rmin = is_anim_z ? 5 : 8;
+        int32_t emin = is_anim_z ? 3 : 5;
         int rigid_x = (use_x && bw <= uw + 6 && b1_abs32(pd_lx) >= rmin &&
                        ((pd_lx > 0 && (bx0 - ux0) >= emin && (bx1 - ux1) >= emin) ||
                         (pd_lx < 0 && (bx0 - ux0) <= -emin && (bx1 - ux1) <= -emin)));
@@ -2139,11 +2270,11 @@ static uint32_t b1_sample_lead_fg_bin(
 /* Locate a newly re-emerged live Animal SubjectDb group matching cached PDAF depth after occlusion */
 static int b1_find_reemerged_same_depth_group(
     const z8_subject_db_t *db, const z8_pdaf_depth_grid_t *grid,
-    int32_t dead_gid, uint32_t subj_type, int32_t ref_cx, int32_t ref_cy,
+    int32_t dead_gid, uint32_t subj_fam, int32_t ref_cx, int32_t ref_cy,
     int32_t fw, int32_t fh, int32_t prior_bin,
     int32_t *out_gid, uint32_t *out_slot, z8_af_subject_part_t *out_part, uint32_t *out_aux
 ) {
-    if (!db || !grid || subj_type != 2u || prior_bin < 0 || prior_bin >= 30) return 0;
+    if (!db || !grid || subj_fam != (uint32_t)Z8_POL_FAM_ANIMAL || prior_bin < 0 || prior_bin >= 30) return 0;
     if (b1_gid_is_live(db, dead_gid)) return 0;
     static const int8_t k_anim_cats[3][2] = {
         { Z8_CAT_ANIMAL_LEYE, 2 }, { Z8_CAT_ANIMAL_HEAD, 0 }, { Z8_CAT_ANIMAL_ENTIRE, 5 }
@@ -2176,7 +2307,7 @@ static int b1_find_reemerged_same_depth_group(
                 best_d    = dist;
                 *out_gid  = grp->group_id;
                 *out_slot = sl;
-                *out_aux  = (uint32_t)cat;
+                *out_aux  = (p->sub_species_id == 1) ? 1u : 2u;
                 out_part->detect_status = 1u;
                 out_part->cx   = cx;
                 out_part->cy   = cy;
@@ -2204,15 +2335,15 @@ static B1_AHD_AUX_SECTION const z8_subject_part_t *b1_find_db_part_for_slot(
         if (db->groups[i].state == Z8_SUBJ_STATE_ACTIVE && db->groups[i].group_id == gid) { grp = &db->groups[i]; break; }
     }
     if (!grp) return NULL;
-    static const int8_t k_slot_cats[6][3] = {
-        { Z8_CAT_FACE_IND,  Z8_CAT_ANIMAL_HEAD,   Z8_CAT_NONE          }, /* 0: face */
-        { Z8_CAT_HEAD_IND,  Z8_CAT_VEHICLE_MAIN,  Z8_CAT_NONE          }, /* 1: head/veh */
-        { Z8_CAT_LEYE_IND,  Z8_CAT_ANIMAL_LEYE,   Z8_CAT_PLANE_COCKPIT }, /* 2: eye_left */
-        { Z8_CAT_REYE_IND,  Z8_CAT_ANIMAL_REYE,   Z8_CAT_NONE          }, /* 3: eye_right */
-        { Z8_CAT_UNKNOWN,   Z8_CAT_VEHICLE_SUB,   Z8_CAT_NONE          }, /* 4: body_alt */
-        { Z8_CAT_BODY_IND,  Z8_CAT_ANIMAL_ENTIRE, Z8_CAT_RIDER_HELMET  }  /* 5: body/helm */
+    static const int8_t k_slot_cats[6][5] = {
+        { Z8_CAT_FACE_IND,  Z8_CAT_ANIMAL_HEAD,   Z8_CAT_VEHICLE_MAIN, Z8_CAT_RIDER_HELMET, Z8_CAT_NONE        }, /* 0: face/head/veh/helm */
+        { Z8_CAT_HEAD_IND,  Z8_CAT_BODY_IND,      Z8_CAT_ANIMAL_ENTIRE,Z8_CAT_VEHICLE_MAIN, Z8_CAT_VEHICLE_SUB }, /* 1: head/body/animE/veh */
+        { Z8_CAT_LEYE_IND,  Z8_CAT_ANIMAL_LEYE,   Z8_CAT_PLANE_COCKPIT,Z8_CAT_NONE,         Z8_CAT_NONE        }, /* 2: eye_left/cockpit */
+        { Z8_CAT_REYE_IND,  Z8_CAT_ANIMAL_REYE,   Z8_CAT_NONE,         Z8_CAT_NONE,         Z8_CAT_NONE        }, /* 3: eye_right */
+        { Z8_CAT_UNKNOWN,   Z8_CAT_VEHICLE_SUB,   Z8_CAT_NONE,         Z8_CAT_NONE,         Z8_CAT_NONE        }, /* 4: body_alt */
+        { Z8_CAT_BODY_IND,  Z8_CAT_HEAD_IND,      Z8_CAT_ANIMAL_ENTIRE,Z8_CAT_RIDER_HELMET, Z8_CAT_NONE        }  /* 5: body/head/helm */
     };
-    for (uint32_t k = 0u; k < 3u; ++k) {
+    for (uint32_t k = 0u; k < 5u; ++k) {
         int32_t c = (int32_t)k_slot_cats[slot][k];
         if (c < 0) continue;
         int8_t ps = grp->part_slot[c];
@@ -2339,10 +2470,10 @@ static __attribute__((noinline)) void b1_lazy_init(Z8AfB1State *st) {
 /* Unified Kinematic Feedforward Predictor + PDAF Optical Reversal Brake + Cranial Sub-Cell Clamp + Fresh DET/TRK Override.
  *   meta: [0]=is_dup, [1]=is_static, [2]=use_pred_refresh, [3]=is_people,
  *         [4]=is_prec_or_veh, [5]=is_whip_or_anim_head, [6]=suppress_lead, [7]=is_pan,
- *         [8]=slot_switched_with_ref_delta
- *   ref_dxy: packed int16_t (ref_dx | (ref_dy << 16)) when slot_switched_with_ref_delta != 0
+ *         [8]=slot_switched_with_ref_delta, [9]=have_par_vel_in_ref_dxy
+ *   ref_dxy: packed int16_t (ref_dx | (ref_dy << 16))
  *   Uses Z8AfB1State.reserved[0..2] (disjoint from filt_x_q8, reserved[6], reserved[7]!). */
-static __attribute__((noinline)) int b1_motion_lead_step(
+B1_LANGB_AUX_SECTION static int b1_motion_lead_step(
     Z8AfB1State *st,
     const z8_subject_db_t *db,
     const z8_af_subject_entry_t *e0,
@@ -2350,9 +2481,13 @@ static __attribute__((noinline)) int b1_motion_lead_step(
     z8_af_subject_part_t *ep, const z8_af_subject_part_t *par_opt,
     const z8_subject_part_t *db_part, const z8_pdaf_depth_grid_t *grid,
     uint32_t fid, uint32_t meta, uint32_t ref_dxy,
-    int32_t fw, int32_t fh, uint32_t subj_type, int32_t prior_bin
+    int32_t fw, int32_t fh, uint32_t subj_fam, int32_t prior_bin
 ) {
     int is_static_sub = (((meta & 2u) != 0u) && ((meta & 8u) != 0u) && par_opt != NULL && ep->w <= 7 && ep->h <= 7);
+    int have_par_vel  = ((meta & 512u) != 0u);
+    int32_t par_dx    = (int32_t)(int16_t)(ref_dxy & 0xFFFFu);
+    int32_t par_dy    = (int32_t)(int16_t)(ref_dxy >> 16);
+    int par_stationary = (have_par_vel && b1_abs32(par_dx) <= 2 && b1_abs32(par_dy) <= 2);
     int32_t fx0 = ep->w >> 1, fx1 = fw - (ep->w >> 1);
     int32_t fy0 = ep->h >> 1, fy1 = fh - (ep->h >> 1);
     if (fx0 < 1) fx0 = 1;
@@ -2395,7 +2530,7 @@ static __attribute__((noinline)) int b1_motion_lead_step(
     uint32_t lead_fbin = (st->reserved[2] >> 24) & 0xFFu;
     uint32_t vstk_l    = (st->reserved[6] >> 24) & 0xFFu;
     int32_t eff_prior  = prior_bin;
-    if (lead_fbin < 24u && (eff_prior < 0 || ((subj_type != 3u || vstk_l < 3u || eff_prior >= 16) &&
+    if (lead_fbin < 24u && (eff_prior < 0 || ((subj_fam != (uint32_t)Z8_POL_FAM_VEHICLE || vstk_l < 3u || eff_prior >= 16) &&
                                               (int32_t)lead_fbin + 3 <= eff_prior))) {
         eff_prior = (int32_t)lead_fbin;
     }
@@ -2414,8 +2549,8 @@ static __attribute__((noinline)) int b1_motion_lead_step(
         int32_t prev_ly = (int32_t)(int8_t)((r2 >> 8) & 0xFFu);
         int32_t dx, dy;
         if ((meta & 256u) != 0u && inited >= 1u) {
-            dx = (int32_t)(int16_t)(ref_dxy & 0xFFFFu);
-            dy = (int32_t)(int16_t)(ref_dxy >> 16);
+            dx = par_dx;
+            dy = par_dy;
         } else {
             dx = rcx - (int32_t)(int16_t)(r0 & 0xFFFFu);
             dy = rcy - (int32_t)(int16_t)(r0 >> 16);
@@ -2425,13 +2560,13 @@ static __attribute__((noinline)) int b1_motion_lead_step(
         int is_static = ((meta & 2u) != 0u);
         int is_people = ((meta & 8u) != 0u);
         int is_pan    = ((meta & 128u) != 0u);
-        int is_animal = (subj_type == 2u);
+        int is_animal = (subj_fam == (uint32_t)Z8_POL_FAM_ANIMAL);
         int static_coh_fast = 0;
 
         if (!inited || adx > 56 || ady > 56) {
             st->reserved[1] = 0u;
             inited = 1u;
-            if (!is_static || is_pan || is_animal) {
+            if ((!is_static || is_pan || is_animal) && !(is_prec && par_stationary)) {
                 static_coh_fast = 1;
             }
         } else {
@@ -2439,18 +2574,23 @@ static __attribute__((noinline)) int b1_motion_lead_step(
             int32_t pdy = (int32_t)(int8_t)((r1 >> 8) & 0xFFu);
             uint32_t coh_x = (r1 >> 16) & 0xFFu;
             uint32_t coh_y = (r1 >> 24) & 0xFFu;
+            int rev_x = (inited_prev >= 2u && pdx != 0 && ((dx ^ pdx) < 0));
+            int rev_y = (inited_prev >= 2u && pdy != 0 && ((dy ^ pdy) < 0));
 
-            if (dx == 0) coh_x = 0u;
+            if (dx == 0 || (is_prec && par_stationary && adx >= 4)) coh_x = 0u;
             else if (pdx != 0 && ((dx ^ pdx) < 0)) coh_x = 1u;
             else if (coh_x < 250u) coh_x++;
 
-            if (dy == 0) coh_y = 0u;
+            if (dy == 0 || (is_prec && par_stationary && ady >= 4)) coh_y = 0u;
             else if (pdy != 0 && ((dy ^ pdy) < 0)) coh_y = 1u;
             else if (coh_y < 250u) coh_y++;
 
-            int allow_recoil = (subj_type != 3u);
+            int allow_recoil = (subj_fam != (uint32_t)Z8_POL_FAM_VEHICLE);
 
-            if (inited >= 2u && (dx * pdx + dy * pdy > 0)) {
+            /* Bug 3 guard: suppress precision-slot kinematic lead when parent head/face is stationary
+             * (|par_dx| <= 2 && |par_dy| <= 2), preventing stationary bird eye <-> cheek-spot jumps
+             * or AF-ON gyro==1 tripod noise from flinging the eye ROI off the bird! */
+            if (!(is_prec && par_stationary) && inited >= 2u && (dx * pdx + dy * pdy > 0)) {
                 int32_t dz;
                 if (!is_prec) {
                     dz = is_animal ? 6 : 7;
@@ -2467,12 +2607,22 @@ static __attribute__((noinline)) int b1_motion_lead_step(
 
                 int ok_x = (((dx ^ pdx) >= 0) && coh_x >= req_coh && (adx * 5 > apx * 2));
                 int ok_y = (((dy ^ pdy) >= 0) && coh_y >= req_coh && (ady * 5 > apy * 2));
+                if (is_prec && have_par_vel) {
+                    if (b1_abs32(par_dx) >= 2 && ((dx ^ par_dx) < 0)) ok_x = 0;
+                    if (b1_abs32(par_dy) >= 2 && ((dy ^ par_dy) < 0)) ok_y = 0;
+                }
                 int32_t min_x = ok_x ? raw_min_x : 0;
                 int32_t min_y = ok_y ? raw_min_y : 0;
 
                 if (min_x >= dz || min_y >= dz) {
                     int32_t cap_x = is_static_sub ? (par_opt->w >> 2) : (is_pan ? 24 : 30);
                     int32_t cap_y = is_static_sub ? (par_opt->h >> 2) : (is_pan ? 24 : 30);
+                    if (is_prec && have_par_vel) {
+                        int32_t p_cap_x = b1_abs32(par_dx) * 2 + 4;
+                        int32_t p_cap_y = b1_abs32(par_dy) * 2 + 4;
+                        if (p_cap_x < cap_x) cap_x = p_cap_x;
+                        if (p_cap_y < cap_y) cap_y = p_cap_y;
+                    }
                     if (cap_x < 4) cap_x = 4;
                     if (cap_y < 4) cap_y = 4;
                     int have_pdaf_ver = (grid != NULL && eff_prior >= 0 && eff_prior < 30);
@@ -2501,7 +2651,7 @@ static __attribute__((noinline)) int b1_motion_lead_step(
                     lx = (dx < 0) ? -mx : mx;
                     ly = (dy < 0) ? -my : my;
 
-                    if (subj_type != 0u) {
+                    if (subj_fam != (uint32_t)Z8_POL_FAM_OTHER) {
                         int32_t max_step_x = is_static_sub ? 8 : ((min_x >= 10) ? 18 : 10);
                         int32_t max_step_y = is_static_sub ? 8 : ((min_y >= 10) ? 18 : 10);
                         if (lx > 0) {
@@ -2525,13 +2675,30 @@ static __attribute__((noinline)) int b1_motion_lead_step(
                 }
             }
 
-            int allow_step1 = (!is_static_sub && (is_pan || (is_prec && inited_prev == 1u && !is_static)));
-            if (!lx && !ly && allow_step1 && grid != NULL && eff_prior >= 0 && eff_prior < 30 && subj_type != 3u) {
+            /* Bug 3 guard on allow_step1:
+             *   1. Never fire single-step jump lead when parent head/face is stationary (par_stationary).
+             *   2. Never fire single-step jump lead on an axis that just reversed sign (rev_x / rev_y: x_A <-> x_B ping-pong!).
+             *   3. When parent velocity is known on is_prec, require parent direction agreement (|par_d| >= 3)
+             *      and cap effective step jump to |par_d| + 3. */
+            int allow_step1 = (!is_static_sub && !(is_prec && par_stationary) &&
+                               (is_pan || (is_prec && inited_prev == 1u && !is_static)));
+            if (!lx && !ly && allow_step1 && grid != NULL && eff_prior >= 0 && eff_prior < 30 &&
+                subj_fam != (uint32_t)Z8_POL_FAM_VEHICLE) {
                 int32_t step_thr = is_pan ? 7 : 9;
-                if (adx >= step_thr || ady >= step_thr) {
+                int32_t eff_adx = rev_x ? 0 : adx;
+                int32_t eff_ady = rev_y ? 0 : ady;
+                if (prev_lx != 0 && ((dx ^ prev_lx) < 0)) eff_adx = 0;
+                if (prev_ly != 0 && ((dy ^ prev_ly) < 0)) eff_ady = 0;
+                if (is_prec && have_par_vel) {
+                    if (b1_abs32(par_dx) < 3 || ((dx ^ par_dx) < 0)) eff_adx = 0;
+                    else if (eff_adx > b1_abs32(par_dx) + 3) eff_adx = b1_abs32(par_dx) + 3;
+                    if (b1_abs32(par_dy) < 3 || ((dy ^ par_dy) < 0)) eff_ady = 0;
+                    else if (eff_ady > b1_abs32(par_dy) + 3) eff_ady = b1_abs32(par_dy) + 3;
+                }
+                if (eff_adx >= step_thr || eff_ady >= step_thr) {
                     int32_t cap1 = is_pan ? 22 : 24;
-                    int32_t sx = (adx >= step_thr) ? b1_clamp32((adx * 9 + 4) >> 3, 0, cap1) : 0;
-                    int32_t sy = (ady >= step_thr) ? b1_clamp32((ady * 9 + 4) >> 3, 0, cap1) : 0;
+                    int32_t sx = (eff_adx >= step_thr) ? b1_clamp32((eff_adx * 9 + 4) >> 3, 0, cap1) : 0;
+                    int32_t sy = (eff_ady >= step_thr) ? b1_clamp32((eff_ady * 9 + 4) >> 3, 0, cap1) : 0;
                     int32_t tlx = (dx < 0) ? -sx : sx;
                     int32_t tly = (dy < 0) ? -sy : sy;
                     uint32_t fgs = 0u, nobss = 0u, fbgs = 0u;
@@ -2549,11 +2716,15 @@ static __attribute__((noinline)) int b1_motion_lead_step(
                 }
             }
 
-            static_coh_fast = (((dx ^ pdx) >= 0 && coh_x >= 2u && adx >= 3 && b1_abs32(pdx) >= 3) ||
-                               ((dy ^ pdy) >= 0 && coh_y >= 2u && ady >= 3 && b1_abs32(pdy) >= 3) ||
-                               adx >= 6 || ady >= 6 ||
-                               (b1_abs32(prev_lx) + b1_abs32(prev_ly) >= 3) ||
-                               (lx != 0 || ly != 0));
+            if (is_prec && par_stationary) {
+                static_coh_fast = 0;
+            } else {
+                static_coh_fast = (((dx ^ pdx) >= 0 && coh_x >= 2u && adx >= 3 && b1_abs32(pdx) >= 3) ||
+                                   ((dy ^ pdy) >= 0 && coh_y >= 2u && ady >= 3 && b1_abs32(pdy) >= 3) ||
+                                   (!rev_x && adx >= 6) || (!rev_y && ady >= 6) ||
+                                   (b1_abs32(prev_lx) + b1_abs32(prev_ly) >= 3) ||
+                                   (lx != 0 || ly != 0));
+            }
 
             int32_t cdx = b1_clamp32(dx, -64, 64), cdy = b1_clamp32(dy, -64, 64);
             st->reserved[1] = ((uint32_t)(uint8_t)(int8_t)cdx) |
@@ -2566,10 +2737,10 @@ static __attribute__((noinline)) int b1_motion_lead_step(
         /* Zero-Latency 37x25 PDAF 3D Foreground-Silhouette Refinement (also active on frame-0 /
          * post-occlusion re-acq when genuine >= 4 px lag exists, leaving still/low-SNR portraits untouched!) */
         {
-            int low_snr_static_ppl = (is_static && is_people &&
+            int low_snr_static_ppl = ((is_static || par_stationary) && is_people &&
                                       ((ep->conf > 0 && ep->conf < 760) ||
                                        (e0 && b1_part_valid(&e0->face) && e0->face.conf > 0 && e0->face.conf < 780)));
-            int active_m = (!is_static || is_pan) ? 1 : (static_coh_fast ? 2 : 0);
+            int active_m = (is_prec && par_stationary) ? 0 : ((!is_static || is_pan) ? 1 : (static_coh_fast ? 2 : 0));
             int zlag_ok = 0;
             if (!is_static_sub && !low_snr_static_ppl && grid != NULL && eff_prior >= 1 && eff_prior <= 22) {
                 zlag_ok = b1_pdaf_zero_lag_refine(st, grid, db, e0, orig_head, ep, rcx, rcy,
@@ -2590,7 +2761,7 @@ static __attribute__((noinline)) int b1_motion_lead_step(
     if (lx || ly) {
         int32_t cx0 = fx0, cx1 = fx1, cy0 = fy0, cy1 = fy1;
         if (par_opt) {
-            int pdaf_verified_shift = (!is_static_sub && grid != NULL && eff_prior >= 0 && eff_prior < 30);
+            int pdaf_verified_shift = (!is_static_sub && !par_stationary && grid != NULL && eff_prior >= 0 && eff_prior < 30);
             int32_t hw = is_static_sub ? ((par_opt->w * 3) >> 3) : (par_opt->w >> 1);
             int32_t hh = is_static_sub ? ((par_opt->h * 3) >> 3) : (par_opt->h >> 1);
             int32_t lpx0 = pdaf_verified_shift ? ((int32_t)par_opt->cx + lx - hw) : ((int32_t)par_opt->cx - hw);
@@ -2692,7 +2863,8 @@ static void b1_reset_temporal(
     int same_prior = (same_gid && keep_prior);
     int inherit_reid_depth = 0;
     if (!same_prior && keep_prior && grid && e0 && sp && st->coast_cache.valid &&
-        st->coast_cache.subject_type == e0->subject_type &&
+        b1_classify_coast_family(&st->coast_cache) ==
+            b1_classify_entry_family(e0->subject_type, e0->aux_code, (int32_t)slot, e0->group_id) &&
         !b1_gid_is_live(db, st->coast_cache.group_id) &&
         b1_abs32((int32_t)sp->cx - (int32_t)st->coast_cache.cx) <= 84 &&
         b1_abs32((int32_t)sp->cy - (int32_t)st->coast_cache.cy) <= 64) {
@@ -2744,7 +2916,7 @@ static inline const volatile z8_subject_policy_state_t *b1_pol_state_ro(void);
 
 /* r123: Distinguish genuine foreground occlusion / 180-deg human turnaround from sudden
  * disappearance into empty air (lives in .hil_ctrl.r117 -> 0 B growth in .af_r113!). */
-B1_R117_AUX_SECTION static void b1_r123_coast_occl_or_human(
+B1_REID_AUX_SECTION static void b1_r123_coast_occl_or_human(
     const Z8AfB1State *st, const z8_pdaf_depth_grid_t *grid,
     const z8_subject_db_t *db,
     int32_t cx, int32_t cy, int32_t w, int32_t h, int32_t fw, int32_t fh,
@@ -2881,7 +3053,7 @@ B1_R124_HIL_SECTION static int b1_r124_is_quarantined_decoy_ex(
         return 1; /* Runtime toggle OFF -> legacy r123 gid-only behavior */
     }
     if (pkt_e0 != NULL) {
-        if (pkt_e0->subject_type != 1u || pre_slot == 4) {
+        if (!b1_is_people_entry(pkt_e0, pre_slot) || pre_slot == 4) {
             return 0; /* Reject Unknown saliency (slot 4 / type 0/3) & non-human */
         }
     }
@@ -2972,10 +3144,11 @@ static int b1_build_semantic_entry_from_group(
     tmp.aux_code     = 0u;
 
     int any_ok = 0;
+    uint32_t chosen_fam = 0u;
     int32_t best_conf = 0;
     int32_t best_area = 0;
     for (uint32_t k = 0u; k < 13u; ++k) {
-        uint32_t cat = k_sem[k][0], slt = k_sem[k][1], stp = k_sem[k][2];
+        uint32_t cat = k_sem[k][0], slt = k_sem[k][1], fam = k_sem[k][2];
         int8_t ps = grp->part_slot[cat];
         if (ps < 0 || (uint32_t)ps >= Z8_MAX_PARTS_PER_CAT) continue;
         if (cat == Z8_CAT_BODY_IND && any_ok) continue;
@@ -2983,8 +3156,25 @@ static int b1_build_semantic_entry_from_group(
         if (b1_part_valid(dp)) continue;
         const z8_subject_part_t *p = &db->banks[cat].parts[(uint32_t)ps];
         if (b1_extract_db_part_box(p, fw, fh, dp)) {
-            if (tmp.subject_type == 0u) tmp.subject_type = stp;
-            if (cat == Z8_CAT_RIDER_HELMET || cat == Z8_CAT_PLANE_COCKPIT) tmp.aux_code = (uint8_t)cat;
+            if (chosen_fam == 0u) {
+                chosen_fam = fam;
+                if (fam == 1u) {
+                    tmp.subject_type = 0u; /* Stock ROM Human (0, 0) */
+                    tmp.aux_code     = 0u;
+                } else if (fam == 2u) {
+                    tmp.subject_type = 1u; /* Stock ROM Animal/Bird (1, 1|2) */
+                    tmp.aux_code     = (p->sub_species_id == 1) ? 1u : 2u;
+                } else {
+                    tmp.subject_type = 2u; /* Stock ROM Vehicle (2, 3..6) */
+                    tmp.aux_code     = (cat == Z8_CAT_RIDER_HELMET) ? 5u
+                                     : ((cat == Z8_CAT_PLANE_COCKPIT || p->sub_species_id == 7) ? 4u
+                                     : ((p->sub_species_id == 6) ? 6u : 3u));
+                }
+            } else if (chosen_fam == 3u && cat == Z8_CAT_RIDER_HELMET) {
+                tmp.aux_code = 5u;
+            } else if (chosen_fam == 3u && cat == Z8_CAT_PLANE_COCKPIT && tmp.aux_code != 5u) {
+                tmp.aux_code = 4u;
+            }
             if (cat == Z8_CAT_BODY_IND) {
                 int32_t cw = ((int32_t)dp->w + 1) >> 1;
                 int32_t ch = (dp->h > dp->w) ? (((int32_t)dp->h * 3 + 4) >> 3) : (((int32_t)dp->h + 1) >> 1);
@@ -3038,12 +3228,12 @@ B1_R118_FS_SECTION static void b1_install_override_entry(
     *io_pre_slot = nslot;
 }
 
-static int b1_profile_allows_subj(int pol_on, uint32_t prof, uint32_t subj_type) {
-    if (!pol_on) return (subj_type != 0u);
-    if (prof == (uint32_t)Z8_POL_PROFILE_PEOPLE)      return (subj_type == 1u);
-    if (prof == (uint32_t)Z8_POL_PROFILE_BIRD_ANIMAL) return (subj_type == 2u);
-    if (prof == (uint32_t)Z8_POL_PROFILE_VEHICLE)     return (subj_type == 3u);
-    return (subj_type != 0u);
+static int b1_profile_allows_subj(int pol_on, uint32_t prof, uint32_t subj_fam) {
+    if (!pol_on) return (subj_fam != (uint32_t)Z8_POL_FAM_OTHER);
+    if (prof == (uint32_t)Z8_POL_PROFILE_PEOPLE)      return (subj_fam == (uint32_t)Z8_POL_FAM_PEOPLE);
+    if (prof == (uint32_t)Z8_POL_PROFILE_BIRD_ANIMAL) return (subj_fam == (uint32_t)Z8_POL_FAM_ANIMAL);
+    if (prof == (uint32_t)Z8_POL_PROFILE_VEHICLE)     return (subj_fam == (uint32_t)Z8_POL_FAM_VEHICLE);
+    return (subj_fam != (uint32_t)Z8_POL_FAM_OTHER);
 }
 
 B1_R117_AUX_SECTION static int b1_cv_box_allowed_in_user_af_area(
@@ -3188,7 +3378,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     z8_af_subject_entry_t ctmp;
                     int32_t cslot = -1;
                     if (!b1_build_semantic_entry_from_group(db, &db->groups[g], fw, fh, &ctmp, &cslot, NULL)) continue;
-                    if (ctmp.subject_type != 1u) continue;
+                    if (!b1_is_people_entry(&ctmp, cslot)) continue;
                     if (!b1_part_valid(&ctmp.face) && !b1_part_valid(&ctmp.head)) continue;
                     if (dv.has_eye != 0u && dv.eye_w >= 8 && dv.eye_h >= 8 &&
                         cslot != 2 && cslot != 3) {
@@ -3209,7 +3399,8 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
             b1_clear_all_parts(&dtmp);
             dtmp.group_id     = 30;
             dtmp.priority_inv = 0u;
-            dtmp.subject_type = 1u;
+            dtmp.subject_type = 0u; /* Stock ROM Human (0, 0) */
+            dtmp.aux_code     = 0u;
             z8_af_subject_part_t *fp0 = b1_part(&dtmp, 0u);
             fp0->detect_status = 1u;
             fp0->cx   = dv.cx;
@@ -3238,7 +3429,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
             return 1;
         } else if (have_db_vip) {
             int already_vip = (*io_has_pri && *io_pre_slot >= 0 &&
-                               !(*io_pre_slot == 4 && pkt->entries[0].subject_type == 0u) &&
+                               !b1_is_unknown_entry(&pkt->entries[0], *io_pre_slot) &&
                                pkt->entries[0].group_id == vip_gid);
             if (!already_vip) {
                 b1_install_override_entry(pkt, &db_vip_entry, db_vip_slot, io_has_pri, io_pre_slot);
@@ -3275,7 +3466,8 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                 b1_clear_all_parts(&stmp);
                 stmp.group_id     = sgid;
                 stmp.priority_inv = 0u;
-                stmp.subject_type = 1u;
+                stmp.subject_type = 0u; /* Stock ROM Human (0, 0) */
+                stmp.aux_code     = 0u;
                 z8_af_subject_part_t *cp = b1_part(&stmp, 0u);
                 cp->detect_status = 1u;
                 cp->cx   = (int16_t)scx;
@@ -3319,7 +3511,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                         pkt->entries[0].aux_code == 7u)));
     if (!pkt_is_unk && *io_has_pri && *io_pre_slot == 4 &&
         sw_not_user_touch &&
-        !(pkt->entries[0].subject_type == 3u && pkt->entries[0].aux_code != 7u) &&
+        !b1_is_vehicle_entry(&pkt->entries[0], *io_pre_slot) &&
         db != NULL && pkt->entries[0].group_id >= 0) {
         int32_t pg0 = pkt->entries[0].group_id;
         for (uint32_t g = 0u; g < Z8_MAX_GROUPS; ++g) {
@@ -3359,7 +3551,8 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     z8_af_subject_entry_t tmp;
                     int32_t nslot = -1;
                     if (b1_build_semantic_entry_from_group(db, &db->groups[g], fw, fh, &tmp, &nslot, NULL)) {
-                        if (empty_pri && pi >= 2u && !b1_profile_allows_subj(pol_on, pol_prof, tmp.subject_type)) {
+                        uint32_t tfam = b1_classify_entry_family(tmp.subject_type, tmp.aux_code, nslot, tmp.group_id);
+                        if (empty_pri && pi >= 2u && !b1_profile_allows_subj(pol_on, pol_prof, tfam)) {
                             break;
                         }
                         const z8_af_subject_part_t *pp = b1_part(&tmp, (uint32_t)nslot);
@@ -3394,12 +3587,13 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
             st->coast_cache.w        = 0;
             st->coast_start_us       = 0ULL;
         }
+        uint32_t turn_cc_fam = b1_classify_coast_family(&st->coast_cache);
         int have_turn_cc = (turn_anchor_fresh &&
                             synth_cnt < 20u &&
                             st->coast_cache.w > 0 &&
                             st->coast_cache.group_id >= 0 &&
                             st->coast_cache.group_id < (int32_t)Z8_MAX_GROUPS &&
-                            b1_profile_allows_subj(pol_on, pol_prof, st->coast_cache.subject_type));
+                            b1_profile_allows_subj(pol_on, pol_prof, turn_cc_fam));
         int cc_gid_dead  = (have_turn_cc && !b1_gid_is_live(db, st->coast_cache.group_id));
         int allow_nonhuman_cold = (empty_pri && !have_turn_cc && pol_on &&
                                    (pol_prof == (uint32_t)Z8_POL_PROFILE_BIRD_ANIMAL ||
@@ -3432,7 +3626,9 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                 z8_af_subject_entry_t tmp;
                 int32_t nslot = -1, scr = 0;
                 if (!b1_build_semantic_entry_from_group(db, &db->groups[g], fw, fh, &tmp, &nslot, &scr)) continue;
-                if ((empty_pri || pkt_is_unk) && !b1_profile_allows_subj(pol_on, pol_prof, tmp.subject_type)) continue;
+                uint32_t tmp_fam = b1_classify_entry_family(tmp.subject_type, tmp.aux_code, nslot, tmp.group_id);
+                int tmp_is_ppl = (tmp_fam == (uint32_t)Z8_POL_FAM_PEOPLE);
+                if ((empty_pri || pkt_is_unk) && !b1_profile_allows_subj(pol_on, pol_prof, tmp_fam)) continue;
                 total_prof_grps++;
                 const z8_af_subject_part_t *ap = b1_part(&tmp, (uint32_t)nslot);
                 if (!b1_cv_box_allowed_in_user_af_area((int32_t)ap->cx, (int32_t)ap->cy,
@@ -3440,7 +3636,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     continue;
                 }
                 int32_t cand_d2 = 0x7FFFFFFF;
-                if (unk_prox_mode && tmp.subject_type == 1u) {
+                if (unk_prox_mode && tmp_is_ppl) {
                     int32_t udx = (int32_t)ap->cx - pre_unk_cx;
                     int32_t udy = (int32_t)ap->cy - pre_unk_cy;
                     cand_d2 = udx * udx + udy * udy;
@@ -3452,7 +3648,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     int id_ok = (gid == st->bias_gid || gid == st->coast_cache.group_id ||
                                  (cc_gid_dead && (int32_t)ap->w * 3 >= (int32_t)st->coast_cache.w * 2));
                     if (!id_ok ||
-                        tmp.subject_type != st->coast_cache.subject_type ||
+                        tmp_fam != turn_cc_fam ||
                         b1_abs32((int32_t)ap->cx - (int32_t)st->coast_cache.cx) > 28 ||
                         b1_abs32((int32_t)ap->cy - (int32_t)st->coast_cache.cy) > 28) {
                         continue;
@@ -3479,7 +3675,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     } else {
                         /* Surgical prominent human recovery under AF-ON sw=10: rejects V1 S05 cut-in
                          * defender (<=32px), V2 S08/S20 dense crowds (>3), V2 S23 AnimalE decoys & S04 edge! */
-                        if (tmp.subject_type != 1u) continue;
+                        if (!tmp_is_ppl) continue;
                         int ok = 0;
                         if ((nslot == 0 || nslot == 2 || nslot == 3) &&
                             ap->w >= 34 && ap->h >= 34 && dx_c <= 56 && dy_c <= 48) {
@@ -3498,7 +3694,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
                     cold_cnt++;
                 }
                 int take_cand = 0;
-                if (unk_prox_mode && tmp.subject_type == 1u) {
+                if (unk_prox_mode && tmp_is_ppl) {
                     if (best_slot < 0 || cand_d2 + 100 < best_d2 ||
                         (b1_abs32(cand_d2 - best_d2) <= 100 && scr > best_scr)) {
                         take_cand = 1;
@@ -3560,7 +3756,7 @@ B1_R117_AUX_SECTION static int b1_baremetal_pre_override(
     return 0;
 }
 
-B1_R117_AUX_SECTION static void b1_vip_passthrough_only(
+B1_REID_AUX_SECTION static void b1_vip_passthrough_only(
     Z8AfB1State *st, z8_af_subject_packet_t *pkt,
     int32_t fw, int32_t fh, int manual_yield,
     int *io_has_pri, int32_t *io_pre_slot, int32_t *io_final_slot,
@@ -3696,6 +3892,292 @@ static B1_L5_EYE_SECTION int b1_l5_eye_rescue(
     return 1;
 }
 
+/* Publish post-B1 lock-free seqlock snapshot ('B1L4', 32 B @ 0x0A11723700) for L4 (0x40DFF990) */
+static B1_L5_EYE_SECTION void b1_publish_l4_sync(
+    const z8_af_subject_packet_t *pkt,
+    int32_t orig_pre_gid,
+    int32_t orig_pre_slot,
+    const z8_af_subject_part_t *orig_pre_p,
+    int32_t final_slot,
+    int32_t fw,
+    int32_t fh
+) {
+    volatile z8_b1_l4_sync_mbox_t *mb = b1_l4_sync_mbox();
+    if (!mb || !pkt) return;
+    int post_has_pri = (final_slot >= 0 && final_slot < 6 &&
+                        pkt->entry_count > 0u && pkt->entries[0].priority_inv == 0u);
+    const z8_af_subject_entry_t *e0 = post_has_pri ? &pkt->entries[0] : (const z8_af_subject_entry_t *)0;
+    const z8_af_subject_part_t  *pp = post_has_pri ? b1_part((z8_af_subject_entry_t *)e0, (uint32_t)final_slot)
+                                                   : (const z8_af_subject_part_t *)0;
+    if (pp && !b1_part_valid(pp)) {
+        post_has_pri = 0;
+        e0 = (const z8_af_subject_entry_t *)0;
+        pp = (const z8_af_subject_part_t *)0;
+    }
+    int vetoed   = (orig_pre_slot >= 0 && !post_has_pri);
+    int same_grp = (orig_pre_slot >= 0 && orig_pre_gid >= 0 && post_has_pri && e0->group_id == orig_pre_gid);
+    int mutated  = vetoed;
+    if (!mutated && post_has_pri) {
+        if (!same_grp || final_slot != orig_pre_slot || !orig_pre_p ||
+            pp->cx != orig_pre_p->cx || pp->cy != orig_pre_p->cy ||
+            pp->w  != orig_pre_p->w  || pp->h  != orig_pre_p->h) {
+            mutated = 1;
+        } else if (same_grp && (final_slot == 2 || final_slot == 3) && b1_is_animal_entry(e0, final_slot)) {
+            /* Ensure L4 small-bird downgrades (0x410F4074) also sync confirmed B1 bird eyes */
+            mutated = 1;
+        }
+    }
+    uint32_t oslot_enc = (orig_pre_slot >= 0 && orig_pre_slot < 6) ? (uint32_t)orig_pre_slot : Z8_B1_L4_ORIG_SLOT_NONE;
+    uint8_t fl = (uint8_t)(Z8_B1_L4_FL_VALID |
+                           (mutated  ? Z8_B1_L4_FL_MUTATED  : 0u) |
+                           (vetoed   ? Z8_B1_L4_FL_VETOED   : 0u) |
+                           (same_grp ? Z8_B1_L4_FL_SAME_GRP : 0u) |
+                           (oslot_enc << Z8_B1_L4_ORIG_SLOT_SHIFT));
+
+    z8_b1_l4_sync_mbox_t loc;
+    loc.seq        = 0u;
+    loc.magic      = Z8_B1_L4_SYNC_MAGIC;
+    loc.frame_id   = pkt->frame_id;
+    loc.flags      = fl;
+    loc.subj_type  = e0 ? (uint8_t)e0->subject_type : 0u;
+    loc.aux_code   = e0 ? (uint8_t)e0->aux_code     : 0u;
+    loc.final_slot = post_has_pri ? (int8_t)final_slot : (int8_t)-1;
+    loc.post_cx    = pp ? pp->cx : 0;
+    loc.post_cy    = pp ? pp->cy : 0;
+    loc.post_w     = pp ? pp->w  : 0;
+    loc.post_h     = pp ? pp->h  : 0;
+    loc.pre_cx     = orig_pre_p ? orig_pre_p->cx : 0;
+    loc.pre_cy     = orig_pre_p ? orig_pre_p->cy : 0;
+    loc.cv_w       = (int16_t)fw;
+    loc.cv_h       = (int16_t)fh;
+
+    const uint32_t *lw = (const uint32_t *)&loc;
+    volatile uint32_t *dw = (volatile uint32_t *)mb;
+    uint32_t s0 = (__atomic_load_n(&mb->seq, __ATOMIC_RELAXED) + 1u) | 1u;
+    __atomic_store_n(&mb->seq, s0, __ATOMIC_RELEASE);
+    b1_dmb_ishst();
+    for (uint32_t k = 1u; k < 8u; ++k) {
+        __atomic_store_n(&dw[k], lw[k], __ATOMIC_RELAXED);
+    }
+    b1_dmb_ishst();
+    __atomic_store_n(&mb->seq, s0 + 1u, __ATOMIC_RELEASE);
+}
+
+static B1_L5_EYE_SECTION void b1_apply_l4_rec_update(
+    volatile uint8_t *rec,
+    uint32_t orig_slot,
+    uint32_t fslot,
+    int32_t scx, int32_t scy, int32_t sw, int32_t sh,
+    uint16_t fallback_score
+) {
+    static const uint8_t k_l4_off[6] = { 0x20u, 0x34u, 0x5Cu, 0x70u, 0x48u, 0x84u };
+    static const uint8_t k_l4_sel[6] = { 3u,    4u,    1u,    2u,    5u,    6u    };
+    volatile uint8_t *tp = rec + k_l4_off[fslot];
+    uint32_t cur_st = *(const volatile uint32_t *)(tp + 0x00u);
+    if (cur_st == 0u || cur_st > 3u) {
+        *(volatile uint32_t *)(tp + 0x00u) = 2u;
+    }
+    *(volatile int16_t *)(tp + 0x04u) = (int16_t)scx;
+    *(volatile int16_t *)(tp + 0x06u) = (int16_t)scy;
+    *(volatile int16_t *)(tp + 0x08u) = (int16_t)sw;
+    *(volatile int16_t *)(tp + 0x0Au) = (int16_t)sh;
+    if (*(const volatile uint16_t *)(tp + 0x0Cu) == 0u) {
+        *(volatile uint16_t *)(tp + 0x0Cu) = fallback_score ? fallback_score : 800u;
+    }
+    tp[0x0Eu] = 1u;
+    *(volatile uint32_t *)(rec + 0x14u) = (uint32_t)k_l4_sel[fslot];
+    if (orig_slot < 6u && orig_slot != fslot &&
+        (orig_slot == 2u || orig_slot == 3u) && fslot != 2u && fslot != 3u) {
+        /* B1 vetoed an eye slot and fell back to Head/Body -> clear stale eye in L4 */
+        volatile uint8_t *op = rec + k_l4_off[orig_slot];
+        *(volatile uint32_t *)(op + 0x00u) = 0u;
+        *(volatile int16_t  *)(op + 0x08u) = 0;
+        *(volatile int16_t  *)(op + 0x0Au) = 0;
+        op[0x0Eu] = 0u;
+    }
+}
+
+/* Post-memcpy L4 (0x40DFF990 -> 0x0A037D3D50) Sync Entrypoint:
+ *   Bridges Hook B1 (0x410EDCDC, 0x04150002) Tiny-Eye Floor (14x14 CV -> ~302x302 sensor px >= 0xC0)
+ *   & B1 eye/box/veto overrides directly into AfService L4 (0x0A037D3D60) with 0% OSD, 0% SubjectDb
+ *   KLT, and 0% SS_STATE+0x1B38 selection-continuity side effects! */
+B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
+    volatile z8_b1_l4_sync_telem_t *tm = b1_l4_sync_telem();
+    if (tm) tm->l4_hook_calls++;
+
+    Z8AfB1State *st = b1_state();
+    if (!st || st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) return;
+    uint32_t flg = st->flags;
+    if ((flg & Z8_B1_FLAG_SHADOW_ONLY) != 0u) return;
+    if (!(flg & Z8_B1_FLAG_STANDALONE_NO_NF)) {
+        volatile z8_nf_ctrl_view_t *ctrl = b1_nf_ctrl();
+        if (!ctrl ||
+            __atomic_load_n(&ctrl->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC ||
+            __atomic_load_n(&ctrl->safe_bypass, __ATOMIC_ACQUIRE) != 0u) {
+            return;
+        }
+        uint32_t em = __atomic_load_n(&ctrl->enabled_mask, __ATOMIC_ACQUIRE);
+        int mod_on = ((em & Z8_NF_MOD_AF_B1) != 0u && st->enabled != 0u);
+        int fp_on  = ((em & Z8_NF_MOD_FACEPRIO) != 0u);
+        if (!mod_on && !fp_on) return;
+    } else if (st->enabled == 0u) {
+        return;
+    }
+
+    volatile uint8_t *l4_hdr = b1_l4_hdr_buf();
+    const volatile z8_b1_l4_sync_mbox_t *src = b1_l4_sync_mbox();
+    if (!l4_hdr || !src) return;
+    uint8_t pri_valid = l4_hdr[0x08u];
+    uint8_t sec_valid = l4_hdr[0x09u];
+    if (!pri_valid && !sec_valid) return;
+
+    z8_b1_l4_sync_mbox_t snap;
+    uint32_t *dst_w = (uint32_t *)&snap;
+    const volatile uint32_t *src_w = (const volatile uint32_t *)src;
+    int got = 0;
+    for (uint32_t t = 0u; t < 2u; ++t) {
+        uint32_t s1 = __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE);
+        if ((s1 & 1u) != 0u || s1 == 0u) break;
+        dst_w[0] = s1;
+        for (uint32_t k = 1u; k < 8u; ++k) {
+            dst_w[k] = __atomic_load_n(&src_w[k], __ATOMIC_RELAXED);
+        }
+        b1_dmb_ish();
+        if (s1 == __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE)) {
+            got = 1;
+            break;
+        }
+    }
+    if (!got || snap.magic != Z8_B1_L4_SYNC_MAGIC) return;
+    if ((snap.flags & (Z8_B1_L4_FL_VALID | Z8_B1_L4_FL_MUTATED)) !=
+        (Z8_B1_L4_FL_VALID | Z8_B1_L4_FL_MUTATED)) {
+        return;
+    }
+
+    uint32_t l4_fid = *(const volatile uint32_t *)(l4_hdr + 0x04u);
+    int32_t fid_diff = (int32_t)(l4_fid - snap.frame_id);
+
+    /* Case 1: B1 vetoed Nikon's primary false-positive (exact same frame_id only!) */
+    if ((snap.flags & Z8_B1_L4_FL_VETOED) != 0u) {
+        if (fid_diff == 0 && pri_valid) {
+            volatile uint8_t *rec = l4_hdr + 0x10u;
+            l4_hdr[0x08u] = 0u;
+            rec[0x08u]    = 1u;
+            if (tm) tm->l4_sync_hits++;
+        }
+        return;
+    }
+
+    /* Case 2: B1 refined/expanded/led an active Nikon primary record (Z8_B1_L4_FL_SAME_GRP) */
+    if ((snap.flags & Z8_B1_L4_FL_SAME_GRP) == 0u || snap.final_slot < 0 || snap.final_slot >= 6) return;
+    uint32_t fslot = (uint32_t)snap.final_slot;
+    uint32_t orig_slot = ((uint32_t)snap.flags >> Z8_B1_L4_ORIG_SLOT_SHIFT) & 7u;
+    if (orig_slot >= 6u) return;
+    if (fid_diff != 0 && !(fid_diff == 1 && (fslot == 2u || fslot == 3u))) return;
+
+    int32_t cv_w = (snap.cv_w > 0) ? (int32_t)snap.cv_w : 384;
+    int32_t cv_h = (snap.cv_h > 0) ? (int32_t)snap.cv_h : 256;
+    if (snap.post_w <= 0 || snap.post_h <= 0) return;
+
+    /* Nikon 0x41057C78 full-sensor readout is 8280 x 5520 (active 8256 x 5504; 8280/384 = 21.5625) */
+    int32_t fx_span_w = 8280;
+    int32_t fx_span_h = (cv_h <= 220) ? 4658 : 5520;
+    const volatile uint16_t *g4 = b1_l4_grid_rect4();
+    int is_dx_grid = (g4 != NULL && g4[2] > 2000u && g4[2] < 6600u);
+    int32_t span_w = is_dx_grid ? 5400 : fx_span_w;
+    int32_t span_h = is_dx_grid ? ((cv_h <= 220) ? 3038 : 3600) : fx_span_h;
+
+    int32_t exp_pre_scx = ((int32_t)snap.pre_cx * span_w + (cv_w >> 1)) / cv_w;
+    int32_t exp_pre_scy = ((int32_t)snap.pre_cy * span_h + (cv_h >> 1)) / cv_h;
+
+    static const uint8_t k_l4_off[6] = { 0x20u, 0x34u, 0x5Cu, 0x70u, 0x48u, 0x84u };
+    int have_pri_anc = 0;
+    int32_t pri_orig_scx = 0, pri_orig_scy = 0;
+    int32_t scx = 0, scy = 0, sw = 0, sh = 0;
+    int synced_any = 0;
+
+    if (pri_valid) {
+        volatile uint8_t *rec = l4_hdr + 0x10u;
+        if (rec[0x08u] == 0u) {
+            const volatile uint8_t *op = rec + k_l4_off[orig_slot];
+            int32_t o_scx = (int32_t)*(const volatile int16_t *)(op + 0x04u);
+            int32_t o_scy = (int32_t)*(const volatile int16_t *)(op + 0x06u);
+            int32_t o_sw  = (int32_t)*(const volatile int16_t *)(op + 0x08u);
+            int32_t o_sh  = (int32_t)*(const volatile int16_t *)(op + 0x0Au);
+            uint16_t o_sc = *(const volatile uint16_t *)(op + 0x0Cu);
+
+            int ok_pri = (fid_diff == 0);
+            if (!ok_pri && o_sw > 0 && o_sh > 0 &&
+                b1_abs32(o_scx - exp_pre_scx) <= 260 && b1_abs32(o_scy - exp_pre_scy) <= 260) {
+                ok_pri = 1;
+            }
+            if (ok_pri) {
+                if (!is_dx_grid && o_sw > 0 && o_sh > 0 &&
+                    (b1_abs32(o_scx - exp_pre_scx) > 360 || b1_abs32(o_scy - exp_pre_scy) > 360)) {
+                    /* DX / 1:1 crop active while grid rect wasn't narrowed */
+                    span_w = 5400;
+                    span_h = (cv_h <= 220) ? 3038 : 3600;
+                }
+                sw = b1_clamp32(((int32_t)snap.post_w * span_w + (cv_w >> 1)) / cv_w, 16, 8256);
+                sh = b1_clamp32(((int32_t)snap.post_h * span_h + (cv_h >> 1)) / cv_h, 16, 5504);
+                if (o_sw > 0 && o_sh > 0) {
+                    have_pri_anc = 1;
+                    pri_orig_scx = o_scx;
+                    pri_orig_scy = o_scy;
+                    scx = o_scx + (((int32_t)snap.post_cx - (int32_t)snap.pre_cx) * span_w) / cv_w;
+                    scy = o_scy + (((int32_t)snap.post_cy - (int32_t)snap.pre_cy) * span_h) / cv_h;
+                } else {
+                    scx = ((int32_t)snap.post_cx * span_w + (cv_w >> 1)) / cv_w;
+                    scy = ((int32_t)snap.post_cy * span_h + (cv_h >> 1)) / cv_h;
+                }
+                scx = b1_clamp32(scx, sw >> 1, 8256 - (sw >> 1));
+                scy = b1_clamp32(scy, sh >> 1, 5504 - (sh >> 1));
+                b1_apply_l4_rec_update(rec, orig_slot, fslot, scx, scy, sw, sh, o_sc);
+                synced_any = 1;
+            }
+        }
+    }
+
+    if (sec_valid && fid_diff == 0) {
+        if (!synced_any) {
+            sw = b1_clamp32(((int32_t)snap.post_w * span_w + (cv_w >> 1)) / cv_w, 16, 8256);
+            sh = b1_clamp32(((int32_t)snap.post_h * span_h + (cv_h >> 1)) / cv_h, 16, 5504);
+        }
+        for (uint32_t i = 0u; i < 12u; ++i) {
+            volatile uint8_t *srec = l4_hdr + 0x110u + i * 0x100u;
+            if (srec[0x08u] != 0u) continue;
+            const volatile uint8_t *sop = srec + k_l4_off[orig_slot];
+            int32_t so_scx = (int32_t)*(const volatile int16_t *)(sop + 0x04u);
+            int32_t so_scy = (int32_t)*(const volatile int16_t *)(sop + 0x06u);
+            int32_t so_sw  = (int32_t)*(const volatile int16_t *)(sop + 0x08u);
+            int32_t so_sh  = (int32_t)*(const volatile int16_t *)(sop + 0x0Au);
+            uint16_t so_sc = *(const volatile uint16_t *)(sop + 0x0Cu);
+            if (so_sw <= 0 || so_sh <= 0) continue;
+            int match_sec = have_pri_anc
+                ? (b1_abs32(so_scx - pri_orig_scx) <= 64 && b1_abs32(so_scy - pri_orig_scy) <= 64)
+                : (b1_abs32(so_scx - exp_pre_scx) <= 180 && b1_abs32(so_scy - exp_pre_scy) <= 180);
+            if (!match_sec) continue;
+            int32_t sscx = b1_clamp32(so_scx + (((int32_t)snap.post_cx - (int32_t)snap.pre_cx) * span_w) / cv_w,
+                                      sw >> 1, 8256 - (sw >> 1));
+            int32_t sscy = b1_clamp32(so_scy + (((int32_t)snap.post_cy - (int32_t)snap.pre_cy) * span_h) / cv_h,
+                                      sh >> 1, 5504 - (sh >> 1));
+            b1_apply_l4_rec_update(srec, orig_slot, fslot, sscx, sscy, sw, sh, so_sc);
+            if (!synced_any) { scx = sscx; scy = sscy; }
+            synced_any = 1;
+            break;
+        }
+    }
+
+    if (synced_any && tm) {
+        tm->l4_sync_hits++;
+        tm->l4_last_sens_wh = ((uint32_t)(uint16_t)sw) | (((uint32_t)(uint16_t)sh) << 16);
+        if ((fslot == 2u || fslot == 3u) && sh >= (int32_t)Z8_L4_EYE_MIN_L4_DIM) {
+            tm->l4_eye_floor_hits++;
+        }
+    }
+    (void)scx; (void)scy;
+}
+
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     Z8AfB1State *st = b1_state();
     if (!st || !pkt) return;
@@ -3796,11 +4278,14 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
         st->reserved[7] &= ~1u;
     }
 
+    int32_t orig_pre_gid  = has_pri_hdr ? pkt->entries[0].group_id : -1;
+    int32_t orig_pre_slot = pre_slot;
     z8_af_subject_part_t pre_snap;
+    b1_zero_words(&pre_snap, 4u);
     const z8_af_subject_part_t *pre_ptr = NULL;
     if (pre_slot >= 0) {
         const z8_af_subject_part_t *pp = b1_part(&pkt->entries[0], (uint32_t)pre_slot);
-        b1_copy_words(&pre_snap.cx, &pp->cx, 2u);
+        b1_copy_words(&pre_snap, pp, 4u);
         pre_ptr = &pre_snap;
         st->last_pre_w = pp->w;
     }
@@ -3817,6 +4302,9 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
         b1_vip_passthrough_only(st, pkt, fw, fh, manual_yield,
                                 &has_pri_hdr, &pre_slot, &final_slot, &pos_src, &b1_flags);
         if (final_slot >= 0) st->last_post_w = b1_part(&pkt->entries[0], (uint32_t)final_slot)->w;
+        if (!manual_yield) {
+            b1_publish_l4_sync(pkt, orig_pre_gid, orig_pre_slot, pre_ptr, final_slot, fw, fh);
+        }
         if (trace_on) {
             uint32_t meta = ((final_slot >= 0 ? (uint32_t)final_slot : 0xFFu)) |
                             ((uint32_t)pos_src << 8) | ((uint32_t)b1_flags << 16) |
@@ -3857,9 +4345,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
         }
         int empty_air_vanish = (!b1_occl_fg_now && !b1_db_has_human &&
                                 (b1_subject_db() != NULL || grid != NULL));
+        uint32_t cc_fam = valid_cc_gid ? b1_classify_coast_family(&st->coast_cache) : (uint32_t)Z8_POL_FAM_OTHER;
         int human_turn_coast_ok = (!pan_now &&
                                    (gyro == Z8_GYRO_STATE_STATIC || gyro == Z8_GYRO_STATE_OFF) &&
-                                   valid_cc_gid && st->coast_cache.subject_type == 1u &&
+                                   valid_cc_gid && cc_fam == (uint32_t)Z8_POL_FAM_PEOPLE &&
                                    (st->coast_cache.w >= 20 || st->coast_cache.h >= 20) &&
                                    st->coast_cache.conf >= 450 &&
                                    b1_abs32((int32_t)st->coast_cache.cx - (fw >> 1)) <= ((fw * 3) >> 4));
@@ -3886,7 +4375,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 if (cap_us > unlocked_cap) cap_us = unlocked_cap;
             }
             /* Empty scene: shorten unsupported prediction. Never extend a cap. */
-            if ((feat >> 31) && st->coast_cache.subject_type == 1u && empty_air_vanish && !af_lock && cap_us > 80000u)
+            if ((feat >> 31) && cc_fam == (uint32_t)Z8_POL_FAM_PEOPLE && empty_air_vanish && !af_lock && cap_us > 80000u)
                 cap_us = 80000u;
             cap_us = b1_part_cap_r137(feat, st->coast_cache.active_slot, cap_us);
             if (cap_us > Z8_B1_COAST_HARD_CAP_US) cap_us = Z8_B1_COAST_HARD_CAP_US;
@@ -3929,7 +4418,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 z8_af_subject_part_t re_part;
                 int re_hit = (st->coast_cache.active_slot == 2u || st->coast_cache.active_slot == 3u)
                     ? b1_find_reemerged_same_depth_group(
-                        b1_subject_db(), grid, st->coast_cache.group_id, st->coast_cache.subject_type,
+                        b1_subject_db(), grid, st->coast_cache.group_id, cc_fam,
                         ncx, ncy, fw, fh, prior_bin_c, &re_gid, &re_slot, &re_part, &re_aux)
                     : 0;
 
@@ -3944,7 +4433,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 z8_af_subject_part_t *cp;
                 if (re_hit) {
                     e0->group_id = re_gid; e0->priority_inv = 0u;
-                    e0->subject_type = st->coast_cache.subject_type; e0->aux_code = re_aux;
+                    e0->subject_type = 1u; /* Stock ROM Animal/Bird */
+                    e0->aux_code = (st->coast_cache.subject_type == 1u &&
+                                    (st->coast_cache.aux_code == 1u || st->coast_cache.aux_code == 2u))
+                                 ? st->coast_cache.aux_code : re_aux;
                     cslot = (re_slot < 6u) ? re_slot : 0u;
                     cp = b1_part(e0, cslot);
                     b1_copy_words(cp, &re_part, 4u);
@@ -3980,12 +4472,14 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                             int cp_bg_wall  = (cvstk >= 3u &&
                                                ((pv > 0u && ps == 0u && pbg * 100u >= 65u * pv) ||
                                                 (ev > 0u && es == 0u && ebg > 0u)));
+                            uint32_t e0_cfam = b1_classify_entry_family(e0->subject_type, e0->aux_code, (int32_t)cslot, e0->group_id);
                             if (cp_occluded || cp_bg_wall) {
                                 int is_q12 = b1_is_q12_grid(grid, fw, fh);
                                 z8_af_subject_part_t sbox;
                                 b1_copy_words(&sbox, cp, 4u);
-                                int16_t min_sw = (e0->subject_type == 2u) ? 148 : 112;
-                                int16_t min_sh = (e0->subject_type == 2u) ? 108 : ((e0->subject_type == 3u) ? 60 : 80);
+                                int16_t min_sw = (e0_cfam == (uint32_t)Z8_POL_FAM_ANIMAL) ? 148 : 112;
+                                int16_t min_sh = (e0_cfam == (uint32_t)Z8_POL_FAM_ANIMAL) ? 108
+                                               : ((e0_cfam == (uint32_t)Z8_POL_FAM_VEHICLE) ? 60 : 80);
                                 if (sbox.w < min_sw) sbox.w = min_sw;
                                 if (sbox.h < min_sh) sbox.h = min_sh;
                                 b1_clamp_part_box(&sbox, fw, fh);
@@ -4026,7 +4520,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                                 }
                             } else if (cslot != 2u && cslot != 3u && cds.bimodal &&
                                        ((af_lock != 0u && (cds.far_cnt * 100u >= 35u * cv || ctwig >= 2u)) ||
-                                        (cslot == 0u && e0->subject_type == 1u && !pan_now && gyro == Z8_GYRO_STATE_STATIC &&
+                                        (cslot == 0u && e0_cfam == (uint32_t)Z8_POL_FAM_PEOPLE && !pan_now && gyro == Z8_GYRO_STATE_STATIC &&
                                          cp->w >= 64 && cp->h >= 70 && cp->conf < 650 &&
                                          cds.gap_bins >= 6u && cds.far_cnt * 100u >= 35u * cv))) {
                                 if (b1_apply_fg_box(grid, &cds, fw, fh, min_roi, coside, cp)) {
@@ -4070,8 +4564,9 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             /* Unshadow RiderHelmet (slot 5) from larger VehicleMain (slot 1) while preserving parent clamp
              * ONLY when the helmet spans >= 14x14 px (> 1.3x PDAF grid cell), avoiding single-cell DPDD noise! */
             if ((feat & Z8_B1_FEAT_PART_TIGHTEN) != 0u &&
-                pre_slot == 1 && e0->subject_type == 3u &&
-                e0->aux_code == (uint32_t)Z8_CAT_RIDER_HELMET &&
+                pre_slot == 1 &&
+                ((e0->subject_type == 2u && e0->aux_code == 5u) ||
+                 (e0->subject_type == 3u && e0->aux_code == (uint32_t)Z8_CAT_RIDER_HELMET)) &&
                 b1_part_valid(&e0->body) &&
                 e0->body.w >= 14 && e0->body.h >= 14) {
                 e0->face.detect_status     = 8u;
@@ -4123,7 +4618,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     if (mb.flags & Z8_B1_W2_FLAG_TWIG_VETO) {
                         /* A twig vote may reject a bird head behind branches.
                          * Never erase the native animal in the user's custom box. */
-                        if (!(custom && e0->subject_type == 2u) &&
+                        if (!(custom && b1_is_animal_entry(e0, pre_slot)) &&
                             pre_slot != 2 && pre_slot != 3 &&
                             (mb.twig_score_q15 == 0 || mb.twig_score_q15 >= 20000)) {
                             e0->priority_inv = 2u; b1_clear_all_parts(e0);
@@ -4189,26 +4684,50 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
 
             if (final_slot >= 0) {
                 uint32_t s = (uint32_t)final_slot;
+                uint32_t e0_fam = b1_classify_entry_family(e0->subject_type, e0->aux_code, (int32_t)s, e0->group_id);
                 int is_eye = (s == 2u || s == 3u);
-                int is_helmet = (s == 5u && e0->subject_type == 3u && e0->aux_code == (uint32_t)Z8_CAT_RIDER_HELMET);
-                int is_veh_main = (s == 1u && e0->subject_type == 3u);
+                int is_helmet = b1_is_rider_helmet(e0, s);
+                int is_veh_main = b1_is_veh_main_slot(e0, s);
                 int is_prec_slot = (is_eye || is_helmet);
                 z8_af_subject_part_t *sp = b1_part(e0, s);
+
+                /* Single-NPU / non-BHAF Bird/Animal Tiny-Eye 14x14 PDAF Floor:
+                 * When BHAF did not already expand the eye (e.g. single-NPU Stock mode or host),
+                 * expand head-corroborated bird/animal eyes (face.conf >= 750) to >= 14x14 CV px
+                 * (~302x302 sensor px >= 0xC0) so L4 0x40E094E0 never drops eye PDAF! */
+                if (!bh_skip_shrink && is_eye && e0_fam == (uint32_t)Z8_POL_FAM_ANIMAL &&
+                    (feat & Z8_B1_FEAT_PART_TIGHTEN) != 0u && b1_part_valid(sp) &&
+                    b1_part_valid(&e0->face) && e0->face.conf >= 750) {
+                    int32_t fl_w = b1_bird_eye_floor_w(fw);
+                    int32_t fl_h = b1_bird_eye_floor_h(fh);
+                    if (sp->w < fl_w || sp->h < fl_h) {
+                        if (sp->w < fl_w) sp->w = (int16_t)fl_w;
+                        if (sp->h < fl_h) sp->h = (int16_t)fl_h;
+                        b1_clamp_part_box(sp, fw, fh);
+                        st->part_tighten_hits++;
+                        b1_flags |= Z8_AFT1_FFLAG_PART_TIGHTENED;
+                    }
+                    bh_skip_shrink = 1;
+                }
 
                 const z8_af_subject_part_t *lead_par = NULL;
                 if (is_eye) {
                     lead_par = b1_part_valid(&e0->face) ? &e0->face : (b1_part_valid(&e0->head) ? &e0->head : NULL);
-                } else if (is_helmet && b1_part_valid(&orig_head)) {
+                } else if (is_helmet && s == 5u && b1_part_valid(&orig_head)) {
                     lead_par = &orig_head;
                 }
 
                 const z8_subject_db_t *cur_db = b1_subject_db();
-                const z8_af_subject_part_t *ref_anc = b1_part_valid(&e0->face) ? &e0->face
-                    : (b1_part_valid(&orig_head) ? &orig_head : sp);
+                uint32_t ref_kind = b1_part_valid(&e0->face) ? 1u : (b1_part_valid(&orig_head) ? 2u : 3u);
+                const z8_af_subject_part_t *ref_anc = (ref_kind == 1u) ? &e0->face
+                    : ((ref_kind == 2u) ? &orig_head : sp);
                 int32_t cur_ref_x = b1_clamp32(ref_anc->cx, 0, 4095);
                 int32_t cur_ref_y = b1_clamp32(ref_anc->cy, 0, 4095);
                 uint32_t prev_r7  = st->reserved[7];
-                int have_prev_ref = (st->bias_gid == e0->group_id && e0->group_id >= 0 && ((prev_r7 & 2u) != 0u));
+                uint32_t prev_ref_kind = (prev_r7 >> 2) & 3u;
+                int same_ref_kind = (prev_ref_kind == 0u || prev_ref_kind == ref_kind);
+                int have_prev_ref = (st->bias_gid == e0->group_id && e0->group_id >= 0 &&
+                                     ((prev_r7 & 2u) != 0u) && same_ref_kind);
                 int32_t prev_ref_x = (int32_t)((prev_r7 >> 8) & 0xFFFu);
                 int32_t prev_ref_y = (int32_t)((prev_r7 >> 20) & 0xFFFu);
                 uint32_t ref_dxy = ((uint32_t)(uint16_t)(int16_t)(cur_ref_x - prev_ref_x)) |
@@ -4222,8 +4741,8 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     b1_reset_temporal(st, grid, cur_db, e0, &orig_head, sp, fw, fh, e0->group_id, s, keep_p, keep_v);
                     if (keep_v) slot_switched_ref = 1;
                 }
-                if (!is_dup_frame && e0->subject_type != 0u) {
-                    st->reserved[7] = (st->reserved[7] & 1u) | 2u |
+                if (!is_dup_frame && e0_fam != (uint32_t)Z8_POL_FAM_OTHER) {
+                    st->reserved[7] = (st->reserved[7] & 1u) | 2u | (ref_kind << 2) |
                                       (((uint32_t)cur_ref_x & 0xFFFu) << 8) |
                                       (((uint32_t)cur_ref_y & 0xFFFu) << 20);
                 }
@@ -4241,15 +4760,15 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     int b_hit = 0;
                     int is_static_calm = (gyro == Z8_GYRO_STATE_STATIC && !pan_now);
                     uint32_t pol_fam_e = b1_get_byte(st->filt_y_q8, 24u);
-                    int is_people = (e0->subject_type == 1u) || (pol_fam_e == (uint32_t)Z8_POL_FAM_PEOPLE);
-                    int suppress_lead = (e0->subject_type == 0u && pol_fam_e == (uint32_t)Z8_POL_FAM_PEOPLE);
-                    int is_dyn_head = (s == 0u && ((is_people && (gyro == Z8_GYRO_STATE_PAN ||
-                                                                  (grid != NULL && prior_bin >= 1 && sp->w <= 64 &&
-                                                                   (gyro != Z8_GYRO_STATE_STATIC ||
-                                                                    !b1_has_overlapping_other_subj(cur_db, e0->group_id, sp))))) ||
-                                                   (e0->subject_type == 2u && sp->w <= 48 &&
+                    int is_people = (e0_fam == (uint32_t)Z8_POL_FAM_PEOPLE) ||
+                                    (e0_fam == (uint32_t)Z8_POL_FAM_OTHER && pol_fam_e == (uint32_t)Z8_POL_FAM_PEOPLE);
+                    int suppress_lead = (e0_fam == (uint32_t)Z8_POL_FAM_OTHER && pol_fam_e == (uint32_t)Z8_POL_FAM_PEOPLE);
+                    int is_dyn_head = (s == 0u && ((is_people && grid != NULL && prior_bin >= 1 && sp->w <= 64 &&
+                                                    !b1_has_overlapping_other_subj(cur_db, e0->group_id, sp)) ||
+                                                   (e0_fam == (uint32_t)Z8_POL_FAM_ANIMAL && sp->w <= 48 &&
                                                     grid != NULL && prior_bin >= 0)));
                     int do_veh_lead = (is_veh_main && pan_now);
+                    int have_par_vel = (have_prev_ref && lead_par != NULL && ref_anc == lead_par);
                     uint32_t em = ((uint32_t)(is_dup_frame != 0)) |
                                   ((uint32_t)(is_static_calm != 0) << 1) |
                                   ((uint32_t)(pos_src == (uint8_t)Z8_COORD_SRC_PREDICTED) << 2) |
@@ -4258,12 +4777,13 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                                   ((uint32_t)(is_dyn_head != 0) << 5) |
                                   ((uint32_t)(suppress_lead != 0) << 6) |
                                   ((uint32_t)((gyro == Z8_GYRO_STATE_PAN) != 0) << 7) |
-                                  ((uint32_t)(slot_switched_ref != 0) << 8);
+                                  ((uint32_t)(slot_switched_ref != 0) << 8) |
+                                  ((uint32_t)(have_par_vel != 0) << 9);
 
                     if (is_prec_slot) {
                         if (!w2_eye_applied) {
                             b_hit = b1_motion_lead_step(st, cur_db, e0, &orig_head, sp, lead_par, db_part, grid, pkt->frame_id,
-                                                        em, ref_dxy, fw, fh, e0->subject_type, prior_bin);
+                                                        em, ref_dxy, fw, fh, e0_fam, prior_bin);
                             if (!b_hit && is_people && is_static_calm) {
                                 b_hit = b1_low_snr_jitter_damper(st, e0, db_part, s, sp, is_dup_frame);
                             } else if (b_hit && !is_dup_frame) {
@@ -4278,7 +4798,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                         }
                         int lead_hit = run_lead
                             ? b1_motion_lead_step(st, cur_db, e0, &orig_head, sp, NULL, db_part, grid, pkt->frame_id,
-                                                  em, ref_dxy, fw, fh, e0->subject_type, prior_bin)
+                                                  em, ref_dxy, fw, fh, e0_fam, prior_bin)
                             : 0;
                         if (lead_hit) {
                             b_hit = 1;
@@ -4330,28 +4850,30 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
 
                     int is_body_slot = ((s == 4u || s == 5u) && !is_helmet);
                     uint32_t pol_fam = b1_get_byte(st->filt_y_q8, 24u);
-                    int is_animal = (e0->subject_type == 2u || pol_fam == (uint32_t)Z8_POL_FAM_ANIMAL);
-                    int is_human_face = (e0->subject_type == 1u && s == 0u);
+                    int is_animal = (e0_fam == (uint32_t)Z8_POL_FAM_ANIMAL) ||
+                                    (e0_fam == (uint32_t)Z8_POL_FAM_OTHER && pol_fam == (uint32_t)Z8_POL_FAM_ANIMAL);
+                    int is_human_face = (e0_fam == (uint32_t)Z8_POL_FAM_PEOPLE && s == 0u);
                     int large_enough_bg = (sp->w >= 20 || sp->h >= 20);
 
                     int eligible_depth = is_body_slot || (s == 1u) ||
                                          (is_animal && s == 0u && (sp->w >= 22 || sp->h >= 22)) ||
                                          (is_human_face && sp->w >= 18 && sp->h >= 18);
                     int t_hit = 0, d_hit = 0;
+                    uint8_t af_lock_ns = (uint8_t)((af_lock & 0x7Fu) | (bh_skip_shrink ? 0x80u : 0u));
 
                     if (do_d && is_prec_slot && b1_part_valid(sp)) {
                         if (b1_rescue_occluded_prec_roi(st, grid, cur_db, e0, &orig_head, s, sp, fw, fh, dg, min_roi,
-                                                        prior_bin, subj_vstk, af_lock)) {
+                                                        prior_bin, subj_vstk, af_lock_ns)) {
                             d_hit = 1;
                         } else if (!bh_skip_shrink && b1_stabilize_subbox_aperture(grid, e0, &orig_head, s, sp, fw, fh, dg, prior_bin, subj_vstk)) {
                             d_hit = 1;
                         }
                     } else if (do_d && !is_prec_slot && b1_part_valid(sp)) {
                         if (b1_rescue_occluded_prec_roi(st, grid, cur_db, e0, &orig_head, s, sp, fw, fh, dg, min_roi,
-                                                        prior_bin, subj_vstk, af_lock)) {
+                                                        prior_bin, subj_vstk, af_lock_ns)) {
                             d_hit = 1;
                         } else if ((sp->w < 24 || sp->h < 20 || (sp->w <= 28 && sp->h <= 34) ||
-                                    (s == 0u && e0->subject_type == 2u && sp->w >= sp->h * 2 && sp->w >= 48)) &&
+                                    (s == 0u && e0_fam == (uint32_t)Z8_POL_FAM_ANIMAL && sp->w >= sp->h * 2 && sp->w >= 48)) &&
                                    b1_stabilize_subbox_aperture(grid, e0, &orig_head, s, sp, fw, fh, dg, prior_bin, subj_vstk)) {
                             d_hit = 1;
                         }
@@ -4432,7 +4954,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     int is_unk_slot = (s == 4u && (e0->subject_type == 0u ||
                                                    (e0->subject_type == 3u && e0->aux_code == 7u)));
                     if (do_t && !d_hit && !is_prec_slot && !is_unk_slot && b1_part_valid(sp)) {
-                        int is_human_upright_torso = (is_body_slot && e0->subject_type == 1u && sp->h > sp->w);
+                        int is_human_upright_torso = (is_body_slot && e0_fam == (uint32_t)Z8_POL_FAM_PEOPLE && sp->h > sp->w);
                         int32_t pct_w = is_human_upright_torso ? 62
                                       : (is_body_slot ? b1_clamp32(st->body_shrink_pct, 55, 100)
                                                       : b1_clamp32(st->head_shrink_pct, 65, 100));
@@ -4458,7 +4980,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                     }
 
                     if ((feat & (1u << 30)) && do_d && do_t && !d_hit && is_eye &&
-                        (e0->subject_type == 1u || e0->subject_type == 2u) &&
+                        (e0_fam == (uint32_t)Z8_POL_FAM_PEOPLE || e0_fam == (uint32_t)Z8_POL_FAM_ANIMAL) &&
                         !is_dup_frame && !pan_now && gyro == Z8_GYRO_STATE_STATIC &&
                         b1_part_valid(sp)) {
                         d_hit = b1_eye_window_r137(grid, sp, fw, fh, prior_bin,
@@ -4528,6 +5050,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 }
             }
         }
+        b1_publish_l4_sync(pkt, orig_pre_gid, orig_pre_slot, pre_ptr, final_slot, fw, fh);
         b1_dmb_ish();
     }
 

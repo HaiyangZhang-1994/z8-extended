@@ -1122,14 +1122,13 @@ uint32_t z8_bhaf_b1_apply_with_state(
         bh_clear_entry_parts(e0);
         e0->group_id     = 31;
         e0->priority_inv = 0u;
-        e0->subject_type = 2u; /* Bird/Animal */
-        e0->aux_code     = (uint32_t)Z8_CAT_ANIMAL_ENTIRE;
-        bh_set_part_scaled(&e0->body, mb.body_cx, mb.body_cy, mb.body_w, mb.body_h, fw, fh, mb.body_score);
-        int32_t new_slot = 5;
+        e0->subject_type = 1u; /* Stock ROM Bird/Animal (0x410FAC20 LUT[2] = 1) */
+        e0->aux_code     = 2u; /* Bird (satisfies AfService 0x40DA4F98 & 0x40DA513C) */
+        bh_set_part_scaled(&e0->head, mb.body_cx, mb.body_cy, mb.body_w, mb.body_h, fw, fh, mb.body_score);
+        int32_t new_slot = 1;
         if (mb.flags & Z8_BHAF_FLAG_HAS_HEAD) {
-            bh_set_part_scaled(&e0->head, mb.head_cx, mb.head_cy, mb.head_w, mb.head_h, fw, fh, mb.head_score);
-            e0->aux_code = (uint32_t)Z8_CAT_ANIMAL_HEAD;
-            new_slot = 1;
+            bh_set_part_scaled(&e0->face, mb.head_cx, mb.head_cy, mb.head_w, mb.head_h, fw, fh, mb.head_score);
+            new_slot = 0;
         }
         if ((mb.flags & Z8_BHAF_FLAG_HAS_EYE) != 0u && mb.eye_w > 0 && mb.eye_h > 0) {
             int is_r = ((mb.flags & Z8_BHAF_FLAG_RIGHT_EYE) != 0u);
@@ -1713,8 +1712,8 @@ uint32_t z8_fc2z_b1_apply_with_state(
     bh_clear_entry_parts(e0);
     e0->group_id     = (po->matched_gid >= 0) ? po->matched_gid : 29;
     e0->priority_inv = 0u;
-    e0->subject_type = 1u; /* People */
-    e0->aux_code     = (uint32_t)Z8_CAT_FACE_IND;
+    e0->subject_type = 0u; /* Stock ROM Human (0x410FAC20 LUT[0] = 0; unlocks 0x40DA58B8 face gain) */
+    e0->aux_code     = 0u;
     bh_set_part_scaled(&e0->face, po->face_cv_cx, po->face_cv_cy, po->face_cv_w, po->face_cv_h, fw, fh, po->face_score);
     int32_t new_slot = 0; /* Face fallback */
     uint32_t ret = Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED;

@@ -61,10 +61,56 @@ extern "C" {
 #define Z8_CAL1_TOTAL_BYTES               0x2D00u         /* 11,520 B                                    */
 #define Z8_CAL1_AF_SUB_OFFSET             0x0C04u         /* 0x40DB2A1C returns cal1_base + 0xC04        */
 
-/* L4 0x40DFF63C & 0x40E094F8 Verified Constants */
+/* L4 0x40DFF63C, 0x40DFF990 & 0x40E094F8 Verified Constants */
 #define Z8_L4_EXPIRE_US                   500000u         /* 0x7A11F = 499,999 us                        */
 #define Z8_L4_EYE_MIN_L4_DIM              0x00C0u         /* 192 in L4 scaled coords (0x40E094F8)        */
 #define Z8_B1_COAST_HARD_CAP_US           1000000u        /* Hard 1.0 s safety cap (NEVER freezes AF!)   */
+#define Z8_HOOK_L4_COPY_VA                0x40DFF990ULL   /* bl #0x4127A900 memcpy(L4_HDR,STAGING,0x2B68)*/
+#define Z8_HOOK_L4_COPY_ORIG_INSN         0x9411EBDCu     /* Exact raw 32-bit word in z8-c311-main.bin   */
+#define Z8_DRAM_L4_HDR_VA                 0x0A037D3D50ULL /* 0x2B68 B L4 buffer (+0x10 = primary REC)    */
+#define Z8_DRAM_L4_REC_VA                 0x0A037D3D60ULL /* Primary 0x100 B L4 record                   */
+#define Z8_DRAM_L4_GRID_RECT_VA           0x0A037D9448ULL /* u16[4]: gx0, gy0, gx1, gy1 in sensor px     */
+
+/* Lock-Free Post-B1 -> L4 Seqlock Sync Mailbox ('B1L4', 32 B @ 0x0A11723700) + Telemetry (16 B @ +0x20)
+ * Placed immediately after 'L5HY' (0x0A117236E0..36FF) in verified zeroed free static DRAM. */
+#define Z8_B1_L4_SYNC_VA                  0x0A11723700ULL
+#define Z8_B1_L4_TELEM_VA                 0x0A11723720ULL
+#define Z8_B1_L4_SYNC_MAGIC               0x344C3142u     /* 'B1L4'                                      */
+#define Z8_B1_L4_FL_VALID                 (1u << 0)
+#define Z8_B1_L4_FL_MUTATED               (1u << 1)
+#define Z8_B1_L4_FL_VETOED                (1u << 2)
+#define Z8_B1_L4_FL_SAME_GRP              (1u << 3)
+#define Z8_B1_L4_ORIG_SLOT_SHIFT          4u
+#define Z8_B1_L4_ORIG_SLOT_NONE           7u
+
+typedef struct z8_b1_l4_sync_mbox {
+    uint32_t seq;          /* +0x00: seqlock (even = stable, odd = writing) */
+    uint32_t magic;        /* +0x04: 'B1L4' (0x344C3142)                    */
+    uint32_t frame_id;     /* +0x08: pkt->frame_id                          */
+    uint8_t  flags;        /* +0x0C: Z8_B1_L4_FL_* | (orig_slot << 4)       */
+    uint8_t  subj_type;    /* +0x0D: stock ROM subject_type (0..3)          */
+    uint8_t  aux_code;     /* +0x0E: stock ROM aux_code (0..7)              */
+    int8_t   final_slot;   /* +0x0F: -1 or 0..5                             */
+    int16_t  post_cx;      /* +0x10: post-B1 active part cx (CV fw x fh)    */
+    int16_t  post_cy;      /* +0x12: post-B1 active part cy                 */
+    int16_t  post_w;       /* +0x14: post-B1 active part w                  */
+    int16_t  post_h;       /* +0x16: post-B1 active part h                  */
+    int16_t  pre_cx;       /* +0x18: pre-B1 orig_slot cx                    */
+    int16_t  pre_cy;       /* +0x1A: pre-B1 orig_slot cy                    */
+    int16_t  cv_w;         /* +0x1C: CV width (384)                         */
+    int16_t  cv_h;         /* +0x1E: CV height (256 / 216)                  */
+} z8_b1_l4_sync_mbox_t;
+
+_Static_assert(sizeof(z8_b1_l4_sync_mbox_t) == 32u, "z8_b1_l4_sync_mbox_t must be 32 B");
+
+typedef struct z8_b1_l4_sync_telem {
+    uint32_t l4_hook_calls;      /* +0x00: total calls at 0x40DFF990           */
+    uint32_t l4_sync_hits;       /* +0x04: total L4 records updated            */
+    uint32_t l4_eye_floor_hits;  /* +0x08: L4 eye records synced (>=14x14 CV)  */
+    uint32_t l4_last_sens_wh;    /* +0x0C: low16=sw, high16=sh written to L4   */
+} z8_b1_l4_sync_telem_t;
+
+_Static_assert(sizeof(z8_b1_l4_sync_telem_t) == 16u, "z8_b1_l4_sync_telem_t must be 16 B");
 
 /* Fixed Zero-Collision DRAM Placement for Z8AfB1State ('AFB1', exact 256 B)
  * Lives cleanly at 0x0A1171CE00..0x0A1171CEFF right after Z8FaceGallery (0xBC00..0xCD7F),
@@ -396,6 +442,9 @@ static inline void z8_af_b1_disarm_trace(volatile Z8AfB1State *st) {
 /* Hook Site B1 (0x410EDCDC) Entrypoint: mutates 0x04150002 pkt in-place (or shadow-only trace) */
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt);
 
+/* Post-memcpy L4 (0x40DFF990 -> 0x0A037D3D50) Sync Entrypoint */
+void z8_l4_post_copy_sync(void);
+
 /* Pure helper: sample 37x25 PDAF depth grid inside CV box [cx,cy,w,h] (returns 1 if valid cells found).
  * Exact 40-byte layout mirrors z8_aft1_frame_t[+0x40..+0x67] for zero-overhead 10-word copy! */
 typedef struct z8_b1_depth_stats {
@@ -471,6 +520,12 @@ typedef struct z8_af_b1_host_env {
 } z8_af_b1_host_env_t;
 
 void z8_af_b1_set_host_env(const z8_af_b1_host_env_t *env);
+void z8_af_b1_set_host_l4_buffers(
+    uint8_t *l4_hdr_buf,
+    const uint16_t *l4_grid_rect4,
+    z8_b1_l4_sync_mbox_t *sync_mbox,
+    z8_b1_l4_sync_telem_t *sync_telem
+);
 #endif
 
 #ifdef __cplusplus

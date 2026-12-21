@@ -27,3 +27,28 @@ z8_hook_b1_trampoline:
     br      x16
 
     .size z8_hook_b1_trampoline, . - z8_hook_b1_trampoline
+
+/* Patch Site: ROM VA 0x40DFF990 (orig insn 0x9411EBDC = bl #0x4127A900)
+ *   - Runs synchronously on AfService thread immediately after memcpy(0x0A037D3D50, 0x0A037D68B8, 0x2B68)
+ *   - Syncs post-B1 Tiny-Eye Floor (14x14 CV -> ~301x301 sensor px >= 0xC0) & B1 eye/veto overrides
+ *     directly into L4 (0x0A037D3D60) with 0% OSD, 0% SubjectDb KLT, and 0% SS_STATE+0x1B38 side effects.
+ */
+    .section .reserve_slot_a.z8_hook_l4_copy_trampoline, "ax", %progbits
+    .align 2
+    .global z8_hook_l4_copy_trampoline
+    .type z8_hook_l4_copy_trampoline, %function
+
+z8_hook_l4_copy_trampoline:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+
+    movz    x16, #0xa900
+    movk    x16, #0x4127, lsl #16
+    blr     x16
+
+    bl      z8_l4_post_copy_sync
+
+    ldp     x29, x30, [sp], #16
+    ret
+
+    .size z8_hook_l4_copy_trampoline, . - z8_hook_l4_copy_trampoline

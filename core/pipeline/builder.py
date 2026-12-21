@@ -1448,7 +1448,7 @@ SECTIONS {
         '*v71nf_aicore_z8_sim_align.c.o(.text.sim_warp_nv12_common .text.z8_land5_align_face_64x64_rgb0) *filmsim_0*.o(.text*)',
     ).replace(
         '*filmsim_1*.o(.text*)',
-        '*filmsim_1*.o(.text*) *v71nf_r10_z8_hook_b1_af_roi.c.o(.text.b1_motion_lead_step) *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_get_state)',
+        '*filmsim_1*.o(.text*) *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_get_state)',
     )
     reserve = {
         b['name']: (int(b['lo'], 16), int(b['hi'], 16))
@@ -1945,7 +1945,7 @@ SECTIONS {{
         'sq_g2_focus_text_entry', 'sq_g1_banner_text_entry', 'fp_f2_focus_text_entry',
         'z8_faceprio_a0_trampoline', 'z8_faceprio_a0_post_sync_trampoline', 'z8_faceprio_a1_trampoline',
         'z8_c2_video_power_trampoline', 'z8_c2_video_pol_flg_trampoline',
-        'z8_ipu_snap_trampoline', 'z8_route_b_pre_slot29_hook', 'z8_hook_b1_trampoline',
+        'z8_ipu_snap_trampoline', 'z8_route_b_pre_slot29_hook', 'z8_hook_b1_trampoline', 'z8_hook_l4_copy_trampoline',
         'z8_hook_ipu_init_dir_tail', 'z8_hook_ipu_load_models_gdma', 'z8_hook_ipu_load_one_entry',
         'z8_hook_ipu_is_ready', 'z8_fp_plane3_clut_hook', 'z8_fp_plane3_box_entry',
         'z8_enroll_s2_hook_entry', 'z8_cv_thresh_s1_trampoline', 'z8_cv_thresh_s2_trampoline',
@@ -2298,6 +2298,7 @@ SECTIONS {
         (0x40C997BC, '80033fd6', 'z8_ipu_snap_trampoline',     True),
         (0x40FE86D0, '7a0cf597', 'z8_route_b_pre_slot29_hook', True),
         (0x410EDCDC, '6a6a0094', 'z8_hook_b1_trampoline',      True),
+        (0x40DFF990, 'dceb1194', 'z8_hook_l4_copy_trampoline', True),
         (0x40C9B2DC, 'c0035fd6', 'z8_hook_ipu_init_dir_tail',  False),
         (0x40C9AB8C, 'c53b0094', 'z8_hook_ipu_load_models_gdma', True),
         (0x40C9AC08, '091080d2', 'z8_hook_ipu_load_one_entry', False),

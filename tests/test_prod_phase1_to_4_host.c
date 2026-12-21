@@ -466,7 +466,7 @@ static void test_j3_subj_veto_and_fc2z_b1_bridge(void) {
     uint32_t frc = z8_fc2z_b1_apply_with_state(&fc, &fpkt, &fslot, 384, 256, 502u, 0);
     assert((frc & (Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED | Z8_FC2Z_B1_RET_EYE_REFINED)) ==
            (Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED | Z8_FC2Z_B1_RET_EYE_REFINED));
-    assert(fslot == 2 && fpkt.entries[0].subject_type == 1u && fpkt.entries[0].eye_left.w >= 14);
+    assert(fslot == 2 && fpkt.entries[0].subject_type == 0u && fpkt.entries[0].aux_code == 0u && fpkt.entries[0].eye_left.w >= 14);
 
     /* (b) Bad eye geometry (outside face box) -> eye rejected, falls back cleanly to Face (slot=0)! */
     fc.mbox.persons[0].leye_cv_cx = 300; fc.mbox.persons[0].leye_cv_cy = 200;

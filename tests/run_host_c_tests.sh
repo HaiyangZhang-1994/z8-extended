@@ -610,4 +610,33 @@ echo "[k1 Menu] Host ASan+UBSan: Page 0x5D5 Core 2 HD Sub-NPU & Bird Radar Menu 
   -o "$TMPDIR_TESTS/test_k1_c2_radar_menu_host"
 "$TMPDIR_TESTS/test_k1_c2_radar_menu_host"
 
-echo "ALL 18 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU) PASSED!"
+echo "[k8 B1+L4] Host ASan+UBSan + TSan: Hook B1 ROM Subject-Type ABI + 'B1L4'->L4 0x40DFF990 Sync + Static Bird Lead Guard"
+for san_mode in asan tsan; do
+  if [[ "$san_mode" == "asan" ]]; then
+    SFLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  else
+    SFLAGS=(-fsanitize=thread)
+  fi
+  "$CC" -std=c11 -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+    -DZ8_AF_B1_HOST_TEST=1 -DZ8_B1_TEST_PRE_OVERRIDE=1 -DZ8_BHAF_HOST_TEST=1 -DZ8_FC2Z_HOST_TEST=1 -DZ8_BHC_STANDALONE_NEON=1 -DV71R7_HOST_TEST=1 \
+    -I"$ROOT/core/include" \
+    -I"$ROOT/modules/ai-af" \
+    -I"$ROOT/modules/ai-af/include" \
+    -I"$ROOT/modules/ai-af/m1" \
+    -I"$ROOT/modules/face-priority" \
+    -I"$ROOT/modules/face-priority/include" \
+    -I"$ROOT/modules/face-priority/reid_engine" \
+    -I"$ROOT/modules/face-priority/integration" \
+    -I"$ROOT/modules/face-priority/xm6_neupro" \
+    -I"$ROOT/modules/face-priority/bodynp" \
+    "$ROOT/tests/test_b1_l4_three_bugs_host.c" \
+    "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c" \
+    "$ROOT/modules/ai-af/z8_bird_c2_hybrid.c" \
+    "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
+    "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
+    "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+    -o "$TMPDIR_TESTS/test_b1_l4_three_bugs_${san_mode}"
+  "$TMPDIR_TESTS/test_b1_l4_three_bugs_${san_mode}"
+done
+
+echo "ALL 19 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4) PASSED!"

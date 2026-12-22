@@ -47,6 +47,7 @@ typedef struct {
     VfsFd fds[VFS_MAX_FDS];
     int cancel_after_writes;
     int write_calls;
+    const char *fail_remove_path;
 } Vfs;
 
 static int vfs_find(Vfs *v, const char *p) {
@@ -172,6 +173,7 @@ static int vfs_close(void *op, int fd) {
 
 static int vfs_remove(void *op, const char *p) {
     Vfs *v = op;
+    if (v->fail_remove_path && strcmp(v->fail_remove_path, p) == 0) return -1;
     int idx = vfs_find(v, p);
     if (idx < 0) return -1;
     free(v->files[idx].data);
@@ -222,9 +224,13 @@ static void put_be16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v;
 }
 
-/* Build a valid 160 KiB Nikon-style JPEG:
- * SOI + APP1(Exif w/ Nikon MakerNote slot) + APP1(XMP w/ 2048 B space pad) + APP2(MPF 3 entries) + scan + 2 previews + EOI */
-static uint8_t *build_synthetic_nikon_jpg(size_t *out_len) {
+static void put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+}
+
+/* Build a valid 160 KiB Nikon-style JPEG with real Exif/ExifIFD/MakerNote (so Apple live_jpeg_pair_prefix succeeds!)
+ * + APP1(XMP w/ optional 2048 B space pad) + APP2(MPF 3 entries) + scan + 2 previews + EOI */
+static uint8_t *build_synthetic_nikon_jpg_ex(size_t *out_len, int with_xmp_pad) {
     const size_t total = 163840;
     uint8_t *b = calloc(1, total);
     assert(b);
@@ -233,14 +239,34 @@ static uint8_t *build_synthetic_nikon_jpg(size_t *out_len) {
     /* SOI */
     b[pos++] = 0xFF; b[pos++] = 0xD8;
 
-    /* APP1 Exif (length 256 bytes payload + 2 = 258) */
+    /* APP1 Exif (length 512 bytes payload + 2 = 514) with valid IFD0 -> ExifIFD(0x8769) -> MakerNote(0x927C) -> 0x0011/0x0000 */
     b[pos++] = 0xFF; b[pos++] = 0xE1;
-    put_be16(b + pos, 256); pos += 2;
+    put_be16(b + pos, 514); pos += 2;
     size_t exif_start = pos;
-    memcpy(b + pos, "Exif\0\0II*\0", 10);
-    put_le32(b + pos + 10, 8); /* IFD0 offset */
-    /* Minimal TIFF IFD0 at exif_start + 6 + 8 */
-    pos = exif_start + 254;
+    memcpy(b + pos, "Exif\0\0", 6);
+    uint8_t *t = b + pos + 6; /* TIFF header base */
+    memcpy(t, "II*\0", 4);
+    put_le32(t + 4, 8); /* IFD0 at t + 8 */
+    /* IFD0: 1 entry -> 0x8769 ExifIFD pointer = 30 */
+    put_le16(t + 8, 1);
+    put_le16(t + 10, 0x8769); put_le16(t + 12, 4); put_le32(t + 14, 1); put_le32(t + 18, 30);
+    put_le32(t + 22, 0);
+    /* ExifIFD at t + 30: 1 entry -> 0x927C MakerNote (type 7, count 200, off 60) */
+    put_le16(t + 30, 1);
+    put_le16(t + 32, 0x927C); put_le16(t + 34, 7); put_le32(t + 36, 200); put_le32(t + 40, 60);
+    put_le32(t + 44, 0);
+    /* MakerNote at t + 60: "Nikon\0\x02\x10\0\0" + inner TIFF "II*\0" + off 8 */
+    uint8_t *mn = t + 60;
+    memcpy(mn, "Nikon\0\x02\x10\0\0", 10);
+    uint8_t *mt = mn + 10; /* MakerNote TIFF base */
+    memcpy(mt, "II*\0", 4);
+    put_le32(mt + 4, 8);
+    /* MakerNote IFD at mt + 8: 2 entries -> 0x0001 (version) + 0x009B (unused/overwritable slot) or 0x0000 */
+    /* Note: live_jpeg_pair_prefix replaces MakerNote with Apple 17-tag bplist inside the 200-byte MakerNote buffer! */
+    put_le16(mt + 8, 1);
+    put_le16(mt + 10, 0x0001); put_le16(mt + 12, 7); put_le32(mt + 14, 4); memcpy(mt + 18, "0211", 4);
+    put_le32(mt + 22, 0);
+    pos = exif_start + 512;
 
     /* APP1 XMP (length 2500 bytes total segment) */
     b[pos++] = 0xFF; b[pos++] = 0xE1;
@@ -259,7 +285,7 @@ static uint8_t *build_synthetic_nikon_jpg(size_t *out_len) {
     size_t xtlen = strlen(xmp_tail);
     size_t pad_end = xmp_start + xmp_len - 2 - xtlen;
     assert(pad_end > pos + 1024);
-    memset(b + pos, ' ', pad_end - pos);
+    memset(b + pos, with_xmp_pad ? ' ' : 'X', pad_end - pos);
     memcpy(b + pad_end, xmp_tail, xtlen);
     pos = xmp_start + xmp_len - 2;
 
@@ -288,6 +314,10 @@ static uint8_t *build_synthetic_nikon_jpg(size_t *out_len) {
     b[total - 2] = 0xFF; b[total - 1] = 0xD9;
     *out_len = total;
     return b;
+}
+
+static uint8_t *build_synthetic_nikon_jpg(size_t *out_len) {
+    return build_synthetic_nikon_jpg_ex(out_len, 1);
 }
 
 /* Build a valid R32 QuickTime MOV matching mp_check_mov_slice requirements */
@@ -407,9 +437,9 @@ static void test_mp_pack_core(void) {
     assert(memcmp(out->data + jpg_len, mov, mov_len) == 0);
     /* Primary/preview body after XMP must be untouched */
     assert(memcmp(out->data + 130048, jpg + 130048, jpg_len - 130048) == 0);
-    /* XMP XML payload starts at 2 (SOI) + 258 (Exif APP1) + 4 (XMP APP1 hdr) + 29 (namespace+NUL) = 293 */
-    assert(strstr((const char *)(out->data + 293), "GCamera:MotionPhoto=\"1\"") != NULL);
-    assert(strstr((const char *)(out->data + 293), "GCamera:MotionPhotoPresentationTimestampUs=\"1500000\"") != NULL);
+    /* XMP XML payload starts at 2 (SOI) + 516 (Exif APP1) + 4 (XMP APP1 hdr) + 29 (namespace+NUL) = 551 */
+    assert(strstr((const char *)(out->data + 551), "GCamera:MotionPhoto=\"1\"") != NULL);
+    assert(strstr((const char *)(out->data + 551), "GCamera:MotionPhotoPresentationTimestampUs=\"1500000\"") != NULL);
     /* Sources must remain untouched */
     assert(vfs_find(&v, "A:\\LIVE\\100NCZ_8\\DSC_0001.MOV") >= 0);
 
@@ -494,27 +524,100 @@ static void test_export_and_twin_modes(void) {
     assert(vfs_find(&v, mov_b) < 0);
     assert(vfs_find(&v, man_b) >= 0);
 
-    /* Mode 2: Dual output creates _MP.JPG while keeping MOV */
+    /* Mode 2: Dual output succeeds with both _MP.JPG and Apple JPG+MOV */
     vfs_reset(&v);
     vfs_put(&v, src_a, jpg, jpg_len);
     vfs_put(&v, mov_a, mov, mov_len);
     vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
     live_mp_set_host_format(EXT_LP_FMT_DUAL);
-    /* Note: copy_file_raw checks MakerNote for Apple JPG; verify _MP.JPG creation directly via mp_pack_keep_sources
-     * and verify rollback of _MP.JPG if Apple copy_file_raw fails! */
     rc = live_pair_copy_jpg_buf(&ops, src_a, jpg_len, dst_a, uuid, io, sizeof(io));
-    /* Synthetic JPEG has no Nikon MakerNote tag so Apple copy_file_raw returns -1,
-     * which must cleanly roll back DSC_0010_MP.JPG while keeping DSC_0010.MOV! */
-    assert(rc == -1);
-    assert(vfs_find(&v, "A:\\LIVE\\100NCZ_8\\DSC_0010_MP.JPG") < 0);
+    assert(rc == 0);
+    int idx_mp = vfs_find(&v, "A:\\LIVE\\100NCZ_8\\DSC_0010_MP.JPG");
+    assert(idx_mp >= 0 && v.files[idx_mp].len == jpg_len + mov_len);
+    idx_a = vfs_find(&v, dst_a);
+    assert(idx_a >= 0 && v.files[idx_a].len == jpg_len);
     assert(vfs_find(&v, mov_a) >= 0);
+
+    /* Fallback tests: ANY non-cancel failure automatically rolls back to Apple Live Photo! */
+    size_t bad_jpg_len = 0;
+    uint8_t *bad_xmp_jpg = build_synthetic_nikon_jpg_ex(&bad_jpg_len, 0); /* no XMP space -> mp_pack fails */
+
+    /* (a) Android mode: XMP padding full -> automatically falls back to Apple JPG + MOV */
+    vfs_reset(&v);
+    vfs_put(&v, src_a, bad_xmp_jpg, bad_jpg_len);
+    vfs_put(&v, mov_a, mov, mov_len);
+    vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
+    live_mp_set_host_format(EXT_LP_FMT_ANDROID);
+    rc = live_pair_copy_jpg_buf(&ops, src_a, bad_jpg_len, dst_a, uuid, io, sizeof(io));
+    assert(rc == 0);
+    idx_a = vfs_find(&v, dst_a);
+    assert(idx_a >= 0 && v.files[idx_a].len == bad_jpg_len); /* Apple JPG */
+    assert(vfs_find(&v, mov_a) >= 0);                        /* MOV kept! */
+
+    /* (b) Android mode: MOV unlink fails after packing -> removes Android dst & falls back to Apple JPG + MOV */
+    vfs_reset(&v);
+    vfs_put(&v, src_a, jpg, jpg_len);
+    vfs_put(&v, mov_a, mov, mov_len);
+    vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
+    v.fail_remove_path = mov_a;
+    live_mp_set_host_format(EXT_LP_FMT_ANDROID);
+    rc = live_pair_copy_jpg_buf(&ops, src_a, jpg_len, dst_a, uuid, io, sizeof(io));
+    assert(rc == 0);
+    idx_a = vfs_find(&v, dst_a);
+    assert(idx_a >= 0 && v.files[idx_a].len == jpg_len); /* Rolled back from jpg+mov to Apple JPG! */
+    assert(vfs_find(&v, mov_a) >= 0);
+
+    /* (c) Android mode: buffer < 256 KiB -> falls back to Apple JPG + MOV */
+    vfs_reset(&v);
+    vfs_put(&v, src_a, jpg, jpg_len);
+    vfs_put(&v, mov_a, mov, mov_len);
+    vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
+    live_mp_set_host_format(EXT_LP_FMT_ANDROID);
+    rc = live_pair_copy_jpg_buf(&ops, src_a, jpg_len, dst_a, uuid, io, 131072u);
+    assert(rc == 0);
+    idx_a = vfs_find(&v, dst_a);
+    assert(idx_a >= 0 && v.files[idx_a].len == jpg_len);
+    assert(vfs_find(&v, mov_a) >= 0);
+
+    /* (d) Dual mode: _MP.JPG pack fails -> automatically falls back to Apple JPG + MOV (no orphan _MP.JPG) */
+    vfs_reset(&v);
+    vfs_put(&v, src_a, bad_xmp_jpg, bad_jpg_len);
+    vfs_put(&v, mov_a, mov, mov_len);
+    vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
+    live_mp_set_host_format(EXT_LP_FMT_DUAL);
+    rc = live_pair_copy_jpg_buf(&ops, src_a, bad_jpg_len, dst_a, uuid, io, sizeof(io));
+    assert(rc == 0);
+    assert(vfs_find(&v, "A:\\LIVE\\100NCZ_8\\DSC_0010_MP.JPG") < 0);
+    idx_a = vfs_find(&v, dst_a);
+    assert(idx_a >= 0 && v.files[idx_a].len == bad_jpg_len);
+    assert(vfs_find(&v, mov_a) >= 0);
+
+    /* (e) Twin card with baked primary (no smov on primary) + twin XMP fail -> extracts tail into tmov + Apple tjpg + tman! */
+    vfs_reset(&v);
+    vfs_put(&v, src_a, jpg, jpg_len);
+    vfs_put(&v, mov_a, mov, mov_len);
+    vfs_put(&v, man_a, (const uint8_t *)man_txt, strlen(man_txt));
+    vfs_put(&v, src_b, bad_xmp_jpg, bad_jpg_len);
+    live_mp_set_host_format(EXT_LP_FMT_ANDROID);
+    assert(live_pair_copy_jpg_buf(&ops, src_a, jpg_len, dst_a, uuid, io, sizeof(io)) == 0);
+    assert(vfs_find(&v, mov_a) < 0); /* primary is single-file baked */
+    cleanup = 99;
+    rc = live_write_twin_io(w, &ops, src_a, mov_len, src_b, bad_jpg_len, uuid, 2u, io, sizeof(io), &cleanup);
+    assert(rc == 0 && cleanup == 0);
+    idx_b = vfs_find(&v, dst_b);
+    int idx_mov_b = vfs_find(&v, mov_b);
+    assert(idx_b >= 0 && v.files[idx_b].len == bad_jpg_len);
+    assert(idx_mov_b >= 0 && v.files[idx_mov_b].len == mov_len);
+    assert(memcmp(v.files[idx_mov_b].data, mov, mov_len) == 0);
+    assert(vfs_find(&v, man_b) >= 0);
 
     live_mp_set_host_format(EXT_LP_FMT_APPLE);
     vfs_reset(&v);
     free(w);
     free(jpg);
+    free(bad_xmp_jpg);
     free(mov);
-    printf("PASS [3] Android single-file + Twin-card baked-tail + Dual rollback verified\n");
+    printf("PASS [3] Android single-file, Dual, Twin-card & automatic Apple Live Photo rollback on every failure\n");
 }
 
 int main(void) {

@@ -318,19 +318,51 @@ static LIVE_MP_OWN_SEC int mp_manifest_owns(const live_file_ops *f, const char *
  return has_uuid && has_native;
 }
 
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
+#define LIVE_MP_SLICE_SEC __attribute__((section(".face_ux_p0"), noinline, minsize))
+#else
+#define LIVE_MP_SLICE_SEC
+#endif
+/* Extract [off, off + len) from an existing file (e.g. baked primary JPG tail) into dst. */
+static LIVE_MP_SLICE_SEC int copy_slice_raw(const live_file_ops *f, const char *src,
+                                           uint64_t off, uint64_t len, const char *dst,
+                                           uint8_t *io, size_t io_cap, unsigned *rm_failed){
+ int in=-1,out=-1,own=0,rc=-1;
+ if(f->open_read(f->opaque,src,&in))goto done;
+ tx_fd tin={f,in,0,0};
+ if(stop(f)){rc=-2;goto done;}
+ if(f->create_exclusive(f->opaque,dst,&out))goto done;own=1;
+ tx_fd tout={f,out,0,1};
+ uint64_t done_b=0u;
+ while(done_b<len){
+  if(stop(f)){rc=-2;goto done;}
+  size_t n=(len-done_b)<io_cap?(size_t)(len-done_b):io_cap;
+  if(tx_readat(&tin,off+done_b,io,n)||tx_writeat(&tout,done_b,io,n))goto done;
+  done_b+=n;yield(f);
+ }
+ int r=f->close(f->opaque,in);in=-1;if(r)goto done;
+ r=f->close(f->opaque,out);out=-1;if(r)goto done;
+ rc=0;
+ done:
+ if(in>=0&&f->close(f->opaque,in))rc=-1;
+ if(out>=0&&f->close(f->opaque,out))rc=-1;
+ if(rc&&own&&f->remove_owned(f->opaque,dst)&&rm_failed)*rm_failed=1u;
+ return rc;
+}
+
 static LIVE_MP_TX_SEC int mp_export_jpg(const live_file_ops *f, const char *src, uint64_t src_size,
                                        const char *dst, const char *uuid, uint8_t *io,
                                        size_t io_cap, unsigned *rm_failed){
  unsigned fmt=live_mp_get_format();
  size_t n=0u;
- if(!fmt || fmt>2u || !uuid || !mp_ends_with_jpg(dst,&n))
+ if(!fmt || fmt>2u || !uuid || !mp_ends_with_jpg(dst,&n) || io_cap<262144u)
   return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
- if(io_cap<262144u)return -1;
  /* Refresh live src_size in case async HDA1 HDF/Grain re-encoded the JPEG. */
+ uint64_t pack_size=src_size;
  if(f->file_size){
   int sfd=-1;uint64_t actual_sz=0u;
   if(!f->open_read(f->opaque,src,&sfd)){
-   if(!f->file_size(f->opaque,sfd,&actual_sz) && actual_sz>=131072u)src_size=actual_sz;
+   if(!f->file_size(f->opaque,sfd,&actual_sz) && actual_sz>=131072u)pack_size=actual_sz;
    (void)f->close(f->opaque,sfd);
   }
  }
@@ -338,32 +370,49 @@ static LIVE_MP_TX_SEC int mp_export_jpg(const live_file_ops *f, const char *src,
  memcpy(mov,dst,n-4u);memcpy(mov+n-4u,".MOV",5);
  if(fmt==2u){
   memcpy(alt,dst,n-4u);memcpy(alt+n-4u,"_MP.JPG",8);
-  int rc=mp_pack_keep_sources(f,src,src_size,mov,alt,uuid,io,io_cap,rm_failed);
-  if(rc)return rc;
+  int rc=mp_pack_keep_sources(f,src,pack_size,mov,alt,uuid,io,io_cap,rm_failed);
+  if(rc==-2)return -2;
+  int have_alt=(rc==0);
+  /* If Motion Photo packing failed for any non-cancel reason, fall back cleanly to Apple Live Photo. */
   rc=copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
-  if(rc && f->remove_owned(f->opaque,alt) && rm_failed)*rm_failed=1u;
+  if(rc && have_alt && f->remove_owned(f->opaque,alt) && rm_failed)*rm_failed=1u;
   return rc;
  }
- /* fmt == 1: Android Motion Photo single-file (verify manifest -> pack + readback -> re-verify MOV -> unlink MOV). */
- if(!mp_manifest_owns(f,src,dst,uuid,io))return -1;
+ /* fmt == 1: Android Motion Photo single-file.
+  * On ANY non-cancel failure (manifest/pack/readback/MOV unlink), roll back to Apple Live Photo! */
+ if(!mp_manifest_owns(f,src,dst,uuid,io))
+  return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
  uint64_t mov_sz=0u;
  {
   int mfd=-1;
-  if(f->open_read(f->opaque,mov,&mfd))return -1;
+  if(f->open_read(f->opaque,mov,&mfd))
+   return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
   int ok=(!f->file_size || !f->file_size(f->opaque,mfd,&mov_sz));
-  if(f->close(f->opaque,mfd) || !ok || !mov_sz)return -1;
+  if(f->close(f->opaque,mfd) || !ok || !mov_sz)
+   return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
  }
- int rc=mp_pack_keep_sources(f,src,src_size,mov,dst,uuid,io,io_cap,rm_failed);
- if(rc)return rc;
- if(!mp_manifest_owns(f,src,dst,uuid,io) || stop(f))return -1;
- /* Re-open the exact MOV path after all closes and re-verify its UUID + size before unlinking. */
- int mfd=-1;uint64_t s2=0u;unsigned ts=0u;
- int ok=!f->open_read(f->opaque,mov,&mfd) && f->file_size && !f->file_size(f->opaque,mfd,&s2) &&
-        s2==mov_sz && !mp_check_mov_slice(f,mfd,io,uuid,0u,mov_sz,&ts);
- if(mfd>=0 && f->close(f->opaque,mfd))ok=0;
- if(!ok || stop(f) || f->remove_owned(f->opaque,mov)){
-  if(rm_failed)*rm_failed=1u;
-  return -1;
+ int rc=mp_pack_keep_sources(f,src,pack_size,mov,dst,uuid,io,io_cap,rm_failed);
+ if(rc==-2)return -2;
+ if(rc)return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
+ if(stop(f)){
+  if(f->remove_owned(f->opaque,dst) && rm_failed)*rm_failed=1u;
+  return -2;
+ }
+ int ok=mp_manifest_owns(f,src,dst,uuid,io);
+ if(ok){
+  /* Re-open the exact MOV path after all closes and re-verify its UUID + size before unlinking. */
+  int mfd=-1;uint64_t s2=0u;unsigned ts=0u;
+  ok=!f->open_read(f->opaque,mov,&mfd) && f->file_size && !f->file_size(f->opaque,mfd,&s2) &&
+     s2==mov_sz && !mp_check_mov_slice(f,mfd,io,uuid,0u,mov_sz,&ts);
+  if(mfd>=0 && f->close(f->opaque,mfd))ok=0;
+ }
+ if(!ok || f->remove_owned(f->opaque,mov)){
+  /* Roll back the Android-packed dst and fall back to a clean Apple Live Photo (dst + existing mov). */
+  if(f->remove_owned(f->opaque,dst)){
+   if(rm_failed)*rm_failed=1u;
+   return -1;
+  }
+  return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
  }
  live_mp_bump_pb_seq();
  return 0;
@@ -535,41 +584,48 @@ int live_write_twin_io(live_transaction_workspace*w,const live_file_ops*f,const 
  /* Motion Photo twin support: detect if primary sjpg already absorbed smov (survives menu switch while queued). */
  unsigned fmt=live_mp_get_format();
  int primary_baked=0;
+ uint64_t primary_mov_off=0u;
  size_t tjpg_n=0u;
  if(mp_ends_with_jpg(tjpg,&tjpg_n) && io_cap>=262144u && f->file_size){
   int pfd=-1;uint64_t psz=0u;unsigned pts=0u;
   if(!f->open_read(f->opaque,sjpg,&pfd)){
    if(!f->file_size(f->opaque,pfd,&psz) && psz>mov_size+131072u &&
-      !mp_check_mov_slice(f,pfd,io,uuid,psz-mov_size,mov_size,&pts))
+      !mp_check_mov_slice(f,pfd,io,uuid,psz-mov_size,mov_size,&pts)){
     primary_baked=1;
+    primary_mov_off=psz-mov_size;
+   }
    if(f->close(f->opaque,pfd))return -1;
    if(primary_baked)fmt=1u;
   }
  }
- if(fmt==1u && mp_ends_with_jpg(tjpg,&tjpg_n)){
-  if(io_cap<262144u)return -1;
+ if(fmt==1u && mp_ends_with_jpg(tjpg,&tjpg_n) && io_cap>=262144u){
   unsigned rmf=0;
   rc=mp_pack_from_tail(f,twin_native,twin_size,primary_baked?sjpg:smov,
                        primary_baked?mov_size:0u,tjpg,uuid,io,io_cap,&rmf);
   if(rmf)*cleanup|=1u;
-  if(rc)goto done;
-  ownjpg=1;rc=-1;
-  if(stop(f)){rc=-2;goto done;}
-  if(f->create_exclusive(f->opaque,tman,&out))goto done;ownmf=1;
-  if(write_manifest(f,out,w->io,twin_native,twin_size,uuid,volume_generation,0))goto done;
-  int r=f->close(f->opaque,out);out=-1;if(r)goto done;
-  ownjpg=0;ownmf=0;
-  if(f->encode_event)f->encode_event(f->opaque,13);
-  return 0;
+  if(rc==-2)goto done;
+  if(!rc){
+   ownjpg=1;rc=-1;
+   if(stop(f)){rc=-2;goto done;}
+   if(f->create_exclusive(f->opaque,tman,&out))goto done;ownmf=1;
+   if(write_manifest(f,out,w->io,twin_native,twin_size,uuid,volume_generation,0))goto done;
+   int r=f->close(f->opaque,out);out=-1;if(r)goto done;
+   ownjpg=0;ownmf=0;
+   if(f->encode_event)f->encode_event(f->opaque,13);
+   return 0;
+  }
+  /* Android twin packing failed (non-cancel): fall through to Apple Live Photo (tjpg + tmov + tman)! */
+  rc=-1;
  }
- if(fmt==2u && mp_ends_with_jpg(tjpg,&tjpg_n)){
-  if(io_cap<262144u)return -1;
+ if(fmt==2u && mp_ends_with_jpg(tjpg,&tjpg_n) && io_cap>=262144u){
   memcpy(talt,tjpg,tjpg_n-4u);memcpy(talt+tjpg_n-4u,"_MP.JPG",8);
   unsigned rmf=0;
   rc=mp_pack_keep_sources(f,twin_native,twin_size,smov,talt,uuid,io,io_cap,&rmf);
   if(rmf)*cleanup|=1u;
-  if(rc)goto done;
-  ownalt=1;rc=-1;
+  if(rc==-2)goto done;
+  if(!rc)ownalt=1;
+  /* If _MP.JPG failed (non-cancel), fall through to Apple Live Photo (tjpg + tmov + tman). */
+  rc=-1;
  }
  /* 1. importable JPG of the twin, with the same pairing identity as the MOV */
  unsigned rmf=0;
@@ -577,10 +633,11 @@ int live_write_twin_io(live_transaction_workspace*w,const live_file_ops*f,const 
  if(rmf)*cleanup|=1u;
  if(rc)goto done;
  ownjpg=1;rc=-1;
- /* 2. MOV, byte copy (video, audio and the in-camera preview atom) */
+ /* 2. MOV, byte copy (from standalone smov, or extracted from baked primary sjpg tail on Android fallback) */
  if(stop(f)){rc=-2;goto done;}
  rmf=0;
- rc=copy_file_raw(f,smov,mov_size,tmov,0,io,io_cap,&rmf);
+ rc=primary_baked?copy_slice_raw(f,sjpg,primary_mov_off,mov_size,tmov,io,io_cap,&rmf)
+                 :copy_file_raw(f,smov,mov_size,tmov,0,io,io_cap,&rmf);
  if(rmf)*cleanup|=2u;
  if(rc)goto done;
  ownmov=1;rc=-1;

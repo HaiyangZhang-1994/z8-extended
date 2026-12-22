@@ -4,7 +4,7 @@
  *
  * Compiles cleanly on BOTH:
  *   - ARM64 bare-metal EL1: clang --target=aarch64-none-elf -mcpu=cortex-a53 -mgeneral-regs-only
- *   - CEVA-XM6 DSP:         CEVA-ToolBox V18.0.3 clang.exe --target=cevaxm6-unknown-unknown-elf
+ *   - CEVA-XM6 DSP:         clang --target=cevaxm6-unknown-unknown-elf
  *   - Host ASan/UBSan tests
  */
 #ifndef Z8_M1_U384_SLOT36_ABI_H

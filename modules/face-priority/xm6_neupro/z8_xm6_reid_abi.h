@@ -10,7 +10,7 @@
  *
  * Shared header compiles cleanly on BOTH:
  *   - ARM64 bare-metal EL1: clang --target=aarch64-none-elf -mcpu=cortex-a53 -mgeneral-regs-only
- *   - CEVA-XM6 DSP:         CEVA-ToolBox V18.0.3 clang.exe --target=cevaxm6-unknown-unknown-elf
+ *   - CEVA-XM6 DSP:         clang --target=cevaxm6-unknown-unknown-elf
  */
 #ifndef Z8_XM6_REID_ABI_H
 #define Z8_XM6_REID_ABI_H

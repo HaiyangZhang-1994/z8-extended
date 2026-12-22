@@ -18,6 +18,18 @@ class FaceCore2Tests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(text).hexdigest(), core2.TEXT_SHA)
         self.assertLess(core2.ENTRIES[1] - core2.ENTRIES[0], len(text))
 
+    def test_sources_present(self):
+        src_dir = core2.TEXT.parent / 'src'
+        for name in (
+            'xm6_slot33_reid.c',
+            'xm6_slot36_m1u384_entry.c',
+            'z8_m1_u384_xm6_runtime.h',
+            'z8_m1_u384_xm6_runtime.c',
+            'z8_elf2_slot35_36.ld',
+            'test_m1_u384_mode_b_runtime.c',
+        ):
+            self.assertTrue((src_dir / name).is_file(), f'Missing Core 2 source: {name}')
+
     def test_invalid_baseline(self):
         main = bytearray(512)
         with self.assertRaises(ValueError):

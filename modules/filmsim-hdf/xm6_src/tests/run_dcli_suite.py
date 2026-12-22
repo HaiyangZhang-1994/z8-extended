@@ -12,8 +12,8 @@ import sys
 import time
 from pathlib import Path
 
-CEVA = Path(r"C:\CEVA\CEVA-ToolBox_Tools\cevatools\bin")
-WORK = Path(r"C:\temp\z8_xm6_coexist_nikondma")
+CEVA = Path(os.environ.get("CEVAXMTOOLS", "."))
+WORK = Path(os.environ.get("XM6_WORK_DIR", str(Path(__file__).resolve().parent / "build")))
 SRC = WORK / "src"
 OBJ = WORK / "obj"
 TESTS = WORK / "tests"

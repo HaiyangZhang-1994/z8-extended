@@ -4,7 +4,7 @@
   "phase": "V71.6/V71.7-XM6 Production Hardware NikonDMA Monolithic 2-PHDR (Slot 39/40 Zf FilmGrain + Slot 41 Ricoh HDF v2, fixed .ds2 + 16B DMA align)",
   "target_firmware": "Nikon Z8 C3.11 z8_xm6_elf0.elf (CEVA-XM6 Core 0, RTL v1.2.0, FP=1, VFP=0)",
   "toolchain": {
-    "suite": "CEVA-ToolBox V18.0.3",
+    "suite": "CEVA-XM6 LLVM/Clang",
     "compiler": "clang++ 7.1.0 (20200127.1)",
     "arch_flags": [
       "--target=cevaxm6-unknown-unknown-elf",

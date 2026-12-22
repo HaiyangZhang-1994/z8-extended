@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Build and hard-audit the monolithic 2-PHDR `coexist_nikondma` CEVA-XM6 Core 0 payload
-(Slot 39/40 Zf FilmGrain NikonDMA + Slot 41 Ricoh Optical HDF v2 NikonDMA) on win-lab
-using CEVA-ToolBox V18.0.3.
+(Slot 39/40 Zf FilmGrain NikonDMA + Slot 41 Ricoh Optical HDF v2 NikonDMA)
+using a CEVA-XM6 LLVM/Clang toolchain (configured via CEVAXMTOOLS / CEVAXMLIB).
 """
 import hashlib
 import json
@@ -12,9 +12,9 @@ import re
 import subprocess
 import sys
 
-CEVA_BIN = pathlib.Path(r"C:\CEVA\CEVA-ToolBox_Tools\cevatools\bin")
-CEVA_LIB = pathlib.Path(r"C:\CEVA\CEVA-ToolBox_Tools\cevatools\lib")
-WORK = pathlib.Path(r"C:\temp\z8_xm6_coexist_nikondma")
+CEVA_BIN = pathlib.Path(os.environ.get("CEVAXMTOOLS", "."))
+CEVA_LIB = pathlib.Path(os.environ.get("CEVAXMLIB", "."))
+WORK = pathlib.Path(os.environ.get("XM6_WORK_DIR", str(pathlib.Path(__file__).resolve().parent / "build")))
 SRC = WORK / "src"
 OBJ = WORK / "obj"
 OUT = WORK / "out_nikondma"
@@ -495,7 +495,7 @@ def main():
         "phase": "V71.6/V71.7-XM6 Production Hardware NikonDMA Monolithic 2-PHDR (Slot 39/40 Zf FilmGrain + Slot 41 Ricoh HDF v2, fixed .ds2 + 16B DMA align)",
         "target_firmware": "Nikon Z8 C3.11 z8_xm6_elf0.elf (CEVA-XM6 Core 0, RTL v1.2.0, FP=1, VFP=0)",
         "toolchain": {
-            "suite": "CEVA-ToolBox V18.0.3 (win-lab)",
+            "suite": "CEVA-XM6 LLVM/Clang",
             "compiler": "clang++ 7.1.0 (20200127.1)",
             "arch_flags": ARCH_FLAGS,
             "filmgrain_flags": GRAIN_FLAGS,

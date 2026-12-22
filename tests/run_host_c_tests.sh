@@ -649,4 +649,12 @@ echo "Host ASan+UBSan: C64 in-camera delete & Hide Stock C20 persistence (slotca
   -o "$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
 "$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
 
-echo "ALL 20 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20) PASSED!"
+echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm6_runtime.c)"
+"$CC" "${ASAN_FLAGS[@]}" \
+  -I"$ROOT/modules/face-priority/xm6_neupro/src" \
+  "$ROOT/tests/test_xm6_c2_runtime_host.c" \
+  "$ROOT/modules/face-priority/xm6_neupro/src/z8_m1_u384_xm6_runtime.c" \
+  -o "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
+"$TMPDIR_TESTS/test_xm6_c2_runtime_host"
+
+echo "ALL 21 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"

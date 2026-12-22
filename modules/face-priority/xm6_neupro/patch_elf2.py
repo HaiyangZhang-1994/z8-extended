@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Install the face inference kernels in the stock Z8 C3.11 XM6 Core 2 ELF."""
+"""Install the face/HD inference kernels in the stock Z8 C3.11 XM6 Core 2 ELF.
+
+The prebuilt 16-byte-reversed payload (`text_z8c2reid_0x42124500.bin`) is built
+from the freestanding C/C++ sources and linker script in `src/`.
+"""
 import hashlib
 from pathlib import Path
 import struct

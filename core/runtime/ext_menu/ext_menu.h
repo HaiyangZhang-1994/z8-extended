@@ -211,6 +211,7 @@ typedef struct {
     uint32_t live_tx_err;
     uint32_t live_encoded;
     uint32_t live_pb_frames;
+    uint32_t live_format; /* 0 = Apple Live Photo, 1 = Android Motion Photo, 2 = Dual */
 
     Z8FilmSimConfig fs_cfg;
     Z8FilmSimStatus fs_status;
@@ -298,9 +299,16 @@ typedef struct {
     uint32_t af_c2_submits;
 } ExtSnapshot;
 
+#define EXT_LP_FMT_APPLE   0u
+#define EXT_LP_FMT_ANDROID 1u
+#define EXT_LP_FMT_DUAL    2u
+#define EXT_LP_FMT_COUNT   3u
+
 void ext_cfg_snapshot(ExtSnapshot *out);
 void ext_cfg_apply_live(uint8_t req, uint8_t mute, uint8_t pb_key);
 void ext_cfg_apply_live_storage(uint8_t storage_target);
+void ext_cfg_apply_live_format(uint8_t format);
+uint32_t ext_cfg_get_live_format(void);
 void ext_cfg_apply_filmsim(const Z8FilmSimConfig *cfg);
 void ext_cfg_apply_lut(uint8_t master_on, uint8_t preview_on, uint8_t still_on, uint8_t live_on);
 void ext_cfg_clear_lut(void);
@@ -342,11 +350,17 @@ void ext_lp_cfg_encode(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
 void ext_lp_cfg_encode_ex(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
                           uint32_t req, uint32_t mute, uint32_t pb_key_cfg,
                           uint32_t storage_target);
+void ext_lp_cfg_encode_v2(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
+                          uint32_t req, uint32_t mute, uint32_t pb_key_cfg,
+                          uint32_t storage_target, uint32_t format);
 int  ext_lp_cfg_decode(const uint8_t *p, uint32_t bytes, uint64_t *gen,
                        uint32_t *req, uint32_t *mute, uint32_t *pb_key_cfg);
 int  ext_lp_cfg_decode_ex(const uint8_t *p, uint32_t bytes, uint64_t *gen,
                           uint32_t *req, uint32_t *mute, uint32_t *pb_key_cfg,
                           uint32_t *storage_target);
+int  ext_lp_cfg_decode_v2(const uint8_t *p, uint32_t bytes, uint64_t *gen,
+                          uint32_t *req, uint32_t *mute, uint32_t *pb_key_cfg,
+                          uint32_t *storage_target, uint32_t *format);
 void ext_lut_cfg_finalize(ExtLutCfg *c, uint32_t seq);
 int  ext_lut_cfg_valid(const ExtLutCfg *c);
 void ext_pt_cfg_finalize(ExtPortraitCfg *c, uint32_t seq);

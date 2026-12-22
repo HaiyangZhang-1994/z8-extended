@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "live_transaction.h"
+#include "mp_pack.h"
 #include "au_ring.h"
 #include <string.h>
 #include "live_capture.h"
@@ -254,6 +255,121 @@ static LIVE_HEIF_SEC int copy_file_raw(
  return rc;
 }
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
+#define LIVE_MP_OWN_SEC  __attribute__((section(".face_ux.text.mp"), noinline, minsize))
+#define LIVE_MP_TX_SEC   __attribute__((section(".menu_aux.mp"), noinline, minsize))
+#define LIVE_MP_TWIN_SEC __attribute__((section(".reserve_font_a"), noinline, minsize))
+extern uint32_t ext_cfg_get_live_format(void);
+static unsigned live_mp_get_format(void){ return ext_cfg_get_live_format(); }
+static void live_mp_bump_pb_seq(void){
+ __atomic_fetch_add((volatile uint32_t *)(uintptr_t)UINT64_C(0xa1171b060), 1u, __ATOMIC_RELEASE);
+}
+#else
+#define LIVE_MP_OWN_SEC
+#define LIVE_MP_TX_SEC
+#define LIVE_MP_TWIN_SEC __attribute__((minsize))
+static unsigned g_live_mp_host_format = 0u;
+void live_mp_set_host_format(unsigned fmt){ g_live_mp_host_format = (fmt <= 2u) ? fmt : 0u; }
+static unsigned live_mp_get_format(void){ return g_live_mp_host_format; }
+static void live_mp_bump_pb_seq(void){}
+#endif
+
+static int mp_ends_with_jpg(const char *p, size_t *len_out){
+ size_t n=0u;
+ if(!p)return 0;
+ while(n<120u && p[n])n++;
+ if(len_out)*len_out=n;
+ return n>=5u && n<120u && memcmp(p+n-4u,".JPG",5)==0;
+}
+
+/* Verify that dst's transaction manifest on card owns (src, uuid) before unlinking MOV. */
+static LIVE_MP_OWN_SEC int mp_manifest_owns(const live_file_ops *f, const char *src,
+                                          const char *dst, const char *uuid, uint8_t *io){
+ char man[128], lvp[128], man_src[128], exp_jpg[128], exp_mov[128];
+ size_t sn=0u, dn=0u;
+ if(!mp_ends_with_jpg(src,&sn) || !mp_ends_with_jpg(dst,&dn) || !uuid)return 0;
+ size_t d0=0u;while(src[d0]&&!sep(src[d0]))d0++;
+ size_t d1=0u;while(dst[d1]&&!sep(dst[d1]))d1++;
+ if(!d0 || d0!=d1)return 0;
+ int is_100live=(dn>=17u && memcmp(dst+d1+1u,"DCIM",4)==0 && sep(dst[d1+5u]) &&
+                 memcmp(dst+d1+6u,"100LIVE_",8)==0 && sep(dst[d1+14u]));
+ if(!is_100live && memcmp(src,dst,d0)!=0)return 0;
+ memcpy(man_src,src,sn+1u);
+ memcpy(man_src,dst,d0);
+ if((is_100live?live_paths_100live(man_src,exp_jpg,exp_mov):live_paths(man_src,exp_jpg,exp_mov)) ||
+    memcmp(exp_jpg,dst,dn+1u)!=0 || live_data_paths(man_src,man,lvp))return 0;
+ int fd=-1;uint64_t sz=0u;size_t got=0u;
+ if(f->open_read(f->opaque,man,&fd))return 0;
+ int ok=(!f->file_size || (!f->file_size(f->opaque,fd,&sz) && sz>0u && sz<=256u)) &&
+        !f->read(f->opaque,fd,io,sz?(size_t)sz:256u,&got) && got>0u && got<=256u;
+ if(f->close(f->opaque,fd) || !ok)return 0;
+ /* Require exact "uuid=<36>" and "native=<matching stem>" lines in the manifest. */
+ int has_uuid=0, has_native=0;
+ size_t stem_len=sn-4u;
+ for(size_t i=0u;i<got;){
+  size_t e=i;while(e<got && io[e]!='\n')e++;
+  size_t l=e-i;
+  if(l==41u && memcmp(io+i,"uuid=",5)==0 && memcmp(io+i+5u,uuid,36)==0)has_uuid=1;
+  if(l==7u+sn && memcmp(io+i,"native=",7)==0 && memcmp(io+i+7u,man_src,stem_len)==0){
+   const uint8_t *ext=io+i+7u+stem_len;
+   if(memcmp(ext,".JPG",4)==0 || (is_100live && memcmp(ext,".NEF",4)==0))has_native=1;
+  }
+  i=(e<got)?e+1u:got;
+ }
+ return has_uuid && has_native;
+}
+
+static LIVE_MP_TX_SEC int mp_export_jpg(const live_file_ops *f, const char *src, uint64_t src_size,
+                                       const char *dst, const char *uuid, uint8_t *io,
+                                       size_t io_cap, unsigned *rm_failed){
+ unsigned fmt=live_mp_get_format();
+ size_t n=0u;
+ if(!fmt || fmt>2u || !uuid || !mp_ends_with_jpg(dst,&n))
+  return copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
+ if(io_cap<262144u)return -1;
+ /* Refresh live src_size in case async HDA1 HDF/Grain re-encoded the JPEG. */
+ if(f->file_size){
+  int sfd=-1;uint64_t actual_sz=0u;
+  if(!f->open_read(f->opaque,src,&sfd)){
+   if(!f->file_size(f->opaque,sfd,&actual_sz) && actual_sz>=131072u)src_size=actual_sz;
+   (void)f->close(f->opaque,sfd);
+  }
+ }
+ char mov[128], alt[128];
+ memcpy(mov,dst,n-4u);memcpy(mov+n-4u,".MOV",5);
+ if(fmt==2u){
+  memcpy(alt,dst,n-4u);memcpy(alt+n-4u,"_MP.JPG",8);
+  int rc=mp_pack_keep_sources(f,src,src_size,mov,alt,uuid,io,io_cap,rm_failed);
+  if(rc)return rc;
+  rc=copy_file_raw(f,src,src_size,dst,uuid,io,io_cap,rm_failed);
+  if(rc && f->remove_owned(f->opaque,alt) && rm_failed)*rm_failed=1u;
+  return rc;
+ }
+ /* fmt == 1: Android Motion Photo single-file (verify manifest -> pack + readback -> re-verify MOV -> unlink MOV). */
+ if(!mp_manifest_owns(f,src,dst,uuid,io))return -1;
+ uint64_t mov_sz=0u;
+ {
+  int mfd=-1;
+  if(f->open_read(f->opaque,mov,&mfd))return -1;
+  int ok=(!f->file_size || !f->file_size(f->opaque,mfd,&mov_sz));
+  if(f->close(f->opaque,mfd) || !ok || !mov_sz)return -1;
+ }
+ int rc=mp_pack_keep_sources(f,src,src_size,mov,dst,uuid,io,io_cap,rm_failed);
+ if(rc)return rc;
+ if(!mp_manifest_owns(f,src,dst,uuid,io) || stop(f))return -1;
+ /* Re-open the exact MOV path after all closes and re-verify its UUID + size before unlinking. */
+ int mfd=-1;uint64_t s2=0u;unsigned ts=0u;
+ int ok=!f->open_read(f->opaque,mov,&mfd) && f->file_size && !f->file_size(f->opaque,mfd,&s2) &&
+        s2==mov_sz && !mp_check_mov_slice(f,mfd,io,uuid,0u,mov_sz,&ts);
+ if(mfd>=0 && f->close(f->opaque,mfd))ok=0;
+ if(!ok || stop(f) || f->remove_owned(f->opaque,mov)){
+  if(rm_failed)*rm_failed=1u;
+  return -1;
+ }
+ live_mp_bump_pb_seq();
+ return 0;
+}
+
+#if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
 __attribute__((section(".ext_menu"),noinline,minsize))
 #endif
 int live_pair_copy_jpg_buf(const live_file_ops*f,
@@ -263,7 +379,7 @@ int live_pair_copy_jpg_buf(const live_file_ops*f,
  if(stop(f))return -2;
  if(f->ensure_dir&&ensure_parents(f,dst_jpg))return -1;
  size_t io_cap=io_bytes&~(size_t)65535u;
- return copy_file_raw(f,src_jpg,src_size,dst_jpg,uuid,io_buf,io_cap,0);
+ return mp_export_jpg(f,src_jpg,src_size,dst_jpg,uuid,io_buf,io_cap,0);
 }
 __attribute__((minsize))
 int live_pair_copy_jpg(live_transaction_workspace*w,const live_file_ops*f,
@@ -378,11 +494,11 @@ static __attribute__((minsize)) int write_pair(live_transaction_workspace*w,cons
   * the already-visible playable .MOV and .MAN are NEVER deleted! */
  ownmov=0;ownmf=0;
  if(f->encode_event)f->encode_event(f->opaque,13);
- /* Phase 4: Apple iOS/Mac paired JPG copy (skipped when defer_pair_copy=1 -> silent background LIVE_PAIR_Q). */
+ /* Phase 4: Paired JPG export (Apple copy / Android Motion Photo / Dual; skipped when defer_pair_copy=1). */
  if(t->has_jpeg && !t->defer_pair_copy){
   if(stop(f)){rc=-2;goto done;}
   unsigned rmf=0;
-  rc=copy_file_raw(f,t->native_path,t->native_size,jpg,t->uuid,io,io_cap,&rmf);
+  rc=mp_export_jpg(f,t->native_path,t->native_size,jpg,t->uuid,io,io_cap,&rmf);
   if(rmf)*cleanup|=1u;
   if(rc)goto done;
   if(f->encode_event)f->encode_event(f->opaque,10);
@@ -402,11 +518,11 @@ static __attribute__((minsize)) int write_pair(live_transaction_workspace*w,cons
  * size), the MOV is copied from the first card, the manifest names the twin. */
 static size_t drive_len(const char*p){size_t i=0;while(p[i]&&!sep(p[i]))i++;return p[i]?i:0;}
 static int differ(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a!=*b;}
-__attribute__((minsize))
+LIVE_MP_TWIN_SEC
 int live_write_twin_io(live_transaction_workspace*w,const live_file_ops*f,const char*source_native,uint64_t mov_size,
  const char*twin_native,uint64_t twin_size,const char uuid[36],unsigned volume_generation,
  uint8_t*io_buf,size_t io_bytes,unsigned*cleanup){
- char sjpg[128],smov[128],tjpg[128],tmov[128],tman[128],tlvp[128];int out=-1,ownjpg=0,ownmov=0,ownmf=0,rc=-1;
+ char sjpg[128],smov[128],tjpg[128],tmov[128],tman[128],tlvp[128],talt[128];int out=-1,ownjpg=0,ownmov=0,ownmf=0,ownalt=0,rc=-1;
  if(cleanup)*cleanup=0;
  if(!w||!valid_ops(f)||!source_native||!twin_native||!uuid||!cleanup||!f->ensure_dir)return -1;
  if(live_paths(source_native,sjpg,smov)||live_paths(twin_native,tjpg,tmov)||live_data_paths(twin_native,tman,tlvp))return -1;
@@ -416,6 +532,45 @@ int live_write_twin_io(live_transaction_workspace*w,const live_file_ops*f,const 
  if(stop(f))return -2;
  if(ensure_parents(f,tjpg)||ensure_parents(f,tman))return -1;
  size_t io_cap=0;uint8_t *io=select_io(w,io_buf,io_bytes,&io_cap);
+ /* Motion Photo twin support: detect if primary sjpg already absorbed smov (survives menu switch while queued). */
+ unsigned fmt=live_mp_get_format();
+ int primary_baked=0;
+ size_t tjpg_n=0u;
+ if(mp_ends_with_jpg(tjpg,&tjpg_n) && io_cap>=262144u && f->file_size){
+  int pfd=-1;uint64_t psz=0u;unsigned pts=0u;
+  if(!f->open_read(f->opaque,sjpg,&pfd)){
+   if(!f->file_size(f->opaque,pfd,&psz) && psz>mov_size+131072u &&
+      !mp_check_mov_slice(f,pfd,io,uuid,psz-mov_size,mov_size,&pts))
+    primary_baked=1;
+   if(f->close(f->opaque,pfd))return -1;
+   if(primary_baked)fmt=1u;
+  }
+ }
+ if(fmt==1u && mp_ends_with_jpg(tjpg,&tjpg_n)){
+  if(io_cap<262144u)return -1;
+  unsigned rmf=0;
+  rc=mp_pack_from_tail(f,twin_native,twin_size,primary_baked?sjpg:smov,
+                       primary_baked?mov_size:0u,tjpg,uuid,io,io_cap,&rmf);
+  if(rmf)*cleanup|=1u;
+  if(rc)goto done;
+  ownjpg=1;rc=-1;
+  if(stop(f)){rc=-2;goto done;}
+  if(f->create_exclusive(f->opaque,tman,&out))goto done;ownmf=1;
+  if(write_manifest(f,out,w->io,twin_native,twin_size,uuid,volume_generation,0))goto done;
+  int r=f->close(f->opaque,out);out=-1;if(r)goto done;
+  ownjpg=0;ownmf=0;
+  if(f->encode_event)f->encode_event(f->opaque,13);
+  return 0;
+ }
+ if(fmt==2u && mp_ends_with_jpg(tjpg,&tjpg_n)){
+  if(io_cap<262144u)return -1;
+  memcpy(talt,tjpg,tjpg_n-4u);memcpy(talt+tjpg_n-4u,"_MP.JPG",8);
+  unsigned rmf=0;
+  rc=mp_pack_keep_sources(f,twin_native,twin_size,smov,talt,uuid,io,io_cap,&rmf);
+  if(rmf)*cleanup|=1u;
+  if(rc)goto done;
+  ownalt=1;rc=-1;
+ }
  /* 1. importable JPG of the twin, with the same pairing identity as the MOV */
  unsigned rmf=0;
  rc=copy_file_raw(f,twin_native,twin_size,tjpg,uuid,io,io_cap,&rmf);
@@ -434,12 +589,12 @@ int live_write_twin_io(live_transaction_workspace*w,const live_file_ops*f,const 
  if(f->create_exclusive(f->opaque,tman,&out))goto done;ownmf=1;
  if(write_manifest(f,out,w->io,twin_native,twin_size,uuid,volume_generation,0))goto done;
  int r=f->close(f->opaque,out);out=-1;if(r)goto done;
- ownjpg=0;ownmov=0;ownmf=0;
+ ownjpg=0;ownmov=0;ownmf=0;ownalt=0;
  if(f->encode_event)f->encode_event(f->opaque,13);
  rc=0;
  done:
  if(out>=0&&f->close(f->opaque,out))rc=-1;
- if(rc){if(ownmf&&f->remove_owned(f->opaque,tman))*cleanup|=4;if(ownjpg&&f->remove_owned(f->opaque,tjpg))*cleanup|=1;if(ownmov&&f->remove_owned(f->opaque,tmov))*cleanup|=2;}
+ if(rc){if(ownmf&&f->remove_owned(f->opaque,tman))*cleanup|=4;if(ownjpg&&f->remove_owned(f->opaque,tjpg))*cleanup|=1;if(ownalt&&f->remove_owned(f->opaque,talt))*cleanup|=1;if(ownmov&&f->remove_owned(f->opaque,tmov))*cleanup|=2;}
  return rc;
 }
 int live_write_twin(live_transaction_workspace*w,const live_file_ops*f,const char*source_native,uint64_t mov_size,

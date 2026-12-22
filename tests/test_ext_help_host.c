@@ -12,7 +12,7 @@ int main(void) {
     unsigned char used[H_COUNT] = {0};
     for (unsigned safe = 0; safe <= 2; ++safe) {
         snap.safe_bypass = !!safe;
-        for (unsigned view = 0; view <= VIEW_C64_DEL; ++view) {
+        for (unsigned view = 0; view <= VIEW_LIVE_FORMAT; ++view) {
             for (unsigned n = 0; n <= Z8_ENROLL_MAX_UI_PERSONS; ++n) {
                 snap.fp_person_count = n;
                 snap.c64_used_slots = n;

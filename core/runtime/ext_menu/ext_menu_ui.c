@@ -99,7 +99,8 @@ enum ExtViewId {
     VIEW_AF_OPT      = 10u,
     VIEW_AF_MORE     = 11u,
     VIEW_PHOTO_SOURCE = 12u,
-    VIEW_C64_DEL     = 13u
+    VIEW_C64_DEL     = 13u,
+    VIEW_LIVE_FORMAT = 14u
 };
 
 /* ============================================================================
@@ -165,6 +166,8 @@ static const ExtLabel4 k_bp_rm_flag  = LABEL4("Delete SAFE.FLAG & restart", "删
 
 /* Live Photo sub-view */
 static const ExtLabel4 k_lp_sw       = LABEL4("Live Capture", "实况开关", "實況開關", "ライブ撮影");
+static const ExtLabel4 k_lp_fmt      = LABEL4("Live Format", "实况格式", "實況格式", "写真形式");
+static const ExtLabel4 k_lp_fmt_dual = LABEL4("Dual output", "双格式输出", "雙格式輸出", "両形式で保存");
 static const ExtLabel4 k_lp_mute     = LABEL4("Shutter Mute", "快门静音", "快門靜音", "シャッター静音");
 static const ExtLabel4 k_lp_key      = LABEL4("Playback Key", "回放按键", "重播按鍵", "再生ボタン");
 static const ExtLabel4 k_lp_store    = LABEL4("Live Folder", "实况存储位置", "實況儲存位置", "保存先フォルダ");
@@ -397,7 +400,8 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     if (s->safe_bypass && view == VIEW_ROOT) return 4u;
     switch (view) {
     case VIEW_ROOT:        return 10u;
-    case VIEW_LIVE:        return 7u;
+    case VIEW_LIVE:        return 8u;
+    case VIEW_LIVE_FORMAT: return 4u;
     case VIEW_FILMSIM:     return 13u;
     case VIEW_LUT:         return 8u;
     case VIEW_C64:         return 8u;
@@ -910,15 +914,20 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
     case VIEW_LIVE:
         if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
         else if (row == 1u) wb_kv_lbl(b, &k_lp_sw, s->live_req ? &k_on : &k_off, lang);
-        else if (row == 2u) wb_kv_lbl(b, &k_lp_mute, s->live_mute ? &k_on : &k_off, lang);
-        else if (row == 3u) {
+        else if (row == 2u) {
+            wb_cat_w(b, pick4(&k_lp_fmt, lang));
+            wb_cat_a(b, ": ");
+            if (s->live_format == EXT_LP_FMT_DUAL) wb_cat_w(b, pick4(&k_lp_fmt_dual, lang));
+            else wb_cat_a(b, (s->live_format == EXT_LP_FMT_ANDROID) ? "Android Motion Photo" : "Apple Live Photo");
+        } else if (row == 3u) wb_kv_lbl(b, &k_lp_mute, s->live_mute ? &k_on : &k_off, lang);
+        else if (row == 4u) {
             wb_cat_w(b, pick4(&k_lp_key, lang));
             wb_cat_a(b, ": ");
             if (s->live_pb_key == 9u) wb_cat_a(b, "REC");
             else wb_cat_w(b, pick4(&k_off, lang));
-        } else if (row == 4u) {
+        } else if (row == 5u) {
             wb_kv_lbl(b, &k_lp_store, (s->live_storage == 2u) ? &k_lp_st_leg : &k_lp_st_100, lang);
-        } else if (row == 5u) wb_cat_w(b, pick4(&k_lp_log, lang));
+        } else if (row == 6u) wb_cat_w(b, pick4(&k_lp_log, lang));
         else {
             const char *phs = (s->live_phase == 0u) ? "OFF" :
                               (s->live_phase == 1u) ? "PRP" :
@@ -933,6 +942,16 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
             if (s->live_tx_err) { wb_cat_a(b, " E"); wb_cat_u32(b, s->live_tx_err); }
             wb_cat_a(b, " ENC "); wb_cat_u32(b, s->live_encoded);
             wb_cat_a(b, " PB "); wb_cat_u32(b, s->live_pb_frames);
+        }
+        break;
+
+    case VIEW_LIVE_FORMAT:
+        if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else {
+            uint32_t idx = row - 1u;
+            wb_cat_a(b, (idx == s->live_format) ? "* " : "  ");
+            if (idx == EXT_LP_FMT_DUAL) wb_cat_w(b, pick4(&k_lp_fmt_dual, lang));
+            else wb_cat_a(b, (idx == EXT_LP_FMT_ANDROID) ? "Android Motion Photo" : "Apple Live Photo");
         }
         break;
 
@@ -1492,6 +1511,11 @@ static void leave_subview(ExtUiCtx *u) {
     u->face_del_armed = 0u;
     u->face_video_warn = 0u;
     u->c64_del_armed_idx = 0u;
+    if (u->view == VIEW_LIVE_FORMAT) {
+        u->view = VIEW_LIVE;
+        render_view(u, u->page, 1, 0);
+        return;
+    }
     if (u->view == VIEW_C64_DEL) {
         u->c64_del_page = 0u;
         u->view = VIEW_C64;
@@ -1636,11 +1660,21 @@ int ext_menu_activate(void *action_arg) {
     switch (u->view) {
     case VIEW_LIVE:
         if (row == 1u) ext_cfg_apply_live(s.live_req ? 0u : 1u, s.live_mute, s.live_pb_key);
-        else if (row == 2u) ext_cfg_apply_live(s.live_req, s.live_mute ? 0u : 1u, s.live_pb_key);
-        else if (row == 3u) ext_cfg_apply_live(s.live_req, s.live_mute, s.live_pb_key ? 0u : 9u);
-        else if (row == 4u) ext_cfg_apply_live_storage((s.live_storage == 2u) ? 0u : 2u);
-        else if (row == 5u) ext_cfg_request_action(Z8_NF_ACT_FLUSH_LP_LOG);
+        else if (row == 2u) {
+            u->view = VIEW_LIVE_FORMAT;
+            render_view(u, u->page, 1, 0);
+            return 0;
+        }
+        else if (row == 3u) ext_cfg_apply_live(s.live_req, s.live_mute ? 0u : 1u, s.live_pb_key);
+        else if (row == 4u) ext_cfg_apply_live(s.live_req, s.live_mute, s.live_pb_key ? 0u : 9u);
+        else if (row == 5u) ext_cfg_apply_live_storage((s.live_storage == 2u) ? 0u : 2u);
+        else if (row == 6u) ext_cfg_request_action(Z8_NF_ACT_FLUSH_LP_LOG);
         break;
+
+    case VIEW_LIVE_FORMAT:
+        ext_cfg_apply_live_format((uint8_t)(row - 1u));
+        leave_subview(u);
+        return 0;
 
     case VIEW_FILMSIM: {
         Z8FilmSimConfig c = s.fs_cfg;

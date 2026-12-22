@@ -79,6 +79,9 @@ typedef struct PbRuntime {
     uint32_t nb_card_epoch;_Atomic uint32_t card_epoch[2];
     /* v71r5: negative lookup cache scoped to (id, media_epoch). */
     _Atomic uint32_t neg_cached_id,neg_cached_epoch;
+    /* MP02: Android Motion Photo embedded MOV tail playback (appended; prior offsets unchanged). */
+    struct { uint32_t base,len,w,h; } mp_clip;
+    struct { _Atomic uint32_t key; uint32_t epoch,base,len,pos; } mp_handles[8];
 } PbRuntime;
 PbRuntime *pb_runtime_get(void);
 int pb_audio_handoff(void); /* nonblocking close admission + query ownership */
@@ -94,4 +97,8 @@ void pb_boot(void);
 void pb_system_notify(const void *);
 uint32_t pb_delete_wrap(uint32_t,uint32_t);
 uint32_t pb_protect_wrap(void *,uint32_t);
+uint32_t pb_close_wrap(int32_t);
+uint32_t pb_read_wrap(int32_t,void *,uint32_t,uint32_t *);
+uint32_t pb_seek32_wrap(int32_t,int32_t,uint32_t,uint32_t *);
+uint32_t pb_seek64_wrap(int32_t,int64_t,uint32_t,uint64_t *);
 #endif

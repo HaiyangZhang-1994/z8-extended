@@ -90,9 +90,9 @@ static inline void wr_u32(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)(v >> 24u);
 }
 
-void ext_lp_cfg_encode_ex(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
+void ext_lp_cfg_encode_v2(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
                           uint32_t req, uint32_t mute, uint32_t pb_key_cfg,
-                          uint32_t storage_target) {
+                          uint32_t storage_target, uint32_t format) {
     memset(out, 0, EXT_LP_CFG_BYTES);
     wr_u32(out + 0u,  EXT_LP_CFG_MAGIC);
     wr_u32(out + 4u,  EXT_LP_CFG_VERSION);
@@ -104,7 +104,14 @@ void ext_lp_cfg_encode_ex(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
     wr_u32(out + 28u, mute ? 1u : 0u);
     wr_u32(out + 32u, pb_key_cfg <= 2u ? pb_key_cfg : 2u);
     wr_u32(out + 36u, storage_target <= 2u ? storage_target : 0u);
+    out[40u] = (uint8_t)(format < EXT_LP_FMT_COUNT ? format : EXT_LP_FMT_APPLE);
     wr_u32(out + 60u, ext_crc32_ieee(out, 60u));
+}
+
+void ext_lp_cfg_encode_ex(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
+                          uint32_t req, uint32_t mute, uint32_t pb_key_cfg,
+                          uint32_t storage_target) {
+    ext_lp_cfg_encode_v2(out, gen, req, mute, pb_key_cfg, storage_target, EXT_LP_FMT_APPLE);
 }
 
 void ext_lp_cfg_encode(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
@@ -112,9 +119,9 @@ void ext_lp_cfg_encode(uint8_t out[EXT_LP_CFG_BYTES], uint64_t gen,
     ext_lp_cfg_encode_ex(out, gen, req, mute, pb_key_cfg, 0u);
 }
 
-int ext_lp_cfg_decode_ex(const uint8_t *p, uint32_t bytes, uint64_t *gen,
+int ext_lp_cfg_decode_v2(const uint8_t *p, uint32_t bytes, uint64_t *gen,
                          uint32_t *req, uint32_t *mute, uint32_t *pb_key_cfg,
-                         uint32_t *storage_target) {
+                         uint32_t *storage_target, uint32_t *format) {
     if (!p || bytes != EXT_LP_CFG_BYTES) return 0;
     if (rd_u32(p + 0u)  != EXT_LP_CFG_MAGIC ||
         rd_u32(p + 4u)  != EXT_LP_CFG_VERSION ||
@@ -132,7 +139,14 @@ int ext_lp_cfg_decode_ex(const uint8_t *p, uint32_t bytes, uint64_t *gen,
     if (mute) *mute = m;
     if (pb_key_cfg) *pb_key_cfg = k;
     if (storage_target) *storage_target = st;
+    if (format) *format = (p[40u] < EXT_LP_FMT_COUNT) ? (uint32_t)p[40u] : EXT_LP_FMT_APPLE;
     return 1;
+}
+
+int ext_lp_cfg_decode_ex(const uint8_t *p, uint32_t bytes, uint64_t *gen,
+                         uint32_t *req, uint32_t *mute, uint32_t *pb_key_cfg,
+                         uint32_t *storage_target) {
+    return ext_lp_cfg_decode_v2(p, bytes, gen, req, mute, pb_key_cfg, storage_target, NULL);
 }
 
 int ext_lp_cfg_decode(const uint8_t *p, uint32_t bytes, uint64_t *gen,
@@ -385,6 +399,7 @@ typedef struct {
     uint8_t  lp_pb_key;
     uint8_t  lp_slot;
     uint8_t  lp_storage;
+    uint8_t  lp_format; /* 0 = Apple, 1 = Android, 2 = Dual (uses existing padding) */
     uint64_t lp_gen;
 
     /* FilmSim cached config + dual-slot state */
@@ -1476,19 +1491,19 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
     /* 1. Live Photo: live-z8.0 / live-z8.1 */
     {
         uint64_t best_gen = 0u;
-        uint32_t b_req = 0u, b_mute = 0u, b_pbk = 2u, b_st = 0u, b_slot = 0u;
+        uint32_t b_req = 0u, b_mute = 0u, b_pbk = 2u, b_st = 0u, b_slot = 0u, b_fmt = 0u;
         int found = 0;
         for (uint32_t s = 0u; s < 2u; ++s) {
             char p[64];
             uint8_t buf[EXT_LP_CFG_BYTES];
             uint32_t got = 0u;
             uint64_t g = 0u;
-            uint32_t r = 0u, m = 0u, k = 0u, st = 0u;
+            uint32_t r = 0u, m = 0u, k = 0u, st = 0u, fm = 0u;
             make_fen_path(p, drv, s ? "live-z8.1" : "live-z8.0");
             if (read_small_file(p, buf, sizeof(buf), &got) &&
-                ext_lp_cfg_decode_ex(buf, got, &g, &r, &m, &k, &st) &&
+                ext_lp_cfg_decode_v2(buf, got, &g, &r, &m, &k, &st, &fm) &&
                 (!found || g > best_gen)) {
-                best_gen = g; b_req = r; b_mute = m; b_pbk = k; b_st = st; b_slot = s;
+                best_gen = g; b_req = r; b_mute = m; b_pbk = k; b_st = st; b_slot = s; b_fmt = fm;
                 found = 1;
             }
         }
@@ -1498,6 +1513,7 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
         ctx->lp_mute = (uint8_t)b_mute;
         ctx->lp_pb_key = (b_pbk == 1u) ? 0u : 9u;
         ctx->lp_storage = (uint8_t)(b_st == 2u ? 2u : 0u);
+        __atomic_store_n(&ctx->lp_format, (uint8_t)(b_fmt < EXT_LP_FMT_COUNT ? b_fmt : 0u), __ATOMIC_RELEASE);
         if (found) loaded_bits |= Z8_NF_SAVE_LIVEPHOTO;
 
         LivePhotoIpcSetCfg set = {
@@ -1814,6 +1830,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
     if (dirty & Z8_NF_ACT_RESET_ALL) {
         ext_cfg_apply_live(0u, 0u, 9u);
         ext_cfg_apply_live_storage(0u);
+        __atomic_store_n(&ctx->lp_format, 0u, __ATOMIC_RELEASE);
         Z8FilmSimConfig fs_def;
         fs_cfg_default(&fs_def);
         ext_cfg_apply_filmsim(&fs_def);
@@ -1850,7 +1867,8 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         uint32_t ns = ctx->lp_slot ^ 1u;
         ctx->lp_gen++;
         uint32_t pbk = (ctx->lp_pb_key == 0u) ? 1u : 2u;
-        ext_lp_cfg_encode_ex(buf, ctx->lp_gen, ctx->lp_req, ctx->lp_mute, pbk, ctx->lp_storage);
+        uint32_t fmt = __atomic_load_n(&ctx->lp_format, __ATOMIC_ACQUIRE);
+        ext_lp_cfg_encode_v2(buf, ctx->lp_gen, ctx->lp_req, ctx->lp_mute, pbk, ctx->lp_storage, fmt);
         make_fen_path(p, drv, ns ? "live-z8.1" : "live-z8.0");
         if (write_small_file(ctx, p, buf, sizeof(buf))) {
             ctx->lp_slot = (uint8_t)ns;
@@ -2367,6 +2385,7 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     } else {
         out->live_pb_key = 9u;
     }
+    out->live_format = ext_cfg_get_live_format();
 
     uint32_t ssz = sizeof(out->fs_status);
     (void)filmsim_runtime_service_call(Z8_FS_OP_STATUS, NULL, 0u, &out->fs_status, &ssz);
@@ -2549,6 +2568,19 @@ void ext_cfg_apply_live_storage(uint8_t storage_target) {
     (void)live_ipc_service_call(LP_OP_SET_CFG, &set, sizeof(set), NULL, &rsz);
     ExtCfgCtx *ctx = cfg_ctx_get(0);
     if (ctx) ctx->lp_storage = norm;
+    ext_cfg_request_action(Z8_NF_SAVE_LIVEPHOTO);
+}
+
+uint32_t ext_cfg_get_live_format(void) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    uint32_t f = ctx ? (uint32_t)__atomic_load_n(&ctx->lp_format, __ATOMIC_ACQUIRE) : 0u;
+    return (f < EXT_LP_FMT_COUNT) ? f : 0u;
+}
+
+void ext_cfg_apply_live_format(uint8_t format) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx || format >= EXT_LP_FMT_COUNT) return;
+    __atomic_store_n(&ctx->lp_format, format, __ATOMIC_RELEASE);
     ext_cfg_request_action(Z8_NF_SAVE_LIVEPHOTO);
 }
 

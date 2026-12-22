@@ -44,7 +44,7 @@ static int pb_livephoto_loaded(void){
  return z8_nf_mod_enabled(Z8_NF_MOD_LIVEPHOTO);
 }
 /* Cross-bank IPC offset guards shared with live_ui.c (LP_OP_GET_STATE / LP_OP_SET_CFG). */
-_Static_assert(sizeof(PbRuntime)==9672u,"PbRuntime ABI size");
+_Static_assert(sizeof(PbRuntime)==9848u,"PbRuntime ABI size");
 _Static_assert(offsetof(PbRuntime,key)==8u&&offsetof(PbRuntime,key_epoch)==20u&&offsetof(PbRuntime,gate)==32u,"PbRuntime key/gate ABI");
 _Static_assert(offsetof(PbRuntime,error)==44u&&offsetof(PbRuntime,frames)==72u&&offsetof(PbRuntime,consumed_rec)==8224u&&
                offsetof(PbRuntime,nb_starts)==9368u&&offsetof(PbRuntime,nb_fail)==9404u,"PbRuntime IPC counters ABI");
@@ -143,18 +143,72 @@ static int playback_owner(void){
 }
 /* Pair publication and UI bridge setup never wait on each other. */
 static int pair_lock(PbRuntime*r){uint32_t z=0;return atomic_compare_exchange_strong_explicit(&r->pair_lock,&z,1,memory_order_acquire,memory_order_relaxed);}
-/* ---- one-MOV bridge ---- */
+/* ---- one-MOV & Android Motion Photo (MP02) tail-view bridge ---- */
 __attribute__((noinline)) void pb_nb_observe(const void*state,uint32_t where){__asm__ volatile(""::"r"(state),"r"(where):"memory");}
 static int nb_match(PbRuntime*r,const char*path){return r&&LOAD(&r->nb_stage)>=2u&&r->nb_epoch==LOAD(&r->media_epoch)&&path&&!memcmp(path,r->nb_from,30);}
+static int mp_pb_good(int32_t fd){return fd>=0&&(uint32_t)fd!=0x7fff0000u;}
+static int mp_pb_target(PbRuntime*r,const char*path){return nb_match(r,path)&&r->mp_clip.len!=0u&&!memcmp(r->nb_to+25,".JPG",5);}
+static int mp_pb_active_idx(int32_t fd,PbRuntime**out_r){
+ PbRuntime*r;
+ if(!mp_pb_good(fd)||!(r=pb_runtime_get()))return -1;
+ uint32_t want=(uint32_t)fd+1u;
+ for(int i=0;i<8;i++){
+  if(LOAD(&r->mp_handles[i].key)==want){*out_r=r;return i;}
+ }
+ return -1;
+}
+extern int32_t z8_mp_pb_open_tail(void*handles,const volatile uint32_t*media_epoch,uint32_t base,uint32_t len,const char*nb_to,uint32_t b);
+extern uint32_t z8_mp_pb_read(void*handle,const volatile uint32_t*media_epoch,int32_t fd,void*p,uint32_t n,uint32_t*got);
+extern uint32_t z8_mp_pb_seek(void*handle,const volatile uint32_t*media_epoch,int32_t fd,int64_t d,uint32_t origin,void*out,int narrow);
 int32_t pb_open_wrap(const char*path,uint32_t a,uint32_t b){
  PbRuntime*r=pb_runtime_get();
+ if(mp_pb_target(r,path)){
+  if(a!=0u)return -1;
+  int32_t fd=z8_mp_pb_open_tail(r->mp_handles,(const volatile uint32_t*)&r->media_epoch,r->mp_clip.base,r->mp_clip.len,r->nb_to,b);
+  if(mp_pb_good(fd))r->nb_redirects++;
+  return fd;
+ }
  if(nb_match(r,path)){r->nb_redirects++;path=r->nb_to;}
  return FN(0x402dd4f8,int32_t(*)(const char*,uint32_t,uint32_t))(path,a,b);
 }
 uint32_t pb_stat_wrap(const char*path,void*out){
  PbRuntime*r=pb_runtime_get();
+ if(mp_pb_target(r,path)){
+  uint32_t res=FN(0x402dadf4,uint32_t(*)(const char*,void*))(r->nb_to,out);
+  if(res)return res;
+  uint8_t*s=(uint8_t*)out;
+  uint64_t sz=0u;
+  memcpy(&sz,s+0x218u,sizeof(sz));
+  if(sz!=(uint64_t)r->mp_clip.base+r->mp_clip.len)return (uint32_t)-1;
+  uint64_t mlen=r->mp_clip.len;
+  memcpy(s+0x218u,&mlen,sizeof(mlen));
+  if(!memcmp(s+8,".JPG",5))memcpy(s+8,".MOV",5);
+  if(!memcmp(s,r->nb_to,30))memcpy(s,path,30);
+  r->nb_stats++;
+  return 0u;
+ }
  if(nb_match(r,path)){r->nb_stats++;path=r->nb_to;}
  return FN(0x402dadf4,uint32_t(*)(const char*,void*))(path,out);
+}
+uint32_t pb_close_wrap(int32_t fd){
+ PbRuntime*r=0;int idx=mp_pb_active_idx(fd,&r);
+ if(idx>=0)STORE(&r->mp_handles[idx].key,0u);
+ return FN(0x402dd558,uint32_t(*)(int32_t))(fd);
+}
+uint32_t pb_read_wrap(int32_t fd,void*p,uint32_t n,uint32_t*got){
+ PbRuntime*r=0;int idx=mp_pb_active_idx(fd,&r);
+ if(idx<0)return FN(0x402dd6c8,uint32_t(*)(int32_t,void*,uint32_t,uint32_t*))(fd,p,n,got);
+ return z8_mp_pb_read(&r->mp_handles[idx],(const volatile uint32_t*)&r->media_epoch,fd,p,n,got);
+}
+uint32_t pb_seek32_wrap(int32_t fd,int32_t d,uint32_t origin,uint32_t*out){
+ PbRuntime*r=0;int idx=mp_pb_active_idx(fd,&r);
+ if(idx<0)return FN(0x402dd87c,uint32_t(*)(int32_t,int32_t,uint32_t,uint32_t*))(fd,d,origin,out);
+ return z8_mp_pb_seek(&r->mp_handles[idx],(const volatile uint32_t*)&r->media_epoch,fd,(int64_t)d,origin,out,1);
+}
+uint32_t pb_seek64_wrap(int32_t fd,int64_t d,uint32_t origin,uint64_t*out){
+ PbRuntime*r=0;int idx=mp_pb_active_idx(fd,&r);
+ if(idx<0)return FN(0x402dd8e8,uint32_t(*)(int32_t,int64_t,uint32_t,uint64_t*))(fd,d,origin,out);
+ return z8_mp_pb_seek(&r->mp_handles[idx],(const volatile uint32_t*)&r->media_epoch,fd,d,origin,out,0);
 }
 /* 40711308 fills the playback UI's clip facts from the DCF record of the ref.
  * Inside a JPG group that record describes the photo. Hand it a copy carrying
@@ -209,7 +263,7 @@ static void nb_start(PbRuntime*r){
  uint32_t id=0;char to[64]={0};
  if(LOAD(&r->nb_stage)||!pair_lock(r))return;
  if(!playback_owner()||!current(&id)||(id>>29&3u)>1u||id!=r->current_id||id!=r->cached_id||!r->cache_valid||!r->nb_w||LOAD(&r->shutdown)||
-    r->lookup_epoch!=LOAD(&r->media_epoch)||live_manifest_file(to,&r->manifest,LIVE_FILE_MOV)){STORE(&r->pair_lock,0);r->nb_fail=1;r->nb_cur=id;pb_nb_observe(&r->nb_request,1);return;}
+    r->lookup_epoch!=LOAD(&r->media_epoch)||live_manifest_file(to,&r->manifest,r->mp_clip.len?LIVE_FILE_JPG:LIVE_FILE_MOV)){STORE(&r->pair_lock,0);r->nb_fail=1;r->nb_cur=id;pb_nb_observe(&r->nb_request,1);return;}
  memcpy(r->nb_from,r->native_path,64);memcpy(r->nb_from+25,".MOV",5);memcpy(r->nb_to,to,64);
  FN(0x4085d348,void(*)(void))();
  r->nb_epoch=r->lookup_epoch;r->nb_card_epoch=LOAD(&r->card_epoch[id>>29&1u]);
@@ -297,8 +351,10 @@ void pb_ui_state_notify(void){
  }
 }
 static uint32_t be32(const uint8_t*p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
+extern int z8_mp_pb_probe_clip(int32_t fd,const char*native_path,const char uuid[36],uint32_t out_clip[4],int changed);
 static void mov_size(PbRuntime*r){
  char p[64];uint8_t h[16];uint64_t at=0,lim=0,pos=0;uint32_t got=0,w=0,hh=0,nikon=0;r->nb_w=r->nb_h=0;
+ if(r->mp_clip.len){r->nb_w=r->mp_clip.w;r->nb_h=r->mp_clip.h;return;}
  if(live_manifest_file(p,&r->manifest,LIVE_FILE_MOV))return;
  int32_t fd=FN(0x402dd4f8,int32_t(*)(const char*,uint32_t,uint32_t))(p,0,0x20);
  if(fd<0||(uint32_t)fd==0x7fff0000)return;
@@ -334,9 +390,21 @@ static void mov_size(PbRuntime*r){
  * from CPU2 pb_worker (clearing 0xa032b5120 bit 0x400000 deadlocks CPU0 UI!). */
 static int live_manifest_card(PbRuntime*r,const char*photo){
  uint8_t text[256];char p[64];uint32_t n=0;uint64_t size=0;
+ r->mp_clip.base=r->mp_clip.len=r->mp_clip.w=r->mp_clip.h=0u;
  if(live_sync_file(p,photo,LIVE_FILE_MAN)||readfile(p,text,sizeof(text),&n,0)||
     live_manifest_parse(text,n,&r->manifest)||memcmp(r->manifest.native_path,photo,26)||
-    readfile(r->manifest.native_path,0,0,0,&size)||size!=r->manifest.native_size)return 0;
+    readfile(r->manifest.native_path,0,0,0,&size))return 0;
+ int changed=(size!=r->manifest.native_size);
+ uint32_t tmp[4]={0,0,0,0};int rc=0;
+ if(!live_manifest_file(p,&r->manifest,LIVE_FILE_JPG)&&!memcmp(p+25,".JPG",5)){
+  int32_t fd=FN(0x402dd4f8,int32_t(*)(const char*,uint32_t,uint32_t))(p,0u,0x20u);
+  if(mp_pb_good(fd)){
+   rc=z8_mp_pb_probe_clip(fd,r->manifest.native_path,r->manifest.uuid,tmp,changed);
+   if(FN(0x402dd558,uint32_t(*)(int32_t))(fd))return 0;
+  }
+ }
+ if(rc<0||(!rc&&changed))return 0;
+ if(rc>0){r->mp_clip.base=tmp[0];r->mp_clip.len=tmp[1];r->mp_clip.w=tmp[2];r->mp_clip.h=tmp[3];}
  r->photo_size=size;return 1;
 }
 static int other_card_mounted(uint32_t id){

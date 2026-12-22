@@ -23,7 +23,7 @@ static const ExtLabel4 help_labels[H_COUNT] __attribute__((section(".menu_help.i
 static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe, uint32_t empty) {
     static const uint8_t ids[][EXT_CHILD_ROWS] __attribute__((section(".menu_help.index"))) = {
         [VIEW_ROOT] = {H_live,H_film,H_lut,H_slots,H_vertical,H_sq,H_face,H_af,H_diag,H_back},
-        [VIEW_LIVE] = {H_back,H_live,H_mute,H_key,H_store,H_log,H_lstat},
+        [VIEW_LIVE] = {H_back,H_live,H_lp_fmt,H_mute,H_key,H_store,H_log,H_lstat},
         [VIEW_FILMSIM] = {H_back,H_grain,H_strength,H_size,H_sharp,H_hdf,H_mist,H_scope,H_raw,H_flive,H_preview,H_engine,H_test},
         [VIEW_LUT] = {H_back,H_master,H_lp,H_jpeg,H_clip,H_clear,H_pool,H_path},
         [VIEW_C64] = {H_back,H_limit,H_hide_c20,H_c64_del,H_drive,H_sync,H_usage,H_card},
@@ -35,7 +35,8 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         [VIEW_PHOTO_SOURCE] = {H_back,H_shot,H_album},
         [VIEW_AF_OPT] = {H_back,H_enable,H_scene,H_lock,H_coast,H_part,H_depth,H_eye,H_style,H_hits,H_more,H_follow,H_c2hd,H_birdmdl},
         [VIEW_DIAG] = {H_back,H_version,H_save,H_counts,H_status,H_reset},
-        [VIEW_AF_MORE] = {H_back}
+        [VIEW_AF_MORE] = {H_back},
+        [VIEW_LIVE_FORMAT] = {H_back,H_lp_fmt,H_lp_fmt,H_lp_fmt}
     };
     if (view >= sizeof(ids)/sizeof(ids[0]) || row >= EXT_CHILD_ROWS) return &k_help;
     if (view == VIEW_ROOT && safe) {

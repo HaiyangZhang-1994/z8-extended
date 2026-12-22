@@ -296,7 +296,11 @@ echo "[7/9] Host ASan+UBSan: Native Photo f2 Face Priority UI (Pages 0x1D1 & 0x2
   -I"$ROOT/modules/live-photo/src/ui" \
   -I"$ROOT/modules/ai-af" \
   -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority" \
   -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
   -I"$ROOT/modules/face-priority/ui" \
   -I"$ROOT/modules/usb-diag/el1" \
   -I"$ROOT/modules/filmsim-hdf/src/include" \
@@ -314,7 +318,11 @@ echo "Host ASan+UBSan: C1/C2 native primary and AF packets"
   -I"$ROOT/core/layer0" \
   -I"$ROOT/modules/ai-af" \
   -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority" \
   -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
   -I"$ROOT/modules/face-priority/el1_hook" \
   -I"$ROOT/modules/face-priority/ui" \
   -DZ8_AF_B1_HOST_TEST=1 -DZ8_SILICON_EXACT_REPLAY=1 \
@@ -648,6 +656,38 @@ echo "Host ASan+UBSan: C64 in-camera delete & Hide Stock C20 persistence (slotca
   "$ROOT/modules/c64-slots/src/slotcard.c" \
   -o "$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
 "$TMPDIR_TESTS/test_c64_delete_hide_c20_host"
+
+echo "Host ASan+UBSan: Android Motion Photo (MP02) config, XMP/MPF packer, single-file & twin-card"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+  -DV71R7_HOST_TEST=1 -DLIVE_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/core/layer0" \
+  -I"$ROOT/core/runtime/ext_menu" \
+  -I"$ROOT/modules/c64-slots/src" \
+  -I"$ROOT/modules/sq-video/src" \
+  -I"$ROOT/modules/filmsim-hdf/src/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/live-photo/src/capture" \
+  -I"$ROOT/modules/live-photo/src/codec" \
+  -I"$ROOT/modules/ai-af" \
+  -I"$ROOT/modules/ai-af/include" \
+  -I"$ROOT/modules/ai-af/m1" \
+  -I"$ROOT/modules/face-priority" \
+  -I"$ROOT/modules/face-priority/include" \
+  -I"$ROOT/modules/face-priority/reid_engine" \
+  -I"$ROOT/modules/face-priority/ui" \
+  "$ROOT/tests/test_motion_photo_host.c" \
+  "$ROOT/core/runtime/ext_menu/ext_cfg.c" \
+  "$ROOT/modules/live-photo/src/codec/mp_pack.c" \
+  "$ROOT/modules/live-photo/src/codec/live_transaction.c" \
+  "$ROOT/modules/live-photo/src/codec/live_mov.c" \
+  "$ROOT/modules/live-photo/src/codec/live_jpeg.c" \
+  "$ROOT/modules/live-photo/src/codec/live_hevc.c" \
+  "$ROOT/modules/live-photo/src/codec/au_ring.c" \
+  "$ROOT/modules/live-photo/src/codec/preview_writer.c" \
+  -o "$TMPDIR_TESTS/test_motion_photo_host"
+"$TMPDIR_TESTS/test_motion_photo_host"
 
 echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm6_runtime.c)"
 "$CC" "${ASAN_FLAGS[@]}" \

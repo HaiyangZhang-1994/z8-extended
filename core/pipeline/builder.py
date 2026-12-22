@@ -271,6 +271,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/live-photo/src/runtime.c',
         r / 'modules/live-photo/src/hangfix_hooks.json',
         r / 'modules/live-photo/src/codec/pair_journal.c',
+        r / 'modules/live-photo/src/codec/mp_pack.c',
+        r / 'modules/live-photo/src/codec/mp_pack.h',
         r / 'modules/live-photo/neon_scale/live_scale_neon.c',
         r / 'modules/live-photo/legacy/movie_hook.c',
         r / 'modules/live-photo/legacy/movie_hook.ld',
@@ -1103,7 +1105,7 @@ SECTIONS {
         'capture/live_capture.c', 'capture/native_capture.c', 'capture/live_stream.c',
         'ui/live_ui.c',
         'codec/live_w5enc.c', 'codec/live_h264_idr.c', 'codec/live_mov.c', 'codec/live_jpeg.c',
-        'codec/live_transaction.c', 'codec/native_files.c', 'codec/au_ring.c',
+        'codec/live_transaction.c', 'codec/mp_pack.c', 'codec/native_files.c', 'codec/au_ring.c',
         'codec/preview_writer.c', 'codec/preview_reader.c', 'codec/live_hevc.c',
         'audio/live_audio.c', 'audio/live_audio_mov.c', 'audio/live_audio_native.c',
         'audio/live_audio_z8.c', 'audio/live_shutter_z8.c',
@@ -1535,6 +1537,7 @@ SECTIONS {{
 
   .reserve_slot_b 0x40b5b000 : {{
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
+    *live_codec_mp_pack.c.o(.rodata*)
     *(.reserve_slot_b .reserve_slot_b.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_b) <= 0x1000, "reserve_slot_b overflow")
@@ -1583,6 +1586,7 @@ SECTIONS {{
     *v71nf_aicore_z8_ai_bluebox.c.o(.face_ux_p0)
     *filmsim_14-filmsim_runtime.c.o(.r463_ext.stillbusy)
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
+    *(.menu_aux.mp .menu_aux.mp.*)
   }}
   ASSERT(. <= 0x40a7f800, "menu_aux collides with playback icons")
 
@@ -1975,6 +1979,7 @@ SECTIONS {{
         'z8_pbface_roi', 'z8_pbface_refine', 'z8_pbf_finish', 'z8_pbf_advance',
         'z8_pbf_bind', 'z8_pbf_try_auto_open', 'z8_pbface_read', 'z8_pbface_draw', 'z8_pbface_detect',
         'z8_pbface_read_center_path', 'z8_p0_direct_is_active', 'z8_p0_direct_poll', 'z8_p0_direct_on_decoded',
+        'z8_mp_pb_probe_clip', 'z8_mp_pb_open_tail', 'z8_mp_pb_read', 'z8_mp_pb_seek',
         'pb_m1_on_submit', 'pb_m1_on_complete', 'pb_m1_mirror_sibling',
         # P0 ReID + BODYNP + HD Core 2 roots
         'p0_reid_body_fsm_init', 'p0_reid_body_fsm_reset', 'p0_reid_body_fsm_step', 'p0_reid_classify_face_tier',
@@ -2111,6 +2116,7 @@ SECTIONS {{
         'z8_pbface_roi', 'z8_pbface_refine', 'z8_pbf_finish', 'z8_pbf_advance',
         'z8_pbf_bind', 'z8_pbf_try_auto_open', 'z8_pbface_read', 'z8_pbface_draw', 'z8_pbface_detect',
         'z8_pbface_read_center_path', 'z8_p0_direct_is_active', 'z8_p0_direct_poll', 'z8_p0_direct_on_decoded',
+        'z8_mp_pb_probe_clip', 'z8_mp_pb_open_tail', 'z8_mp_pb_read', 'z8_mp_pb_seek',
         'pb_m1_on_submit', 'pb_m1_on_complete', 'pb_m1_mirror_sibling',
     )
     for sname in pb_s1_imports:
@@ -2127,6 +2133,10 @@ SECTIONS {{
         (0x4063B958, '53c7f597', 'pb_native_return', True),
         (0x402D9BA0, '560e0094', 'pb_open_wrap',     True),
         (0x4085FCC0, '4dece997', 'pb_stat_wrap',     True),
+        (0x402D9C04, '550e0094', 'pb_close_wrap',    True),
+        (0x402D9CB4, '850e0094', 'pb_read_wrap',     True),
+        (0x402D9D88, 'bd0e0094', 'pb_seek32_wrap',   True),
+        (0x402D9DF4, 'bd0e0094', 'pb_seek64_wrap',   True),
         (0x40711334, '12acfe97', 'pb_info_record',   True),
         (0x40618B84, 'f3f9f697', 'pb_ui_wait_wrap',  True),
         (0x40FE7508, '28a5f297', 'pb_c2t_submit_hook',    True),

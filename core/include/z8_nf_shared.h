@@ -44,6 +44,7 @@
  *   0xA1171FE00..0xA1171FEFF : Core 2 loader (C2L3)
  *   0xA1171FF00..0xA1171FFFF : Photo performance (FPT1)
  *   0xA11720000..0xA117243FF : AF mailboxes and rings, not general scratch
+ *     0xA11723800..0xA11723FFF : Z8DiagAnchor ('ZDG1', 2,048 B, Phase 1/2 Black-Box Diagnostics)
  *   0xA11724400..0xA117244FF : Z8HilCtrlState (256 B, 'HIL1' USB HIL controller)
  *   0xA11724800..0xA11724BFF : ZFV1 + Z8EnrollSharedBlock + Z8_VOICE_ACTIVE_CTX_VA (1,024 B)
  *   0xA11724C00..0xA11724FFF : Z8AiHubState (1,024 B, 'AIH1' async loader + C2 async slot)
@@ -86,6 +87,9 @@
 #define Z8_NF_FP_F2_STATE_VA       UINT64_C(0xA1171FD00) /* 64 B (-> FD3F, 256 B slot), 'FPF2', 0 LL/SC */
 #include "z8_af_photo_layout.h"
 _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlaps C2L3");
+#define Z8_NF_DIAG_ANCHOR_VA       UINT64_C(0xA11723800) /* 2,048 B (-> 3FFF, 'ZDG1')      */
+_Static_assert(UINT64_C(0xA11723780) <= Z8_NF_DIAG_ANCHOR_VA, "ZDG1 overlaps OSB1");
+_Static_assert(Z8_NF_DIAG_ANCHOR_VA + 2048u <= UINT64_C(0xA11724400), "ZDG1 overlaps HIL1");
 #define Z8_NF_AI_HUB_STATE_VA      UINT64_C(0xA11724C00) /* 1,024 B (-> 4FFF)              */
 #define Z8_NF_SUBJ_POLICY_STATE_VA UINT64_C(0xA11725000) /* 384 B (-> 517F)                */
 #define Z8_NF_ROUTE_B_STATE_VA     UINT64_C(0xA11725180) /* 128 B (-> 51FF)                */
@@ -140,6 +144,9 @@ _Static_assert(Z8_NF_FP_F2_STATE_VA + 256u <= Z8_NF_C2L3_STATE_VA, "FPF2 overlap
 #define Z8_NF_ACT_FACE_START       (1u << 17)
 #define Z8_NF_SAVE_FACEVAULT       (1u << 18)
 #define Z8_NF_ACT_C64_SEL_FLUSH    (1u << 19)
+#define Z8_NF_ACT_DIAG_FLUSH       (1u << 20)
+_Static_assert((Z8_NF_ACT_DIAG_FLUSH & UINT32_C(0x000FFFFF)) == 0u,
+               "Z8_NF_ACT_DIAG_FLUSH must be disjoint from bits 0..19");
 
 /* C64 status codes */
 #define Z8_NF_C64_IDLE             0u

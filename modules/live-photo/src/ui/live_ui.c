@@ -19,6 +19,7 @@
 #include "evf_diag.h"
 #include "filmsim_runtime.h"
 #include "z8_nf_shared.h"
+#include "z8_diag_d1.h"
 extern void fx_slots_shutdown(void);
 extern uint32_t fx_native_display_is_current_locked(const FxNativeDisplay *);
 extern const FxNativeDisplayProfile fx_native_display_profile;
@@ -47,6 +48,7 @@ extern int z8_p0_guide_compose_scene_img(uint32_t status, uint32_t vw, uint32_t 
 extern int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
                                                   uint8_t **out_scene_data, uint32_t *out_scene_cap,
                                                   uint32_t *out_scene_bytes);
+extern void z8_p0_direct_error_overlay_diag(uint8_t *scene_data, uint32_t scene_bytes);
 extern void z8_face_insp_release_heap_buf(void);
 extern void z8_sq_imenu_poll_redraw(void);
 #define FN(a,t) ((t)(uintptr_t)(a))
@@ -126,6 +128,11 @@ __attribute__((minsize)) void live_ui_engine_set(void *engine) {UiState *u=ui();
 __attribute__((minsize)) uint32_t live_ui_save_error(void) {UiState *u=ui();return u?atomic_load(&u->save_error):1u;}
 __attribute__((section(".live_extra"),noinline,minsize)) void live_ui_set_standby_pause(uint32_t pause) {UiState *u=ui();if(u)atomic_store(&u->standby_pause,pause?1u:0u);}
 __attribute__((section(".live_extra"),noinline,minsize)) uint32_t live_ui_usb_attached(void) {UiState *u=ui();return u?atomic_load(&u->usb):0u;}
+Z8_DIAG_SEC_EXT void live_ui_diag_read_usb_stby(uint32_t *usb_out, uint32_t *stby_out) {
+    UiState *u = ui();
+    if (usb_out)  *usb_out  = u ? atomic_load(&u->usb) : 0u;
+    if (stby_out) *stby_out = u ? atomic_load(&u->standby_kept) : 0u;
+}
 __attribute__((minsize)) int livephoto_is_module_loaded(void) {
     return z8_nf_mod_enabled(Z8_NF_MOD_LIVEPHOTO);
 }
@@ -179,7 +186,12 @@ __attribute__((minsize))
 uint64_t live_ui_system_dispatch(void *message,uint32_t sync) {
     uint32_t event=message?*(const uint32_t *)((const uint8_t *)message+32u):UINT32_MAX;
     UiState *u=ui();
+    z8_diag_init_early();
     if(u&&(event==33u||event==34u)){atomic_store(&u->usb,event==33u);atomic_fetch_add(&u->usb_events,1u);}
+    if(event==7u||event==8u||event==14u||event==15u||event==16u||event==19u||event==24u||event==33u||event==34u) {
+        uint32_t usb_st=u?atomic_load(&u->usb):0u;
+        z8_diag_ev(Z8_DIAG_EV_SYS_EVENT,(uint16_t)event,sync,usb_st,0u);
+    }
     if(u&&(event==7u||event==8u||event==14u||event==15u||event==16u||event==24u||event==33u||event==34u))
         live_runtime_ui_event(event|atomic_load(&u->usb)<<8);
     /* Pure-EL1 ev=7 (BSShutdown): idempotent standby quiesce drain, save active
@@ -187,7 +199,9 @@ uint64_t live_ui_system_dispatch(void *message,uint32_t sync) {
      * straight into stock system_dispatch (via pb_system_entry at 0x40d60ecc). */
     if(u&&event==7u) {
         z8_nf_ptp_quiesce();
+        uint64_t sd_t0=z8_diag_now_us();
         v71nf_ext_cfg_c64_pre_shutdown_flush();
+        z8_diag_pre_shutdown_flush_budget(sd_t0);
         live_runtime_power_off_sync();
         u->c64_saved_photo_pc=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa02983cf8);
         u->c64_saved_video_pc=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa02983cfc);
@@ -213,6 +227,7 @@ uint64_t live_ui_system_dispatch(void *message,uint32_t sync) {
     uint64_t result=live_old_system_dispatch(message,sync);
     if(u&&event==15u) {
         live_runtime_standby_resume();
+        z8_diag_on_standby_resume();
         if(u->c64_saved_photo_pc>=0x1000u)
             (void)FN(0x403f96a8,uint32_t (*)(uint32_t))(u->c64_saved_photo_pc);
         if(u->c64_saved_video_pc>=0x1000u)
@@ -520,6 +535,7 @@ static __attribute__((noinline,minsize)) void icon32_compose(UiState *u,uint32_t
     u->scene.data_bytes=0u;
     if(is_dir) {
         if(z8_p0_direct_confirm_compose_scene_img(status,vw,vh,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {
+            z8_p0_direct_error_overlay_diag(u->scene.data,u->scene.data_bytes);
             u->commands[n++]=(FxSceneCommand){FX_SCENE_IMAGE,x,y,b.w,b.h,0u};
         }
     } else if(guide&&z8_p0_guide_compose_scene_img(status,vw,vh,&u->scene.data,&u->scene.data_capacity,&u->scene.data_bytes)) {

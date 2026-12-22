@@ -8,6 +8,7 @@
 #include "z8_display_mem.h"
 #include "fx_registry.h"
 #include "z8_nf_shared.h"
+#include "z8_diag_d1.h"
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define LOAD(p) atomic_load_explicit((p),memory_order_acquire)
 #define STORE(p,v) atomic_store_explicit((p),(v),memory_order_release)
@@ -526,9 +527,10 @@ static __attribute__((noinline,minsize)) int pb_direct_shoot_work(PbRuntime *r) 
     if (rc<=0) return 0;
     if (rc==2) {
         pb_ensure_buffers(r);
-        int ok=0,n=0;
+        int ok=0,n=0,npu_n=0,cpu_n=0,dropped_fp=0;
         uint8_t tier=0u;
         uint64_t t0=now_us();
+        z8_diag_breadcrumb(Z8_DIAG_LANE_PB_DECODE, 1u, p->request_seq);
         if (r->pixels && pb_io_enter(r)) {
             ok=z8_pbface_read_center_path(path,r->pixels+1572864,460800u,&p->view.image,&tier);
             pb_io_leave();
@@ -536,13 +538,68 @@ static __attribute__((noinline,minsize)) int pb_direct_shoot_work(PbRuntime *r) 
         uint64_t dt=now_us()-t0;
         uint16_t dms=(dt<UINT64_C(65535000))?(uint16_t)(dt/1000u):65535u;
         if (ok && !PBF_GET(p->cancel)) {
-            n=z8_pbface_detect(&p->view.image,p->view.boxes,8u);
+            if (!z8_diag_no_heal_req()) {
+                /* Phase 1.1 Bug 2 fix: run Nikon NPU 700 + overlap filter identical to Album mode
+                 * so disjoint warm-background CPU Haar false positives never trigger PBF_MULTI_FACE! */
+                if (pb_io_enter(r)) {
+                    npu_n = people_run(&p->people, &p->view.image, p->view.boxes);
+                    pb_io_leave();
+                }
+                Z8PbfBox extra[8];
+                cpu_n = z8_pbface_detect(&p->view.image, extra, 8u);
+                if (npu_n > 0) {
+                    n = npu_n;
+                    uint32_t first_fp_box = 0u;
+                    for (int i = 0; i < cpu_n; ++i) {
+                        Z8PbfBox e = extra[i];
+                        int hit = 0;
+                        for (int j = 0; j < npu_n; ++j) {
+                            Z8PbfBox a = p->view.boxes[j];
+                            if (e.x < a.x + a.w && a.x < e.x + e.w && e.y < a.y + a.h && a.y < e.y + e.h) {
+                                hit = 1;
+                                break;
+                            }
+                        }
+                        if (!hit) {
+                            if (e.w >= 108 && e.h >= 108) {
+                                if (dropped_fp == 0) {
+                                    uint32_t bx = (e.x > 0) ? ((uint32_t)e.x >> 2u) : 0u;
+                                    uint32_t by = (e.y > 0) ? ((uint32_t)e.y >> 2u) : 0u;
+                                    uint32_t bw = (e.w > 0) ? ((uint32_t)e.w >> 2u) : 0u;
+                                    uint32_t bh = (e.h > 0) ? ((uint32_t)e.h >> 2u) : 0u;
+                                    if (bx > 255u) bx = 255u; if (by > 255u) by = 255u;
+                                    if (bw > 255u) bw = 255u; if (bh > 255u) bh = 255u;
+                                    first_fp_box = bx | (by << 8u) | (bw << 16u) | (bh << 24u);
+                                }
+                                dropped_fp++;
+                            }
+                            continue;
+                        }
+                        if (n < 8) p->view.boxes[n++] = e;
+                    }
+                    if (dropped_fp > 0) {
+                        z8_diag_ev(Z8_DIAG_EV_HEAL_HAAR_FP, (uint16_t)(p->request_seq & 0xFFFFu),
+                                   (((uint32_t)npu_n & 0xFFFFu) << 16u) | ((uint32_t)cpu_n & 0xFFFFu),
+                                   (uint32_t)dropped_fp, first_fp_box);
+                    }
+                } else {
+                    n = cpu_n;
+                    for (int i = 0; i < n && i < 8; ++i) p->view.boxes[i] = extra[i];
+                }
+            } else {
+                cpu_n = z8_pbface_detect(&p->view.image, p->view.boxes, 8u);
+                n = cpu_n;
+            }
+            z8_diag_record_shoot_det(p->request_seq, (uint32_t)(npu_n > 0 ? npu_n : 0),
+                                     (uint32_t)(cpu_n > 0 ? cpu_n : 0), (uint32_t)dropped_fp,
+                                     (uint32_t)tier, p->view.boxes, (uint32_t)(n > 0 ? n : 0));
         }
+        z8_diag_breadcrumb(Z8_DIAG_LANE_PB_DECODE, 0u, p->request_seq);
         z8_p0_direct_on_decoded(p,ok,n,tier,dms,r->pixels?(r->pixels+1048576):(uint8_t *)0,now_us());
     }
     return 1;
 }
-static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
+static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r, uint32_t *diag_tok) {
     if (pb_direct_shoot_work(r)) return 1;
     Z8Pbf *p=(Z8Pbf *)(r+1);
     uint32_t id=0,ep=LOAD(&r->media_epoch),key=LOAD(&r->key_epoch);
@@ -578,13 +635,17 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
     if(!r->pixels){PBF_SET(p->available,0);z8_pbf_advance(p,0,ep,key,now_us());hide(r);return 1;}
     if(action>=2) {
         PBF_SET(p->armed,0);
-        int ok=0,n=0;
+        int ok=0,n=0,npu_n=0;
         uint32_t current_id=0;
+        uint64_t dec_t0=now_us();
+        z8_diag_breadcrumb(Z8_DIAG_LANE_PB_DECODE, 2u, p->request_seq);
         if(pb_io_enter(r)) {
             ok=action==3 ? z8_pbface_roi(id,r->pixels+1572864,460800,&p->view.image,
                  p->view.rect,p->overview.image.w,p->overview.image.h) : z8_pbface_read(id,r->pixels+1048576,460800,&p->view.image);
             pb_io_leave();
         }
+        uint64_t dec_dt=now_us()-dec_t0;
+        uint32_t dec_ms=(dec_dt<UINT64_C(65535000))?(uint32_t)(dec_dt/1000u):65535u;
         if(ok && !PBF_GET(p->cancel) && PBF_GET(p->event)!=PBK_BACK) {
             if(p->view.fixed) {
                 /* Strict HD square detection: feed exact candidate count n & boxes[0..n-1] to p0_hd_strict_box_precheck. */
@@ -599,7 +660,7 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
                     n=people_run(&p->people,im,p->view.boxes);
                     pb_io_leave();
                 }
-                int npu_n=n;
+                npu_n=n;
                 /* Rescue missed profiles and offline IPU sessions. Neither
                  * source bypasses the same pre-display landmark check. */
                 if(n<8){
@@ -629,7 +690,18 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
             z8_pbf_advance(p,0,ep,key,now_us());hide(r);return 1;
         }
         if(PBF_GET(p->event)==PBK_BACK){PBF_SET(p->event,0);ok=-1;}
+        z8_diag_ev_enr_detect(0u, p->request_seq, p->view.image.w, p->view.image.h, dec_ms,
+                              (uint32_t)(npu_n > 0 ? npu_n : 0),
+                              (uint32_t)(n > npu_n ? (n - npu_n) : 0),
+                              p->view.boxes, ((uint32_t)(ok > 0 ? 1u : 0u)) | ((uint32_t)action << 8u));
+        z8_diag_breadcrumb(Z8_DIAG_LANE_PB_DECODE, 0u, p->request_seq);
         z8_pbf_finish(p,ok,n);
+    }
+    if (p->view.phase == PBF_ERROR) {
+        uint32_t dtok = z8_diag_ui_refresh_token(now_us());
+        if (dtok != *diag_tok) { *diag_tok = dtok; p->dirty = 1u; }
+    } else {
+        *diag_tok = 0xFFFFFFFFu;
     }
     if(p->dirty && ready_to_write(r,key)){
         r->current_id=id;
@@ -650,12 +722,19 @@ static __attribute__((noinline,minsize)) int pb_face_work(PbRuntime *r) {
 }
 
 static void worker(void *arg){
- PbRuntime*r=arg;r->started=1;uint32_t lastkey=LOAD(&r->key_epoch),lastid=0,last_mux=__atomic_load_n(PB_MUX_SEQ,__ATOMIC_ACQUIRE);uint64_t nb2_idle=0;int buf_tried=0;
+ PbRuntime*r=arg;r->started=1;uint32_t lastkey=LOAD(&r->key_epoch),lastid=0,last_mux=__atomic_load_n(PB_MUX_SEQ,__ATOMIC_ACQUIRE),diag_tok=0xFFFFFFFFu;uint64_t nb2_idle=0,c2_wd_last=0;int buf_tried=0;
  for(;;){
   r->polls++;
+  if (!pb_standby_paused(r) && __atomic_load_n(PB_IO_INFLIGHT, __ATOMIC_ACQUIRE) == 0u) {
+   uint64_t wn = now_us();
+   if (wn >= c2_wd_last + UINT64_C(1000000)) {
+    c2_wd_last = wn;
+    z8_diag_pb_check_cpu2_stall(wn);
+   }
+  }
   PbPeopleJob *people=&((Z8Pbf *)(r+1))->people;
   if(people->work && people_reap(people))people_free(people);
-  if(pb_face_work(r)){lastid=0;lastkey=LOAD(&r->key_epoch);yield();continue;}
+  if(pb_face_work(r,&diag_tok)){lastid=0;lastkey=LOAD(&r->key_epoch);yield();continue;}
   if(!pb_livephoto_loaded()){
    hide(r);r->current_id=0;STORE(&r->cache_valid,0);STORE(&r->start_request,0);
    STORE(&r->ui_leaving,0);STORE(&r->neg_cached_epoch,0);lastid=0;

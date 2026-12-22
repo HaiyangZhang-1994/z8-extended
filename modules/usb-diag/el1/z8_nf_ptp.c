@@ -1,21 +1,33 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Nikon Z8 C3.11 Standalone Pure-EL1 Read-Only USB PTP Diagnostic Responder.
+ * Copyright (c) 2026 YCX81 (z8-extended)
  *
- * Linked into .ext_menu (0x401B0000..0x401E2000).
+ * Nikon Z8 C 3.11 Pure-EL1 USB PTP Debug & Bulk Responder.
+ *
  * Hard invariants:
- *   - 0 FP / 0 SIMD / 0 Q-spills (-mgeneral-regs-only)
+ *   - 0 FP / 0 SIMD / 0 Q-spills (-mgeneral-regs-only -mstrict-align)
  *   - 0 writable .data / .bss globals
- *   - 0 Split LL/SC (-mno-outline-atomics)
- *   - 0 tlbi / at / eret
- *   - Strictly READ-ONLY: RAM write, Linux bridge, RTOS shell/call all rejected.
+ *   - 0 tlbi / at / eret / ttbr
+ *   - Arbitrary raw RAM write (RTOS_MONITOR subop 3), AT translate, Linux bridge,
+ *     and RTOS shell/call are ALWAYS rejected.
  *   - 0 bytes allocated under No-Card / SAFE.FLAG Safe Bypass.
  */
 #include "z8_nf_ptp.h"
 #include "z8_nf_shared.h"
-#include <string.h>
-
-#ifndef V71R7_HOST_TEST
+#ifndef Z8_USB_DEBUG_HOST_TEST
 #include "fx_registry.h"
+#endif
+#ifndef Z8_USB_DEBUG_READ_ONLY
+#include "z8_hil_ctrl.h"
+#endif
+#ifdef Z8_USB_DEBUG_HOST_TEST
+#include <string.h>
+#else
+extern void *memcpy(void *dst, const void *src, size_t n);
+extern void *memset(void *dst, int c, size_t n);
+extern int   memcmp(const void *a, const void *b, size_t n);
+#endif
+
+#ifndef Z8_USB_DEBUG_HOST_TEST
 #define FN(addr, type) ((type)(uintptr_t)UINT64_C(addr))
 #define ROM_HEAP_ALLOC          FN(0x40d2c408, void *(*)(uint32_t, uint32_t))
 #define ROM_HEAP_FREE           FN(0x40d2c448, void (*)(void *))
@@ -35,7 +47,7 @@ extern uint32_t                 z8_nf_ptp_original_operations(uint8_t *out, uint
                                                               const uint8_t *operations);
 #else
 static Z8NfPtpHostReadFn g_host_reader = NULL;
-static uint32_t          g_host_build_id = UINT32_C(0x01000023);
+static uint32_t          g_host_build_id = UINT32_C(0x01031200);
 static int               g_host_active = 1;
 
 void z8_nf_ptp_host_set_hooks(Z8NfPtpHostReadFn reader, uint32_t build_id, int active) {
@@ -46,7 +58,7 @@ void z8_nf_ptp_host_set_hooks(Z8NfPtpHostReadFn reader, uint32_t build_id, int a
 #endif
 
 /* ============================================================================
- * 1. Pure Little-Endian & CRC32 Helpers
+ * 1. Pure Little-Endian & IEEE CRC32 Helpers
  * ============================================================================ */
 uint32_t z8_nf_ptp_get32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) |
@@ -92,16 +104,16 @@ static void copy_cstr(uint8_t *out, const char *text, uint32_t cap) {
  * 2. Strict Read-Only Address Bounds & Build Identity Tags (pure .rodata)
  * ============================================================================ */
 static const uint8_t k_tag_app[32] = {
-    'Z','8','-','P','u','r','e','E','L','1','-','R','O','-','U','S',
-    'B','-','D','i','a','g','-','A','p','p','-','r','2','3',0x01,0x23
+    'Z','8','-','E','x','t','e','n','d','e','d','-','P','u','r','e',
+    '-','E','L','1','-','U','S','B','-','H','I','L',0x00,0x00,0x01,0x00
 };
 static const uint8_t k_tag_target[32] = {
-    'Z','8','-','C','3','1','1','-','N','o','F','e','n','-','T','a',
-    'r','g','e','t','-','0','4','0','8','p','0','-','R','O',0x04,0x08
+    'Z','8','-','C','3','1','1','-','U','S','B','-','D','i','a','g',
+    '-','H','I','L','-','F','a','u','l','t','B','B',0x00,0x00,0x03,0x11
 };
 static const uint8_t k_tag_build[32] = {
-    'Z','8','-','V','7','1','r','7','r','2','3','-','N','o','F','e',
-    'n','-','W','i','n','L','a','b','-','R','O','D','i','a','g',0x23
+    'z','8','-','e','x','t','e','n','d','e','d','-','G','P','L','3',
+    '-','P','u','r','e','E','L','1','-','D','I','A','G',0x00,0x01,0x00
 };
 
 int z8_nf_ptp_read_allowed(uint64_t address, uint32_t count) {
@@ -121,8 +133,23 @@ int z8_nf_ptp_read_allowed(uint64_t address, uint32_t count) {
     return 0;
 }
 
+int z8_nf_ptp_read_allowed_bulk(uint64_t address, uint32_t count) {
+    if (count == 0u || count > NF_PTP_BULK_MAX) return 0;
+    if (address >= UINT64_C(0xA00000000) &&
+        (uint64_t)count <= UINT64_C(0x40000000) &&
+        address <= UINT64_C(0xA40000000) - (uint64_t)count) {
+        return 1;
+    }
+    if (address >= UINT64_C(0x40000000) &&
+        (uint64_t)count <= UINT64_C(0x10000000) &&
+        address <= UINT64_C(0x50000000) - (uint64_t)count) {
+        return 1;
+    }
+    return 0;
+}
+
 static uint32_t read_build_id(void) {
-#ifdef V71R7_HOST_TEST
+#ifdef Z8_USB_DEBUG_HOST_TEST
     return g_host_build_id;
 #else
     return *ROM_BUILD_ID_PTR;
@@ -227,10 +254,10 @@ uint32_t z8_nf_ptp_hello(Z8NfPtp *p, uint8_t out[64]) {
         z8_nf_ptp_put64(out + 8u, p->session);
         z8_nf_ptp_put32(out + 16u, NF_PTP_PAYLOAD);
         z8_nf_ptp_put32(out + 20u, NF_PTP_CAPS);
-        z8_nf_ptp_put32(out + 24u, 311u); /* C 3.11 base ROM memory map */
-        z8_nf_ptp_put32(out + 28u, 1u);   /* 1 retained job */
-        z8_nf_ptp_put32(out + 32u, 0u);   /* NO Linux backend */
-        z8_nf_ptp_put32(out + 36u, NF_PTP_FLAG_CONTROL); /* Read-only (bit0=0), job control (bit2=1) */
+        z8_nf_ptp_put32(out + 24u, 311u);
+        z8_nf_ptp_put32(out + 28u, 1u);
+        z8_nf_ptp_put32(out + 32u, 0u);
+        z8_nf_ptp_put32(out + 36u, NF_PTP_FLAG_CONTROL);
         copy_cstr(out + 40u, "Nikon Z8", 24u);
     }
     ptp_unlock(p);
@@ -347,15 +374,21 @@ uint32_t z8_nf_ptp_extend_operations(uint8_t *out, uint32_t capacity,
     if (!out || !in || input_bytes < 4u) return 0u;
     uint32_t count = z8_nf_ptp_get32(in);
     if (count > (input_bytes - 4u) / 2u) return 0u;
-    uint32_t missing = 15u;
+    uint32_t missing = (1u << NF_PTP_OP_COUNT) - 1u;
+#ifdef Z8_USB_DEBUG_READ_ONLY
+    /* In read-only builds, do not advertise 0x95E4 BULK_WRITE */
+    missing &= ~(1u << (NF_PTP_BULK_WRITE - NF_PTP_HELLO));
+#endif
     for (uint32_t i = 0u; i < count; ++i) {
         uint32_t op = (uint32_t)in[4u + i * 2u] | ((uint32_t)in[5u + i * 2u] << 8u);
-        if (op >= NF_PTP_HELLO && op <= NF_PTP_CONTROL) {
+        if (op >= NF_PTP_HELLO && op <= NF_PTP_OP_LAST) {
             missing &= ~(1u << (op - NF_PTP_HELLO));
         }
     }
-    uint32_t extra = (missing & 1u) + ((missing >> 1u) & 1u) +
-                     ((missing >> 2u) & 1u) + ((missing >> 3u) & 1u);
+    uint32_t extra = 0u;
+    for (uint32_t i = 0u; i < NF_PTP_OP_COUNT; ++i) {
+        extra += (missing >> i) & 1u;
+    }
     if (count > (UINT32_MAX - 4u) / 2u - extra) return 0u;
     uint32_t original = 4u + count * 2u;
     uint32_t total = original + extra * 2u;
@@ -371,7 +404,7 @@ uint32_t z8_nf_ptp_extend_operations(uint8_t *out, uint32_t capacity,
     }
     if (out != in) memcpy(out, in, original);
     uint32_t at = original;
-    for (uint32_t i = 0u; i < 4u; ++i) {
+    for (uint32_t i = 0u; i < NF_PTP_OP_COUNT; ++i) {
         if (missing & (1u << i)) {
             uint32_t op = NF_PTP_HELLO + i;
             out[at++] = (uint8_t)op;
@@ -383,7 +416,113 @@ uint32_t z8_nf_ptp_extend_operations(uint8_t *out, uint32_t capacity,
 }
 
 /* ============================================================================
- * 4. Strictly Read-Only Diagnostic Backend (Runs ONLY on Worker Thread)
+ * 3b. High-Speed USB 3.2 Bulk Write (0x95E4) & Read-Only Bulk Read (0x95E5)
+ * ============================================================================ */
+uint32_t z8_nf_ptp_bulk_write(Z8NfPtp *p, uint64_t session, uint32_t offset,
+                              uint32_t chunk_len, uint32_t expected_crc,
+                              const uint8_t *data) {
+    if (!p || !data || chunk_len == 0u || chunk_len > NF_PTP_BULK_MAX) {
+        return NF_PTP_ARGUMENT;
+    }
+    if (!ptp_trylock(p)) return NF_PTP_BUSY;
+    uint32_t r = sync_gate(p);
+    uint32_t gen = p->observed_generation;
+    if (r == NF_PTP_OK && (!session || !p->session || session != p->session)) {
+        r = NF_PTP_STALE;
+    }
+    if (r == NF_PTP_OK && !z8_nf_ptp_active()) {
+        r = NF_PTP_CLOSED;
+    }
+    if (r != NF_PTP_OK && p->rejected != UINT32_MAX) ++p->rejected;
+    ptp_unlock(p);
+    if (r != NF_PTP_OK) return r;
+
+#ifndef Z8_USB_DEBUG_READ_ONLY
+    r = z8_hil_bulk_append(offset, chunk_len, data, expected_crc);
+#else
+    (void)offset;
+    (void)chunk_len;
+    (void)expected_crc;
+    (void)data;
+    r = NF_PTP_UNSUPPORTED;
+#endif
+    if (atomic_load_explicit(&p->generation, memory_order_acquire) != gen ||
+        !atomic_load_explicit(&p->enabled, memory_order_acquire)) {
+        return NF_PTP_STALE;
+    }
+    if (ptp_trylock(p)) {
+        if (r == NF_PTP_OK) {
+            if (p->executions != UINT32_MAX) ++p->executions;
+        } else if (p->rejected != UINT32_MAX) {
+            ++p->rejected;
+        }
+        ptp_unlock(p);
+    }
+    return r;
+}
+
+uint32_t z8_nf_ptp_bulk_read(Z8NfPtp *p, uint64_t session, uint64_t address,
+                             uint32_t count, uint8_t *out, uint32_t capacity,
+                             uint32_t *bytes) {
+    if (bytes) *bytes = 0u;
+    if (!p || !out || !bytes || count == 0u || count > capacity ||
+        !z8_nf_ptp_read_allowed_bulk(address, count)) {
+        return NF_PTP_ARGUMENT;
+    }
+    if (!ptp_trylock(p)) return NF_PTP_BUSY;
+    uint32_t r = sync_gate(p);
+    uint32_t gen = p->observed_generation;
+    if (r == NF_PTP_OK && (!session || !p->session || session != p->session)) {
+        r = NF_PTP_STALE;
+    }
+    if (r == NF_PTP_OK && !z8_nf_ptp_active()) {
+        r = NF_PTP_CLOSED;
+    }
+    if (r != NF_PTP_OK && p->rejected != UINT32_MAX) ++p->rejected;
+    ptp_unlock(p);
+    if (r != NF_PTP_OK) return r;
+
+#ifdef Z8_USB_DEBUG_HOST_TEST
+    if (!g_host_reader || !g_host_reader(address, count, out)) return NF_PTP_ARGUMENT;
+#else
+    uintptr_t sa = (uintptr_t)address;
+    uintptr_t da = (uintptr_t)out;
+    uint32_t rem = count;
+    if (((sa | da) & 7u) == 0u) {
+        const volatile uint64_t *s64 = (const volatile uint64_t *)sa;
+        uint64_t *d64 = (uint64_t *)da;
+        uint32_t q = rem >> 3u;
+        for (uint32_t i = 0u; i < q; ++i) d64[i] = s64[i];
+        sa += (uintptr_t)(q << 3u);
+        da += (uintptr_t)(q << 3u);
+        rem &= 7u;
+    } else if (((sa | da) & 3u) == 0u) {
+        const volatile uint32_t *s32 = (const volatile uint32_t *)sa;
+        uint32_t *d32 = (uint32_t *)da;
+        uint32_t w = rem >> 2u;
+        for (uint32_t i = 0u; i < w; ++i) d32[i] = s32[i];
+        sa += (uintptr_t)(w << 2u);
+        da += (uintptr_t)(w << 2u);
+        rem &= 3u;
+    }
+    const volatile uint8_t *s8 = (const volatile uint8_t *)sa;
+    uint8_t *d8 = (uint8_t *)da;
+    for (uint32_t i = 0u; i < rem; ++i) d8[i] = s8[i];
+#endif
+    if (atomic_load_explicit(&p->generation, memory_order_acquire) != gen ||
+        !atomic_load_explicit(&p->enabled, memory_order_acquire)) {
+        return NF_PTP_STALE;
+    }
+    *bytes = count;
+    if (ptp_trylock(p)) {
+        if (p->executions != UINT32_MAX) ++p->executions;
+        ptp_unlock(p);
+    }
+    return NF_PTP_OK;
+}
+
+/* ============================================================================
+ * 4. Strictly Read-Only Diagnostic Backend + Optional HIL Dispatch
  * ============================================================================ */
 static uint32_t handle_identity(const uint8_t *in, uint32_t bytes,
                                 uint8_t *out, uint32_t *count) {
@@ -394,15 +533,15 @@ static uint32_t handle_identity(const uint8_t *in, uint32_t bytes,
     }
     memset(out, 0, NF_PTP_IDENTITY_BYTES);
     memcpy(out, "FXI1", 4u);
-    z8_nf_ptp_put32(out + 4u, 1u);                     /* schema version */
-    z8_nf_ptp_put32(out + 8u, NF_PTP_IDENTITY_BYTES);  /* size */
-    z8_nf_ptp_put32(out + 12u, NF_PTP_VERSION);        /* protocol 2 */
-    z8_nf_ptp_put32(out + 16u, 1u);                    /* service ABI */
-    z8_nf_ptp_put32(out + 20u, 1u);                    /* platform ABI */
-    z8_nf_ptp_put32(out + 24u, 1u);                    /* kind 1 */
-    z8_nf_ptp_put32(out + 28u, NF_PTP_CAPS);           /* capabilities */
-    z8_nf_ptp_put32(out + 32u, 311u);                  /* C 3.11 ROM base */
-    z8_nf_ptp_put32(out + 36u, 1u);                    /* module ABI */
+    z8_nf_ptp_put32(out + 4u, 1u);
+    z8_nf_ptp_put32(out + 8u, NF_PTP_IDENTITY_BYTES);
+    z8_nf_ptp_put32(out + 12u, NF_PTP_VERSION);
+    z8_nf_ptp_put32(out + 16u, 1u);
+    z8_nf_ptp_put32(out + 20u, 1u);
+    z8_nf_ptp_put32(out + 24u, 1u);
+    z8_nf_ptp_put32(out + 28u, NF_PTP_CAPS);
+    z8_nf_ptp_put32(out + 32u, 311u);
+    z8_nf_ptp_put32(out + 36u, 1u);
     z8_nf_ptp_put32(out + 40u, NF_PTP_FLAG_BUILD_ID | NF_PTP_FLAG_CONTROL);
     memcpy(out + 64u, k_tag_app, 32u);
     memcpy(out + 96u, k_tag_target, 32u);
@@ -425,7 +564,7 @@ static uint32_t handle_rtos_monitor_ro(const uint8_t *in, uint32_t bytes,
     if (subop == 0u) {
         if (bytes != 0u || *count < 96u) return NF_PTP_ARGUMENT;
         uint64_t regs[10];
-#if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
+#if defined(__aarch64__) && !defined(Z8_USB_DEBUG_HOST_TEST)
         __asm__ volatile(
             "mrs %0, CurrentEL\n\t"
             "mrs %1, daif\n\t"
@@ -447,7 +586,7 @@ static uint32_t handle_rtos_monitor_ro(const uint8_t *in, uint32_t bytes,
         memset(out, 0, 96u);
         memcpy(out, "FXT1", 4u);
         z8_nf_ptp_put32(out + 4u, 1u);
-        z8_nf_ptp_put32(out + 8u, 1u); /* bit0=read-only monitor ONLY (no write/shell/call) */
+        z8_nf_ptp_put32(out + 8u, 1u); /* bit0=read-only monitor ONLY */
         for (uint32_t i = 0u; i < 10u; ++i) {
             z8_nf_ptp_put64(out + 16u + i * 8u, regs[i]);
         }
@@ -463,7 +602,7 @@ static uint32_t handle_rtos_monitor_ro(const uint8_t *in, uint32_t bytes,
         if (n > *count || !z8_nf_ptp_read_allowed(address, n)) {
             return NF_PTP_ARGUMENT;
         }
-#ifdef V71R7_HOST_TEST
+#ifdef Z8_USB_DEBUG_HOST_TEST
         if (!g_host_reader || !g_host_reader(address, n, out)) return NF_PTP_ARGUMENT;
 #else
         const volatile uint8_t *src = (const volatile uint8_t *)(uintptr_t)address;
@@ -479,9 +618,9 @@ static uint32_t handle_rtos_monitor_ro(const uint8_t *in, uint32_t bytes,
     return NF_PTP_UNSUPPORTED;
 }
 
-static uint32_t execute_backend_ro(const Z8NfPtp *p, uint16_t op,
-                                   const uint8_t *in, uint32_t bytes,
-                                   uint8_t *out, uint32_t *count) {
+static uint32_t execute_backend(const Z8NfPtp *p, uint16_t op,
+                                const uint8_t *in, uint32_t bytes,
+                                uint8_t *out, uint32_t *count) {
     if (op == NF_PTP_OP_IDENTITY) {
         return handle_identity(in, bytes, out, count);
     }
@@ -511,7 +650,11 @@ static uint32_t execute_backend_ro(const Z8NfPtp *p, uint16_t op,
         *count = 32u;
         return NF_PTP_OK;
     }
-    /* Linux bridge (6), write/control opcodes, and all other ops strictly rejected. */
+#ifndef Z8_USB_DEBUG_READ_ONLY
+    if (op == NF_PTP_OP_HIL_CTRL) {
+        return z8_hil_ptp_handle(in, bytes, out, count);
+    }
+#endif
     return NF_PTP_UNSUPPORTED;
 }
 
@@ -561,8 +704,8 @@ uint32_t z8_nf_ptp_poll_state(Z8NfPtp *p) {
     memset(p->work_out, 0, sizeof(p->work_out));
     uint16_t op = (uint16_t)((uint16_t)p->work_in[6] | ((uint16_t)p->work_in[7] << 8u));
     uint32_t n = NF_PTP_PAYLOAD;
-    r = execute_backend_ro(p, op, p->work_in + NF_PTP_HEADER,
-                           bytes - NF_PTP_HEADER, p->work_out + NF_PTP_HEADER, &n);
+    r = execute_backend(p, op, p->work_in + NF_PTP_HEADER,
+                        bytes - NF_PTP_HEADER, p->work_out + NF_PTP_HEADER, &n);
     if (n > NF_PTP_PAYLOAD) {
         r = NF_PTP_INTEGRITY;
         n = 0u;
@@ -588,10 +731,10 @@ uint32_t z8_nf_ptp_poll_state(Z8NfPtp *p) {
 }
 
 /* ============================================================================
- * 5. Bare-Metal Z8 C3.11 Lifecycle & Native PTP Dispatcher Hooks
+ * 5. Bare-Metal Z8 C 3.11 Lifecycle & Native PTP Dispatcher Hooks
  * ============================================================================ */
 int z8_nf_ptp_active(void) {
-#ifdef V71R7_HOST_TEST
+#ifdef Z8_USB_DEBUG_HOST_TEST
     return g_host_active ? 1 : 0;
 #else
     const volatile Z8NfControlState *c = z8_nf_ctrl();
@@ -606,10 +749,10 @@ int z8_nf_ptp_active(void) {
 #endif
 }
 
-#ifndef V71R7_HOST_TEST
+#ifndef Z8_USB_DEBUG_HOST_TEST
 
 static Z8NfPtp *ptp_state_get(int create) {
-    FxRegistry *g = fx_registry((uintptr_t *)(uintptr_t)Z8_NF_REGISTRY_ROOT_VA, 0);
+    FxRegistry *g = fx_registry((uintptr_t *)(uintptr_t)Z8_NF_REGISTRY_ROOT_VA, create);
     if (!g) return NULL;
     uintptr_t raw = __atomic_load_n(&g->spare[2], __ATOMIC_ACQUIRE);
     if (fx_registry_ram(raw, sizeof(Z8NfPtp))) {
@@ -688,9 +831,21 @@ static uint32_t ptp_buffer(const Z8NfPtpDescriptor *d, const uint8_t *q,
     return (*out && *bytes == NF_PTP_FRAME) ? 1u : 0u;
 }
 
+static uint32_t ptp_buffer_bulk(const Z8NfPtpDescriptor *d, const uint8_t *q,
+                                uint8_t **out, uint32_t *bytes) {
+    (void)d;
+    (void)q;
+    *out = ROM_PTP_PAYLOAD();
+    uint32_t cap = ROM_PTP_CAPACITY();
+    *bytes = (cap < NF_PTP_BULK_MAX) ? cap : NF_PTP_BULK_MAX;
+    return (*out && *bytes >= NF_PTP_FRAME) ? 1u : 0u;
+}
+
 static uint32_t ptp_preflight(const Z8NfPtpDescriptor *d, const uint8_t *q) {
     uint32_t mode = (d->direction == 1u) ? 2u : 0u;
-    uint32_t expected = (d->opcode == NF_PTP_FETCH) ? 32u :
+    uint32_t expected = (d->opcode == NF_PTP_FETCH ||
+                         d->opcode == NF_PTP_BULK_WRITE ||
+                         d->opcode == NF_PTP_BULK_READ) ? 32u :
                         (d->opcode == NF_PTP_CONTROL) ? 28u : 12u;
     if (z8_nf_ptp_get32(q) != expected || rd_u16(q + 4u) != 1u ||
         rd_u16(q + 6u) != d->opcode) {
@@ -710,6 +865,26 @@ static uint32_t ptp_execute(const Z8NfPtpDescriptor *d, const uint8_t *q) {
     }
     uint32_t r = NF_PTP_UNSUPPORTED;
     uint32_t n = 0u;
+    if (d->opcode == NF_PTP_BULK_WRITE) {
+        const uint8_t *incoming = ROM_PTP_INCOMING();
+        if (!incoming) return ptp_send_response(q, 0x2007u, 0u);
+        uint32_t total = z8_nf_ptp_get32(incoming);
+        uint32_t chunk_len = z8_nf_ptp_get32(q + 24u);
+        uint32_t max_cap = (cap < NF_PTP_BULK_MAX) ? cap : NF_PTP_BULK_MAX;
+        if (chunk_len == 0u || chunk_len > max_cap ||
+            total != 12u + chunk_len ||
+            rd_u16(incoming + 4u) != 2u || rd_u16(incoming + 6u) != d->opcode ||
+            z8_nf_ptp_get32(incoming + 8u) != z8_nf_ptp_get32(q + 8u)) {
+            return ptp_send_response(q, 0x201du, 0u);
+        }
+        r = z8_nf_ptp_bulk_write(p, z8_nf_ptp_get64(q + 12u),
+                                 z8_nf_ptp_get32(q + 20u),
+                                 chunk_len,
+                                 z8_nf_ptp_get32(q + 28u),
+                                 payload);
+        uint32_t code = (r == NF_PTP_INTEGRITY) ? 0x2007u : ptp_map_error(r);
+        return ptp_send_response(q, code, 0u);
+    }
     if (d->opcode == NF_PTP_SUBMIT) {
         const uint8_t *incoming = ROM_PTP_INCOMING();
         if (!incoming) return ptp_send_response(q, 0x2007u, 0u);
@@ -721,7 +896,13 @@ static uint32_t ptp_execute(const Z8NfPtpDescriptor *d, const uint8_t *q) {
         }
         r = z8_nf_ptp_submit(p, payload, total - 12u);
         if (r == NF_PTP_OK && z8_nf_ptp_active()) {
-            (void)z8_nf_ptp_poll_state(p);
+            uint16_t op = rd_u16(payload + 6u);
+            int fast_inline = (op != NF_PTP_OP_HIL_CTRL) ||
+                              ((total - 12u) >= (NF_PTP_HEADER + 8u) &&
+                               z8_nf_ptp_get32(payload + NF_PTP_HEADER + 4u) != 11u);
+            if (fast_inline) {
+                (void)z8_nf_ptp_poll_state(p);
+            }
         }
         return ptp_send_response(q, ptp_map_error(r), 0u);
     }
@@ -733,6 +914,12 @@ static uint32_t ptp_execute(const Z8NfPtpDescriptor *d, const uint8_t *q) {
                               z8_nf_ptp_get32(q + 20u),
                               z8_nf_ptp_get32(q + 24u), payload);
         n = NF_PTP_CONTROL_BYTES;
+    } else if (d->opcode == NF_PTP_BULK_READ) {
+        uint32_t max_cap = (cap < NF_PTP_BULK_MAX) ? cap : NF_PTP_BULK_MAX;
+        r = z8_nf_ptp_bulk_read(p, z8_nf_ptp_get64(q + 12u),
+                                z8_nf_ptp_get64(q + 20u),
+                                z8_nf_ptp_get32(q + 28u),
+                                payload, max_cap, &n);
     } else {
         uint32_t maximum = z8_nf_ptp_get32(q + 28u);
         r = z8_nf_ptp_fetch(p, z8_nf_ptp_get64(q + 12u),
@@ -741,19 +928,22 @@ static uint32_t ptp_execute(const Z8NfPtpDescriptor *d, const uint8_t *q) {
                             payload, maximum, &n);
     }
     if (r != NF_PTP_OK) return ptp_send_response(q, ptp_map_error(r), 2u);
-    uint32_t sent = ROM_PTP_SEND(q, payload, n, 1000u);
+    uint32_t send_ms = (d->opcode == NF_PTP_BULK_READ) ? 5000u : 1000u;
+    uint32_t sent = ROM_PTP_SEND(q, payload, n, send_ms);
     return ptp_send_response(q, (sent & 1u) ? 0x2001u : 0x2007u, (sent & 1u) ? 0u : 1u);
 }
 
-static const Z8NfPtpDescriptor k_ptp_rows[4] = {
-    { NF_PTP_HELLO,   1u, 0u, 0u, 0u, NULL,       ptp_preflight, ptp_execute, NULL },
-    { NF_PTP_SUBMIT,  2u, 0u, 0u, 0u, ptp_buffer, ptp_preflight, ptp_execute, NULL },
-    { NF_PTP_FETCH,   1u, 0u, 0u, 0u, NULL,       ptp_preflight, ptp_execute, NULL },
-    { NF_PTP_CONTROL, 1u, 0u, 0u, 0u, NULL,       ptp_preflight, ptp_execute, NULL },
+static const Z8NfPtpDescriptor k_ptp_rows[6] = {
+    { NF_PTP_HELLO,      1u, 0u, 0u, 0u, NULL,            ptp_preflight, ptp_execute, NULL },
+    { NF_PTP_SUBMIT,     2u, 0u, 0u, 0u, ptp_buffer,      ptp_preflight, ptp_execute, NULL },
+    { NF_PTP_FETCH,      1u, 0u, 0u, 0u, NULL,            ptp_preflight, ptp_execute, NULL },
+    { NF_PTP_CONTROL,    1u, 0u, 0u, 0u, NULL,            ptp_preflight, ptp_execute, NULL },
+    { NF_PTP_BULK_WRITE, 2u, 0u, 0u, 0u, ptp_buffer_bulk, ptp_preflight, ptp_execute, NULL },
+    { NF_PTP_BULK_READ,  1u, 0u, 0u, 0u, NULL,            ptp_preflight, ptp_execute, NULL },
 };
 
 const Z8NfPtpDescriptor *z8_nf_ptp_lookup(uint32_t opcode) {
-    if (opcode >= NF_PTP_HELLO && opcode <= NF_PTP_CONTROL) {
+    if (opcode >= NF_PTP_HELLO && opcode <= NF_PTP_BULK_READ) {
         return &k_ptp_rows[opcode - NF_PTP_HELLO];
     }
     return z8_nf_ptp_original_lookup(opcode);
@@ -778,4 +968,4 @@ uint32_t z8_nf_ptp_operations(uint8_t *out, uint32_t capacity, const uint8_t *op
     return z8_nf_ptp_original_operations(out, capacity, operations);
 }
 
-#endif /* !V71R7_HOST_TEST */
+#endif /* !Z8_USB_DEBUG_HOST_TEST */

@@ -26,6 +26,7 @@
 #include "z8_l2_ring_trace_abi.h"
 #include "z8_allinone_probe.h"
 #include "z8_ai_ui_abi.h"
+#include "z8_diag_d1.h"
 #ifndef Z8_AI_HUB_HOST_TEST
 #include "z8_xm6_c2_probe.h"
 #include "z8_faceprio_worker.h"
@@ -1061,10 +1062,43 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
 void z8_allinone_ensure_face_models_queued(char drive_letter) {
     z8_allinone_ensure_init();
     volatile Z8AiHubState *hub = aio_hub();
-    if (hub->magic != Z8_AI_HUB_MAGIC || hub->safe_rollback_latched != 0u) {
+    if (hub->magic != Z8_AI_HUB_MAGIC) {
         return;
     }
     const z8_ai_loader_ops_t *lops = aio_loader_ops();
+#ifndef Z8_AI_HUB_HOST_TEST
+    /* Phase 1.1 Bug 1A / H7 self-heal: if safe_rollback_latched is stuck at 1 while loader is IDLE,
+     * no slot is rolling back, and neither safe_bypass nor standby_quiesce is active, clear latch! */
+    if (hub->safe_rollback_latched != 0u && !z8_diag_no_heal_req() &&
+        !z8_nf_is_safe_bypass() &&
+        __atomic_load_n((const volatile uint32_t *)(uintptr_t)Z8_AI_STANDBY_QUIESCE_VA, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) == Z8_AI_LDR_IDLE) {
+        int any_rb = 0;
+        for (uint32_t i = 0u; i < (uint32_t)Z8_AI_SLOT_LEGACY_COUNT; ++i) {
+            if (hub->slots[i].state == Z8_AI_SLOT_ROLLING_BACK || hub->slots[i].rollback_pending != 0u) {
+                any_rb = 1;
+                break;
+            }
+        }
+        const volatile Z8AiExtSlotsState *ext = (const volatile Z8AiExtSlotsState *)(uintptr_t)Z8_AI_EXT_SLOTS_VA;
+        if (!any_rb && __atomic_load_n(&ext->magic, __ATOMIC_ACQUIRE) == Z8_AI_EXT_SLOTS_MAGIC) {
+            for (uint32_t i = 0u; i < Z8_AI_EXT_SLOT_COUNT; ++i) {
+                if (ext->slots[i].state == Z8_AI_SLOT_ROLLING_BACK || ext->slots[i].rollback_pending != 0u) {
+                    any_rb = 1;
+                    break;
+                }
+            }
+        }
+        if (!any_rb) {
+            __atomic_store_n(&hub->safe_rollback_latched, 0u, __ATOMIC_RELEASE);
+            z8_diag_ev(Z8_DIAG_EV_HEAL_CLEAR_LATCH, 0xFFu, (uint32_t)(uint8_t)drive_letter,
+                       hub->rollback_total, 0u);
+        }
+    }
+#endif
+    if (hub->safe_rollback_latched != 0u) {
+        return;
+    }
     uint32_t add_mask = 0u;
     if (z8_ai_slot_get_state(hub, lops, Z8_AI_SLOT_FACE_A1A) != Z8_AI_SLOT_COMMITTED &&
         (aio_file_exists(drive_letter, "FACEMDL_A1A.BIN") || aio_file_exists(drive_letter, "FACEA1A.BIN"))) {
@@ -1174,7 +1208,9 @@ void z8_allinone_worker_step(void) {
                 __atomic_store_n(&nfc_r->reserved[Z8_NF_RES_C2_MENU_WORD],
                                  c2w & ~Z8_NF_C2_BIT_BIRD_RELOAD, __ATOMIC_RELEASE);
                 char rdrv = (char)(hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] & 0xFFu);
-                if (rdrv != 'A' && rdrv != 'B') rdrv = 'A';
+                if (rdrv != 'A' && rdrv != 'B') {
+                    rdrv = (__atomic_load_n(&nfc_r->active_drive, __ATOMIC_ACQUIRE) == 2u) ? 'B' : 'A';
+                }
                 hub->slots[Z8_AI_SLOT_BIRD744].state = Z8_AI_SLOT_EMPTY;
                 hub->snap_reserved[AIO_SRES_QUEUE_MASK] |= (1u << Z8_AI_SLOT_BIRD744);
                 hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] = (uint32_t)(uint8_t)rdrv;
@@ -1189,7 +1225,13 @@ void z8_allinone_worker_step(void) {
         hub->snap_reserved[AIO_SRES_QUEUE_MASK] != 0u) {
         uint32_t qmask = hub->snap_reserved[AIO_SRES_QUEUE_MASK];
         char qdrv = (char)(hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] & 0xFFu);
-        if (qdrv != 'A' && qdrv != 'B') qdrv = 'A';
+        if (qdrv != 'A' && qdrv != 'B') {
+#ifndef Z8_AI_HUB_HOST_TEST
+            qdrv = (__atomic_load_n(&z8_nf_ctrl()->active_drive, __ATOMIC_ACQUIRE) == 2u) ? 'B' : 'A';
+#else
+            qdrv = 'A';
+#endif
+        }
         hub->snap_reserved[AIO_SRES_QUEUE_MASK] = aio_try_start_next_queued(hub, qmask, qdrv);
     }
 

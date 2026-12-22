@@ -50,8 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--check-stock', type=Path, help='Verify official Nikon Z8 C 3.11 Z_8_0311.bin size and SHA-256')
 
     ap.add_argument('--profile', default='full', help='Module profile (default: full; try core-no-lut to disable 3D LUT)')
-    ap.add_argument('--enable', action='append', default=[], help='Explicitly enable an optional module ID (e.g. --enable usb-diag)')
-    ap.add_argument('--disable', action='append', default=[], help='Explicitly disable an optional module ID (e.g. --disable lut-3d)')
+    ap.add_argument('--enable', action='append', default=[], help='Explicitly enable an optional module ID (e.g. --enable lut-3d)')
+    ap.add_argument('--disable', action='append', default=[], help='Explicitly disable an optional module ID (e.g. --disable usb-diag or --disable lut-3d)')
     ap.add_argument('--with-nfp', type=Path, default=None,
                     help='Path to an unmodified local clone of upstream XinmiaoZhao/NikonFirmwarePatch (non-fork)')
     ap.add_argument('--with-nfp-bundle', type=Path, default=None,
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--stock', type=Path, help='Path to official Nikon Z8 C 3.11 Z_8_0311.bin')
     ap.add_argument('--output-dir', type=Path, help='Output directory for build artifacts')
     ap.add_argument('--version', default='04.71', help='Public firmware version NN.NN (default: 04.71)')
-    ap.add_argument('--tag', default='p3', help='Internal 2-char build tag [a-z][0-9] (default: p3)')
+    ap.add_argument('--tag', default='d4', help='Internal 2-char build tag [a-z][0-9] (default: d4)')
     ap.add_argument('--live-clang', default='clang-21', help='Clang 21 binary for EL1 payloads')
     ap.add_argument('--movie-clang', default='clang-18', help='Optional Clang 18 binary for legacy movie_hook')
     ap.add_argument('--llvm-bin', type=Path, help='Optional directory containing ld.lld / llvm-objcopy / llvm-nm')

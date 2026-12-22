@@ -34,7 +34,7 @@ static const ExtLabel4 *help_for_row(uint32_t view, uint32_t row, uint32_t safe,
         [VIEW_FACE_DETAIL] = {H_back,H_include,H_up,H_down,H_pin,H_inspect,H_add,H_forget,H_delete},
         [VIEW_PHOTO_SOURCE] = {H_back,H_shot,H_album},
         [VIEW_AF_OPT] = {H_back,H_enable,H_scene,H_lock,H_coast,H_part,H_depth,H_eye,H_style,H_hits,H_more,H_follow,H_c2hd,H_birdmdl},
-        [VIEW_DIAG] = {H_back,H_version,H_save,H_counts,H_status,H_reset},
+        [VIEW_DIAG] = {H_back,H_version,H_drec,H_drec,H_dlast,H_dexp,H_save,H_counts,H_status,H_reset},
         [VIEW_AF_MORE] = {H_back},
         [VIEW_LIVE_FORMAT] = {H_back,H_lp_fmt,H_lp_fmt,H_lp_fmt}
     };

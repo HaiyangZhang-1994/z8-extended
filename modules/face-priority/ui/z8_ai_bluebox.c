@@ -23,6 +23,7 @@
 #include "z8_face_vault.h"
 #include "z8_p0_ux_bridge.h"
 #include "z8_p0_dcf_cap.h"
+#include "z8_diag_d1.h"
 #include <string.h>
 
 #if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
@@ -1705,7 +1706,18 @@ static PBF_UI int pbf_crop(Z8Pbf *p) {
 P0_UX_FV_SEC int z8_pbf_crop_tile_pub(Z8Pbf *p) {
     return p ? pbf_crop(p) : 0;
 }
-static PBF_462 void pbf_page(Z8Pbf *p,unsigned page,unsigned error){
+static Z8_DIAG_SEC_EXT2 Z8_DIAG_NOINLINE void pbf_page(Z8Pbf *p,unsigned page,unsigned error){
+    if (page == PBF_ERROR) {
+        uint32_t sub = z8_p0_ux_mbox()->c1.reserved[0];
+        if (!sub) {
+            if (error == PBF_MULTI_FACE)      sub = Z8_DIAG_DET_SUB_ALBUM_MULTI;
+            else if (error == PBF_NOFACE)     sub = Z8_DIAG_DET_SUB_ZERO_FACES;
+            else if (error == PBF_SOURCE)     sub = Z8_DIAG_DET_SUB_DECODE_FAIL;
+        }
+        z8_diag_on_pbf_fail_det(p->request_seq, (uint32_t)error, sub, &p->diag,
+                                p->view.image.w, p->view.image.h, p->view.boxes, p->view.count,
+                                (uint32_t)p->view.count, (uint32_t)PBF_GET(p->job), 1);
+    }
     PBF_SET(p->armed,0);
     p->seen=0;
     p->view.phase=page;p->view.error=error;p->dirty=1;
@@ -2060,6 +2072,7 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
         v->sel=v->count=v->person=v->detail=0u;
         v->hi_res=v->auto_tried=0u;
         v->preview=0;v->preview_w=v->preview_h=0u;
+        z8_diag_ev_enr_start(0u, p->target, p->request_seq);
         pbf_page(p,PBF_LOADING,0u);
         return 1;
     }
@@ -2238,6 +2251,7 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
             return 1;
         }
         if(now-p->started>UINT64_C(12000000)){
+            z8_p0_ux_mbox()->c1.reserved[0] = (job & 0xFFu) | (3u << 16u);
             pbf_cancel(p);pbf_page(p,PBF_ERROR,PBF_BUSY);return 1;
         }
     } else if(v->phase==PBF_CONFIRM) {

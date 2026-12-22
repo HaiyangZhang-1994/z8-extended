@@ -20,6 +20,7 @@
 #include "z8_af_b1_abi.h"
 #include "z8_subject_policy_v2_abi.h"
 #include "z8_ai_res_guard.h"
+#include "z8_diag_d1.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_AF_B1_HOST_TEST)
 #define B1_R117_AUX_SECTION  __attribute__((section(".hil_ctrl.r117"), noinline))
@@ -32,6 +33,8 @@
 #define B1_L5_EYE_SECTION    __attribute__((section(".reserve_slot_a.b1_l5eye"), noinline, minsize))
 #define B1_REID_AUX_SECTION  __attribute__((section(".face_reid_p0.text.b1_k8"), noinline, minsize))
 #define B1_LANGB_AUX_SECTION __attribute__((section(".reserve_lang_b.b1_lead"), noinline, minsize))
+#define B1_AFX1_SECTION      __attribute__((section(".reserve_slot_a.b1_afx1"), noinline, minsize))
+#define B1_AFX1_B1_SECTION   __attribute__((section(".v71r7_lut_menu.b1_afx1"), noinline, minsize))
 #else
 #define B1_R117_AUX_SECTION  __attribute__((noinline))
 #define B1_R117_LUT_SECTION  __attribute__((noinline))
@@ -43,6 +46,8 @@
 #define B1_L5_EYE_SECTION    __attribute__((noinline))
 #define B1_REID_AUX_SECTION  __attribute__((noinline))
 #define B1_LANGB_AUX_SECTION __attribute__((noinline))
+#define B1_AFX1_SECTION      __attribute__((noinline))
+#define B1_AFX1_B1_SECTION   __attribute__((noinline))
 #endif
 
 /* r124 runtime toggle in Z8AfB1State.flags (+0x10): bit 3 = 0 (default ON) enforces
@@ -3997,39 +4002,187 @@ static B1_L5_EYE_SECTION void b1_apply_l4_rec_update(
     }
 }
 
-/* Post-memcpy L4 (0x40DFF990 -> 0x0A037D3D50) Sync Entrypoint:
- *   Bridges Hook B1 (0x410EDCDC, 0x04150002) Tiny-Eye Floor (14x14 CV -> ~302x302 sensor px >= 0xC0)
- *   & B1 eye/box/veto overrides directly into AfService L4 (0x0A037D3D60) with 0% OSD, 0% SubjectDb
- *   KLT, and 0% SS_STATE+0x1B38 selection-continuity side effects! */
-B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
+/* Phase 2 AFX1 single-writer lock-free ring hooks (placed in .reserve_slot_a; 0 B in .ai_ext!) */
+#ifdef Z8_AF_B1_HOST_TEST
+static volatile Z8DiagAnchor *g_b1_host_diag_anchor = NULL;
+void z8_af_b1_set_host_diag_anchor(volatile Z8DiagAnchor *anc) { g_b1_host_diag_anchor = anc; }
+static inline const volatile Z8DiagAnchor *b1_diag_anc_ro(void) { return g_b1_host_diag_anchor; }
+#else
+static inline const volatile Z8DiagAnchor *b1_diag_anc_ro(void) {
+    return (const volatile Z8DiagAnchor *)(uintptr_t)Z8_DIAG_ANCHOR_VA;
+}
+#endif
+
+static B1_AFX1_SECTION void b1_afx1_publish16(uint64_t va, uint32_t fid, const void *loc) {
+    volatile uint32_t *dw = (volatile uint32_t *)(uintptr_t)(va + (uint64_t)(fid & (Z8_DIAG_AFX_CAP - 1u)) * 16u);
+    const uint32_t *lw = (const uint32_t *)loc;
+    __atomic_store_n(&dw[0], 0u, __ATOMIC_RELAXED);
+    b1_dmb_ishst();
+    __atomic_store_n(&dw[1], lw[1], __ATOMIC_RELAXED);
+    __atomic_store_n(&dw[2], lw[2], __ATOMIC_RELAXED);
+    __atomic_store_n(&dw[3], lw[3], __ATOMIC_RELAXED);
+    b1_dmb_ishst();
+    __atomic_store_n(&dw[0], fid, __ATOMIC_RELEASE);
+}
+
+static B1_AFX1_B1_SECTION void b1_record_afx1_b1(
+    const z8_af_subject_packet_t *pkt,
+    uint8_t b1_flags
+) {
+    const volatile Z8DiagAnchor *anc = b1_diag_anc_ro();
+    if (!anc || __atomic_load_n(&anc->magic, __ATOMIC_ACQUIRE) != Z8_DIAG_ANCHOR_MAGIC) return;
+    if (!__atomic_load_n(&anc->photo_replay_enabled, __ATOMIC_RELAXED)) return;
+    uint64_t va = __atomic_load_n(&anc->afx_b1_va, __ATOMIC_ACQUIRE);
+    if (!va || !pkt || !pkt->frame_id) return;
+
+    uint32_t fid = pkt->frame_id;
+    int8_t vip_id = -1;
+    int16_t vip_sc = 0;
+    uint8_t fp_st = 0u, bird_fsm = 0u, c2_kind = 0u, ext_flg = 0u;
+    uint16_t c2_zm = 0u, c2_cf = 0u;
+
+#if !defined(Z8_AF_B1_HOST_TEST) || defined(Z8_B1_TEST_PRE_OVERRIDE) || defined(Z8_SILICON_EXACT_REPLAY)
+    const volatile z8_faceprio_state_t *fp = b1_fp_state_ro();
+    if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
+        fp_st = (uint8_t)(fp->mode & 3u);
+        if (fp->hyst_active_gid >= 0) {
+            fp_st |= (1u << 2u);
+            if (fp->reid_out.matched_person >= 0 && fp->reid_out.matched_person < 8) {
+                vip_id = (int8_t)fp->reid_out.matched_person;
+                int32_t s = fp->reid_out.matched_sim_q15;
+                vip_sc = (s < -32768) ? -32768 : (s > 32767 ? 32767 : (int16_t)s);
+            }
+        }
+    }
+    const volatile z8_fp_dv_mbox_t *dv = b1_dv_mbox_ro();
+    if (dv && dv->magic == Z8_FP_DV_MBOX_MAGIC && dv->active) {
+        fp_st |= (1u << 3u);
+        if (vip_id < 0 && dv->person_idx >= 0 && dv->person_idx < 8) {
+            vip_id = (int8_t)dv->person_idx;
+            int32_t s = dv->sim_q15;
+            vip_sc = (s < -32768) ? -32768 : (s > 32767 ? 32767 : (int16_t)s);
+        }
+    }
+#endif
+#ifndef Z8_AF_B1_HOST_TEST
+    /* Single base pointer 0x0A1171B000 for BHAF (+0x5000), FC2Z (+0x7700), M1B1 (+0x3400) */
+    const volatile uint8_t *tail = (const volatile uint8_t *)(uintptr_t)0x0A1171B000ULL;
+    const volatile uint8_t *bh = tail + 0x5000u;
+    const volatile uint8_t *fc = tail + 0x7700u;
+    const volatile uint8_t *m1 = tail + 0x3400u;
+    if (*(const volatile uint32_t *)bh == 0x46414842u && *(const volatile uint32_t *)(bh + 0x0Cu)) {
+        bird_fsm = bh[0xC0u] & 7u;
+        c2_kind  = 1u;
+        c2_zm    = *(const volatile uint16_t *)(bh + 0x7Cu);
+        if (!c2_zm) c2_zm = 256u;
+        c2_cf    = *(const volatile uint16_t *)(bh + 0x76u);
+        ext_flg |= (uint8_t)(8u | ((*(const volatile uint32_t *)(bh + 0x08u) & 1u) << 2u));
+    } else if (*(const volatile uint32_t *)fc == 0x5A324346u && *(const volatile uint32_t *)(fc + 0x0Cu)) {
+        c2_kind = 2u;
+        c2_zm   = *(const volatile uint16_t *)(fc + 0x8Cu);
+        if (fc[0x8Au] > 0u) {
+            uint16_t es = *(const volatile uint16_t *)(fc + 0xA0u);
+            c2_cf = es ? es : *(const volatile uint16_t *)(fc + 0x9Eu);
+        }
+        ext_flg |= 8u;
+    } else if (*(const volatile uint32_t *)m1 == 0x3142314Du && *(const volatile uint32_t *)(m1 + 0x08u)) {
+        c2_kind = 3u;
+        c2_zm   = 256u;
+        c2_cf   = (*(const volatile uint32_t *)(m1 + 0x48u) || *(const volatile uint32_t *)(m1 + 0x4Cu)) ? 800u : 0u;
+        ext_flg |= 8u;
+    }
+#endif
+    if (vip_id >= 0) ext_flg |= (1u << 0u);
+    if (b1_flags & Z8_AFT1_FFLAG_WAVE2_APPLIED) ext_flg |= (1u << 1u);
+
+    uint8_t fam = 0u;
+    if (pkt->entry_count > 0u && pkt->entries[0].priority_inv == 0u) {
+        fam = (uint8_t)((pkt->entries[0].subject_type & 0xFu) | ((pkt->entries[0].aux_code & 0xFu) << 4u));
+    }
+
+    Z8DiagAfxB1 loc;
+    loc.frame_id       = fid;
+    loc.vip_score_q15  = vip_sc;
+    loc.vip_id         = vip_id;
+    loc.fp_state       = fp_st;
+    loc.bird_fsm_state = bird_fsm;
+    loc.c2_kind        = c2_kind;
+    loc.c2_zoom_q8     = c2_zm;
+    loc.c2_conf        = c2_cf;
+    loc.subj_family    = fam;
+    loc.b1_ext_flags   = ext_flg;
+    b1_afx1_publish16(va, fid, &loc);
+}
+
+static B1_AFX1_SECTION void b1_record_afx1_l4(uint32_t l4_act_flags) {
+    const volatile Z8DiagAnchor *anc = b1_diag_anc_ro();
+    if (!anc || __atomic_load_n(&anc->magic, __ATOMIC_ACQUIRE) != Z8_DIAG_ANCHOR_MAGIC) return;
+    if (!__atomic_load_n(&anc->photo_replay_enabled, __ATOMIC_RELAXED)) return;
+    uint64_t va = __atomic_load_n(&anc->afx_l4_va, __ATOMIC_ACQUIRE);
+    volatile uint8_t *l4_hdr = b1_l4_hdr_buf();
+    if (!va || !l4_hdr) return;
+
+    uint32_t fid = *(const volatile uint32_t *)(l4_hdr + 0x04u);
+    if (!fid) return;
+
+    static const uint8_t k_sel_off[7] = { 0u, 0x5Cu, 0x70u, 0x20u, 0x34u, 0x48u, 0x84u };
+    const volatile uint8_t *rec = l4_hdr + 0x10u;
+    int pri_ok = (l4_hdr[0x08u] != 0u && rec[0x08u] == 0u) ? 1 : 0;
+    const volatile uint16_t *g4 = b1_l4_grid_rect4();
+    uint8_t fl = (uint8_t)((pri_ok ? 1u : 0u) |
+                           (l4_act_flags & 6u) |
+                           (b1_read_af_in_focus() ? 8u : 0u) |
+                           ((g4 != NULL && g4[2] > 2000u && g4[2] < 6600u) ? 16u : 0u));
+
+    Z8DiagAfxL4 loc;
+    loc.frame_id = fid;
+    loc.l4_scx = 0; loc.l4_scy = 0; loc.l4_sw = 0; loc.l4_sh = 0;
+    loc.l4_sel = 0u; loc.l4_flags = fl; loc.l4_score = 0u;
+    if (pri_ok) {
+        uint32_t sel = *(const volatile uint32_t *)(rec + 0x14u);
+        if (sel >= 1u && sel <= 6u) {
+            const volatile uint8_t *tp = rec + k_sel_off[sel];
+            loc.l4_scx   = *(const volatile int16_t  *)(tp + 0x04u);
+            loc.l4_scy   = *(const volatile int16_t  *)(tp + 0x06u);
+            loc.l4_sw    = *(const volatile int16_t  *)(tp + 0x08u);
+            loc.l4_sh    = *(const volatile int16_t  *)(tp + 0x0Au);
+            loc.l4_score = *(const volatile uint16_t *)(tp + 0x0Cu);
+            loc.l4_sel   = (uint8_t)sel;
+        }
+    }
+    b1_afx1_publish16(va, fid, &loc);
+}
+
+/* Post-memcpy L4 (0x40DFF990 -> 0x0A037D3D50) Sync Core */
+static B1_L5_EYE_SECTION uint32_t b1_l4_post_copy_sync_core(void) {
     volatile z8_b1_l4_sync_telem_t *tm = b1_l4_sync_telem();
     if (tm) tm->l4_hook_calls++;
 
     Z8AfB1State *st = b1_state();
-    if (!st || st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) return;
+    if (!st || st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) return 0u;
     uint32_t flg = st->flags;
-    if ((flg & Z8_B1_FLAG_SHADOW_ONLY) != 0u) return;
+    if ((flg & Z8_B1_FLAG_SHADOW_ONLY) != 0u) return 0u;
     if (!(flg & Z8_B1_FLAG_STANDALONE_NO_NF)) {
         volatile z8_nf_ctrl_view_t *ctrl = b1_nf_ctrl();
         if (!ctrl ||
             __atomic_load_n(&ctrl->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC ||
             __atomic_load_n(&ctrl->safe_bypass, __ATOMIC_ACQUIRE) != 0u) {
-            return;
+            return 0u;
         }
         uint32_t em = __atomic_load_n(&ctrl->enabled_mask, __ATOMIC_ACQUIRE);
         int mod_on = ((em & Z8_NF_MOD_AF_B1) != 0u && st->enabled != 0u);
         int fp_on  = ((em & Z8_NF_MOD_FACEPRIO) != 0u);
-        if (!mod_on && !fp_on) return;
+        if (!mod_on && !fp_on) return 0u;
     } else if (st->enabled == 0u) {
-        return;
+        return 0u;
     }
 
     volatile uint8_t *l4_hdr = b1_l4_hdr_buf();
     const volatile z8_b1_l4_sync_mbox_t *src = b1_l4_sync_mbox();
-    if (!l4_hdr || !src) return;
+    if (!l4_hdr || !src) return 0u;
     uint8_t pri_valid = l4_hdr[0x08u];
     uint8_t sec_valid = l4_hdr[0x09u];
-    if (!pri_valid && !sec_valid) return;
+    if (!pri_valid && !sec_valid) return 0u;
 
     z8_b1_l4_sync_mbox_t snap;
     uint32_t *dst_w = (uint32_t *)&snap;
@@ -4048,10 +4201,10 @@ B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
             break;
         }
     }
-    if (!got || snap.magic != Z8_B1_L4_SYNC_MAGIC) return;
+    if (!got || snap.magic != Z8_B1_L4_SYNC_MAGIC) return 0u;
     if ((snap.flags & (Z8_B1_L4_FL_VALID | Z8_B1_L4_FL_MUTATED)) !=
         (Z8_B1_L4_FL_VALID | Z8_B1_L4_FL_MUTATED)) {
-        return;
+        return 0u;
     }
 
     uint32_t l4_fid = *(const volatile uint32_t *)(l4_hdr + 0x04u);
@@ -4064,20 +4217,21 @@ B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
             l4_hdr[0x08u] = 0u;
             rec[0x08u]    = 1u;
             if (tm) tm->l4_sync_hits++;
+            return 6u; /* bit1=mutated, bit2=vetoed */
         }
-        return;
+        return 0u;
     }
 
     /* Case 2: B1 refined/expanded/led an active Nikon primary record (Z8_B1_L4_FL_SAME_GRP) */
-    if ((snap.flags & Z8_B1_L4_FL_SAME_GRP) == 0u || snap.final_slot < 0 || snap.final_slot >= 6) return;
+    if ((snap.flags & Z8_B1_L4_FL_SAME_GRP) == 0u || snap.final_slot < 0 || snap.final_slot >= 6) return 0u;
     uint32_t fslot = (uint32_t)snap.final_slot;
     uint32_t orig_slot = ((uint32_t)snap.flags >> Z8_B1_L4_ORIG_SLOT_SHIFT) & 7u;
-    if (orig_slot >= 6u) return;
-    if (fid_diff != 0 && !(fid_diff == 1 && (fslot == 2u || fslot == 3u))) return;
+    if (orig_slot >= 6u) return 0u;
+    if (fid_diff != 0 && !(fid_diff == 1 && (fslot == 2u || fslot == 3u))) return 0u;
 
     int32_t cv_w = (snap.cv_w > 0) ? (int32_t)snap.cv_w : 384;
     int32_t cv_h = (snap.cv_h > 0) ? (int32_t)snap.cv_h : 256;
-    if (snap.post_w <= 0 || snap.post_h <= 0) return;
+    if (snap.post_w <= 0 || snap.post_h <= 0) return 0u;
 
     /* Nikon 0x41057C78 full-sensor readout is 8280 x 5520 (active 8256 x 5504; 8280/384 = 21.5625) */
     int32_t fx_span_w = 8280;
@@ -4176,6 +4330,12 @@ B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
         }
     }
     (void)scx; (void)scy;
+    return synced_any ? 2u : 0u; /* bit1=b1_mutated */
+}
+
+B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
+    uint32_t act = b1_l4_post_copy_sync_core();
+    b1_record_afx1_l4(act);
 }
 
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
@@ -4311,6 +4471,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                             (((uint32_t)(man_act != 0u)) << 24);
             b1_record_aft1_frame(st, pkt, pre_ptr, grid, meta, dg);
         }
+        b1_record_afx1_b1(pkt, b1_flags);
         return;
     }
 #endif
@@ -5062,4 +5223,5 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                         (((uint32_t)(man_act != 0u)) << 24);
         b1_record_aft1_frame(st, pkt, pre_ptr, grid, meta, dg);
     }
+    b1_record_afx1_b1(pkt, b1_flags);
 }

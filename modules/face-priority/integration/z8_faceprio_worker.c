@@ -31,6 +31,7 @@
 #include "z8_ai_hub_abi.h"
 #include "z8_ai_res_guard.h"
 #include "z8_ai_async_loader.h"
+#include "z8_diag_d1.h"
 #include "z8_face_geom_v2.h"
 #include "z8_land5_int8.h"
 #include "z8_a1a_reid.h"
@@ -9834,6 +9835,14 @@ static FP_R131_FV_SEC int en_duplicate(z8_fp_worker_ctx_t *ctx,int32_t *sim) {
     int32_t sf=-32768,sa=-32768;
     int pf=f?en_rank(g,fn,Z8_FACE_TAG_BACKEND_FACENP,&sf):-1;
     int pa=a?en_rank(g,a1,Z8_FACE_TAG_BACKEND_A1A,&sa):-1;
+#if !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
+    {
+        /* P0UX.c1.reserved[2..3] @ 0x0A1171F678..0x0A1171F67F */
+        volatile uint32_t *um_r2 = (volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171F678);
+        um_r2[0] = ((uint32_t)(pf + 2) & 0xFFu) | (((uint32_t)(pa + 2) & 0xFFu) << 8u);
+        um_r2[1] = ((uint32_t)(uint16_t)(int16_t)sf) | (((uint32_t)(uint16_t)(int16_t)sa) << 16u);
+    }
+#endif
     if (pf==-2 || pa==-2 || (pf>=0 && pa>=0 && pf!=pa)) return -2;
     if (pf<0 && pa<0) {
         if ((ctx->enroll_pend_mask & 4u) && en_rank(g,legacy,0,sim)!=-1) return -2;
@@ -11146,7 +11155,7 @@ static FP_463_CORE uint8_t fp_af_eval_armed_focus(
 #include "z8_p0_ux_bridge.h"
 
 /* Populate lightweight Z8P0WorkerPlanIn for Track C / P0 auto-supplement planner */
-static PBF_462 uint32_t pbf_eval_p0_plan(
+static Z8_DIAG_SEC_EXT4 Z8_DIAG_NOINLINE uint32_t pbf_eval_p0_plan(
     Z8Pbf *p, z8_fp_worker_ctx_t *ctx, const Z8FaceVault *vault,
     int dup_slot, int32_t dup_sim, uint32_t target_override, P0EnrollPlan *out_plan
 ) {
@@ -11386,6 +11395,20 @@ static PBF_462 int pbf_check_landmarks(Z8Pbf *p,z8_fp_worker_ctx_t *ctx,
     return 0;
 }
 
+static Z8_DIAG_SEC_EXT2 Z8_DIAG_NOINLINE uint32_t pbf_check_vault_save_sub(
+    const z8_fp_worker_ctx_t *ctx, const Z8FaceVault *vault
+) {
+    if (!vault || !z8_face_vault_ctrl()->vault_loaded) return Z8_DIAG_PBF_SUB_SAVE_VAULT_UNLOADED;
+    if (!z8_face_gallery_v2_verify_crc(&ctx->gallery_v2)) return Z8_DIAG_PBF_SUB_SAVE_GAL_CRC;
+    if (!z8_face_vault_verify_crc(vault)) return Z8_DIAG_PBF_SUB_SAVE_VAULT_CRC;
+    for (unsigned k = 0u; k < 8u; k++) {
+        if ((k < ctx->gallery_v2.person_count) != !!vault->entries[k][0].meta.valid) {
+            return Z8_DIAG_PBF_SUB_SAVE_VALID_MISMATCH | (k << 8u);
+        }
+    }
+    return 0u;
+}
+
 static PBF_462 int pbf_infer_body(
     Z8Pbf *p, z8_fp_worker_ctx_t *ctx, volatile Z8AiHubState *hub, uint32_t start_epoch
 ) {
@@ -11398,12 +11421,12 @@ static PBF_462 int pbf_infer_body(
         PBF_MODEL_FAIL(6u | ((hub->snap_reserved[3] & 0xFFFFu) << 8u));
     /* Do NOT reject person_count==8 early: P0 auto-supplement allows matching an existing VIP! */
     const Z8FaceVault *vault = z8_face_vault_get(0);
-    if (!vault || !z8_face_vault_ctrl()->vault_loaded ||
-        !z8_face_gallery_v2_verify_crc(&ctx->gallery_v2) ||
-        !z8_face_vault_verify_crc(vault)) PBF_FAIL(PBF_SAVE, 8);
-    for (unsigned k = 0u; k < 8u; k++) {
-        if ((k < ctx->gallery_v2.person_count) != !!vault->entries[k][0].meta.valid)
+    {
+        uint32_t ssub = pbf_check_vault_save_sub(ctx, vault);
+        if (ssub != 0u) {
+            z8_p0_ux_mbox()->c1.reserved[0] = ssub;
             PBF_FAIL(PBF_SAVE, 8);
+        }
     }
     /* Locate available neural backends */
     fp_hub_models_t hm;
@@ -11633,6 +11656,7 @@ static PBF_462 int pbf_worker(void) {
     if (job == PBJ_QUEUE && !PBF_GET(p->cancel)) {
         volatile Z8AiHubState *hub_w = fp_ai_hub();
         uint64_t now_w = w_now_us();
+        uint32_t wait_ms = (now_w > p->started) ? (uint32_t)((now_w - p->started) / 1000u) : 0u;
         if (hub_w && (now_w <= p->started || (now_w - p->started) < UINT64_C(4000000))) {
             uint32_t ldr_st   = __atomic_load_n(&hub_w->loader_state, __ATOMIC_ACQUIRE);
             uint32_t req_mask = __atomic_load_n(&hub_w->snap_reserved[3], __ATOMIC_ACQUIRE);
@@ -11643,17 +11667,22 @@ static PBF_462 int pbf_worker(void) {
             if (ldr_st != Z8_AI_LDR_IDLE || (req_mask & 0xEu) != 0u || !slot3_ok ||
                 fn_st != Z8_AI_SLOT_COMMITTED || a1_st != Z8_AI_SLOT_COMMITTED ||
                 l5_st != Z8_AI_SLOT_COMMITTED) {
+                z8_diag_on_enr_wait(p->request_seq, wait_ms, 0);
                 return 1;
             }
+        } else if (hub_w && wait_ms >= 4000u) {
+            z8_diag_on_enr_wait(p->request_seq, wait_ms, 1);
         }
     }
     uint32_t old = job;
     if (!__atomic_compare_exchange_n(&p->job, &old, PBJ_RUN, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 1;
+    z8_diag_breadcrumb(Z8_DIAG_LANE_FACE_CPU1, job, p->request_seq);
     z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get(0);
     if (job == PBJ_ABORT) {
         if (ctx) ctx->enroll_pend_mask = 0u;
         PBF_SET(p->preview_valid, 0u);
         PBF_SET(p->job, PBJ_IDLE);
+        z8_diag_breadcrumb(Z8_DIAG_LANE_FACE_CPU1, 0u, p->request_seq);
         return 1;
     }
     volatile Z8AiUiState *ui = fp_ai_ui();
@@ -11665,11 +11694,16 @@ static PBF_462 int pbf_worker(void) {
         !ui->pending_gal_op &&
         p->epoch == PBF_GET(*p->media) && p->gen == ui->fp_gallery_dirty_gen && p->vgen == vc->vault_dirty_gen) {
         if (job == PBJ_QUEUE) {
-            error = p->existing && !(w_fp_state()->reserved[Z8_FP_RES_ASSET_FLAGS] & Z8_FP_ASSET_GAL_OK)
-                  ? PBF_SAVE : pbf_infer(p, ctx);
+            if (p->existing && !(w_fp_state()->reserved[Z8_FP_RES_ASSET_FLAGS] & Z8_FP_ASSET_GAL_OK)) {
+                z8_p0_ux_mbox()->c1.reserved[0] = Z8_DIAG_PBF_SUB_SAVE_ASSET_GAL_BAD;
+                error = PBF_SAVE;
+            } else {
+                error = pbf_infer(p, ctx);
+            }
             if (!error && (PBF_GET(p->cancel) || p->epoch != PBF_GET(*p->media))) error = PBF_CHANGED;
             if (!error && !p->screening) {
                 PBF_SET(p->job, PBJ_READY);
+                z8_diag_breadcrumb(Z8_DIAG_LANE_FACE_CPU1, 0u, p->request_seq);
                 return 1;
             }
         } else {
@@ -11696,7 +11730,10 @@ static PBF_462 int pbf_worker(void) {
                     p->guard_epoch = p->epoch;
                     PBF_SET(p->guard, 1u);
                     error = fp_enroll_commit_pending(ctx, w_fp_state(), ui, (int32_t)p->target - 1) ? 0 : PBF_SAVE;
-                    if (error) PBF_SET(p->guard, 0u);
+                    if (error) {
+                        z8_p0_ux_mbox()->c1.reserved[0] = Z8_DIAG_PBF_SUB_SAVE_COMMIT_IO_FAIL;
+                        PBF_SET(p->guard, 0u);
+                    }
                     p->person = p->target ? p->target : ctx->gallery_v2.person_count;
                 }
             }
@@ -11705,6 +11742,10 @@ static PBF_462 int pbf_worker(void) {
     if (ctx) ctx->enroll_pend_mask = 0u;
     PBF_SET(p->preview_valid, 0u);
     p->result = error;
+    if (error != 0) {
+        z8_diag_on_pbf_origin(p->request_seq, (uint32_t)error, &p->diag, (uint32_t)job, (uint32_t)p->screening);
+    }
+    z8_diag_breadcrumb(Z8_DIAG_LANE_FACE_CPU1, 0u, p->request_seq);
     PBF_SET(p->job, PBJ_REPLY);
     return 1;
 }

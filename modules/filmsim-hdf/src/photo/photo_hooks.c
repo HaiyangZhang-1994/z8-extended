@@ -17,6 +17,7 @@
 #include "z8_hdf_async.h"
 #include "filmsim_runtime.h"
 #include "z8_photo_perf_telem.h"
+#include "z8_diag_d1.h"
 #include <string.h>
 
 #ifndef FILMSIM_PHOTO_TIMEOUT_US
@@ -237,7 +238,7 @@ uint64_t z8_np_hook_resize(uint64_t ctx)
     Z8HdfAsyncEngine *eng = filmsim_runtime_async_hdf();
     struct z8_native_filmsim_photo *s0 = filmsim_runtime_photo_slot(0u);
     struct z8_native_filmsim_photo *s1 = filmsim_runtime_photo_slot(1u);
-    Z8FilmSimConfig cfg;
+    Z8FilmSimConfig cfg = {0};
     uint32_t seq = 0u;
     int active = filmsim_runtime_photo_config(&cfg, &seq);
     int want_lut = filmsim_runtime_still_lut_active();
@@ -246,6 +247,7 @@ uint64_t z8_np_hook_resize(uint64_t ctx)
 
     uint32_t quality = 3u, container = 0u;
     int m_ok = z8_np_probe_meta(s0, eng, ctx, &quality, &container);
+    z8_diag_on_photo_resize(quality, container, active ? &cfg : (const Z8FilmSimConfig *)0, active, want_lut);
 
     if (!active && !want_lut) {
         if (eng) {

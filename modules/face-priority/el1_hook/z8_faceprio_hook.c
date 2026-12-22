@@ -22,6 +22,11 @@
 #include "z8_ai_hub_abi.h"
 #include "z8_ai_res_guard.h"
 #include "z8_faceprio_abi.h"
+#include "z8_diag_d1.h"
+#if !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
+#include "z8_enroll_hud_card.h"
+#include "z8_pbface.h"
+#endif
 #include "z8_p0_mbox_abi.h"
 #include "z8_ai_ui_abi.h"
 #include "z8_enroll_hud_card.h"
@@ -3604,6 +3609,18 @@ static FP_C2VID_HOOK_SEC int c2v_want_keep_on(const z8_c2_video_env_t *e) {
                     e->fp && e->fp->magic == Z8_FACEPRIO_STATE_MAGIC &&
                     e->fp->mode == Z8_FP_MODE_REID &&
                     (sd == 1u /* Auto */ || sd == 2u /* People */)) ? 1 : 0;
+#if !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_CONC_HOST_TEST)
+    /* Phase 1.1 Bug 1B fix: keep Core 2 powered on during active face enrollment even in Video mode
+     * when fp->mode == OFF (first-time registrant) or Video Subject Detect != People! */
+    if (!want_vip && (em & Z8_NF_MOD_FACEPRIO) != 0u && !z8_diag_no_heal_req()) {
+        const volatile Z8EnrollSharedBlock *esh = z8_enroll_shared_state();
+        if ((esh && __atomic_load_n(&esh->magic, __ATOMIC_ACQUIRE) == Z8_ENROLL_SHARED_MAGIC &&
+             __atomic_load_n(&esh->pb_stage, __ATOMIC_ACQUIRE) != 0u) ||
+            z8_p0_direct_is_active()) {
+            want_vip = 1;
+        }
+    }
+#endif
     uint32_t c2w = __atomic_load_n(&e->ctrl->reserved[2], __ATOMIC_ACQUIRE);
     uint32_t cm  = c2w & 0x0Fu;
     int want_c2_ppl = ((cm == Z8_AF_C2_AUTO || cm == Z8_AF_C2_PEOPLE) &&

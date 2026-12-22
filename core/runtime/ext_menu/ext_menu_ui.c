@@ -12,6 +12,7 @@
  *     marks a deferred save bit for CPU2 prio-30 worker ext_cfg.c.
  */
 #include "ext_menu.h"
+#include "z8_diag_d1.h"
 #ifndef V71R7_HOST_TEST
 #include "z8_display_menu.h"
 _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
@@ -223,6 +224,10 @@ static const ExtLabel4 k_c64_card    = LABEL4("Active Card", "活动存储卡", 
 
 /* Diagnostics sub-view */
 static const ExtLabel4 k_dg_fw       = LABEL4("Firmware", "固件", "韌體", "ファーム");
+static const ExtLabel4 k_dg_rec      = LABEL4("Diag Recording", "诊断记录", "診斷記錄", "ログ記録");
+static const ExtLabel4 k_dg_photo    = LABEL4("Photo AF Replay", "照片对焦记录", "相片對焦記錄", "写真AF記録");
+static const ExtLabel4 k_dg_last     = LABEL4("Latest Fault", "最近错误", "最近異常", "最新エラー");
+static const ExtLabel4 k_dg_exp      = LABEL4("Export Now", "立即导出", "立即匯出", "今すぐ出力");
 static const ExtLabel4 k_dg_saves    = LABEL4("Config Saves", "配置保存", "設定儲存", "設定保存");
 static const ExtLabel4 k_dg_reset    = LABEL4("Reset All Defaults", "恢复全部默认设置", "恢復全部預設值", "全設定を初期化");
 static const ExtLabel4 k_dg_confirm  = LABEL4("Tap OK again to Reset!", "再次按 OK 确认恢复默认!", "再次按 OK 確認恢復預設!", "もう一度 OK で初期化!");
@@ -417,7 +422,7 @@ static uint32_t view_row_count(uint32_t view, const ExtSnapshot *s) {
     case VIEW_PHOTO_SOURCE: return 3u;
     case VIEW_AF_OPT:      return sizeof(af_main_rows);
     case VIEW_AF_MORE:     return sizeof(af_more_rows);
-    case VIEW_DIAG:        return 6u;
+    case VIEW_DIAG:        return 10u;
     default:               return 1u;
     }
 }
@@ -863,6 +868,62 @@ static void apply_layout(ExtUiCtx *u, uint8_t *page, uint32_t count, int restore
     ext_menu_relayout_end_bar(page);
 }
 
+static Z8_DIAG_SEC_IO Z8_DIAG_NOINLINE void format_diag_view_row(
+    const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, uint32_t lang, WBuf *b) {
+    if (row == 0u) {
+        wb_cat_w(b, pick4(&k_back_up, lang));
+    } else if (row == 1u) {
+        wb_kv_a(b, &k_dg_fw, "04.71.d4 AI+S&Q EL1", lang);
+    } else if (row == 2u) {
+        const volatile Z8DiagAnchor *anc = z8_diag_anchor();
+        uint32_t oom = (anc && __atomic_load_n(&anc->magic, __ATOMIC_ACQUIRE) == Z8_DIAG_ANCHOR_MAGIC &&
+                        anc->heap_alloc_failed) ? 1u : 0u;
+        if (oom) wb_kv_a(b, &k_dg_rec, "OOM", lang);
+        else     wb_kv_lbl(b, &k_dg_rec, z8_diag_is_enabled() ? &k_on : &k_off, lang);
+    } else if (row == 3u) {
+        const volatile Z8DiagAnchor *anc = z8_diag_anchor();
+        uint32_t poom = (anc && __atomic_load_n(&anc->magic, __ATOMIC_ACQUIRE) == Z8_DIAG_ANCHOR_MAGIC &&
+                         anc->photo_heap_oom) ? 1u : 0u;
+        if (poom) wb_kv_a(b, &k_dg_photo, "OOM", lang);
+        else      wb_kv_lbl(b, &k_dg_photo, z8_diag_photo_replay_enabled() ? &k_on : &k_off, lang);
+    } else if (row == 4u) {
+        char sc[64];
+        if (z8_diag_format_shortcode(sc, sizeof(sc), z8_diag_now_us()) > 0) {
+            wb_kv_a(b, &k_dg_last, sc, lang);
+        } else {
+            wb_kv_a(b, &k_dg_last, "NONE", lang);
+        }
+    } else if (row == 5u) {
+        const volatile Z8DiagAnchor *anc = z8_diag_anchor();
+        uint32_t st = (anc && __atomic_load_n(&anc->magic, __ATOMIC_ACQUIRE) == Z8_DIAG_ANCHOR_MAGIC)
+                    ? __atomic_load_n(&anc->save_status, __ATOMIC_ACQUIRE) : Z8_DIAG_SAVE_NONE;
+        if (st == Z8_DIAG_SAVE_PENDING)     wb_kv_a(b, &k_dg_exp, "WAIT", lang);
+        else if (st == Z8_DIAG_SAVE_SAVED)  wb_kv_a(b, &k_dg_exp, "SAVED", lang);
+        else if (st == Z8_DIAG_SAVE_IO_ERR) wb_kv_a(b, &k_dg_exp, "IO_ERR", lang);
+        else                                wb_kv_lbl(b, &k_dg_exp, &k_diag_run, lang);
+    } else if (row == 6u) {
+        wb_cat_w(b, pick4(&k_dg_saves, lang));
+        wb_cat_a(b, ": OK "); wb_cat_u32(b, s->cfg_saves_ok);
+        wb_cat_a(b, " ERR "); wb_cat_u32(b, s->cfg_saves_err);
+    } else if (row == 7u) {
+        wb_cat_a(b, "LP:"); wb_cat_u32(b, s->live_tx);
+        wb_cat_a(b, " FS:"); wb_cat_u32(b, s->fs_status.photo_applied);
+        wb_cat_a(b, " XM6:"); wb_cat_u32(b, s->fs_status.xm6_still_ok);
+    } else if (row == 8u) {
+        extern uint32_t z8_nf_ptp_status_ui(uint32_t *executions_out);
+        uint32_t usb_reqs = 0u;
+        uint32_t usb_on = z8_nf_ptp_status_ui(&usb_reqs);
+        wb_cat_a(b, "LUT:"); wb_cat_u32(b, s->lut_state.grades);
+        wb_cat_a(b, " C64:"); wb_cat_u32(b, s->c64_used_slots);
+        wb_cat_a(b, " USB:"); wb_cat_a(b, usb_on ? "ON" : "OFF");
+        if (usb_reqs) { wb_cat_a(b, "("); wb_cat_u32(b, usb_reqs); wb_cat_a(b, ")"); }
+    } else {
+        const ExtLabel4 *rl = u->reset_done ? &k_dg_done :
+                              u->reset_armed ? &k_dg_confirm : &k_dg_reset;
+        wb_cat_w(b, pick4(rl, lang));
+    }
+}
+
 static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, uint32_t lang, WBuf *b) {
     wb_init(b);
     if (s->safe_bypass && u->view == VIEW_ROOT) {
@@ -1295,29 +1356,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         break;
 
     case VIEW_DIAG:
-        if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
-        else if (row == 1u) wb_kv_a(b, &k_dg_fw, "C 4.71r2 AI+S&Q EL1", lang);
-        else if (row == 2u) {
-            wb_cat_w(b, pick4(&k_dg_saves, lang));
-            wb_cat_a(b, ": OK "); wb_cat_u32(b, s->cfg_saves_ok);
-            wb_cat_a(b, " ERR "); wb_cat_u32(b, s->cfg_saves_err);
-        } else if (row == 3u) {
-            wb_cat_a(b, "LP:"); wb_cat_u32(b, s->live_tx);
-            wb_cat_a(b, " FS:"); wb_cat_u32(b, s->fs_status.photo_applied);
-            wb_cat_a(b, " XM6:"); wb_cat_u32(b, s->fs_status.xm6_still_ok);
-        } else if (row == 4u) {
-            extern uint32_t z8_nf_ptp_status_ui(uint32_t *executions_out);
-            uint32_t usb_reqs = 0u;
-            uint32_t usb_on = z8_nf_ptp_status_ui(&usb_reqs);
-            wb_cat_a(b, "LUT:"); wb_cat_u32(b, s->lut_state.grades);
-            wb_cat_a(b, " C64:"); wb_cat_u32(b, s->c64_used_slots);
-            wb_cat_a(b, " USB:"); wb_cat_a(b, usb_on ? "ON" : "OFF");
-            if (usb_reqs) { wb_cat_a(b, "("); wb_cat_u32(b, usb_reqs); wb_cat_a(b, ")"); }
-        } else {
-            const ExtLabel4 *rl = u->reset_done ? &k_dg_done :
-                                  u->reset_armed ? &k_dg_confirm : &k_dg_reset;
-            wb_cat_w(b, pick4(rl, lang));
-        }
+        format_diag_view_row(u, s, row, lang, b);
         break;
     }
 }
@@ -1991,7 +2030,13 @@ int ext_menu_activate(void *action_arg) {
         break;
 
     case VIEW_DIAG:
-        if (row == 5u && !s.safe_bypass) {
+        if (row == 2u && !s.safe_bypass) {
+            z8_diag_set_enabled(!z8_diag_is_enabled());
+        } else if (row == 3u && !s.safe_bypass) {
+            z8_diag_set_photo_replay(!z8_diag_photo_replay_enabled());
+        } else if (row == 5u && !s.safe_bypass) {
+            z8_diag_request_manual_export();
+        } else if (row == 9u && !s.safe_bypass) {
             if (!u->reset_armed) {
                 u->reset_armed = 1u;
                 u->reset_done = 0u;

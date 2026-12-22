@@ -1357,6 +1357,7 @@ uint32_t photo_worker_idle_delay_for_test(void) {
 
 #ifndef V71R7_HOST_TEST
 extern void v71nf_ext_cfg_worker_step(void);
+extern int  z8_hil_file_busy(void);
 #endif
 
 static void photo_worker_task_entry(void *arg) {
@@ -1366,7 +1367,14 @@ static void photo_worker_task_entry(void *arg) {
         v71nf_ext_cfg_worker_step();
 #endif
         if (!photo_worker_slice()) {
-            (void)w_task_delay(ctx, photo_worker_idle_delay_ms(ctx));
+#ifndef V71R7_HOST_TEST
+            int fbusy = z8_hil_file_busy();
+            if (fbusy >= 2) { continue; }
+            uint32_t delay_ms = (fbusy == 1) ? 1u : photo_worker_idle_delay_ms(ctx);
+#else
+            uint32_t delay_ms = photo_worker_idle_delay_ms(ctx);
+#endif
+            (void)w_task_delay(ctx, delay_ms);
         }
     }
 }

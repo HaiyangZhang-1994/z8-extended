@@ -11,6 +11,7 @@
 #include "codec/preview_writer.h"
 #include "filmsim_runtime.h"
 #include "z8_p0_dcf_cap.h"
+#include "z8_diag_d1.h"
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
 #define LIVE_EXT_SEC __attribute__((section(".ext_menu"),noinline,minsize))
 #else
@@ -186,6 +187,7 @@ static __attribute__((noinline,minsize)) void live_press_notify_cont(struct live
 }
 __attribute__((minsize))
 void live_press_notify(void) {
+ z8_diag_on_photo_press();
  struct live_runtime *r=state();
  if(!r||!livephoto_is_module_loaded())return;
  live_shutter_diag(0u,0u);
@@ -1103,7 +1105,7 @@ static inline void p0_dcf_cap_on_close(uintptr_t descriptor) { (void)descriptor;
 
 uint32_t live_open_wrap(void *file) {
  uint32_t result=FN(0x4085b320,uint32_t (*)(void *))(file);
- if(result==0x04320080 && file) p0_dcf_cap_on_open(file);
+ if(result==0x04320080 && file) { p0_dcf_cap_on_open(file); z8_diag_on_photo_file_open(file); }
  struct live_runtime *r=state();
  if(r && result==0x04320080 && file) live_ticket_open(r,file);
  if(r && LOAD(&r->writer_active)==1 && result==0x04320080 && file) {
@@ -1933,7 +1935,12 @@ static __attribute__((noinline,minsize)) int live_try_encode(struct live_runtime
  r->debug_fs_error=fc.last_native_error;r->debug_dir_stage=fc.dir_stage;
  rt_copy(r->debug_dir_path,fc.dir_path,128);
  r->stream.cleanup_failed=cleanup;r->stream.mux_end_encoded=r->stream.encoded;
- r->transaction_error=(uint32_t)(-rc);if(!rc)r->transaction_count++;
+ r->transaction_error=(uint32_t)(-rc);if(!rc){r->transaction_count++;
+#ifndef LIVE_HOST_TEST
+  extern uint32_t ext_cfg_get_live_format(void);
+  if(ext_cfg_get_live_format())z8_diag_on_photo_mp02_attached(t.file_id,t.path);
+#endif
+ }
  if(!rc && p100){
   live_pair_q_enqueue_ex(r,t.path,t_is_nef?0:t.path,t_is_nef?0u:t.size,checkjpg,still.uuid,t.card_epoch,floor_at_pair,now_us());
  } else if(!rc && !p100 && !live_encode_cancel(r) && !LOAD(&r->crumb_pad) && mov_bytes && (t.path[0]=='A'||t.path[0]=='B') && t.path[1]==':'){

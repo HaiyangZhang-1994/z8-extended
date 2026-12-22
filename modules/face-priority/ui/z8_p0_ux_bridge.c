@@ -13,6 +13,7 @@
 #include "z8_enroll_hud_card.h"
 #include "z8_nf_shared.h"
 #include "z8_p0_dcf_cap.h"
+#include "z8_diag_d1.h"
 #include <string.h>
 
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(V71R7_HOST_TEST) && \
@@ -856,7 +857,8 @@ P0_UX_P0_SEC uint32_t z8_p0_direct_hud_status(void) {
         useq = P0_LDAR(gv->dir_c0.ui_dirty_seq);
         fbtn = P0_LDAR(gv->dir_c0.focus_btn) & 1u;
     }
-    uint32_t mix = (dseq + useq) & 0xFFFFu;
+    uint32_t diag_tok = (phase == (uint32_t)Z8_P0_DIR_ERROR) ? z8_diag_ui_refresh_token(z8_diag_now_us()) : 0u;
+    uint32_t mix = (dseq + useq + diag_tok) & 0xFFFFu;
     return UINT32_C(0x4C000000) | (mix << 8u) | (fbtn << 4u) | (phase & 0xFu);
 }
 
@@ -1215,13 +1217,30 @@ P0_UX_P0_SEC int z8_p0_direct_rgb565_from_nv12(const Z8PbfImage *img,
 #pragma clang section text=".pbf462.p0dir" rodata=".face_ux_p0.rodata.p0dir"
 #endif
 
-static P0_UX_P0_SEC void dir_c2_set_phase(volatile Z8FaceP0GridState *gv, uint32_t phase, uint32_t err) {
+static Z8_DIAG_SEC_EXT2 Z8_DIAG_NOINLINE void dir_c2_set_phase_ex(volatile Z8FaceP0GridState *gv, uint32_t phase, uint32_t err, int skip_diag) {
+    if (phase == (uint32_t)Z8_P0_DIR_ERROR && !skip_diag) {
+        z8_diag_on_dir_err(gv->dir_c2.direct_req_seq, err, gv->dir_c2.reserved[4]);
+    }
     gv->dir_c2.direct_err = err;
     uint32_t ds = gv->dir_c2.dirty_seq + 1u;
     if (!ds) ds = 1u;
     gv->dir_c2.dirty_seq = ds;
     P0_DMB_ST();
     P0_STLR(gv->dir_c2.direct_phase, phase);
+}
+
+static Z8_DIAG_SEC_EXT2 Z8_DIAG_NOINLINE void dir_c2_set_phase(volatile Z8FaceP0GridState *gv, uint32_t phase, uint32_t err) {
+    dir_c2_set_phase_ex(gv, phase, err, 0);
+}
+
+static Z8_DIAG_SEC_EXT2 Z8_DIAG_NOINLINE void dir_c2_fail_det(volatile Z8FaceP0GridState *gv, Z8Pbf *p, uint64_t now_us,
+                                                              uint32_t ecode, uint32_t dsub, int n, uint32_t orient,
+                                                              uint8_t tier, const Z8PbfBox *latch) {
+    p->started = now_us;
+    z8_diag_on_dir_err_det(p->request_seq, ecode, dsub, (uint32_t)(n > 0 ? n : 0),
+                           p->view.image.w, p->view.image.h, orient, (uint32_t)tier,
+                           latch, p->view.boxes, (uint32_t)(n > 0 ? n : 0));
+    dir_c2_set_phase_ex(gv, (uint32_t)Z8_P0_DIR_ERROR, ecode, 1);
 }
 
 static P0_UX_P0_SEC void dir_c2_finish_idle(volatile Z8FaceP0GridState *gv,
@@ -1341,6 +1360,7 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
                                   ? P0_LDAR(gv->dir_c0.btn_seq) : 0u;
         gv->dir_c2.reserved[1]    = 1u; /* decoding */
         P0_STLR(sh->pb_stage, 4u);
+        z8_diag_ev_enr_start(1u, p->target, req);
         dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_EXTRACTING, 0u);
         p->opened_seq             = req;
         return 2;
@@ -1396,6 +1416,7 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
             if (s == PBJ_LOAD || s == PBJ_QUEUE) {
                 (void)z8_pbf_cas_job(p, s, PBJ_IDLE);
             }
+            z8_p0_ux_mbox()->c1.reserved[0] = (s & 0xFFu) | (1u << 16u);
             p->started = now_us;
             dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, PBF_BUSY);
         }
@@ -1482,6 +1503,7 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
                     return 1;
                 }
                 if (status == 3u || (now_us >= p->started && (now_us - p->started) > UINT64_C(12000000))) {
+                    z8_p0_ux_mbox()->c1.reserved[0] = Z8_DIAG_PBF_SUB_SAVE_COMMIT_IO_FAIL;
                     err = PBF_SAVE;
                 } else {
                     return 1;
@@ -1494,6 +1516,7 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
             return 1;
         }
         if (now_us >= p->started && (now_us - p->started) > UINT64_C(12000000)) {
+            z8_p0_ux_mbox()->c1.reserved[0] = (PBF_GET(p->job) & 0xFFu) | (2u << 16u);
             p->started = now_us;
             dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, PBF_BUSY);
         }
@@ -1650,6 +1673,10 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
             }
         }
         if (orient != 3u && orient != 6u && orient != 8u) orient = 1u;
+        z8_diag_ev_enr_detect(1u, p->request_seq, 540u, 540u, decode_ms, 0u,
+                              (uint32_t)(n > 0 ? n : 0), p->view.boxes,
+                              (got_snap ? 1u : 0u) | ((l_req == p->request_seq ? 1u : 0u) << 1u) |
+                              ((l_meta & 0xFFFFu) << 8u) | ((orient & 0xFu) << 24u));
         /* The guide retains a missing face for up to nine frames. A stale
          * crop cannot corroborate or contradict one fresh detection. Run
          * the original strict photo gates without its eye/head coordinates. */
@@ -1703,11 +1730,8 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
                     int32_t a1 = db.w * db.h, a2 = bw * bh;
                     int32_t mina = (a1 < a2) ? a1 : a2;
                     if (mina > 0 && inter * 10 < mina) {
-                        p->started = now_us;
-                        /* A single inconsistent box is not evidence of two people.
-                         * Keep rejecting the ambiguous crop. */
-                        dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR,
-                                         n == 1 ? PBF_Q_CROP : PBF_MULTI_FACE);
+                        dir_c2_fail_det(gv, p, now_us, n == 1 ? PBF_Q_CROP : PBF_MULTI_FACE,
+                                        Z8_DIAG_DET_SUB_INTRUSION_OUTER, n, orient, tier, &latched_box);
                         return;
                     }
                 }
@@ -1730,8 +1754,13 @@ P0_UX_P0_SEC void z8_p0_direct_on_decoded(Z8Pbf    *p,
     int rc = z8_p0_pb_finish_strict(PBF_READING, p->view.image.w, p->view.image.h,
                                     ok, n, p->view.boxes, &rect, &next_phase, &err);
     if (rc != 1) {
-        p->started = now_us;
-        dir_c2_set_phase(gv, (uint32_t)Z8_P0_DIR_ERROR, err ? err : PBF_NOFACE);
+        uint32_t ecode = err ? err : PBF_NOFACE;
+        uint32_t dsub = (ecode == PBF_SOURCE) ? Z8_DIAG_DET_SUB_DECODE_FAIL
+                      : (ecode == PBF_NOFACE) ? Z8_DIAG_DET_SUB_ZERO_FACES
+                      : (ecode == PBF_MULTI_FACE)
+                            ? (use_npu_latch ? Z8_DIAG_DET_SUB_NPU700_MULTI : Z8_DIAG_DET_SUB_CPU_HAAR_NO_LATCH)
+                            : Z8_DIAG_DET_SUB_STRICT_PRECHECK;
+        dir_c2_fail_det(gv, p, now_us, ecode, dsub, n, orient, tier, use_npu_latch ? &latched_box : (const Z8PbfBox *)0);
         return;
     }
 

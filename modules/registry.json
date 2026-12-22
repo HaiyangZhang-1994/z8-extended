@@ -20,9 +20,12 @@
       { "name": "pb_fix37",    "lo": "0x40196000", "hi": "0x4019F020" },
       { "name": "z8_disp_lib", "lo": "0x401A0000", "hi": "0x401A3000" },
       { "name": "ext_menu",    "lo": "0x401B0000", "hi": "0x401E1000" },
-      { "name": "cardslot_paths", "lo": "0x40A2F000", "hi": "0x40A30000" },
+      { "name": "cardslot_paths", "lo": "0x40A2F000", "hi": "0x40A2F900" },
       { "name": "cardslot",    "lo": "0x401FE300", "hi": "0x401FEF00" },
-      { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FFF80" },
+      { "name": "font_zh",     "lo": "0x401FEF00", "hi": "0x401FF200" },
+      { "name": "diag_p2_fzh", "lo": "0x401FF200", "hi": "0x401FFF80" },
+      { "name": "diag_p2_csp", "lo": "0x40A2F900", "hi": "0x40A30000" },
+      { "name": "diag_d1",     "lo": "0x40B7F000", "hi": "0x40B8A000" },
       { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x4094B000" },
       { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40BFB000" },
       { "name": "reserve_font_a", "lo": "0x4094B000", "hi": "0x40951000" },
@@ -116,15 +119,17 @@
       "summary": "Pipeline A (H.265/H.264/Proxy) & Pipeline B (ProRes 422 HQ / ProRes RAW HQ / N-RAW) S&Q with dual VPS+SPS VUI & NCTG Tag 0x0016 rewrite, Video Menu Row 45 (Page 0x551), g2 Row 94, and g1 Video i-Menu Row 39 (linked inside core ext_menu bank)."
     },
     "usb-diag": {
-      "name": "Optional Read-Only USB PTP Diagnostics & Host Probe (Default OFF)",
+      "name": "Pure-EL1 USB Debug, HIL Controller, 0x95E4 Bulk Stager & USB UI Unblock (Default ON)",
       "path": "modules/usb-diag",
       "license": "GPL-3.0-only",
       "optional": true,
-      "default_enabled": false,
+      "default_enabled": true,
       "stub_source": "modules/usb-diag/stub/usb_diag_stub.c",
       "depends": ["core"],
-      "banks": [],
-      "summary": "Optional strictly read-only EL1 USB PTP diagnostic hooks (0x95E0..0x95E3; hard-rejects memory write/card write/MMIO/shell) and cross-platform host probe z8_nf_probe.py. Disabled by default (zero USB ROM hooks); opt in via --enable usb-diag."
+      "banks": [
+        { "name": "hil_lab", "lo": "0x40ADD000", "hi": "0x40AE6000" }
+      ],
+      "summary": "Pure-EL1 USB PTP Debug & HIL engine (0x95E0..0x95E5 FXP2 RPC + 1 MiB USB 3.2 bulk card staging & read-only memory dump, virtual keys/shutter with 15 s watchdog & MENU/Play abort, card-free FW update sequencer, 9 USB UI/recording unblock gates, and cross-platform host tools z8_nf_probe.py / z8_hil_ctl.py; hard-rejects raw RAM write/AT/shell). Enabled by default on feat/usb-debug-diag; disable cleanly via --disable usb-diag."
     },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, BirdNP v2, FaceNP v3 & M1 U384",
@@ -196,12 +201,16 @@
   },
   "profiles": {
     "full": {
-      "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + AI AF Policy/B1/CVT1/BirdNP/FaceNP + VIP Face Priority Re-ID; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
-      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "ai-af", "face-priority"]
+      "description": "All native z8-extended photography modules plus Phase 1/2 fault black-box diagnostics and Pure-EL1 USB Debug/HIL (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + AI AF Policy/B1/CVT1/BirdNP/FaceNP + VIP Face Priority Re-ID + USB Debug/HIL; disable USB hooks via --disable usb-diag)",
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "usb-diag", "ai-af", "face-priority"]
+    },
+    "diag": {
+      "description": "Alias for full diagnostic + USB Debug/HIL profile (04.71.d4)",
+      "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "usb-diag", "ai-af", "face-priority"]
     },
     "core-no-lut": {
-      "description": "High-framerate 60 fps profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + AI AF + VIP Face Priority; links zero-overhead LUT & USB diag stubs and frees 128 KiB ROM)",
-      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "ai-af", "face-priority"]
+      "description": "High-framerate 60 fps diagnostic + USB Debug/HIL profile without 3D LUT (keeps Live Photo + FilmSim/3-Style HDF + Zf Grain + C64 + Portrait + Native S&Q + AI AF + VIP Face Priority + USB Debug/HIL; links zero-overhead LUT stub and frees 128 KiB ROM)",
+      "modules": ["live-photo", "filmsim-hdf", "c64-slots", "portrait-video", "sq-video", "usb-diag", "ai-af", "face-priority"]
     }
   }
 }

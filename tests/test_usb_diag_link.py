@@ -30,7 +30,7 @@ class _MockTransport:
         self.busy_once = True
 
     def read_op(self, opcode: int, params=(), max_bytes: int = link.FXP2_MAX_FRAME) -> bytes:
-        link._check_diag_transfer(opcode, tuple(params), b'', max_bytes)
+        link._check_transfer(opcode, tuple(params), b'', max_bytes)
         if opcode == link.PTP_OP_HELLO:
             model = b'Nikon Z8'.ljust(24, b'\x00')
             return b'FXP2' + struct.pack('<IQIIIIII', 2, self.session, 1024, 0x143, 311, 1, 0, 4) + model
@@ -65,7 +65,7 @@ class _MockTransport:
         raise AssertionError(f'Unexpected opcode 0x{opcode:04X}')
 
     def write_op(self, opcode: int, payload: bytes, params=()) -> None:
-        link._check_diag_transfer(opcode, tuple(params), payload, 0)
+        link._check_transfer(opcode, tuple(params), payload, 0)
         self.last_frame = payload
 
 
@@ -86,7 +86,9 @@ class UsbDiagLinkTests(unittest.TestCase):
 
     def test_disallowed_ptp_opcode_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            link._check_diag_transfer(0x95E4, (), b'x' * 32, 0)
+            link._check_transfer(0x95E6, (), b'x' * 32, 0)
+        with self.assertRaises(ValueError):
+            link._check_transfer(0x9999, (), b'', 64)
 
     def test_device_info_parser(self) -> None:
         raw = bytearray(b'\x00' * 8)

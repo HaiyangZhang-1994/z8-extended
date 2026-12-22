@@ -9,6 +9,9 @@
  * unit tests (-DV71R7_HOST_TEST).
  */
 #include "sq_engine.h"
+#if !defined(V71R7_HOST_TEST) || defined(Z8_HIL_HOST_TEST)
+#include "z8_hil_ctrl.h"
+#endif
 #include "ext_menu.h"
 #include "fp_f2_ui.h"
 #include "z8_ai_ui_abi.h"
@@ -1046,6 +1049,9 @@ uint32_t sq_on_w5_tail_pad(void) {
  */
 void sq_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
     if (!raw_body || !decoded_words) return;
+#if !defined(V71R7_HOST_TEST) || defined(Z8_HIL_HOST_TEST)
+    z8_hil_on_key_decode(raw_body, decoded_words);
+#endif
     /* Photo LiveView quick hotkey (default OFF!) & on-camera face enrollment keys */
     z8_fp_on_key_decode(raw_body, decoded_words);
 #ifndef V71R7_HOST_TEST

@@ -108,7 +108,7 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(r_list.returncode, 0, r_list.stderr)
         self.assertIn('core-no-lut', r_list.stdout)
         self.assertIn('usb-diag', r_list.stdout)
-        self.assertIn('default OFF', r_list.stdout)
+        self.assertIn('default ON', r_list.stdout)
         self.assertIn('About NFP', r_list.stdout)
 
         r_json = self._run_py(PACKAGER_PY, '--catalog-json')
@@ -125,10 +125,10 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(data['compat_nfp_adapter']['upstream_commit'], man['upstream']['commit'])
         self.assertTrue(data['compat_nfp_adapter']['about_nfp_omitted'])
 
-        # Verify optional toggles include lut-3d (default ON) and usb-diag (default OFF)
+        # Verify optional toggles include lut-3d (default ON) and usb-diag (default ON on diag branch)
         opts = {o['id']: o for o in data['optional_toggles']}
         self.assertTrue(opts['lut-3d']['default_enabled'])
-        self.assertFalse(opts['usb-diag']['default_enabled'])
+        self.assertTrue(opts['usb-diag']['default_enabled'])
 
     def test_catalog_json_with_mock_upstream_nfp(self):
         with tempfile.TemporaryDirectory() as td:
@@ -150,39 +150,39 @@ class PackagerCliTests(unittest.TestCase):
             self.assertIn('about-nfp', omitted_ids)
 
     def test_dry_run_profiles_and_flags(self):
-        # 1. full profile (default: lut-3d ON, usb-diag OFF)
-        r_full = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--version', '04.71', '--tag', 'p3', '--dry-run')
+        # 1. full profile (default: lut-3d ON, usb-diag ON)
+        r_full = self._run_py(PACKAGER_PY, '--patch', '--profile', 'full', '--version', '04.71', '--tag', 'd4', '--dry-run')
         self.assertEqual(r_full.returncode, 0, r_full.stderr)
         d_full = json.loads(r_full.stdout)
         self.assertEqual(d_full['mode'], 'dry-run')
         self.assertTrue(d_full['ok'])
-        self.assertEqual(d_full['identity'], '04.71.p3')
+        self.assertEqual(d_full['identity'], '04.71.d4')
         self.assertTrue(d_full['plan']['lut_3d_enabled'])
-        self.assertFalse(d_full['plan']['usb_diag_enabled'])
+        self.assertTrue(d_full['plan']['usb_diag_enabled'])
         self.assertFalse(d_full['plan']['compat_nfp_enabled'])
 
-        # 2. core-no-lut profile (lut-3d OFF, usb-diag OFF; verifies default identity 04.71.p3)
+        # 2. core-no-lut profile (lut-3d OFF, usb-diag ON; verifies default identity 04.71.d4)
         r_core = self._run_py(PACKAGER_PY, '--patch', '--profile', 'core-no-lut', '--skip-fontzh', '--dry-run')
         self.assertEqual(r_core.returncode, 0, r_core.stderr)
         d_core = json.loads(r_core.stdout)
         self.assertTrue(d_core['ok'])
-        self.assertEqual(d_core['identity'], '04.71.p3')
+        self.assertEqual(d_core['identity'], '04.71.d4')
         self.assertFalse(d_core['plan']['lut_3d_enabled'])
-        self.assertFalse(d_core['plan']['usb_diag_enabled'])
+        self.assertTrue(d_core['plan']['usb_diag_enabled'])
         self.assertFalse(d_core['plan']['font_cjk_enabled'])
         self.assertIn('--skip-fontzh', d_core['build_command'])
 
-        # 3. full + --disable lut-3d + --enable usb-diag
+        # 3. full + --disable lut-3d + --disable usb-diag
         r_opt = self._run_py(
             PACKAGER_PY, '--patch', '--profile', 'full',
-            '--disable', 'lut-3d', '--enable', 'usb-diag',
+            '--disable', 'lut-3d', '--disable', 'usb-diag',
             '--output', '/tmp/Z_8_0471.bin', '--dry-run',
         )
         self.assertEqual(r_opt.returncode, 0, r_opt.stderr)
         d_opt = json.loads(r_opt.stdout)
         self.assertTrue(d_opt['ok'])
         self.assertFalse(d_opt['plan']['lut_3d_enabled'])
-        self.assertTrue(d_opt['plan']['usb_diag_enabled'])
+        self.assertFalse(d_opt['plan']['usb_diag_enabled'])
         self.assertEqual(d_opt['output']['mode'], 'file')
         self.assertEqual(d_opt['output']['package_filename'], 'Z_8_0471.bin')
 

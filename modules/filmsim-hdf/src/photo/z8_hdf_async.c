@@ -4139,6 +4139,13 @@ int z8_hdf_async_worker_step(Z8HdfAsyncEngine *eng)
         int err = Z8_HDA_ERR_POOL_OOM;
         struct z8_nfsp_allocation wblk;
         memset(&wblk, 0, sizeof(wblk));
+#if !defined(FILMSIM_HOST_TEST)
+        extern int z8_hil_storage_active(void);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (z8_hil_storage_active()) {
+            err = Z8_HDA_ERR_SUSPENDED;
+        } else
+#endif
         if (hda_ensure_work_slab(eng, &wblk) > 0) {
             err = hda_encode_and_commit_job(eng, &eng->queue[commit_jidx], &wblk);
         }

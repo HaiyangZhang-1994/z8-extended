@@ -141,26 +141,52 @@ assert not missing, f'lut_stub.c missing symbols needed by layer0_provider.c: {m
 print(f'PASS: lut_stub.o resolves all {len(lut_needed)} LUT/copy symbols required by layer0_provider.o ({sorted(lut_needed)})')
 PY
 
-echo "[2/9] Host ASan+UBSan: modules/usb-diag read-only PTP security boundaries & default-off stub contract"
-"$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
+echo "[2/9] Host ASan+UBSan: modules/usb-diag PTP + HIL engine & --disable usb-diag stub contract"
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 -DZ8_USB_DEBUG_HOST_TEST=1 \
   -I"$ROOT/core/include" \
   -I"$ROOT/core/display/include" \
   -I"$ROOT/modules/live-photo/src/ui" \
   -I"$ROOT/modules/usb-diag/el1" \
   "$ROOT/modules/usb-diag/el1/test_nf_ptp_host.c" \
   "$ROOT/modules/usb-diag/el1/z8_nf_ptp.c" \
+  "$ROOT/modules/usb-diag/el1/z8_hil_ctrl.c" \
   -o "$TMPDIR_TESTS/test_nf_ptp_host"
 "$TMPDIR_TESTS/test_nf_ptp_host"
+
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 -DZ8_USB_DEBUG_HOST_TEST=1 -DZ8_USB_DEBUG_READ_ONLY=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/usb-diag/el1" \
+  "$ROOT/modules/usb-diag/el1/test_nf_ptp_host.c" \
+  "$ROOT/modules/usb-diag/el1/z8_nf_ptp.c" \
+  -o "$TMPDIR_TESTS/test_nf_ptp_host_ro"
+"$TMPDIR_TESTS/test_nf_ptp_host_ro"
+
+"$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} -DV71R7_HOST_TEST=1 -DZ8_USB_DEBUG_HOST_TEST=1 \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/core/display/include" \
+  -I"$ROOT/modules/live-photo/src/ui" \
+  -I"$ROOT/modules/usb-diag/el1" \
+  "$ROOT/tests/test_hil_ctrl_host.c" \
+  "$ROOT/modules/usb-diag/el1/z8_nf_ptp.c" \
+  "$ROOT/modules/usb-diag/el1/z8_hil_ctrl.c" \
+  -o "$TMPDIR_TESTS/test_hil_ctrl_host"
+"$TMPDIR_TESTS/test_hil_ctrl_host"
 
 "$CC" -std=c11 -O2 -Wall -Wextra -Werror -c \
   "$ROOT/modules/usb-diag/stub/usb_diag_stub.c" -o "$TMPDIR_TESTS/usb_diag_stub.o"
 python3 - "$TMPDIR_TESTS/usb_diag_stub.o" <<'PY'
 import subprocess, sys
 stub_def = {line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '--defined-only', sys.argv[1]], text=True).splitlines() if line.strip()}
-req = {'z8_nf_ptp_active', 'z8_nf_ptp_poll', 'z8_nf_ptp_quiesce', 'z8_nf_ptp_status_ui'}
+req = {
+    'z8_nf_ptp_active', 'z8_nf_ptp_poll', 'z8_nf_ptp_quiesce', 'z8_nf_ptp_status_ui',
+    'z8_hil_reset_dormant', 'z8_hil_worker_step', 'z8_hil_on_key_decode',
+    'z8_hil_file_busy', 'z8_hil_storage_active',
+}
 missing = sorted(req - stub_def)
 assert not missing, f'usb_diag_stub.c missing symbols: {missing}'
-print(f'PASS: usb_diag_stub.o resolves all {len(req)} default-off PTP symbols ({sorted(req)})')
+print(f'PASS: usb_diag_stub.o resolves all {len(req)} --disable usb-diag symbols ({sorted(req)})')
 PY
 
 echo "[3/9] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
@@ -697,4 +723,66 @@ echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm
   -o "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 
-echo "ALL 21 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"
+echo "[d1 Diag] Host ASan+UBSan + TSan: Phase 1 Black-Box Diagnostics (04.71.d1)"
+for san_mode in asan tsan; do
+  if [[ "$san_mode" == "asan" ]]; then
+    SFLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  else
+    SFLAGS=(-fsanitize=thread)
+  fi
+  "$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+    -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+    -DZ8_DIAG_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_FACEPRIO_HOST_TEST=1 \
+    -I"$ROOT/core/include" \
+    -I"$ROOT/core/layer0" \
+    -I"$ROOT/modules/ai-af" \
+    -I"$ROOT/modules/ai-af/include" \
+    -I"$ROOT/modules/face-priority" \
+    -I"$ROOT/modules/face-priority/include" \
+    -I"$ROOT/modules/face-priority/ui" \
+    -I"$ROOT/modules/filmsim-hdf/src/include" \
+    -I"$ROOT/modules/filmsim-hdf/src/photo" \
+    -I"$ROOT/modules/filmsim-hdf/src/pipeline" \
+    -I"$ROOT/modules/filmsim-hdf/src/hdf" \
+    -I"$ROOT/modules/filmsim-hdf/src/zf_grain" \
+    -I"$ROOT/modules/filmsim-hdf/src/xm6" \
+    -I"$ROOT/modules/lut-3d/lut_core" \
+    -I"$ROOT/modules/sq-video/src" \
+    "$ROOT/tests/test_diag_d1_host.c" \
+    "$ROOT/core/diag/z8_diag_d1.c" \
+    -o "$TMPDIR_TESTS/test_diag_d1_${san_mode}"
+  "$TMPDIR_TESTS/test_diag_d1_${san_mode}"
+done
+
+echo "[d4 Phase 2 Photo AF Replay] Host ASan+UBSan + TSan: AFX1 + 200ms Merger + 95min Wrap + Pairing + 4x1MiB Rotation + Silicon Regressions (04.71.d4)"
+for san_mode in asan tsan; do
+  if [[ "$san_mode" == "asan" ]]; then
+    SFLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  else
+    SFLAGS=(-fsanitize=thread)
+  fi
+  "$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -pthread "${SFLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
+    -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+    -DZ8_DIAG_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_FACEPRIO_HOST_TEST=1 \
+    -I"$ROOT/core/include" \
+    -I"$ROOT/core/layer0" \
+    -I"$ROOT/modules/ai-af" \
+    -I"$ROOT/modules/ai-af/include" \
+    -I"$ROOT/modules/face-priority" \
+    -I"$ROOT/modules/face-priority/include" \
+    -I"$ROOT/modules/face-priority/ui" \
+    -I"$ROOT/modules/filmsim-hdf/src/include" \
+    -I"$ROOT/modules/filmsim-hdf/src/photo" \
+    -I"$ROOT/modules/filmsim-hdf/src/pipeline" \
+    -I"$ROOT/modules/filmsim-hdf/src/hdf" \
+    -I"$ROOT/modules/filmsim-hdf/src/zf_grain" \
+    -I"$ROOT/modules/filmsim-hdf/src/xm6" \
+    -I"$ROOT/modules/lut-3d/lut_core" \
+    -I"$ROOT/modules/sq-video/src" \
+    "$ROOT/tests/test_diag_d2_photo_host.c" \
+    "$ROOT/core/diag/z8_diag_d1.c" \
+    -o "$TMPDIR_TESTS/test_diag_d2_photo_${san_mode}"
+  "$TMPDIR_TESTS/test_diag_d2_photo_${san_mode}"
+done
+
+echo "ALL HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + USB-DIAG/HIL + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME + D1/D3 DIAG) PASSED!"

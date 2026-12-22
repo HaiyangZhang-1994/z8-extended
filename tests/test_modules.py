@@ -50,11 +50,11 @@ class ModuleRegistryTests(unittest.TestCase):
         ai_ext = [s for s in spans if s.owner == 'module:ai-af' and s.name == 'ai_ext']
         self.assertEqual(len(ai_ext), 1)
         self.assertLessEqual(ai_ext[0].hi, 0x4097F000)
-        # Guard retired .enroll_ux (0x40A06000..0x40A10000) stays absent and all P0/f2 + 9 reserve_* banks exist.
+        # Guard retired .enroll_ux (0x40A06000..0x40A10000) stays absent and all P0/f2 + diag/HIL + 9 reserve_* banks exist.
         names = {s.name for s in spans}
         self.assertNotIn('enroll_ux', names)
-        self.assertNotIn('hil_lab', names)
         for req_bank in (
+            'hil_lab', 'diag_d1', 'diag_p2_fzh', 'diag_p2_csp',
             'face_ux', 'fp_f2_menu', 'face_ux_grid', 'face_reid_p0', 'face_ux_font', 'face_ux_p0',
             'reserve_font_a', 'reserve_font_b',
             'reserve_lang_a', 'reserve_lang_b', 'reserve_lang_c',
@@ -82,24 +82,29 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertIn('ai-af', p_full['enabled_modules'])
         self.assertIn('face-priority', p_full['enabled_modules'])
 
-    def test_usb_diag_optional_default_off(self):
+    def test_usb_diag_default_on_and_disableable(self):
         p_full = build_plan(profile='full')
         p_nolut = build_plan(profile='core-no-lut')
-        p_diag = build_plan(profile='full', enable=['usb-diag'])
-        self.assertFalse(p_full['usb_diag_enabled'])
-        self.assertNotIn('usb-diag', p_full['enabled_modules'])
-        self.assertFalse(p_nolut['usb_diag_enabled'])
+        p_diag = build_plan(profile='diag')
+        p_nousb = build_plan(profile='full', disable=['usb-diag'])
+        self.assertTrue(p_full['usb_diag_enabled'])
+        self.assertIn('usb-diag', p_full['enabled_modules'])
+        self.assertTrue(p_nolut['usb_diag_enabled'])
         self.assertTrue(p_diag['usb_diag_enabled'])
-        self.assertIn('usb-diag', p_diag['enabled_modules'])
+        self.assertFalse(p_nousb['usb_diag_enabled'])
+        self.assertNotIn('usb-diag', p_nousb['enabled_modules'])
+        self.assertIn('hil_lab', {b['name'] for b in p_full['banks']})
+        self.assertNotIn('hil_lab', {b['name'] for b in p_nousb['banks']})
         self.assertEqual(check_paths_for_plan(p_full), [])
-        self.assertEqual(check_paths_for_plan(p_diag), [])
+        self.assertEqual(check_paths_for_plan(p_nousb), [])
 
     def test_cli_plan_and_check_paths(self):
         for extra in (
             ['--profile', 'full'],
             ['--profile', 'core-no-lut'],
+            ['--profile', 'diag'],
             ['--profile', 'full', '--disable', 'lut-3d'],
-            ['--profile', 'full', '--enable', 'usb-diag'],
+            ['--profile', 'full', '--disable', 'usb-diag'],
         ):
             res = subprocess.run(
                 [sys.executable, '-B', str(REPO_ROOT / 'build.py'), '--check-paths', *extra],

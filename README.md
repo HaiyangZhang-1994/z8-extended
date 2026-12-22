@@ -1,8 +1,28 @@
 # z8-extended — Modular Pure-EL1 Firmware Extensions for Nikon Z8 (`C 4.71`)
 
-**English** | [简体中文](README.zh-CN.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md)
+**English** | [简体中文](README.zh-CN.md) · [USB Debug & Black-Box Diagnostics Guide (`04.71.d4`)](docs/usb-debug-and-diagnostics.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md)
 
-`z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71` / `04.71.p3`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
+`z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
+
+> [!IMPORTANT]
+> **Diagnostic & USB-Debug Branch (`feat/usb-debug-diag` / `04.71.d4`, `bcdDevice = 0x0471`)**
+>
+> This branch packages the complete `z8-extended` firmware together with two out-of-the-box diagnostic subsystems — see the **[USB Debug & Black-Box Diagnostics Guide](docs/usb-debug-and-diagnostics.md)** for full details:
+> 1. **Anti-Battery-Pull Fault/Crash Black-Box + Photo-Linked AF Trajectory & Recipe Replay (`core/diag/`)**: automatically writes CRC32-verified fault bundles (`FWEXT\DIAG\ERR_0..7.BIN`, `SESS_0/1.BIN`, `LAST_OP.BIN`) and per-shot AF trajectory logs (`SHOTS_00..03.BIN`, `SHOT_IDX.CSV`). **Privacy guarantee**: `ERR_0..7.BIN` contains **zero** face embeddings, **zero** registered person names, and **zero** photos/pixels, so testers can safely zip and share `FWEXT\DIAG\` in bug reports.
+> 2. **Clean-Room Pure-EL1 USB Debug & HIL Engine (`modules/usb-diag/`, default ON on this branch)**: read-only PTP memory/register inspection (`0x95E0..0x95E3`, `0x95E5`), high-speed `0x95E4` USB 3.2 card staging & hands-free `update-fw`, bounded `<= 15 s` virtual key/shutter control, and 9 USB-connected UI/recording unblock hooks (hard-rejects arbitrary RAM writes / AT / shell). Pass **`--disable usb-diag`** to strip all USB/unblock hooks (`0 B` `.hil_lab`) while keeping black-box diagnostics and photo AF replay.
+>
+> ```bash
+> # Build default diagnostic + USB-Debug firmware (04.71.d4); add --with-nfp <dir> or --disable usb-diag as needed
+> python3 -B build.py --stock /path/to/Z_8_0311.bin --output-dir out/diag-full
+>
+> # Decode FWEXT/DIAG/ fault reports or generate an offline HTML photo AF trajectory replay
+> python3 tools/z8_diag_decode.py /path/to/FWEXT/DIAG
+> python3 tools/z8_photo_af_replay.py /path/to/FWEXT/DIAG --photos-dir /path/to/DCIM --html replay.html
+>
+> # Live read-only USB probe & hands-free HIL control (run z8_mac_usb_guard.sh prep first on macOS)
+> python3 modules/usb-diag/host/z8_nf_probe.py info
+> python3 modules/usb-diag/host/z8_hil_ctl.py ping
+> ```
 
 ---
 
@@ -26,7 +46,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
   - **Photo `f2` Custom Controls**: `Registered Face Priority` (`Pages 0x1D1` / `0x221` Row 119, 16 buttons × Banks A–D — short-press toggles ON/OFF, long-press `600 ms` opens the full-screen 2×4 Avatar Grid)
   - **Video Shooting Menu Row 45**: `Slow & Quick (S&Q)` (`Page 0x551`, 13 modes), plus **`g2` Row 94** and **`g1` Video `i`-Menu Row 39**
   - **Photo Shooting Menu Row 47** *(optional `lut-3d`)*: `Select LUT` (`Page 0x5D6`)
-- **Public Release Hygiene (Zero USB Hooks by Default)**: All lab HIL, USB Bulk write (`0x95E4` / `0x95E5`), `AFY1` telemetry, Core 2 timing, and `usb_unblock` hooks have been completely stripped. `modules/usb-diag` (strictly read-only `0x95E0..0x95E3`) is **optional and default OFF** (links a zero-overhead stub with **0 USB PTP ROM hooks**); opt in explicitly with `--enable usb-diag`.
+- **Branch-Specific Diagnostic & USB Hygiene (`feat/usb-debug-diag`)**: On this diagnostic branch, `modules/usb-diag` (clean-room `0x95E0..0x95E5` read-only inspection + bounded HIL controller + 9 USB UI unblock hooks; arbitrary RAM writes / AT / shell remain hard-rejected) is **enabled by default** and cleanly removable with `--disable usb-diag` (links a zero-overhead stub with **0 USB/unblock ROM hooks** and `0 B` `.hil_lab`). For a release build without USB hooks or black-box recorders, use the `main` branch.
 - **Non-Fork External `NikonFirmwarePatch v0.5.2` Compatibility (`compat/nfp/`)**: Zero upstream `NikonFirmwarePatch` files are vendored or forked here. Pass `--with-nfp /path/to/NikonFirmwarePatch` to dynamically relocate unmodified upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`) strictly below `0x40B50000` (keeping `.fp_f2_menu` at `0x40B6B000..0x40B70000` so NFP `precapture` + `FAIL_PAGE` remain untouched, cleanly omitting `About NFP` so Setup Menu Row 0 stays intact, and chaining all 6 shared hook sites cleanly).
 - **Zero Cross-Repo Build Dependencies**: Includes a pure Python-stdlib `.bin` container codec (`core/package/z8_package.py`), native macOS SwiftUI packager (`compat/nfp/macos/`), and self-contained C64/Portrait tooling — builds completely standalone from this repository.
 
@@ -60,7 +80,7 @@ For full step-by-step operating instructions, menu row maps, hotkeys, and troubl
 | **`modules/live-photo`** | Required | **Continuous Live Photo**: 12 Mbps HEVC ring buffer (`DCIM/100LIVE_` direct Apple iOS/macOS Live Photo import), `PAIRQ.BIN/.BAK` crash-safe resume, AF-S `EV_C0` real-exposure HUD gate, dual-badge LiveView HUD coexistence with auto-hide on menus/overlays, `REC`-button in-camera playback bridge. |
 | **`modules/c64-slots`** | Required | **64 Custom Picture Control Slots**: `[FC]C-10..C-64` with dual-card persistence, SHOOT A/B/C/D bank-switch isolation, debounced + pre-shutdown synchronous selector flush (retains immediate switch-and-power-off choices), `i`-Menu summary, and `Fn` + dial rapid cycling. |
 | **`modules/portrait-video`** | Required | **9:16 Portrait Video**: Persistent vertical recording, native rotated OSD/histogram layout, MP4 `tkhd` rotation, and NFP-aware playback aspect fix. |
-| **`modules/usb-diag`** | **Optional (Default OFF)** | Strictly read-only USB PTP telemetry (`0x95E0..0x95E3` only; zero write/HIL opcodes) + host probe [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py). Default builds install **0 USB PTP ROM hooks**; opt in via `--enable usb-diag`. |
+| **`modules/usb-diag`** | **Optional (Default ON here)** | Clean-room Pure-EL1 USB Debug & HIL engine (`0x95E0..0x95E5`, read-only RAM/register inspection, `0x95E4` bulk card stager, `<= 15 s` virtual key/shutter driver, hands-free `update-fw`, and 9 USB UI/recording unblock hooks; raw RAM writes hard-rejected) + [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py) & [`z8_hil_ctl.py`](modules/usb-diag/host/z8_hil_ctl.py). Disable cleanly via `--disable usb-diag` (`0` USB hooks). |
 | **`compat/nfp`** | **Optional (External)** | Non-fork external relocator for upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`): Open-Gate 8.3K/4.1K 3:2 N-RAW, S-Log3/Log3G10, SDR HEIF (+ in-camera HEIF retouch & movie badges), 4:3/2.39:1/65:24 crops (+ Uncropped RAW FX, HLG develop, live overlay, shoot marks, retouch trim, C120 trim), Pixel Shift merge, C15/C30 RAW Pre-Capture. |
 
 ---
@@ -199,14 +219,19 @@ When both directories exist on the selected card, settings and the gallery stay 
 
 ---
 
-## Optional Read-Only USB Diagnostics (`--enable usb-diag`)
+## USB Debug, HIL & Offline Diagnostic Tools (`feat/usb-debug-diag`)
 
-Default public builds install **0 USB PTP ROM hooks**. Only if you explicitly compile with `--enable usb-diag` are the strictly read-only telemetry opcodes (`0x95E0..0x95E3`) enabled for [`modules/usb-diag/host/z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py):
+On this branch (`04.71.d4`), both the anti-battery-pull diagnostic black-box (`tools/z8_diag_decode.py`, `tools/z8_photo_af_replay.py`) and the clean-room Pure-EL1 USB Debug/HIL module (`0x95E0..0x95E5`) are enabled by default (disable USB hooks anytime with `--disable usb-diag`). See [`docs/usb-debug-and-diagnostics.md`](docs/usb-debug-and-diagnostics.md) for the complete guide:
 
 ```bash
+# Offline black-box fault decoder & photo-linked AF trajectory replay
+python3 tools/z8_diag_decode.py /path/to/FWEXT/DIAG
+python3 tools/z8_photo_af_replay.py --diag /path/to/FWEXT/DIAG --dcim /path/to/DCIM --html af_replay.html
+
+# Live USB probe & hands-free HIL control (raw RAM writes are hard-rejected)
 python3 modules/usb-diag/host/z8_nf_probe.py info
 python3 modules/usb-diag/host/z8_nf_probe.py selftest-ro
-python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out z8.json
+python3 modules/usb-diag/host/z8_hil_ctl.py ping
 ```
 
 ---

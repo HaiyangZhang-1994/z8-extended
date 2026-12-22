@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (c) 2026 YCX81 (z8-extended)
-"""Clean-room read-only USB/PTP host transport & FXP2 client for Nikon Z8 (C 3.11+).
+# Copyright (c) 2026 YCX81 (z8-usb-debug)
+"""Clean-room cross-platform USB/PTP transport & FXP2 client for Nikon Z8 (C 3.11+).
 
 Supports:
   - macOS / Linux via PyUSB + libusb (USB Still Imaging Class 6/1/1, Nikon VID 0x04B0)
   - Windows via native WPD MTP Extensions (comtypes; zero driver replacement)
 
-Only standard PTP session management (0x1001..0x1003) and the z8-extended
-optional read-only diagnostic opcodes (0x95E0..0x95E3) are ever transmitted.
+Vendor opcodes supported:
+  - 0x95E0 HELLO      : session & capability handshake
+  - 0x95E1 SUBMIT     : framed CRC32 RPC submission (<= 1024 B payload)
+  - 0x95E2 FETCH      : framed RPC response fetch
+  - 0x95E3 CONTROL    : out-of-band job control (status/cancel/release)
+  - 0x95E4 BULK_WRITE : 1 MiB USB 3.2 DMA bulk card-staging write (~55 MB/s)
+  - 0x95E5 BULK_READ  : 1 MiB USB 3.2 read-only DRAM/ROM bulk read
+  - Standard Nikon 32-bit MTP DeviceProp opcodes (0x943A/0x943B/0x943C) & AF Drive (0x90C1)
 """
 from __future__ import annotations
 
@@ -28,14 +34,25 @@ PTP_OP_GET_DEVICE_INFO = 0x1001
 PTP_OP_OPEN_SESSION    = 0x1002
 PTP_OP_CLOSE_SESSION   = 0x1003
 
-PTP_OP_HELLO   = 0x95E0
-PTP_OP_SUBMIT  = 0x95E1
-PTP_OP_FETCH   = 0x95E2
-PTP_OP_CONTROL = 0x95E3
+# Standard Nikon vendor MTP opcodes
+NIKON_OP_AF_DRIVE         = 0x90C1
+NIKON_OP_START_LIVEVIEW   = 0x9201
+NIKON_OP_END_LIVEVIEW     = 0x9202
+NIKON_OP_GET_PROP_DESC_EX = 0x943A
+NIKON_OP_GET_PROP_VAL_EX  = 0x943B
+NIKON_OP_SET_PROP_VAL_EX  = 0x943C
 
-PTP_RC_OK                 = 0x2001
-PTP_RC_DEVICE_BUSY        = 0x2019
-PTP_RC_SESSION_ALREADY    = 0x201E
+# z8-usb-debug vendor PTP opcodes
+PTP_OP_HELLO      = 0x95E0
+PTP_OP_SUBMIT     = 0x95E1
+PTP_OP_FETCH      = 0x95E2
+PTP_OP_CONTROL    = 0x95E3
+PTP_OP_BULK_WRITE = 0x95E4
+PTP_OP_BULK_READ  = 0x95E5
+
+PTP_RC_OK              = 0x2001
+PTP_RC_DEVICE_BUSY     = 0x2019
+PTP_RC_SESSION_ALREADY = 0x201E
 
 PTP_TYPE_COMMAND  = 1
 PTP_TYPE_DATA     = 2
@@ -48,6 +65,7 @@ FXP2_HDR_BYTES   = 32
 FXP2_MAX_PAYLOAD = 1024
 FXP2_MAX_FRAME   = FXP2_HDR_BYTES + FXP2_MAX_PAYLOAD
 FXP2_RESP_BIT    = 0x80000000
+PTP_BULK_MAX     = 1048576  # 1 MiB single USB 3.2 DMA burst
 
 PTP_CONTAINER_HDR = struct.Struct('<IHHI')
 
@@ -55,6 +73,7 @@ OP_STATUS       = 1
 OP_ECHO         = 2
 OP_RTOS_MONITOR = 7
 OP_IDENTITY     = 9
+OP_HIL_CTRL     = 10
 
 CTL_STATUS  = 0
 CTL_CANCEL  = 1
@@ -70,22 +89,42 @@ class PtpError(RuntimeError):
 
 
 class BackendError(RuntimeError):
-    """Non-zero FXP2 diagnostic backend status returned by z8_nf_ptp."""
+    """Non-zero FXP2 backend status returned by z8_nf_ptp / z8_hil_ctrl."""
 
     def __init__(self, code: int) -> None:
         self.code = int(code)
         super().__init__(f'FXP2 backend error {self.code}')
 
 
-def _check_diag_transfer(opcode: int, params: tuple[int, ...], payload: bytes, max_read: int) -> None:
-    if opcode not in (PTP_OP_HELLO, PTP_OP_SUBMIT, PTP_OP_FETCH, PTP_OP_CONTROL):
+def normalize_dram_va(address: int) -> int:
+    """Normalize 40-bit cached DRAM pointers (0x0E...) to uncached (0x0A...)."""
+    addr = int(address)
+    if (addr >> 32) == 0x0E:
+        return addr - 0x400000000
+    return addr
+
+
+def _check_transfer(opcode: int, params: tuple[int, ...], payload: bytes, max_read: int) -> None:
+    allowed = (
+        PTP_OP_HELLO, PTP_OP_SUBMIT, PTP_OP_FETCH, PTP_OP_CONTROL,
+        PTP_OP_BULK_WRITE, PTP_OP_BULK_READ,
+        NIKON_OP_AF_DRIVE, NIKON_OP_START_LIVEVIEW, NIKON_OP_END_LIVEVIEW,
+        NIKON_OP_GET_PROP_DESC_EX, NIKON_OP_GET_PROP_VAL_EX, NIKON_OP_SET_PROP_VAL_EX,
+    )
+    if opcode not in allowed:
         raise ValueError(f'Disallowed PTP opcode: 0x{opcode:04X}')
     if len(params) > 5 or any(not isinstance(p, int) or p < 0 or p > 0xFFFFFFFF for p in params):
         raise ValueError('Invalid PTP parameter list')
     if opcode == PTP_OP_SUBMIT:
         if params or not (FXP2_HDR_BYTES <= len(payload) <= FXP2_MAX_FRAME) or max_read != 0:
             raise ValueError('Invalid FXP2 SUBMIT frame')
-    else:
+    elif opcode == PTP_OP_BULK_WRITE:
+        if len(params) != 5 or not (1 <= len(payload) <= PTP_BULK_MAX) or max_read != 0:
+            raise ValueError('Invalid 0x95E4 BULK_WRITE request')
+    elif opcode == PTP_OP_BULK_READ:
+        if len(params) != 5 or payload or not (1 <= max_read <= PTP_BULK_MAX):
+            raise ValueError('Invalid 0x95E5 BULK_READ request')
+    elif opcode in (PTP_OP_HELLO, PTP_OP_FETCH, PTP_OP_CONTROL):
         if payload or not (1 <= max_read <= FXP2_MAX_FRAME):
             raise ValueError('Invalid FXP2 read bounds')
         expected_params = {PTP_OP_HELLO: 0, PTP_OP_FETCH: 5, PTP_OP_CONTROL: 4}[opcode]
@@ -149,9 +188,9 @@ def parse_ptp_device_info(raw: bytes) -> dict:
             raise ValueError('Unterminated PTP string')
         return buf[:-2].decode('utf-16-le')
 
-    take(8)  # StandardVersion, VendorExtensionID, VendorExtensionVersion
-    take_ptp_str()  # VendorExtensionDesc
-    take(2)  # FunctionalMode
+    take(8)
+    take_ptp_str()
+    take(2)
     arrays = []
     for _ in range(5):
         cnt = struct.unpack('<I', take(4))[0]
@@ -174,14 +213,14 @@ def parse_ptp_device_info(raw: bytes) -> dict:
 def _verify_z8_device(model: str, version: str) -> None:
     if model not in ('Z 8', 'Z8'):
         raise ValueError(f'Connected camera is not a Nikon Z8: model={model!r} version={version!r}')
-    if not re.match(r'^V?(?:3\.11|4\.\d{2})$', version):
+    if not re.match(r'^V?[34]\.\d{2}$', version):
         raise ValueError(f'Unexpected Nikon Z8 firmware version string: {version!r}')
 
 
 class PyUsbPtpTransport:
     """Direct USB Still-Imaging Class PTP transport using PyUSB + libusb."""
 
-    def __init__(self, timeout_ms: int = 5000) -> None:
+    def __init__(self, timeout_ms: int = 8000) -> None:
         self._timeout_ms = timeout_ms
         self._dev = None
         self._intf_num = None
@@ -190,6 +229,7 @@ class PyUsbPtpTransport:
         self._tx_id = 0
         self._session_open = False
         self.device_info: dict = {}
+        self.identity: dict = {}
 
     def __enter__(self) -> 'PyUsbPtpTransport':
         import usb.core
@@ -212,7 +252,9 @@ class PyUsbPtpTransport:
             if dev is not None:
                 break
         if dev is None or self._ep_in is None or self._ep_out is None:
-            raise RuntimeError('No Nikon Z8 USB PTP interface found (close Image Capture / killall ptpcamerad on macOS)')
+            raise RuntimeError(
+                'No Nikon Z8 USB PTP interface found (on macOS run `killall -9 PTPCamera ptpcamerad` first)'
+            )
 
         self._dev = dev
         usb.util.claim_interface(dev, self._intf_num)
@@ -224,6 +266,7 @@ class PyUsbPtpTransport:
                 'model': self.device_info['model'],
                 'version': self.device_info['version'],
                 'serial': self.device_info['serial'],
+                'bcdDevice': hex(getattr(dev, 'bcdDevice', 0)),
             }
             sess_id = secrets.randbelow(0xFFFFFFFE) + 1
             try:
@@ -270,16 +313,16 @@ class PyUsbPtpTransport:
 
     def _read_container(self) -> tuple[int, int, int, bytes]:
         pkt_sz = max(int(self._ep_in.wMaxPacketSize), 512)
-        first = bytes(self._ep_in.read(max(pkt_sz, 4096), timeout=self._timeout_ms))
+        first = bytes(self._ep_in.read(max(pkt_sz, 16384), timeout=self._timeout_ms))
         if len(first) < 12:
             raise RuntimeError('Short PTP USB container header')
         total_len, ctype, code, tx_id = PTP_CONTAINER_HDR.unpack_from(first, 0)
-        if total_len < 12 or total_len > 1024 * 1024:
+        if total_len < 12 or total_len > 12 + PTP_BULK_MAX:
             raise RuntimeError(f'Invalid PTP container length: {total_len}')
         buf = bytearray(first)
         while len(buf) < total_len:
             need = max(total_len - len(buf), pkt_sz)
-            chunk = bytes(self._ep_in.read(need, timeout=self._timeout_ms))
+            chunk = bytes(self._ep_in.read(min(need, 262144), timeout=self._timeout_ms))
             if not chunk:
                 raise RuntimeError('Unexpected EOF during PTP bulk read')
             buf.extend(chunk)
@@ -294,6 +337,9 @@ class PyUsbPtpTransport:
         if data_out:
             data_pkt = PTP_CONTAINER_HDR.pack(12 + len(data_out), PTP_TYPE_DATA, opcode, tx_id) + data_out
             self._ep_out.write(data_pkt, timeout=self._timeout_ms)
+            pkt_sz = int(self._ep_out.wMaxPacketSize)
+            if pkt_sz > 0 and (len(data_pkt) % pkt_sz) == 0:
+                self._ep_out.write(b'', timeout=self._timeout_ms)
 
         payload = b''
         ctype, code, rx_tx, body = self._read_container()
@@ -310,7 +356,7 @@ class PyUsbPtpTransport:
 
     def read_op(self, opcode: int, params: Iterable[int] = (), max_bytes: int = FXP2_MAX_FRAME) -> bytes:
         pt = tuple(params)
-        _check_diag_transfer(opcode, pt, b'', max_bytes)
+        _check_transfer(opcode, pt, b'', max_bytes)
         data = self._raw_transact(opcode, pt, b'', read_data=True)
         if len(data) > max_bytes:
             raise RuntimeError(f'PTP reply {len(data)} B exceeded limit {max_bytes} B')
@@ -318,12 +364,17 @@ class PyUsbPtpTransport:
 
     def write_op(self, opcode: int, payload: bytes, params: Iterable[int] = ()) -> None:
         pt = tuple(params)
-        _check_diag_transfer(opcode, pt, payload, 0)
+        _check_transfer(opcode, pt, payload, 0)
         self._raw_transact(opcode, pt, payload, read_data=False)
+
+    def command_op(self, opcode: int, params: Iterable[int] = ()) -> None:
+        pt = tuple(params)
+        _check_transfer(opcode, pt, b'', 0)
+        self._raw_transact(opcode, pt, b'', read_data=False)
 
 
 class WindowsWpdPtpTransport:
-    """Windows native WPD MTP Extensions transport (no driver swap required)."""
+    """Windows native WPD MTP Extensions transport (zero driver replacement)."""
 
     _WPD_COMMON_GUID = '{F0422A9C-5DC8-4440-B5BD-5DF28835658A}'
     _WPD_MTP_GUID    = '{4D545058-1A2E-4106-A357-771E0819FC56}'
@@ -347,6 +398,7 @@ class WindowsWpdPtpTransport:
         self._types = types
         self._device = None
         self.device_info: dict = {}
+        self.identity: dict = {}
 
     def _pkey(self, pid: int, fmtid: str = _WPD_MTP_GUID):
         k = self._api._tagpropertykey()
@@ -388,7 +440,7 @@ class WindowsWpdPtpTransport:
             raise RuntimeError('No Nikon WPD device found')
 
         client_info = self._prop_list()
-        client_info.SetStringValue(self._pkey(2, self._WPD_COMMON_GUID), 'z8-extended-diag')
+        client_info.SetStringValue(self._pkey(2, self._WPD_COMMON_GUID), 'z8-usb-debug')
         for dev_id in candidates:
             dev = self._client.CreateObject(
                 self._api.PortableDevice, interface=self._api.IPortableDevice
@@ -424,7 +476,7 @@ class WindowsWpdPtpTransport:
     def _wpd_read(self, opcode: int, params: tuple[int, ...], max_bytes: int) -> bytes:
         cmd = self._prop_list()
         cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 12)  # EXECUTE_WITH_DATA_TO_READ
+        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 12)
         cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
         cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
         res = self._device.SendCommand(0, cmd)
@@ -437,9 +489,9 @@ class WindowsWpdPtpTransport:
         while len(out) < total:
             step = self._prop_list()
             step.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-            step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 14)  # READ_DATA
+            step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 14)
             step.SetStringValue(self._pkey(1006), ctx)
-            want = min(total - len(out), 65536)
+            want = min(total - len(out), 262144)
             step.SetBufferValue(self._pkey(1003), (ctypes.c_ubyte * want)(), want)
             step.SetUnsignedIntegerValue(self._pkey(1004), want)
             r = self._device.SendCommand(0, step)
@@ -451,7 +503,7 @@ class WindowsWpdPtpTransport:
 
         end = self._prop_list()
         end.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)  # END_DATA_TRANSFER
+        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)
         end.SetStringValue(self._pkey(1006), ctx)
         fin = self._device.SendCommand(0, end)
         rc = fin.GetUnsignedIntegerValue(self._pkey(1005))
@@ -462,40 +514,60 @@ class WindowsWpdPtpTransport:
     def _wpd_write(self, opcode: int, payload: bytes, params: tuple[int, ...]) -> None:
         cmd = self._prop_list()
         cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 13)  # EXECUTE_WITH_DATA_TO_WRITE
+        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 13)
         cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
         cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
         cmd.SetUnsignedIntegerValue(self._pkey(1004), len(payload))
         res = self._device.SendCommand(0, cmd)
         ctx = res.GetStringValue(self._pkey(1006))
 
-        step = self._prop_list()
-        step.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 15)  # WRITE_DATA
-        step.SetStringValue(self._pkey(1006), ctx)
-        raw_arr = (ctypes.c_ubyte * len(payload)).from_buffer_copy(payload)
-        step.SetBufferValue(self._pkey(1003), raw_arr, len(payload))
-        step.SetUnsignedIntegerValue(self._pkey(1004), len(payload))
-        self._device.SendCommand(0, step)
+        pos = 0
+        while pos < len(payload):
+            chunk = payload[pos:pos + 262144]
+            step = self._prop_list()
+            step.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
+            step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 15)
+            step.SetStringValue(self._pkey(1006), ctx)
+            raw_arr = (ctypes.c_ubyte * len(chunk)).from_buffer_copy(chunk)
+            step.SetBufferValue(self._pkey(1003), raw_arr, len(chunk))
+            step.SetUnsignedIntegerValue(self._pkey(1004), len(chunk))
+            self._device.SendCommand(0, step)
+            pos += len(chunk)
 
         end = self._prop_list()
         end.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)  # END_DATA_TRANSFER
+        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)
         end.SetStringValue(self._pkey(1006), ctx)
         fin = self._device.SendCommand(0, end)
         rc = fin.GetUnsignedIntegerValue(self._pkey(1005))
         if rc != PTP_RC_OK:
             raise PtpError(rc)
 
+    def _wpd_command(self, opcode: int, params: tuple[int, ...]) -> None:
+        cmd = self._prop_list()
+        cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
+        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 11)  # EXECUTE_NO_DATA
+        cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
+        cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
+        res = self._device.SendCommand(0, cmd)
+        rc = res.GetUnsignedIntegerValue(self._pkey(1005))
+        if rc != PTP_RC_OK:
+            raise PtpError(rc)
+
     def read_op(self, opcode: int, params: Iterable[int] = (), max_bytes: int = FXP2_MAX_FRAME) -> bytes:
         pt = tuple(params)
-        _check_diag_transfer(opcode, pt, b'', max_bytes)
+        _check_transfer(opcode, pt, b'', max_bytes)
         return self._wpd_read(opcode, pt, max_bytes)
 
     def write_op(self, opcode: int, payload: bytes, params: Iterable[int] = ()) -> None:
         pt = tuple(params)
-        _check_diag_transfer(opcode, pt, payload, 0)
+        _check_transfer(opcode, pt, payload, 0)
         self._wpd_write(opcode, payload, pt)
+
+    def command_op(self, opcode: int, params: Iterable[int] = ()) -> None:
+        pt = tuple(params)
+        _check_transfer(opcode, pt, b'', 0)
+        self._wpd_command(opcode, pt)
 
 
 def open_z8_transport():
@@ -508,18 +580,23 @@ def open_z8_transport():
 
 
 class DiagPtpClient:
-    """High-level FXP2 request/response session client over a PTP transport."""
+    """High-level FXP2 & 1 MiB USB 3.2 Bulk session client over a PTP transport."""
 
     def __init__(self, transport) -> None:
         self.transport = transport
         self.session: int = 0
         self.next_id: int = 1
         self.pending: tuple[int, int] | None = None
+        self.hello_info: dict = {}
+
+    def supports_opcode(self, opcode: int) -> bool:
+        ops = getattr(self.transport, 'device_info', {}).get('operations', ())
+        return int(opcode) in ops
 
     def hello(self) -> dict:
         raw = self.transport.read_op(PTP_OP_HELLO, (), 64)
         if len(raw) != 64 or raw[:4] != FXP2_MAGIC:
-            raise ValueError('Not a z8-extended FXP2 diagnostic endpoint')
+            raise ValueError('Not a z8-usb-debug FXP2 diagnostic endpoint')
         ver, sess, max_pl, caps, fw_code, jobs, linux_flag, flags = struct.unpack_from('<IQIIIIII', raw, 4)
         if ver != FXP2_VERSION or sess == 0:
             raise ValueError(f'Unsupported FXP2 HELLO version={ver} session={sess}')
@@ -527,7 +604,7 @@ class DiagPtpClient:
         self.session = sess
         self.next_id = 1
         self.pending = None
-        return {
+        self.hello_info = {
             'version': ver,
             'session': sess,
             'max_payload': max_pl,
@@ -538,6 +615,7 @@ class DiagPtpClient:
             'flags': flags,
             'model': model,
         }
+        return self.hello_info
 
     def query(self, op: int, payload: bytes = b'', *, timeout_s: float = 5.0) -> bytes:
         if self.session == 0:
@@ -551,7 +629,6 @@ class DiagPtpClient:
         sess_lo = self.session & 0xFFFFFFFF
         sess_hi = (self.session >> 32) & 0xFFFFFFFF
         deadline = time.monotonic() + timeout_s
-        reply = b''
         while True:
             try:
                 reply = self.transport.read_op(
@@ -566,15 +643,62 @@ class DiagPtpClient:
         self.pending = None
         return decode_fxp2_response(reply, self.session, req_id, op)
 
+    def bulk_write(self, offset: int, chunk: bytes, *, timeout_s: float = 10.0) -> None:
+        """Send up to 1 MiB chunk over USB 3.2 0x95E4 BULK_WRITE with CRC32 verify."""
+        if self.session == 0:
+            self.hello()
+        if not (1 <= len(chunk) <= PTP_BULK_MAX):
+            raise ValueError(f'Invalid bulk write chunk size: {len(chunk)}')
+        sess_lo = self.session & 0xFFFFFFFF
+        sess_hi = (self.session >> 32) & 0xFFFFFFFF
+        crc = zlib.crc32(chunk) & 0xFFFFFFFF
+        params = (sess_lo, sess_hi, int(offset) & 0xFFFFFFFF, len(chunk), crc)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                self.transport.write_op(PTP_OP_BULK_WRITE, chunk, params)
+                return
+            except PtpError as exc:
+                if exc.code == PTP_RC_DEVICE_BUSY and time.monotonic() < deadline:
+                    time.sleep(0.002)
+                    continue
+                raise
+
+    def bulk_read(self, address: int, count: int) -> bytes:
+        """Read-only high-speed DRAM/ROM dump over USB 3.2 0x95E5 BULK_READ."""
+        if self.session == 0:
+            self.hello()
+        addr = normalize_dram_va(address)
+        out = bytearray()
+        sess_lo = self.session & 0xFFFFFFFF
+        sess_hi = (self.session >> 32) & 0xFFFFFFFF
+        remaining = int(count)
+        cur = addr
+        while remaining > 0:
+            take = min(remaining, PTP_BULK_MAX)
+            params = (sess_lo, sess_hi, cur & 0xFFFFFFFF, (cur >> 32) & 0xFFFFFFFF, take)
+            chunk = self.transport.read_op(PTP_OP_BULK_READ, params, take)
+            if len(chunk) != take:
+                raise RuntimeError(f'Short bulk read at {cur:#x}: got {len(chunk)} expected {take}')
+            out.extend(chunk)
+            cur += take
+            remaining -= take
+        return bytes(out)
+
+    def get_prop_ex(self, prop_code: int, max_bytes: int = 64) -> bytes:
+        return self.transport.read_op(NIKON_OP_GET_PROP_VAL_EX, (int(prop_code),), max_bytes)
+
+    def set_prop_ex(self, prop_code: int, value_bytes: bytes) -> None:
+        self.transport.write_op(NIKON_OP_SET_PROP_VAL_EX, value_bytes, (int(prop_code),))
+
 
 class RtosReadMonitor:
-    """Read-only DRAM/ROM peek and sysreg monitor client for z8_nf_ptp (op 7)."""
+    """Read-only DRAM/ROM peek and EL1 sysreg monitor client (op 7 + 0x95E5)."""
 
     def __init__(self, client: DiagPtpClient) -> None:
         self.client = client
 
     def registers(self) -> dict:
-        """Read-only EL1 system register snapshot (subop 0 -> 96 B FXT1)."""
         raw = self.client.query(OP_RTOS_MONITOR, struct.pack('<I', 0))
         if len(raw) != 96 or raw[:4] != b'FXT1':
             raise ValueError(f'Invalid FXT1 register snapshot ({len(raw)} B)')
@@ -590,17 +714,26 @@ class RtosReadMonitor:
         return out
 
     def read(self, address: int, count: int) -> bytes:
-        req = struct.pack('<IQI', 2, int(address), int(count))
-        return self.client.query(OP_RTOS_MONITOR, req)
+        addr = normalize_dram_va(address)
+        out = bytearray()
+        cur = addr
+        rem = int(count)
+        while rem > 0:
+            take = min(rem, 1008)
+            req = struct.pack('<IQI', 2, cur, take)
+            out.extend(self.client.query(OP_RTOS_MONITOR, req))
+            cur += take
+            rem -= take
+        return bytes(out)
 
     def write(self, address: int, data: bytes) -> bytes:
         """Probes write subop (3) solely for selftest-ro to verify camera rejection."""
-        req = struct.pack('<IQI', 3, int(address), len(data)) + bytes(data)
+        req = struct.pack('<IQI', 3, normalize_dram_va(address), len(data)) + bytes(data)
         return self.client.query(OP_RTOS_MONITOR, req)
 
     def translate(self, address: int, write_perm: bool = False) -> bytes:
         """Probes AT subop (1) solely for selftest-ro to verify camera rejection."""
-        req = struct.pack('<IQI', 1, int(address), 1 if write_perm else 0)
+        req = struct.pack('<IQI', 1, normalize_dram_va(address), 1 if write_perm else 0)
         return self.client.query(OP_RTOS_MONITOR, req)
 
     def job_status(self) -> bytes:

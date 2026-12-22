@@ -14,6 +14,7 @@
 #include "z8_p0_ux_bridge.h"
 #include "p0_ui_labels.h"
 #include "z8_ai_ui_abi.h"
+#include "z8_diag_d1.h"
 #include <string.h>
 
 /* ============================================================================
@@ -450,6 +451,16 @@ static void pb_text(uint8_t *r,int x,int y,const char *s) {
     if(x<0)x=(600-(int)z8_font20_measure_utf8(s,0))/2;
     insp_draw_text(r,x,y,590,s,0,255,255,255);
 }
+static Z8_DIAG_SEC_IO Z8_DIAG_NOINLINE void z8_pbface_error_draw_diag(uint8_t *r, int numbered, uint32_t err) {
+    char sc[64];
+    if (z8_diag_format_shortcode(sc, sizeof(sc), z8_diag_now_us()) > 0) {
+        pb_text(r, -1, numbered ? 240 : 222, sc);
+    }
+    if (err == PBF_MODEL && z8_diag_heal_need_lv()) {
+        pb_text(r, -1, numbered ? 268 : 254, "请至拍摄画面后重试");
+    }
+}
+
 PBF_462 void z8_pbface_draw(uint8_t *r,const Z8PbfView *v) {
     if(!r)return;
     insp_fill_rect(r,0,0,600,380,0,0,0,255);
@@ -600,6 +611,9 @@ bad:
             char label[]="人物 #0";
             label[sizeof(label)-2]+=(char)v->person;
             pb_text(r,-1,207,label);
+        }
+        if(phase==PBF_ERROR) {
+            z8_pbface_error_draw_diag(r, numbered, err);
         }
     }
     z8_face_text(r,600,380,16,8,544,title,28,255);
@@ -1349,6 +1363,28 @@ P0_UX_AIEXT_SEC int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint
     *bytes_out = (uint32_t)sizeof(im) + img_bytes;
     return 1;
 }
+
+Z8_DIAG_SEC_IO void z8_p0_direct_error_overlay_diag(uint8_t *scene_data, uint32_t scene_bytes) {
+    if (!scene_data || scene_bytes < sizeof(Z8InspSceneImage)) return;
+    const volatile Z8FaceP0GridState *gv = z8_p0_grid_view();
+    if (__atomic_load_n(&gv->dir_c2.direct_phase, __ATOMIC_ACQUIRE) != (uint32_t)Z8_P0_DIR_ERROR) return;
+    const Z8InspSceneImage *im = (const Z8InspSceneImage *)(const void *)scene_data;
+    uint32_t cw = im->width, ch = im->height;
+    if (cw < 128u || ch < 128u || (uint32_t)sizeof(Z8InspSceneImage) + cw * ch * 4u > scene_bytes) return;
+    uint8_t *rgba = scene_data + sizeof(Z8InspSceneImage);
+    uint32_t err = gv->dir_c2.direct_err;
+    int from_album = ((gv->dir_c2.flags & Z8_P0_DIR_FLAG_FROM_ALBUM) != 0u) ? 1 : 0;
+    int32_t cx = (int32_t)(cw / 2u);
+    int32_t top_pad = (ch > 420u) ? ((int32_t)(ch - 384u) / 2) : 0;
+    int32_t sc_y = (!from_album && err == PBF_NOFACE) ? (top_pad + 206) : (top_pad + 170);
+    char sc[64];
+    if (z8_diag_format_shortcode(sc, sizeof(sc), z8_diag_now_us()) > 0) {
+        p0_ctext_center(rgba, cw, ch, cx, sc_y, (int32_t)cw - 24, sc, 204u, 204u, 204u);
+    }
+    if (err == PBF_MODEL && z8_diag_heal_need_lv()) {
+        p0_ctext_center(rgba, cw, ch, cx, top_pad + 206, (int32_t)cw - 24, "请至拍摄画面后重试", 251u, 214u, 36u);
+    }
+}
 #else
 P0_UX_DIR_SEC int z8_p0_guide_compose_scene_img(uint32_t status, uint32_t vw, uint32_t vh,
                                                 uint8_t **d, uint32_t *c, uint32_t *b) {
@@ -1359,5 +1395,8 @@ P0_UX_AIEXT_SEC int z8_p0_direct_confirm_compose_scene_img(uint32_t status, uint
                                                          uint8_t **d, uint32_t *c, uint32_t *b) {
     (void)status; (void)vw; (void)vh; (void)d; (void)c; (void)b;
     return 0;
+}
+Z8_DIAG_SEC_IO void z8_p0_direct_error_overlay_diag(uint8_t *scene_data, uint32_t scene_bytes) {
+    (void)scene_data; (void)scene_bytes;
 }
 #endif

@@ -93,7 +93,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── SLTCARD0.CFG / 1.CFG      # Auto dual-slot C64 preferred card (32 B)
 │   ├── SCSEL0.CFG / 1.CFG        # Auto dual-slot C64 active selector & proxy (32 B)
 │   ├── SC<08x>.REC               # Auto-managed C10..C64 Custom Picture Control archives
-│   ├── PORTRAIT0.CFG / 1.CFG     # Auto dual-slot Portrait Video toggle (32 B)
+│   ├── PORT0.CFG / PORT1.CFG     # Auto dual-slot Portrait Video toggle (32 B; 8.3 FAT32-safe, legacy PORTRAIT0/1.CFG read fallback)
 │   └── SAFE.FLAG                 # [Optional] Unconditional 0-byte Safe Bypass trigger
 ├── DCIM/100LIVE_/                # Default Apple iOS/macOS direct Live Photo pairs (.JPG + .MOV)
 └── LIVEDATA/                     # In-camera Live Photo manifests (.MAN/.LVP), PAIRQ.BIN/.BAK, LIVELOG.BIN
@@ -139,7 +139,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | 1 | `Film Sim / HDF` | `On` / `Off` *(On if Grain > 0 or HDF > 0)* | Opens [Film Sim / HDF](#6-film-simulation-3-style-optical-hdf-hda1-async-grading--10-bit-heif-hif10) |
 | 2 | `3D LUT Grading` | `On` / `Off` *(reflects `master_on`)* | Opens [3D LUT Grading](#7-optional-3d-lut-grading--photo-shooting-menu-row-47-page-0x5d6) |
 | 3 | `C64 Slots` | `<9\|32\|64> (A:\|B:)` | Opens [C64 Slots](#10-c64-custom-picture-control-slots-c-10c-64) |
-| 4 | `Portrait Video` | `On` / `Off` | **Inline toggle** (immediate apply + persists to `PORTRAIT0/1.CFG`) |
+| 4 | `Portrait Video` | `On` / `Off` | **Inline toggle** (immediate apply + persists to `PORT0/1.CFG`) |
 | 5 | `Slow & Quick (S&Q)` | `Off` / `On` / `Slow 24p..60p` / `Fast 2x..30x` | Opens [Slow & Quick (S&Q)](#9-dual-pipeline-slow--quick-motion-sq--video-row-45-g2-row-94--g1-row-39) |
 | 6 | `Face Priority & Reg` | `Off` / `Registered VIP` / `Leftmost Face` / `Rightmost Face` + `(<n>)` | Opens [Face Priority & Reg](#4-vip-face-priority-re-id-24-avatar-grid-photo-enrollment--native-f2-controls) |
 | 7 | `AF Strategy` | `Off` / `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | Opens [AF Strategy](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-bird-radar-rg45-guard-hook-b1--expeed-7-models) |
@@ -457,8 +457,8 @@ Expands Photo & Video Custom Picture Controls from 9 stock slots (`C-1..C-9`) up
 | :---: | :---: |
 | ![Portrait Video Standby](images/portrait-video-standby.png) | ![Portrait Video Recording](images/portrait-video-rec.png) |
 
-- **Location**: **`Z8 Extensions` Root Row 4 (`Portrait Video: Off / On`)**. Default: **`Off`**.
-- **Behavior**: Pressing `OK` toggles persistent 9:16 portrait video recording immediately (`tkhd` rotation matrix + `NCTG 0x0018` upright metadata, native 90° vertical OSD & histogram alignment, upright in-camera playback & thumbnails, NFP-aware playback aspect fix) and persists across reboots in `FWEXT/PORTRAIT0.CFG` / `PORTRAIT1.CFG`.
+- **Location**: **`Z8 Extensions` Root Row 4 (`Portrait Video: Off / On`)**. Default: **`On`** (disabled automatically in Safe Bypass / No Card).
+- **Behavior**: Pressing `OK` toggles persistent 9:16 portrait video recording immediately (`tkhd` rotation matrix + `NCTG 0x0018` upright metadata, native 90° vertical OSD & histogram alignment, upright in-camera playback & thumbnails, NFP-aware playback aspect fix) and persists across reboots in `FWEXT/PORT0.CFG` / `PORT1.CFG` (8.3 FAT32-safe, with automatic boot-time migration from legacy `PORTRAIT0.CFG` / `PORTRAIT1.CFG` on exFAT).
 
 ---
 

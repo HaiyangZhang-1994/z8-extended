@@ -16,7 +16,7 @@
  *        - FXLUT0.CFG / FXLUT1.CFG     ('ZLT1', 32 B)
  *        - SLTCARD0.CFG / SLTCARD1.CFG ('SCD1', 32 B)
  *        - SCSEL0.CFG / SCSEL1.CFG     ('SCS1', 32 B)
- *        - PORTRAIT0.CFG / PORTRAIT1.CFG ('ZPT1', 32 B)
+ *        - PORT0.CFG / PORT1.CFG ('ZPT1', 32 B; 8.3 FAT32-safe, legacy PORTRAIT0/1.CFG read fallback)
  *   3. Pure-EL1 C64 Picture Control Store (SC*.REC via slotcard.c):
  *        - Loads extended C10..C64 slots into 0xA1166B080, sets SLOTS_LIMIT_WORD
  *          (0xA116D3400 = 32 or 64), invalidates cache (0x40B53400), publishes
@@ -507,6 +507,7 @@ static ExtCfgCtx *cfg_ctx_get(int create) {
     ext_lut_cfg_finalize(&ctx->lut_cfg, 0u);
     sc_cfg_finalize(&ctx->sc_drv_cfg, 0u, SC_DRIVE_AUTO);
     sc_sel_finalize(&ctx->sc_sel_cfg, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    ctx->pt_cfg.portrait_on = 1u;
     ext_pt_cfg_finalize(&ctx->pt_cfg, 0u);
     ext_sq_cfg_default(&ctx->sq_cfg);
     ext_fp_cfg_default(&ctx->fp_cfg);
@@ -1577,21 +1578,25 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
         (void)v71r7_lut_ipc_service_call(V71R7_LUT_OP_SET_CFG, &set, sizeof(set), NULL, &rsz);
     }
 
-    /* 4. Portrait Video: PORTRAIT0.CFG / PORTRAIT1.CFG (defaults Off) */
+    /* 4. Portrait Video: PORT0.CFG / PORT1.CFG (8.3 FAT32-safe, legacy PORTRAIT0/1.CFG read fallback) */
     {
+        static const char *const k_pt_names[4] = {
+            "PORT0.CFG", "PORT1.CFG", "PORTRAIT0.CFG", "PORTRAIT1.CFG"
+        };
         ExtPortraitCfg best;
         memset(&best, 0, sizeof(best));
+        best.portrait_on = 1u;
         ext_pt_cfg_finalize(&best, 0u);
         uint32_t best_seq = 0u, best_slot = 0u;
         int found = 0;
-        for (uint32_t s = 0u; s < 2u; ++s) {
+        for (uint32_t i = 0u; i < 4u; ++i) {
             char p[64];
             ExtPortraitCfg tmp;
             uint32_t got = 0u;
-            make_fen_path(p, drv, s ? "PORTRAIT1.CFG" : "PORTRAIT0.CFG");
+            make_fen_path(p, drv, k_pt_names[i]);
             if (read_small_file(p, &tmp, sizeof(tmp), &got) && got == sizeof(tmp) &&
                 ext_pt_cfg_valid(&tmp) && (!found || tmp.seq > best_seq)) {
-                best = tmp; best_seq = tmp.seq; best_slot = s; found = 1;
+                best = tmp; best_seq = tmp.seq; best_slot = i & 1u; found = 1;
             }
         }
         ctx->pt_cfg = best;
@@ -1814,7 +1819,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         ext_cfg_apply_filmsim(&fs_def);
         ext_cfg_apply_lut(1u, 1u, 1u, 1u);
         ext_cfg_clear_lut();
-        ext_cfg_apply_portrait(0u);
+        ext_cfg_apply_portrait(1u);
         ext_cfg_apply_sq_reset_all();
         ext_cfg_apply_faceprio(Z8_FP_MODE_OFF, 1u, Z8_FP_SENS_STANDARD,
                                Z8_FP_VIP_POLICY_ORDER, Z8_FP_HOTKEY_OFF);
@@ -1887,7 +1892,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         uint32_t ns = ctx->pt_slot ^ 1u;
         ctx->pt_seq++;
         ext_pt_cfg_finalize(&ctx->pt_cfg, ctx->pt_seq);
-        make_fen_path(p, drv, ns ? "PORTRAIT1.CFG" : "PORTRAIT0.CFG");
+        make_fen_path(p, drv, ns ? "PORT1.CFG" : "PORT0.CFG");
         if (write_small_file(ctx, p, &ctx->pt_cfg, sizeof(ctx->pt_cfg))) {
             ctx->pt_slot = (uint8_t)ns;
             __atomic_fetch_add(&c->cfg_saves_ok, 1u, __ATOMIC_RELAXED);

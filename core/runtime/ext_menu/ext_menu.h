@@ -58,7 +58,7 @@
 #define EXT_LUT_CFG_VERSION    1u
 #define EXT_LUT_CFG_BYTES      32u
 
-/* 32-byte Portrait Video persisted config (PORTRAIT0.CFG / PORTRAIT1.CFG) */
+/* 32-byte Portrait Video persisted config (PORT0.CFG / PORT1.CFG; legacy PORTRAIT0/1.CFG read fallback) */
 #define EXT_PT_CFG_MAGIC       UINT32_C(0x3154505A) /* 'ZPT1' */
 #define EXT_PT_CFG_VERSION     1u
 #define EXT_PT_CFG_BYTES       32u

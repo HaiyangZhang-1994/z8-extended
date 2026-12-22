@@ -27,8 +27,10 @@ _start:
     movk  x8, #0xa, lsl #32
     ldr   w10, [x8, #4]
     cmp   w10, #9
+    b.eq  2f
+    cmp   w10, #3
     b.ne  back
-    ldrh  w10, [x8]
+2:  ldrh  w10, [x8]
     ldrh  w12, [x8, #2]
     cbz   w10, back
     cbz   w12, back

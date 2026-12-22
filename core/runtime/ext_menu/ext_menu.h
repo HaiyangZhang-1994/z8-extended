@@ -206,12 +206,12 @@ typedef struct {
     uint8_t  live_pb_key;
     uint8_t  live_phase;
     uint8_t  live_storage;
-    uint8_t  live_pad[3];
+    uint8_t  live_format; /* 0 = Apple Live Photo, 1 = Android Motion Photo, 2 = Dual */
+    uint8_t  live_pad[2];
     uint32_t live_tx;
     uint32_t live_tx_err;
     uint32_t live_encoded;
     uint32_t live_pb_frames;
-    uint32_t live_format; /* 0 = Apple Live Photo, 1 = Android Motion Photo, 2 = Dual */
 
     Z8FilmSimConfig fs_cfg;
     Z8FilmSimStatus fs_status;

@@ -226,20 +226,46 @@ _Static_assert(V71R7_LAYER0_HDF_SCRATCH_BYTES <= BANK_BYTES,
 _Static_assert(BAKED_LUT_OFFSET + BAKED_LUT_BYTES <= BANK_BYTES,
                "stage bank holds 512 KiB HDF scratch + 528 KiB baked YCbCr LUT");
 
-enum { LCD = 0U, EVF = 1U, NO_ROUTE = 2U, ROUTE_MASK = 3U, ROUTE_EPOCH = 4U };
+enum {
+    LCD = 0U,
+    EVF = 1U,
+    NO_ROUTE = 2U,
+    ROUTE_MASK = 3U,
+    ASPECT_16X9 = 4U,
+    ROUTE_STATE_MASK = 7U,
+    ROUTE_EPOCH = 8U
+};
 
 typedef struct {
     uint32_t route, device, width, height, canvas, active_y_bytes, private_uv_offset;
     uint64_t bounds;
 } Geometry;
 
-/* Strictly read-only geometry table (.rodata, 0 mutable globals). */
-static const Geometry geometry[NO_ROUTE] = {
-    [LCD] = {0U, 0U, REAR_W, REAR_H, REAR_W | (REAR_H << 16), LCD_Y_BYTES, LCD_Y_BYTES,
-             RECT(0, 0, REAR_W, REAR_H)},
-    [EVF] = {3U, 2U, EVF_W, EVF_H, EVF_W | (EVF_CANVAS_H << 16), EVF_W * EVF_H, SOURCE_UV_OFFSET,
-             RECT(0, 54, EVF_W, 54 + EVF_H)}
+/* Strictly read-only geometry table (.rodata, 0 mutable globals):
+ *   [0] LCD 3:2  (1024x682 @ (0,0..1024,682))
+ *   [1] EVF 3:2  (1280x852 @ (0,54..1280,906))
+ *   [2] LCD 16:9 (1024x576 @ (0,54..1024,630))
+ *   [3] EVF 16:9 (1280x720 @ (0,120..1280,840)) */
+static const Geometry geometry[4] = {
+    [0] = {0U, 0U, REAR_W, REAR_H, REAR_W | (REAR_H << 16), LCD_Y_BYTES, LCD_Y_BYTES,
+           RECT(0, 0, REAR_W, REAR_H)},
+    [1] = {3U, 2U, EVF_W, EVF_H, EVF_W | (EVF_CANVAS_H << 16), EVF_W * EVF_H, SOURCE_UV_OFFSET,
+           RECT(0, 54, EVF_W, 54 + EVF_H)},
+    [2] = {0U, 0U, REAR_W, 576U, REAR_W | (REAR_H << 16), REAR_W * 576U, REAR_W * 576U,
+           RECT(0, 54, REAR_W, 630)},
+    [3] = {3U, 2U, EVF_W, 720U, EVF_W | (EVF_CANVAS_H << 16), EVF_W * 720U, SOURCE_UV_OFFSET,
+           RECT(0, 120, EVF_W, 840)}
 };
+
+static inline unsigned l0_geom_idx(uint32_t ticket)
+{
+    return (ticket & 1U) | ((ticket & ASPECT_16X9) >> 1);
+}
+
+static inline const Geometry *l0_geom(uint32_t ticket)
+{
+    return &geometry[l0_geom_idx(ticket)];
+}
 
 /* Verified-clean stock ROM BL hook descriptors (.rodata). */
 const V71r7HookSpec v71r7_layer0_hook_specs[6] = {
@@ -1088,9 +1114,10 @@ static int layer0_has_quarantined_bank(const Layer0Ctx *s)
  * Route Visibility, Admission & Hardware Bank State Machine
  * ============================================================================ */
 
-static int visible(unsigned index)
+static int visible_geom(unsigned gidx)
 {
-    const Geometry *g = &geometry[index];
+    const Geometry *g = &geometry[gidx];
+    unsigned index = gidx & 1U;
     uint32_t bank = l0_panel_bank();
     return (bank == index || (index == EVF && bank == 2U)) &&
            l0_current_view() == l0_shooting_view() &&
@@ -1099,18 +1126,26 @@ static int visible(unsigned index)
            l0_panel_bank() == bank;
 }
 
+static int visible(unsigned index)
+{
+    return visible_geom(index) || visible_geom(index + 2U);
+}
+
 static uint32_t observe_route(Layer0Ctx *s)
 {
     uint32_t prior = atomic_load(&s->ticket);
     for (unsigned retry = 0U; retry < 2U; ++retry) {
-        unsigned index = visible(LCD) ? LCD : visible(EVF) ? EVF : NO_ROUTE;
-        if ((prior & ROUTE_MASK) == index) {
+        unsigned state = visible_geom(0U) ? LCD :
+                         visible_geom(2U) ? (LCD | ASPECT_16X9) :
+                         visible_geom(1U) ? EVF :
+                         visible_geom(3U) ? (EVF | ASPECT_16X9) : NO_ROUTE;
+        if ((prior & ROUTE_STATE_MASK) == state) {
             return prior;
         }
-        uint32_t next = ((prior & ~(uint32_t)ROUTE_MASK) + ROUTE_EPOCH) | index;
+        uint32_t next = ((prior & ~(uint32_t)ROUTE_STATE_MASK) + ROUTE_EPOCH) | state;
         if (atomic_compare_exchange_strong(&s->ticket, &prior, next)) {
             v71r7_flight_record(FX_Z8_FLIGHT_PREVIEW_ROUTE_SWITCH, l0_core_id(),
-                                prior & ROUTE_MASK, index, next);
+                                prior & ROUTE_STATE_MASK, state, next);
             return next;
         }
     }
@@ -1131,13 +1166,13 @@ static int worker_layout(Layer0Ctx *s, uint32_t ticket)
     unsigned index = ticket & ROUTE_MASK;
     uint32_t selector = UINT32_MAX;
     uintptr_t sv = (uintptr_t)l0_shooting_view();
-    int ok = index < NO_ROUTE && l0_release_allowed() && visible(index) &&
+    int ok = index < NO_ROUTE && l0_release_allowed() && visible_geom(l0_geom_idx(ticket)) &&
              VIEW_ID(sv) == 3U && VIEW_STATE(sv) == 1U &&
              READ_PROPERTY(0x06000003U, &selector) == 1U && selector == 0U &&
              observe_route(s) == ticket;
     atomic_store(&s->layout_ticket, ok ? ticket : NO_ROUTE);
     atomic_store(&s->metrics.mode_ok, ok ? 1U : 0U);
-    atomic_store(&s->metrics.active_route, ok ? geometry[index].route : UINT32_MAX);
+    atomic_store(&s->metrics.active_route, ok ? l0_geom(ticket)->route : UINT32_MAX);
     return ok && !is_still_capturing(s);
 }
 
@@ -1170,11 +1205,15 @@ static int fresh(uint64_t now, uint64_t captured)
 
 static int packet_matches(const Geometry *g, uintptr_t p, uintptr_t rect)
 {
-    return p && rect && !((p | rect) & 7U) &&
-           l0_u8(p) == 1U && l0_u64(p + 8U) == 2U &&
+    if (!p || !rect || ((p | rect) & 7U)) {
+        return 0;
+    }
+    uint64_t r = l0_u64(rect);
+    return l0_u8(p) == 1U && l0_u64(p + 8U) == 2U &&
            l0_u16(p + 0x10U) == g->width && l0_u16(p + 0x12U) == g->width &&
            l0_u16(p + 0x18U) == g->width && l0_u16(p + 0x1aU) == g->height &&
-           l0_u32(p + 0x1cU) == 0U && l0_u64(rect) == g->bounds;
+           l0_u32(p + 0x1cU) == 0U &&
+           (r == g->bounds || (g->route == 0U && r == RECT(0, 0, g->width, g->height)));
 }
 
 static __attribute__((noinline)) uint64_t l0_read_u64_unaligned(const uint8_t *p)
@@ -1276,11 +1315,13 @@ static int any_update_enabled(void)
 static int safe_crop(const Geometry *g, uintptr_t desc)
 {
     uintptr_t crop = l0_u8(desc + 0x1eU) ? (desc + 0x20U) : l0_disp_crop_origin_ptr();
+    uint16_t y0 = (uint16_t)(g->bounds >> 16);
+    uint16_t y1 = (uint16_t)(g->bounds >> 48);
     return l0_u32(crop) == 0U &&
            l0_u16(crop + 4U) <= g->width && l0_u16(crop + 6U) <= g->height &&
            (g->route == 0U ||
-            (l0_u8(desc + 0x28U) && l0_u16(desc + 0x2aU) == 0U && l0_u16(desc + 0x2cU) == 54U &&
-             l0_u16(desc + 0x2eU) == g->width && l0_u16(desc + 0x30U) == 54U + g->height));
+            (l0_u8(desc + 0x28U) && l0_u16(desc + 0x2aU) == 0U && l0_u16(desc + 0x2cU) == y0 &&
+             l0_u16(desc + 0x2eU) == g->width && l0_u16(desc + 0x30U) == y1));
 }
 
 /* V71.7-r13 FIFO oldest_ready() bank selector with zombie/expired reclamation and
@@ -1574,7 +1615,7 @@ static int can_substitute(Layer0Ctx *s, unsigned index, uint32_t ticket, uintptr
            (ticket & ROUTE_MASK) == index &&
            visible(index) &&
            update_enabled(index) &&
-           safe_crop(&geometry[index], d) &&
+           safe_crop(l0_geom(ticket), d) &&
            !is_still_capturing(s);
 }
 
@@ -1610,10 +1651,13 @@ static void record_meta(Layer0Ctx *s, uint32_t route, uintptr_t p, uintptr_t rec
     COUNT(s, enqueue_seen);
     uint32_t ticket = observe_route(s);
     unsigned index = ticket & ROUTE_MASK;
-    if (index >= NO_ROUTE || geometry[index].route != route) {
+    if (index >= NO_ROUTE) {
         return;
     }
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(ticket);
+    if (g->route != route) {
+        return;
+    }
     if (!packet_matches(g, p, rect) || !stamp || (stamp & 3U)) {
         COUNT(s, enqueue_rejected_fmt);
         return;
@@ -1717,7 +1761,8 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
     }
 
     unsigned index = (device == 0U) ? LCD : EVF;
-    const Geometry *g = &geometry[index];
+    uint32_t ticket = observe_route(s);
+    const Geometry *g = ((ticket & ROUTE_MASK) == index) ? l0_geom(ticket) : &geometry[index];
     RouteState *r = &s->route[index];
     uint64_t orig_y = l0_u64(d + DESC_Y);
     uint64_t orig_uv = l0_u64(d + DESC_UV);
@@ -1726,7 +1771,6 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
     int tracking = claim_display_bounded(s);
     int format = layer_matches(g, d);
     int running = tracking && format && update_enabled(index);
-    uint32_t ticket = observe_route(s);
     int previous = -1;
     int selected = -1;
     uint64_t now = UINT64_MAX;
@@ -2278,7 +2322,7 @@ static int read_source_frame(Layer0Ctx *s, uint32_t ticket, Stage *snapshot, Sou
     if (now == UINT64_MAX || now < captured_ms || (now - captured_ms) > SOURCE_MAX_AGE_MS) {
         return 0;
     }
-    if (!l0_source_planes(&geometry[index], y, uv)) {
+    if (!l0_source_planes(l0_geom(ticket), y, uv)) {
         return 0;
     }
     source->y = y;
@@ -2305,7 +2349,7 @@ static __attribute__((noinline)) int copy_band(Layer0Ctx *s, const Stage *stage,
                                                unsigned width, unsigned first, unsigned count,
                                                unsigned rows, int chroma)
 {
-    const Geometry *g = &geometry[stage->ticket & ROUTE_MASK];
+    const Geometry *g = l0_geom(stage->ticket);
     uintptr_t raw = plane + (uintptr_t)first * width;
     uintptr_t read_addr = raw;
     uint8_t *dst = stage->cpu + (chroma ? g->private_uv_offset : 0U) + (size_t)first * width;
@@ -2358,7 +2402,7 @@ static __attribute__((noinline)) int copy_source_frame(Layer0Ctx *s, Stage *stag
 {
     uint32_t ticket = stage->ticket;
     unsigned index = ticket & ROUTE_MASK;
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(ticket);
     unsigned width = g->width;
     unsigned height = g->height;
     RouteState *r = &s->route[index];
@@ -3195,7 +3239,7 @@ uint32_t layer0_finish_and_publish_bank(Layer0Ctx *s,
                                         Xm6FusedState *fused)
 {
     unsigned index = stage->ticket & ROUTE_MASK;
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(stage->ticket);
     uint8_t *bank_y = (uint8_t *)bank->cpu_y;
     uint8_t *bank_uv = bank_y + g->private_uv_offset;
     RenderCancelCtx cancel = {s, stage, V71R7_L0_OK};
@@ -3410,7 +3454,7 @@ uint32_t layer0_render_bank(Layer0Ctx *s, const Stage *stage, const SourcePlanes
                             const V71r7WysiwygState *wstate)
 {
     unsigned index = stage->ticket & ROUTE_MASK;
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(stage->ticket);
     RenderCancelCtx cancel = {s, stage, V71R7_L0_OK};
 
     if (render_should_abort(&cancel)) {
@@ -3441,7 +3485,7 @@ uint32_t layer0_render_bank(Layer0Ctx *s, const Stage *stage, const SourcePlanes
     uint64_t eff_captured_tick = stage->captured_tick;
     int prefer_reverse_feed = (!lut_active && wstate->active && wstate->hdf_level > 0U &&
                                has_wops && wops->apply_hdf_nv12 != NULL);
-    if (index == LCD && g->width == 1024U && (g->height == 682U || g->height == 680U) &&
+    if (index == LCD && g->width == 1024U && (g->height == 682U || g->height == 680U || g->height == 576U) &&
         (lut_active || wstate->hdf_level > 0U) &&
         !prefer_reverse_feed &&
         !filmsim_runtime_live_layer0_feed_active()) {
@@ -3589,7 +3633,7 @@ uint32_t drain_pending_xm6(Layer0Ctx *s, PendingXm6Frame *pend, FxZ8LutIoGate *g
     Bank *bank = pend->bank;
     uint32_t ticket = pend->stage.ticket;
     unsigned index = ticket & ROUTE_MASK;
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(ticket);
     uint8_t *bank_y = (uint8_t *)bank->cpu_y;
     uint8_t *bank_uv = bank_y + g->private_uv_offset;
     uint64_t drain_start = l0_ticks();
@@ -3951,7 +3995,7 @@ static __attribute__((noinline)) uint32_t make_frame(Layer0Ctx *s, int lut_activ
     }
 
     RouteState *r = &s->route[index];
-    const Geometry *g = &geometry[index];
+    const Geometry *g = l0_geom(ticket);
     int neon = v71r7_neon_sentinel_is_allowed();
     atomic_store_explicit(&s->metrics.sentinel_status, neon ? 1U : 0U, memory_order_relaxed);
     if (!neon) {
@@ -3964,7 +4008,7 @@ static __attribute__((noinline)) uint32_t make_frame(Layer0Ctx *s, int lut_activ
                                     : (neon ? LCD_NEON_STEP_FRAMES : STEP_MAX_FRAMES);
     COUNT(s, step_bursts);
 
-    int evf_async_capable = evf_neon && has_wops &&
+    int evf_async_capable = evf_neon && g->height != 720U && has_wops &&
                             wops->begin_hdf_nv12 != NULL &&
                             wops->poll_hdf_done != NULL &&
                             wops->finish_hdf_nv12 != NULL &&

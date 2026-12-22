@@ -2385,7 +2385,7 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     } else {
         out->live_pb_key = 9u;
     }
-    out->live_format = ext_cfg_get_live_format();
+    out->live_format = (uint8_t)ext_cfg_get_live_format();
 
     uint32_t ssz = sizeof(out->fs_status);
     (void)filmsim_runtime_service_call(Z8_FS_OP_STATUS, NULL, 0u, &out->fs_status, &ssz);

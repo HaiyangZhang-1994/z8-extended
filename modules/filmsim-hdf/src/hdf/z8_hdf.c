@@ -889,7 +889,7 @@ int z8_hdf_live_nv12_1024_ex(uint8_t *y, uint32_t y_stride,
     if (level > Z8_HDF_STRONG || style >= Z8_HDF_STYLE_COUNT || monochrome > 1U || !y || !c) {
         return Z8_HDF_E_ARGUMENT;
     }
-    if ((height != 680U && height != 682U) ||
+    if ((height != 680U && height != 682U && height != 576U) ||
         y_stride < HDF_LIVE_W || c_stride < HDF_LIVE_W) {
         return Z8_HDF_E_FORMAT;
     }
@@ -1272,7 +1272,7 @@ int z8_hdf_live_nv12_1280_ex(uint8_t *y, uint32_t y_stride,
     if (level > Z8_HDF_STRONG || style >= Z8_HDF_STYLE_COUNT || monochrome > 1U || !y || !c) {
         return Z8_HDF_E_ARGUMENT;
     }
-    if (height < 850U || height > 856U || (height & 1U) != 0U ||
+    if ((((height < 850U || height > 856U) && height != 720U) || (height & 1U) != 0U) ||
         y_stride < HDF_EVF_W || c_stride < HDF_EVF_W) {
         return Z8_HDF_E_FORMAT;
     }
@@ -1303,7 +1303,7 @@ int z8_hdf_live_nv12_1280_ex(uint8_t *y, uint32_t y_stride,
     const HdfLevelPreset *pr = &hdf_presets[level];
     const HdfStylePreset *sp = &hdf_style_presets[style];
     const uint32_t gw = HDF_LIVE_GW;
-    const uint32_t gh = (ch == 425U) ? 170U : 171U;
+    const uint32_t gh = (height == 720U) ? 144U : ((ch == 425U) ? 170U : 171U);
 
     live_init_boost_lut(ws, pr, sp);
 

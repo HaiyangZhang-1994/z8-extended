@@ -1845,7 +1845,7 @@ static int filmsim_live_worker_step(struct filmsim_runtime_context *ctx)
         /* V71.7-r4 Single-Pass Live->LCD Shared Frame Publication:
          * LBUF contains strictly LUT + HDF (never Zf grain, which CPU0 fuses into Wave5).
          * Single-writer seqlock with full ARM64 release fences + original capture_us (lv_slot_us). */
-        if (published && lcd_share_ok && w == 1024u && (h == 680u || h == 682u)) {
+        if (published && lcd_share_ok && w == 1024u && (h == 680u || h == 682u || h == 576u)) {
             uint32_t l0_stages = ((stages & Z8_FS_STAGE_LUT) ? FS_L0_STAGE_LUT : 0u) |
                                  ((stages & Z8_FS_STAGE_HDF) ? FS_L0_STAGE_HDF : 0u);
             if (l0_stages != 0u) {
@@ -2116,7 +2116,7 @@ int filmsim_evf_tee_post_grain_ok(struct filmsim_runtime_context *ctx,
                                   const Z8FilmSimConfig *cfg,
                                   uint32_t width, uint32_t height)
 {
-    if (width != 1280u || height != 852u || cfg->live_link != Z8_LIVE_LINK_ON) {
+    if (width != 1280u || (height != 852u && height != 720u) || cfg->live_link != Z8_LIVE_LINK_ON) {
         return 0;
     }
     Z8FilmSimConfig live_cfg;
@@ -3805,7 +3805,7 @@ int filmsim_live_try_copy_graded_lcd(uint32_t w, uint32_t h,
     if (out_age_us) {
         *out_age_us = 0u;
     }
-    if (!dst_y || !dst_uv || w != 1024u || (h != 680u && h != 682u) || dst_stride < w) {
+    if (!dst_y || !dst_uv || w != 1024u || (h != 680u && h != 682u && h != 576u) || dst_stride < w) {
         return 0;
     }
     if (lut_gen == 0u && hdf_level == 0u) {

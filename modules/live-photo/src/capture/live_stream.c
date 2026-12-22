@@ -155,7 +155,7 @@ __attribute__((minsize))
 void live_stream_init(struct live_stream *s) {
  memset(s,0,sizeof(*s));s->fr_magic=0x31524646u;s->fr_rows=16;s->fr_drop=1;s->dcim_copy=0 /* v37: one MOV per shot */;s->bitrate=16000000u;s->idr_interval_us=LIVE_IDR_US;
  /* V70: tick-driven argmin |flip_us - tick| sampler removes sample_us=28000u gate. */
- s->tune=(struct live_tune){0x314e544cu,1,-1,1,LA_WINDOW_US,0u,LA_MAX_GAP_US,1,3000000u,1,1000000u,1,1,1,1,3,400u /* v37 */};
+ s->tune=(struct live_tune){0x314e544cu,1,-1,1,LA_WINDOW_US,0u,LA_MAX_GAP_US,1,350000u,1,1000000u,1,1,1,1,3,400u /* v37 */};
 #ifdef LIVE_HOST_TEST
  memset(live_host_get_flip_obs(),0,sizeof(struct live_flip_obs));
 #endif
@@ -1172,15 +1172,19 @@ static LIVE_V70_SEC __attribute__((minsize)) void preview_commit(struct live_str
 }
 
 /* Nearest-neighbour I420 downscale of the frame just encoded into one slot (FilmSim / fallback). */
+static inline unsigned live_preview_h_for(const struct live_stream *s) {
+ return (s && s->width==1280u && s->height==720u) ? 576u : LIVE_PREVIEW_H;
+}
 static LIVE_V70_SEC void preview_push(struct live_stream *s,uint64_t pts,const uint8_t *frame) {
  if(!s->preview||!frame||(s->preview_last&&pts>=s->preview_last&&pts-s->preview_last<LIVE_PREVIEW_RING_STEP_US-8000u))return;
- unsigned w=s->width,h=s->height;const uint8_t *sy=frame,*su=sy+(size_t)w*h,*sv=su+(size_t)w*h/4;
- uint8_t *d=s->preview+(size_t)s->preview_head*LIVE_PREVIEW_FRAME,*du=d+LIVE_PREVIEW_W*LIVE_PREVIEW_H,*dv=du+LIVE_PREVIEW_W*LIVE_PREVIEW_H/4;
+ unsigned w=s->width,h=s->height,prev_h=live_preview_h_for(s);
+ const uint8_t *sy=frame,*su=sy+(size_t)w*h,*sv=su+(size_t)w*h/4;
+ uint8_t *d=s->preview+(size_t)s->preview_head*LIVE_PREVIEW_FRAME,*du=d+(size_t)LIVE_PREVIEW_W*prev_h,*dv=du+(size_t)LIVE_PREVIEW_W*prev_h/4;
  if(w==1280u){
-  unsigned yq=h/LIVE_PREVIEW_H,yr=h%LIVE_PREVIEW_H,syi=0u,rem=0u;
-  for(unsigned y=0;y<LIVE_PREVIEW_H;y++){
+  unsigned yq=h/prev_h,yr=h%prev_h,syi=0u,rem=0u;
+  for(unsigned y=0;y<prev_h;y++){
    const uint8_t *rp=sy+(size_t)syi*1280u;
-   syi+=yq;rem+=yr;if(rem>=LIVE_PREVIEW_H){rem-=LIVE_PREVIEW_H;syi++;}
+   syi+=yq;rem+=yr;if(rem>=prev_h){rem-=prev_h;syi++;}
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
    la_u32a *dp=(la_u32a *)(void *)(d+(size_t)y*1024u);
    for(unsigned k=0;k<256u;k++,rp+=5u)
@@ -1190,7 +1194,7 @@ static LIVE_V70_SEC void preview_push(struct live_stream *s,uint64_t pts,const u
    for(unsigned k=0;k<256u;k++,rp+=5u,dp+=4u){dp[0]=rp[0];dp[1]=rp[1];dp[2]=rp[2];dp[3]=rp[3];}
 #endif
   }
-  unsigned ch=h/2u,ph=LIVE_PREVIEW_H/2u,cq=ch/ph,cr=ch%ph,cyi=0u,crem=0u;
+  unsigned ch=h/2u,ph=prev_h/2u,cq=ch/ph,cr=ch%ph,cyi=0u,crem=0u;
   for(unsigned y=0;y<ph;y++){
    size_t off=(size_t)cyi*640u;
    cyi+=cq;crem+=cr;if(crem>=ph){crem-=ph;cyi++;}
@@ -1210,9 +1214,9 @@ static LIVE_V70_SEC void preview_push(struct live_stream *s,uint64_t pts,const u
 #endif
   }
  }else{
-  for(unsigned y=0;y<LIVE_PREVIEW_H;y++){const uint8_t *row=sy+(size_t)(y*h/LIVE_PREVIEW_H)*w;
+  for(unsigned y=0;y<prev_h;y++){const uint8_t *row=sy+(size_t)(y*h/prev_h)*w;
    for(unsigned x=0;x<LIVE_PREVIEW_W;x++)d[y*LIVE_PREVIEW_W+x]=row[x*w/LIVE_PREVIEW_W];}
-  for(unsigned y=0;y<LIVE_PREVIEW_H/2;y++){size_t r=(size_t)(y*(h/2)/(LIVE_PREVIEW_H/2))*(w/2);
+  for(unsigned y=0;y<prev_h/2u;y++){size_t r=(size_t)(y*(h/2)/(prev_h/2u))*(w/2);
    for(unsigned x=0;x<LIVE_PREVIEW_W/2;x++){size_t c=r+x*(w/2)/(LIVE_PREVIEW_W/2);
     du[y*(LIVE_PREVIEW_W/2)+x]=su[c];dv[y*(LIVE_PREVIEW_W/2)+x]=sv[c];}}
  }
@@ -1235,7 +1239,7 @@ static LIVE_V70_SEC void preview_push_nv12(struct live_stream *s,uint64_t pts,un
  * 5:4 decimation since LBUF[front] is already exact LIVE_PREVIEW_W x LIVE_PREVIEW_H). */
 static LIVE_V70_SEC void preview_push_lbuf_nv12(
  struct live_stream *s,uint64_t pts,const uint8_t *fy,const uint8_t *fuv,unsigned fw,unsigned fh) {
- if(!s->preview||!fy||!fuv||fw!=LIVE_PREVIEW_W||fh!=LIVE_PREVIEW_H)return;
+ if(!s->preview||!fy||!fuv||fw!=LIVE_PREVIEW_W||fh!=live_preview_h_for(s))return;
  if(s->preview_last&&pts>=s->preview_last&&pts-s->preview_last<LIVE_PREVIEW_RING_STEP_US-8000u)return;
  uint8_t *d=s->preview+(size_t)s->preview_head*LIVE_PREVIEW_FRAME;
  struct la_source fsrc={fy,fuv,fw,fh,fw,fw,0u,pts,0u};
@@ -1264,8 +1268,8 @@ int live_stream_preview_frame(void *stream,uint32_t index,void *out,size_t bytes
  }
  if(o!=6&&o!=8&&o!=3){memcpy(out,src,LIVE_PREVIEW_FRAME);return 0;}
  /* v13: upright preview. 3: 180 degrees, full frame. 6/8: rotate 90 cw/ccw, fit CWxH centred, black bars. */
- enum{W=LIVE_PREVIEW_W,H=LIVE_PREVIEW_H,CW=(H*H/W)&~3u,X0=((W-CW)/2)&~1u};
- uint8_t *dy=out,*du=dy+W*H,*dv=du+W*H/4;const uint8_t *sy=src,*su=sy+W*H,*sv=su+W*H/4;
+ unsigned W=LIVE_PREVIEW_W,H=live_preview_h_for(s),CW=(H*H/W)&~3u,X0=((W-CW)/2u)&~1u;
+ uint8_t *dy=out,*du=dy+(size_t)W*H,*dv=du+(size_t)W*H/4u;const uint8_t *sy=src,*su=sy+(size_t)W*H,*sv=su+(size_t)W*H/4u;
  for(unsigned pl=0;pl<3;pl++){unsigned w=pl?W/2:W,h=pl?H/2:H,cw=pl?CW/2:CW,x0=pl?X0/2:X0;
   const uint8_t *sp=pl==0?sy:pl==1?su:sv;uint8_t *dp=pl==0?dy:pl==1?du:dv;uint8_t fill=pl?128:16;
   for(unsigned y=0;y<h;y++){uint8_t *row=dp+(size_t)y*w;
@@ -1548,7 +1552,9 @@ static LIVE_V70_SEC int v71_filmsim_encode_nv12(
   }
  }
  /* NEW graded NV12 frame: NEON scale/copy + fused 512x256 grain directly into Wave5 NV12 slot! */
- int fs_can_scale=(fw==1024u && (fh==682u || fh==680u) && s->width==1280u && s->height==852u);
+ int fs_can_scale=(fw==1024u &&
+                   (((fh==682u || fh==680u) && s->width==1280u && s->height==852u) ||
+                    (fh==576u && s->width==1280u && s->height==720u)));
  int fs_can_copy=(fw==s->width && fh==s->height);
  if(fs_can_scale || fs_can_copy){
   unsigned slot=0,dys=0,duvs=0,coded_h=0;uint8_t *dy=0,*duv=0;int slot_cached=0;
@@ -1581,7 +1587,7 @@ static LIVE_V70_SEC int v71_filmsim_encode_nv12(
   }
   if(D->last_convert_us>D->max_convert_us)D->max_convert_us=D->last_convert_us;
   int prev_from_lbuf=0;
-  if(valid && job<=1u && fw==LIVE_PREVIEW_W && fh==LIVE_PREVIEW_H){
+  if(valid && job<=1u && fw==LIVE_PREVIEW_W && fh==live_preview_h_for(s)){
    preview_push_lbuf_nv12(s,tick,fy,fuv,fw,fh);
    prev_from_lbuf=1;
   }
@@ -2094,8 +2100,9 @@ void live_stream_step(struct la_capture *c,struct live_stream *s,uint64_t now,in
     }else s->cached_lv_fail++;
    }
    int lv_cached=(src2.y!=source.y);
-   int can_direct_scale=(scaled && source.width==1024u && (source.height==682u || source.height==680u) &&
-                         s->width==1280u && s->height==852u);
+   int can_direct_scale=(scaled && source.width==1024u &&
+                         (((source.height==682u || source.height==680u) && s->width==1280u && s->height==852u) ||
+                          (source.height==576u && s->width==1280u && s->height==720u)));
    int can_direct_nv12=(fs_mode!=FILMSIM_LIVE_MODE_FULL_CPU2 && (!scaled || can_direct_scale));
 
    set_enc_flags(s);

@@ -1422,7 +1422,8 @@ SECTIONS {
         live_old_writer=live_old_writer_va, live_closed_resume=0x408B7C20,
         live_start_resume=0x40C26808, live_stop_resume=0x40C2681C,
         live_hold_resume=0x40C2682C, live_old_pool=0x4104356C,
-        live_w5_bringup_resume=0x402F2D5C, live_stock_shutter_prepare=0x40F9CCCC,
+        live_w5_bringup_resume=0x402F2D5C, live_pb_dec_res_stock=0x40D02CB8,
+        live_stock_shutter_prepare=0x40F9CCCC,
         live_stock_shutter_fire=0x40F9CD54, sq_muxer_fps_resume=0x40D09098,
         sq_vui_fps_resume=0x402F72FC, sq_audio_mute_resume=0x407269C0,
         sq_isp_keep_resume=0x40D08518, sq_isp_drop_resume=0x40D085A0,
@@ -1483,6 +1484,8 @@ SECTIONS {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.core2_hd .core2_hd.*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_restore_* .text.m1_arm_to_dsp32 .text.m1_crc32_update)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
+    *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
+    *live_codec_mp_pack.c.o(.af_r113.r116.mp)
     . = ALIGN(16);
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd.rodata*)
   }}
@@ -1715,7 +1718,6 @@ SECTIONS {{
 {filmsim_inc_body}
   .v71r7_lut_core 0x409db000 : {{
     *filmsim_14-filmsim_runtime.c.o(.r463_ext)
-    *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
     *v71r7_b1_*.o(.text*)
     *v71nf_r10_z8_facenp_neon.c.o(.text*)
     *v71nf_bnp_z8_facenp_v3_stem_neon.c.o(.bodynp_v1* .text*)
@@ -1933,7 +1935,7 @@ SECTIONS {{
         'live_ui_menu_text', 'live_ui_system_dispatch', 'live_press_entry', 'live_irq_entry',
         'live_start_entry', 'live_stop_entry', 'live_hold_entry', 'live_pool_wrap',
         'live_closed_entry', 'live_finalize_wrap', 'live_event_wrap', 'live_writer_wrap',
-        'live_open_wrap', 'live_w5_bringup_entry', 'live_shutter_entry', 'live_dcf_dir_filter',
+        'live_open_wrap', 'live_w5_bringup_entry', 'live_pb_dec_res_wrap', 'live_shutter_entry', 'live_dcf_dir_filter',
         'live_shutter_prepare_entry', 'live_shutter_fire_entry', 'live_shutter_dispatch',
         'live_ui_evf_submit', 'live_review_pop',
         'live_shutter_open', 'live_shutter_buffer', 'live_shutter_go', 'live_shutter_stop',
@@ -2268,6 +2270,9 @@ SECTIONS {
         (0x40EA3638, writer_hex, 'live_writer_wrap', True),
         (0x406CD468, 'ae370694', 'live_open_wrap',          True),
         (0x402F2D58, 'ff0302d1', 'live_w5_bringup_entry',   False),
+        (0x40CF92C8, '7c260094', 'live_pb_dec_res_wrap',    True),
+        (0x40CFA384, '4d220094', 'live_pb_dec_res_wrap',    True),
+        (0x40CF6150, 'da320014', 'live_pb_dec_res_wrap',    False),
         (0x40F9CB64, '08014039', 'live_shutter_entry',      True),
         (0x4086BD9C, '611e0094', 'live_dcf_dir_filter',     True),
         (0x40F6CFF0, '37bf0094', 'live_shutter_prepare_entry', True),

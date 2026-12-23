@@ -776,7 +776,16 @@ static void test_face_reg_bugfixes_and_batch(void) {
         assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 4000u) == 1);
         assert(p.target == 1u && p.request_gen == 11u && p.request_vgen == 21u && p.batch_active == 1u);
 
-        /* Pressing OK on PBF_ERROR in album mode MUST also dismiss cleanly (-1) */
+        /* Pressing OK on a recoverable quality error (PBF_Q_SMALL) with an overview MUST enter
+         * PBF_MOVE zoom selection instead of dismissing into native playback (where OK toggles 100% zoom). */
+        static uint8_t ov_y[160 * 160];
+        p.view.phase = PBF_ERROR; p.view.error = PBF_Q_SMALL; p.view.detail = 0u;
+        p.view.image.y = ov_y; p.view.image.w = 160u; p.view.image.h = 160u;
+        p.armed = PBF_ERROR; p.event = PBK_OK;
+        assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 4500u) == 1);
+        assert(p.view.phase == PBF_MOVE);
+
+        /* Pressing OK on non-quality PBF_ERROR in album mode MUST still dismiss cleanly (-1) */
         p.view.phase = PBF_ERROR; p.view.error = PBF_MULTI_FACE;
         p.armed = PBF_ERROR; p.event = PBK_OK;
         assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 5000u) == -1);
@@ -1190,7 +1199,7 @@ static void test_f2_physical_edge_long_press_and_grid_sync(void) {
     uint32_t mock_media = 1u;
     mock_pbf.media = &mock_media;
     mock_pbf.available = 0x10001u;
-    Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
+    volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
     sh->magic = Z8_ENROLL_SHARED_MAGIC;
     sh->version = Z8_ENROLL_SHARED_VERSION;
     sh->pbf = (uint64_t)(uintptr_t)&mock_pbf;

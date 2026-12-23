@@ -1124,25 +1124,9 @@ void z8_hdf_async_on_wait(Z8HdfAsyncEngine *eng, uint64_t outer,
     hda_unlock(eng);
 }
 
-void z8_hdf_async_on_thumbnail_resize(Z8HdfAsyncEngine *eng, uint64_t outer,
-                                      uint64_t result)
+static __attribute__((noinline)) void hda_on_thumbnail_resize_active(
+    Z8HdfAsyncEngine *eng, uint64_t outer, uint64_t ctx, uint64_t result)
 {
-    if (!eng || eng->magic != Z8_HDA_MAGIC || !outer || !eng->ops.read_ram) {
-        return;
-    }
-    uint64_t ctx = 0u;
-    hda_lock(eng);
-    for (unsigned i = 0u; i < Z8_HDF_TRACK_SLOTS; ++i) {
-        if (eng->track[i].active && eng->track[i].outer == outer) {
-            ctx = eng->track[i].context;
-            break;
-        }
-    }
-    hda_unlock(eng);
-    if (!ctx) {
-        return;
-    }
-
     struct z8_photo_snapshot before;
     memset(&before, 0, sizeof(before));
     int ok_before = (result == 1u) &&
@@ -1160,6 +1144,29 @@ void z8_hdf_async_on_thumbnail_resize(Z8HdfAsyncEngine *eng, uint64_t outer,
         }
     }
     hda_unlock(eng);
+}
+
+void z8_hdf_async_on_thumbnail_resize(Z8HdfAsyncEngine *eng, uint64_t outer,
+                                      uint64_t result)
+{
+    if (!eng || eng->magic != Z8_HDA_MAGIC || !outer || !eng->ops.read_ram) {
+        return;
+    }
+    uint64_t ctx = 0u;
+    int dormant = 1;
+    hda_lock(eng);
+    for (unsigned i = 0u; i < Z8_HDF_TRACK_SLOTS; ++i) {
+        if (eng->track[i].active && eng->track[i].outer == outer) {
+            ctx = eng->track[i].context;
+            dormant = (int)eng->track[i].dormant_only;
+            break;
+        }
+    }
+    hda_unlock(eng);
+    if (!ctx || dormant) {
+        return;
+    }
+    hda_on_thumbnail_resize_active(eng, outer, ctx, result);
 }
 
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(FILMSIM_HOST_TEST)
@@ -1200,11 +1207,11 @@ static inline uint32_t hda_pick_preview_role(const struct z8_photo_snapshot *sna
  * enqueues into FIFO, and returns IMMEDIATELY (NEVER waits for XM6 or NEON HDF!).
  * Defensive guard: if 10-bit 4:2:0 HIF/HLG (format=2, layout=1) ever reaches HDA1,
  * releases tracker cleanly (0 B alloc, 0 errors, 0 bypass_dormant bump). */
-int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
+/* Active-shot heavy path split out as noinline so dormant/RAW-only shots never
+ * allocate ~2.5 KiB (Z8HdfTrackSlot + z8_photo_snapshot + 4x Z8HdfSlotPlane)
+ * on Nikon's stock PhotoDevelop task stack during 20 fps bursts. */
+static __attribute__((noinline)) int hda_on_thumbnail_active(Z8HdfAsyncEngine *eng, uint64_t ctx)
 {
-    if (!eng || eng->magic != Z8_HDA_MAGIC || !ctx || !eng->ops.read_ram) {
-        return 0;
-    }
     uint64_t t_enter = hda_now_us(eng);
 
     /* 1. Lookup tracker entry under lock */
@@ -1219,7 +1226,7 @@ int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
         }
     }
     hda_unlock(eng);
-    if (tr_idx < 0) {
+    if (tr_idx < 0 || tr_copy.dormant_only) {
         return 0;
     }
 
@@ -1488,6 +1495,26 @@ int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
     hda_publish_telem_locked(eng);
     hda_unlock(eng);
     return enqueued;
+}
+
+int z8_hdf_async_on_thumbnail(Z8HdfAsyncEngine *eng, uint64_t ctx)
+{
+    if (!eng || eng->magic != Z8_HDA_MAGIC || !ctx || !eng->ops.read_ram) {
+        return 0;
+    }
+    int active_shot = 0;
+    hda_lock(eng);
+    for (int i = 0; i < (int)Z8_HDF_TRACK_SLOTS; ++i) {
+        if (eng->track[i].active && eng->track[i].context == ctx) {
+            active_shot = !eng->track[i].dormant_only;
+            break;
+        }
+    }
+    hda_unlock(eng);
+    if (!active_shot) {
+        return 0;
+    }
+    return hda_on_thumbnail_active(eng, ctx);
 }
 
 #if defined(__aarch64__) && !defined(FILMSIM_HOST_TEST)

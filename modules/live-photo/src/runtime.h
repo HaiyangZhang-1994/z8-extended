@@ -90,6 +90,12 @@ struct live_runtime {
    uint32_t cont_pad;                /* Bytes 772..775: 8-byte alignment padding */
    struct live_cont_state *cont;     /* Bytes 776..783: V71.7-r13 Model 2A heap state (NULL=legacy) */
    uint32_t standby_pause;           /* Bytes 784..787: V71.7-r17 cancellable standby pause (distinct from shutdown) */
+   uint32_t tap_route_epoch;         /* Bytes 788..791: last observed V71r7Pool0Tap.route_epoch */
+   uint64_t tap_obs_seq;             /* Bytes 792..799: last consumed V71r7Pool0Tap.head_seq (0-MMIO tap) */
+   uint64_t dcf_open_mask;           /* Bytes 800..807: 60-bit active native DCF descriptors (A:0..29, B:30..59) */
+   uint64_t dcf_last_act_us;         /* Bytes 808..815: last DCF open/finalize/event/close us (all formats) */
+   uint32_t ticket_active_cnt;       /* Bytes 816..819: open && !closed entries in tickets[] */
+   uint32_t dcf_burst_pad;           /* Bytes 820..823: alignment padding */
   };
  };
  uint32_t lv_regs_n;
@@ -145,6 +151,7 @@ uint32_t live_review_pop(uint32_t slot,void **payload);
 void live_shutter_diag(uint32_t point,uint32_t incoming);
 uint32_t live_writer_wrap(uint32_t mode,uint32_t format,const void *record);
 uint32_t live_open_wrap(void *file);
+int live_dcf_burst_active(uint64_t now_us_in,uint32_t quiet_ms);
 uint32_t live_layout_switch_wrap(const void *req);
 void live_movs_alloc_wrap(void *out);
 void live_prores_bringup_notify(void);

@@ -1271,6 +1271,77 @@ static void test_j10_video_router_neupro_xl(void) {
     printf("[PASS] T5.4 (j10): Video Preview & REC router picks NEUPRO_XL when Core 2 online, falls back cleanly when off/busy\n");
 }
 
+static void test_t5_5_pbf_trust_refresh_on_fp_off(void) {
+    conc_env_reset();
+    uint32_t fsz = 0u, asz = 0u, lsz = 0u;
+    uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0xB1u);
+    uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xB2u);
+    uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xB3u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
+    conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
+
+    /* Simulate fp_mode == OFF (LiveView Re-ID never ran -> t463.a1a_fp == 0)
+     * with a pre-existing legacy gallery (1 VIP, unbound bundle) + synced vault */
+    g_conc.fp_state.mode = Z8_FP_MODE_OFF;
+    Z8FaceGalleryV2 gal;
+    z8_face_gallery_v2_init(&gal, 64u, 0xF00D0001u);
+    gal.person_count = 1u;
+    gal.persons[0].enabled = 1u;
+    gal.persons[0].template_count = 1u;
+    gal.persons[0].pose_tags[0] = Z8_FACE_TAG_BACKEND_FACENP;
+    gal.persons[0].templates[0][0] = 127;
+    z8_face_gallery_v2_seal_crc(&gal);
+    z8_conc_host_setup_gal_v2(&gal);
+
+    Z8FaceVaultCtrl *vctrl = z8_face_vault_ctrl_ensure_init();
+    Z8FaceVault *vault = (Z8FaceVault *)calloc(1u, sizeof(Z8FaceVault));
+    assert(vctrl != NULL && vault != NULL);
+    z8_face_vault_init(vault);
+    vault->entries[0][0].meta.valid = 1u;
+    z8_face_vault_seal_crc(vault);
+    vctrl->vault_ptr_va = (uint64_t)(uintptr_t)vault;
+    vctrl->vault_loaded = 1u;
+
+    uint32_t a1a_fp0 = 1u, l5_fp0 = 1u;
+    (void)z8_conc_host_get_t463_trust(&a1a_fp0, &l5_fp0);
+    assert(a1a_fp0 == 0u && l5_fp0 == 0u);
+
+    /* Confirm pre-fix condition: with a1a_fp == 0, audit_bundle reports untrusted! */
+    z8_face_bundle_audit_t ba0;
+    z8_face_gallery_v2_audit_bundle(&gal, 0u, 0xF00D0001u, a1a_fp0, l5_fp0, &ba0);
+    assert(ba0.trusted_for_enroll == 0u);
+
+    /* pbf_infer_body() must populate a1a_fp/land5_fp and audit gallery trust BEFORE
+     * landmark/DSP stages so supplementing an existing VIP does not fail with PBF_UNTRUSTED! */
+    Z8Pbf *pbf = (Z8Pbf *)calloc(1u, sizeof(Z8Pbf));
+    assert(pbf != NULL);
+    pbf->face_px = 72u;
+    pbf->target  = 1u;
+    int prc = z8_conc_host_pbf_infer(pbf);
+    assert(prc != PBF_UNTRUSTED && prc != PBF_SAVE);
+
+    uint32_t a1a_fp1 = 0u, l5_fp1 = 0u;
+    uint32_t tmask1 = z8_conc_host_get_t463_trust(&a1a_fp1, &l5_fp1);
+    assert(a1a_fp1 == 0xA1A000B2u);
+    assert(l5_fp1  == 0x1A5D00B3u);
+    assert((tmask1 & 0x0100u) != 0u && "person_a1a_valid_mask bit 0 MUST be set!");
+    z8_face_bundle_audit_t ba1;
+    z8_face_gallery_v2_audit_bundle(&gal, 0u, 0xF00D0001u, a1a_fp1, l5_fp1, &ba1);
+    assert(ba1.trusted_for_enroll == 1u && "Legacy gallery MUST become trusted on pbf_infer even when fp_mode==OFF!");
+    assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
+
+    vctrl->vault_ptr_va = 0ULL;
+    vctrl->vault_loaded = 0u;
+    free(vault);
+    free(pbf);
+    free(fn); free(a1); free(l5);
+    printf("[PASS] T5.5: pbf_infer refreshes a1a_fp/land5_fp & gallery_trusted when fp_mode==OFF (no E13.00)\n");
+}
+
 int main(void) {
     conc_env_init();
     printf("=== Nikon Z8 C 4.65 Concurrency Hardening Stage 5 Production Suite ===\n");
@@ -1292,7 +1363,8 @@ int main(void) {
     test_t5_2_slot29_core2_reset_recovery();
     test_t5_3_safe_flag_bypass_recovery();
     test_j10_video_router_neupro_xl();
+    test_t5_5_pbf_trust_refresh_on_fp_off();
     conc_env_destroy();
-    printf("=== ALL 18 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
+    printf("=== ALL 19 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
     return 0;
 }

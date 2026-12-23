@@ -614,6 +614,18 @@ void z8_l2_trace_arm_from_cfg(
  *   7. ANIMAL740 (1.17 MB IPU DRAM, MENU True Quiesce)
  *   8. VEHICLE750 (1.13 MB IPU DRAM, MENU True Quiesce)
  * NEVER clears bit `sid` on -BUSY or -QUIESCE_ABORT so repeated re-probes never drop slots. */
+#ifndef Z8_AI_HUB_HOST_TEST
+extern int live_dcf_burst_active(uint64_t now_us_in, uint32_t quiet_ms);
+#endif
+
+static int aio_burst_io_busy(void) {
+#ifndef Z8_AI_HUB_HOST_TEST
+    return live_dcf_burst_active(0u, 1500u);
+#else
+    return 0;
+#endif
+}
+
 static uint32_t aio_try_start_next_queued(
     volatile Z8AiHubState *hub,
     uint32_t               qmask,
@@ -1108,8 +1120,15 @@ void z8_allinone_worker_step(void) {
     }
 #endif
 
-    /* 1. Step async streaming loader & True Quiesce commit/rollback (runs even under safe_bypass!) */
-    z8_ai_step_rc_t rc = z8_ai_loader_step(hub, aio_loader_ops());
+    /* 1. Step async streaming loader & True Quiesce commit/rollback (runs even under safe_bypass!
+     *    Defer card-I/O chunk reads during active still burst drain; never defer commit/rollback.) */
+    z8_ai_step_rc_t rc = Z8_AI_STEP_IDLE;
+    int burst_defer_io = ((hub->loader_state == Z8_AI_LDR_OPENING ||
+                           hub->loader_state == Z8_AI_LDR_STREAMING) &&
+                          aio_burst_io_busy());
+    if (!burst_defer_io) {
+        rc = z8_ai_loader_step(hub, aio_loader_ops());
+    }
 
     /* 1a. Track active DSP Slot 3 magic ('Z8NP') & Wave 2 Layer 0 tap / CPU1 worker */
     volatile Z8AfB1State *afb1 = aio_afb1();
@@ -1141,11 +1160,12 @@ void z8_allinone_worker_step(void) {
         }
     }
 
-    /* 1b. Advance queued opt-in slots once previous finishes */
+    /* 1b. Advance queued opt-in slots once previous finishes (defer card I/O during still burst drain) */
     aio_follow_bird(hub);
     if (hub->loader_state == Z8_AI_LDR_IDLE &&
         hub->safe_rollback_latched == 0u &&
-        hub->snap_reserved[AIO_SRES_QUEUE_MASK] != 0u) {
+        hub->snap_reserved[AIO_SRES_QUEUE_MASK] != 0u &&
+        !aio_burst_io_busy()) {
         uint32_t qmask = hub->snap_reserved[AIO_SRES_QUEUE_MASK];
         char qdrv = (char)(hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] & 0xFFu);
         if (qdrv != 'A' && qdrv != 'B') qdrv = 'A';
@@ -1280,7 +1300,8 @@ void z8_allinone_worker_step(void) {
             hub->safe_rollback_latched == 0u &&
             is_video == 0 &&
             hub->router_core2_state == 2u &&
-            swap_cd == 0u) {
+            swap_cd == 0u &&
+            !aio_burst_io_busy()) {
             int has_fnp = ((meta & Z8_B1_SWAP_META_HAS_FACENP) != 0u);
             if (subj_mode == Z8_SUBJ_MODE_PEOPLE && has_fnp &&
                 cur_s3_magic != Z8_AI_MAGIC_FACENP &&

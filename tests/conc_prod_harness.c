@@ -665,6 +665,7 @@ uint8_t *conc_make_z8m1_a1a(uint32_t *out_sz, uint32_t tag_byte) {
     m->magic = Z8_A1A_MODEL_MAGIC;
     m->version = Z8_A1A_MODEL_VERSION;
     m->total_bytes = pay_sz;
+    m->model_fingerprint = 0xA1A00000u | (tag_byte & 0xFFu);
     pay[256] = (uint8_t)(tag_byte & 0xFFu);
     uint8_t *wrapped = wrap_z8m1(Z8_AI_SLOT_FACE_A1A, Z8_A1A_MODEL_MAGIC, pay, pay_sz, out_sz);
     free(pay);
@@ -679,6 +680,7 @@ uint8_t *conc_make_z8m1_land5(uint32_t *out_sz, uint32_t tag_byte) {
     m->magic = Z8_LAND5_MAGIC;
     m->version = Z8_LAND5_VERSION;
     m->total_bytes = pay_sz;
+    m->model_fingerprint = 0x1A5D0000u | (tag_byte & 0xFFu);
     pay[256] = (uint8_t)(tag_byte & 0xFFu);
     uint8_t *wrapped = wrap_z8m1(Z8_AI_SLOT_FACE_LAND5, Z8_LAND5_MAGIC, pay, pay_sz, out_sz);
     free(pay);

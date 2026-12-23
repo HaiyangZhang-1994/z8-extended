@@ -366,7 +366,8 @@ uint64_t z8_np_hook_cleanup(uint64_t outer)
             }
         }
     }
-    while (p && !z8_nfsp_cleanup_poll(p, g)) {
+    /* Bounded wait (<= 5000 ms) so a stalled source reader can never permanently hang PhotoDevelop */
+    for (unsigned cw = 0u; p && !z8_nfsp_cleanup_poll(p, g) && cw < 5000u; ++cw) {
         Z8_NP_SLEEP_1MS(p);
     }
     Z8HdfAsyncEngine *eng = filmsim_runtime_async_hdf();

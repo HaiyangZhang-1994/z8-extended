@@ -84,6 +84,7 @@ extern void     z8_conc_host_setup_gal_v2(const Z8FaceGalleryV2 *gal_v2);
 extern void     z8_conc_host_seed_enroll_roi(const uint8_t *y96, const uint8_t *uv96);
 extern uint32_t z8_conc_host_get_enroll_pend_mask(void);
 extern uint32_t z8_conc_host_get_gal_v2_count(void);
+extern uint32_t z8_conc_host_get_t463_trust(uint32_t *out_a1a_fp, uint32_t *out_land5_fp);
 extern void     z8_conc_host_reset_ctx_state(void);
 
 extern int z8_faceprio_cpu1_worker_run_owned_frame(

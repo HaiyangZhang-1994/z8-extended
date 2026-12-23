@@ -635,6 +635,7 @@ void pb_native_display_detach(FxNativeDisplay *disp)
                 ++disp->rectangles;
             }
             PB_CALL(native_graphics_acquire, void (*)(void))();
+            ICON32_VG_RPC_LOCK();
             uint32_t saved_scissor = PB_CALL(vgGeti, uint32_t (*)(uint32_t))(PB_VG_SCISSORING);
             uint32_t saved_clear[4];
             const uint32_t zero_rgba[4] = { 0u, 0u, 0u, 0u };
@@ -643,11 +644,13 @@ void pb_native_display_detach(FxNativeDisplay *disp)
             PB_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(PB_VG_CLEAR_COLOR, 4, zero_rgba);
             PB_CALL(vgClear, void (*)(int32_t, int32_t, int32_t, int32_t))(
                 0, 0, (int32_t)disp->width, (int32_t)disp->height);
+            ICON32_VG_FINISH();
             PB_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(PB_VG_CLEAR_COLOR, 4, saved_clear);
             PB_CALL(vgSeti, void (*)(uint32_t, int32_t))(PB_VG_SCISSORING, (int32_t)saved_scissor);
             if (PB_CALL(vgGetError, uint32_t (*)(void))()) {
                 disp->error = 4u;
             }
+            ICON32_VG_RPC_UNLOCK();
             PB_CALL(native_graphics_release, void (*)(void))();
 
             uint32_t budget = 1024u;

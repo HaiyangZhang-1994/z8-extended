@@ -2660,7 +2660,7 @@ Z8_NFSP_FV_SECT void z8_nfsp_retire(struct z8_native_filmsim_photo *p, uint64_t 
     lock_shot(p);
     uint32_t s = phase_load(p);
     if (s != Z8_NFSP_IDLE && s != Z8_NFSP_RETIRING &&
-        (p->outer == outer || s == Z8_NFSP_CLAIM)) {
+        p->outer != 0u && p->outer == outer) {
         p->retire = 1u;
         source_close(p);
         z8_nfsp_cancel(p);
@@ -2684,7 +2684,7 @@ Z8_NFSP_COLD_SECT uint64_t z8_nfsp_cleanup_begin(struct z8_native_filmsim_photo 
     lock_shot(p);
     uint32_t s = phase_load(p);
     if (s != Z8_NFSP_IDLE && s != Z8_NFSP_RETIRING &&
-        (p->outer == outer || s == Z8_NFSP_CLAIM)) {
+        p->outer != 0u && p->outer == outer) {
         g = gen_load(p);
         ++p->cleanup_active;
         p->retire = 1u;

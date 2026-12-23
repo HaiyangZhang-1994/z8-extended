@@ -7571,6 +7571,138 @@ static void test_suite26_r29_fullframe_tear_guard_and_lcd_120hz_lock(void)
            d_lcd_grd, d_lcd_sub, min_lcd_if_ms);
 }
 
+/* ============================================================================
+ * SUITE 27: Non-HDF/Non-Grain Preview Tear & Jelly Root-Cause Fixes + 'PVTR' Sensor
+ *           27a: Dormant (LUT=Off, HDF=Off, Grain=Off) 0-MMIO P0TP 4-slot tap,
+ *                stock C0 6-buffer scanout wrap (dist>=5 & dist==6), mid-VSync
+ *                double-flip, and >=40ms APPLV stall telemetry
+ *           27b: Rear LCD LUT=On, HDF=Off, Grain=Off + Live=On 60fps reverse-feed
+ *                unstick (skips 30fps live_reused trap, pushes untorn LBUF tee)
+ * ============================================================================ */
+static void test_suite27_r30_non_hdf_lut_reverse_feed_and_pvtr_sensor(void)
+{
+    printf("[Suite 27] Non-HDF/non-Grain P0TP 0-MMIO tap, PVTR stock scanout sensor & LUT-only 60fps reverse feed...\n");
+    env_reset();
+    assert(v71r7_layer0_init() == 0);
+    const Layer0Metrics *m = v71r7_layer0_metrics_ptr();
+
+    /* 27a: Completely dormant Layer 0 (LUT=Off, HDF=Off, Grain=Off, 0 B workspace) */
+    uint8_t *pbuf[6];
+    for (int i = 0; i < 6; ++i) {
+        pbuf[i] = alloc_aligned_512(0x1C2000U);
+        fill_source_frame(pbuf[i], 1024U, 682U, (uint8_t)(20 + i * 10), 128U);
+    }
+
+    /* Simulate stock engine1548 Display Layer 0 scanning out pbuf[0] while 120 Hz ISP
+     * cycles through all 6 Pool 0 buffers (pbuf[0..5]) and wraps back onto pbuf[0]! */
+    g_env.disp_cache_desc_y  = (uint64_t)(uintptr_t)pbuf[0];
+    g_env.disp_cache_desc_uv = (uint64_t)(uintptr_t)(pbuf[0] + 0x12C000U);
+    v71r7_layer0_vsync_hook(0U);
+    for (int i = 0; i < 6; ++i) {
+        env_advance_us(8333U);
+        s26_enqueue_lcd(pbuf[i]);
+    }
+    assert(v71r7_layer0_workspace_allocated() == 0); /* Strictly 0 B workspace while dormant! */
+
+    const V71r7Pool0Tap *tap = v71r7_pool0_tap();
+    const V71r7PvTelem  *pv  = v71r7_pv_telem();
+    assert(tap->magic == V71R7_POOL0_TAP_MAGIC);
+    assert(tap->head_seq == 6ULL);
+    assert(tap->active_route == 0U);
+    assert(tap->last_dt_us == 8333U);
+    /* Latest 4 completed frames (seq 3..6) are intact in lock-free P0TP ring */
+    for (uint64_t q = 3ULL; q <= 6ULL; ++q) {
+        const V71r7Pool0TapSlot *sl = &tap->slots[(q - 1ULL) & 3ULL];
+        assert(sl->seq == q);
+        assert(sl->y_norm == (uint64_t)(uintptr_t)pbuf[q - 1ULL]);
+        assert(sl->width == 1024U && sl->height == 682U);
+    }
+    assert(pv->magic == V71R7_PV_TELEM_MAGIC && pv->bytes == 128U);
+    assert(pv->isp_frames_total == 6U);
+    assert(pv->isp_120hz_frames == 5U);
+    assert(pv->pool0_nbufs_seen == 6U);
+    assert(pv->stock_scan_wrap_cnt == 1U); /* seq=6 vs disp pbuf[0] (seq=1) -> dist=5 caught! */
+    assert(pv->max_scan_ring_dist == 5U);
+    assert(pv->last_anom_kind == V71R7_PV_ANOM_STOCK_SCAN_WRAP);
+
+    /* Frame 7 wraps C0 completion directly onto pbuf[0] while pbuf[0] is STILL in DISP_CACHE_DESC -> dist=6! */
+    env_advance_us(8333U);
+    s26_enqueue_lcd(pbuf[0]);
+    assert(pv->stock_scan_wrap_cnt == 2U);
+    assert(pv->max_scan_ring_dist == 6U);
+
+    /* Mid-VSync unsynchronized double Layer 0 flip (two distinct buffers within 1 VSync, 4ms apart) */
+    _Alignas(8) uint8_t d0[0x140], d1[0x140];
+    build_display_desc(d0, 1024U, 682U, 0, (uint64_t)(uintptr_t)pbuf[1], (uint64_t)(uintptr_t)(pbuf[1] + 0x12C000U));
+    build_display_desc(d1, 1024U, 682U, 0, (uint64_t)(uintptr_t)pbuf[2], (uint64_t)(uintptr_t)(pbuf[2] + 0x12C000U));
+    env_advance_us(16667U);
+    v71r7_layer0_vsync_hook(0U);
+    assert(v71r7_layer0_display_hook(0U, d0) == 1U);
+    env_advance_us(4000U); /* Same VSync seq, only 4 ms later! */
+    assert(v71r7_layer0_display_hook(0U, d1) == 1U);
+    assert(pv->disp_mid_vsync_flip_cnt == 1U);
+    assert(pv->last_anom_kind == V71R7_PV_ANOM_MID_VSYNC_FLIP);
+
+    /* >= 40 ms APPLV enqueue stall (exceeds 120 Hz 6-buffer 41.7 ms wrap budget) */
+    g_env.disp_cache_desc_y = (uint64_t)(uintptr_t)pbuf[0]; /* seq=7 -> dist=1 (clean scanout) */
+    env_advance_us(45000U);
+    s26_enqueue_lcd(pbuf[1]);
+    assert(pv->isp_gap_40ms_cnt == 1U);
+    assert(pv->last_anom_kind == V71R7_PV_ANOM_ISP_GAP_40MS);
+
+    /* 27b: Rear LCD LUT=On, HDF=Off (0), Grain=Off (0) + Live Photo=On:
+     *      MUST NOT fall into legacy 30fps live_reused trap; MUST grade fresh source under
+     *      POOL_MUTEX + 16-band tear guard at 60fps and push reverse feed into Live LBUF! */
+    uint8_t *tee_y  = alloc_aligned_512(1024U * 682U);
+    uint8_t *tee_uv = alloc_aligned_512(1024U * 341U);
+    MockFilmSim fs;
+    memset(&fs, 0, sizeof(fs));
+    fs.state = (V71r7WysiwygState){.active = 0U, .hdf_level = 0U, .zf_intensity = 0U, .cfg_version = 1U};
+    V71r7WysiwygOps wops = {
+        .ctx = &fs,
+        .query_state = mock_fs_query_state,
+        .is_still_capturing = mock_fs_is_still_capturing,
+    };
+    assert(v71r7_layer0_set_wysiwyg_ops(&wops) == 0);
+    g_env.lut_active = 1;
+    g_env.lut_gen = 7U;
+    v71r7_layer0_notify_lut_changed(7U, 1);
+
+    g_env.live_reuse_enable = 1; /* Legacy 30fps Live->LCD frame present, MUST be ignored! */
+    g_env.live_reuse_seq = 1U;
+    g_env.live_reuse_age_us = 8000U;
+    g_env.live_reuse_stages = V71R7_L0_STAGE_LUT;
+    g_env.live_reuse_fill_y = 222U;
+    g_env.live_reuse_calls = 0U;
+
+    g_env.live_push_enable = 1;
+    g_env.live_push_dst_y = tee_y;
+    g_env.live_push_dst_uv = tee_uv;
+    g_env.live_push_commit_ok = 0U;
+
+    assert(step_bounded(1U) == V71R7_L0_OK); /* Allocates workspace */
+    for (int f = 0; f < 3; ++f) {
+        env_advance_us(16667U);
+        v71r7_layer0_vsync_hook(0U);
+        fill_source_frame(pbuf[f], 1024U, 682U, (uint8_t)(60 + f * 5), 128U);
+        s26_enqueue_lcd(pbuf[f]);
+        assert(step_bounded(1U) == V71R7_L0_OK);
+    }
+    assert(g_env.live_reuse_calls == 0U);              /* 0 calls to legacy 30fps live_reuse! */
+    assert(atomic_load(&m->live_reuse_hits) == 0U);
+    assert(g_env.lut_apply_calls >= 2U);               /* Graded directly on 60fps Layer 0! */
+    assert(g_env.live_push_commit_ok >= 2U);           /* Reverse Layer0->Live feed active! */
+    assert(pv->l0_reverse_pushes >= 2U);
+
+    for (int i = 0; i < 6; ++i) {
+        free(pbuf[i]);
+    }
+    free(tee_y);
+    free(tee_uv);
+    printf("  PASS (27a P0TP 4-slot 0-MMIO tap + PVTR dist=5/6 wrap + mid-VSync + 40ms gap; 27b LUT-only 60fps reverse feed pushes=%u)\n",
+           pv->l0_reverse_pushes);
+}
+
 int main(void)
 {
     test_suite1_dormant_and_early_boot();
@@ -7599,8 +7731,9 @@ int main(void)
     test_suite24_r25_evf_halfpress_af_3dlut_overlap_and_60hz_lock();
     test_suite25_r28_photo_active_evf_yield_and_lut_keep();
     test_suite26_r29_fullframe_tear_guard_and_lcd_120hz_lock();
+    test_suite27_r30_non_hdf_lut_reverse_feed_and_pvtr_sensor();
 
     env_reset(); /* Final clean teardown for LeakSanitizer */
-    printf("\nALL 26 V71.7-r29 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
+    printf("\nALL 27 V71.7-r30 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
     return 0;
 }

@@ -33,6 +33,12 @@ _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
 
 #define FN(address, type) ((type)(uintptr_t)UINT64_C(address))
 #define PHOTO_VIDEO_SW_VA         UINT64_C(0xA03BD062C)
+#define PHOTO_VIDEO_LEVER_VA      UINT64_C(0x0A03D7C94C)
+
+static inline int ext_is_video_mode(void) {
+    return (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA != 0u ||
+            *(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_LEVER_VA != 0u) ? 1 : 0;
+}
 #define ROM_PLAY_ALLOWED          FN(0x403ac964, uint32_t (*)(void))
 #define ROM_EXIT_MENU_TO_PLAYBACK FN(0x403b1bb0, void (*)(void))
 #define ROM_EXIT_MENU_TO_LV       FN(0x403b1c1c, void (*)(void))
@@ -70,7 +76,11 @@ _Static_assert(sizeof(FxNativePage) == 96u, "C3.11 page stride");
 #define ROM_HEAP_ALLOC        FN(0x40d2c408, void *(*)(uint32_t, uint32_t))
 
 enum {
-    FACE_NOTICE_PAGE = 0x6f01u,
+    /* Must be strictly < UI_STAY (0x68c) because Nikon's target dispatcher 0x403af53c
+     * executes `cmp w22(#0x68c), w20; b.ls return` and silently drops any target >= 0x68c!
+     * Group 2 only uses 0x001..0x5d6 (0x5d7..0x68b belong to Group 5), so (group=2, id=0x68b)
+     * is 100% free and intercepted cleanly by ext_menu_page_lookup. */
+    FACE_NOTICE_PAGE = 0x68bu,
     FACE_NOTICE_TEXT = 0x1f5du,
     TIMER_SLOT     = 0x1au,
     TITLE_STATUS   = 0x1405u,
@@ -251,8 +261,10 @@ static const ExtLabel4 k_fp_enroll = LABEL4("Register person", "人像注册", "
 static const ExtLabel4 k_fp_cancel = LABEL4("Cancel registration", "取消注册", "取消註冊", "登録を中止");
 static const ExtLabel4 k_fp_busy = LABEL4("Try again later","请稍后重试","請稍後重試","しばらくお待ちください");
 static const ExtLabel4 notice_text[] = {
-    LABEL4("Switch to photo mode", "请切换至照片模式", "請切換至相片模式", "静止画モードに切り替えて"),
-    LABEL4("to register a face in live view.", "进行实时取景人脸注册", "進行即時取景人臉註冊", "ライブビューで顔を登録してください"),
+    LABEL4("Switch to photo mode\nto register a face in live view.",
+           "请切换至照片模式\n进行实时取景人脸注册",
+           "請切換至相片模式\n進行即時取景人臉註冊",
+           "静止画モードに切り替えて\nライブビューで顔を登録してください"),
     LABEL4("OK", "确定", "確定", "決定")
 };
 static const ExtLabel4 k_fp_enr_vid  = LABEL4("Switch to Photo Mode", "请先切换至照片模式", "請先切換至照片模式", "静止画モードへ切替");
@@ -450,7 +462,7 @@ int v71nf_ext_menu_lookup_text(int32_t language, uint32_t text_id,
     else if (text_id == EXT_ROW_HELP_ID) lbl = current_help();
 #endif
     else if (text_id == EXT_HELP_TEXT_ID) lbl = &k_help;
-    else if (text_id >= FACE_NOTICE_TEXT && text_id <= FACE_NOTICE_TEXT + 2u)
+    else if (text_id >= FACE_NOTICE_TEXT && text_id <= FACE_NOTICE_TEXT + 1u)
         lbl = &notice_text[text_id - FACE_NOTICE_TEXT];
     else if (text_id >= 0x1f54u && text_id <= 0x1f5au) {
         static const uint8_t extra[] = {H_normal, H_slow, H_fast, H_back, H_lut_off, H_prev, H_next};
@@ -582,27 +594,17 @@ static int notice_dismiss(void *arg) {
 }
 
 static void show_photo_notice(ExtUiCtx *u, ExtMenuAction *a) {
-    /* Stock page 8 supplies the panel, warning glyph, alignment, palette
-     * and native button. Never inherit its destructive action handlers. */
+    /* Stock page 0x2ea supplies Nikon Z8's genuine native multi-line alert dialog:
+     * dark translucent panel (0x1e), border (0x20), centered (!) icon (0x21),
+     * single multi-line text area (0x1f — zero stray box), native [OK] footer pill
+     * (0x23, text 0xa99), and hidden dummy row (0x43d6c398, no yellow list bar). */
     static const ExtMenuCallback callbacks[5] = {
-        (ExtMenuCallback)(uintptr_t)UINT64_C(0x40613664), NULL,
-        (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b2210), NULL, NULL
+        NULL, NULL, (ExtMenuCallback)(uintptr_t)UINT64_C(0x403b2210), NULL, NULL
     };
-    memcpy(u->layout, (const void *)UINT64_C(0x43a871c8), 4u * sizeof(u->layout[0]));
+    memcpy(u->layout, (const void *)UINT64_C(0x43d6c200), 5u * sizeof(u->layout[0]));
     memset(u->layout[5], 0, sizeof(u->layout[5]));
-    memcpy(u->layout[4], u->layout[1], sizeof(u->layout[1]));
-    u->layout[4][1] = 0x22u;
-    u->layout[4][14] = 0x19u;
-    for (uint32_t i = 0; i < 2u; ++i) {
-        uint32_t *line = u->layout[i ? 4 : 1];
-        uint32_t y = 180u + 42u * i;
-        line[0] = FACE_NOTICE_TEXT + i;
-        line[6] = line[8] = (y << 16) | 96u;
-        line[7] = line[9] = ((y + 40u) << 16) | 624u;
-    }
-    memcpy(&u->button, (const void *)UINT64_C(0x43a8731c), sizeof(u->button));
-    u->button.words[0] = FACE_NOTICE_TEXT + 2u;
-    u->button.words[8] = u->button.words[9] = (278u << 16) | 86u;
+    u->layout[3][0] = FACE_NOTICE_TEXT;
+    memcpy(&u->button, (const void *)UINT64_C(0x43d6c398), sizeof(u->button));
     memcpy(u->handlers, v71nf_ext_child_event_table, sizeof(u->handlers));
     for (unsigned i = 0; i < 16u; ++i) {
         ExtMenuEventEntry *e = &u->handlers[i];
@@ -616,7 +618,7 @@ static void show_photo_notice(ExtUiCtx *u, ExtMenuAction *a) {
         }
     }
     u->events = u->handlers;
-    u->desc = (ExtMenuDescriptor){ .flags = 0x80001108u, .layout = u->layout,
+    u->desc = (ExtMenuDescriptor){ .flags = 0x80000118u, .layout = u->layout,
         .rows = &u->button, .events = &u->events, .count = 1u };
     u->notice = (FxNativePage){ .identity = (FACE_NOTICE_PAGE << 16) | 2u,
         .previous = (uintptr_t)u->page, .callbacks = (uintptr_t)callbacks,
@@ -1581,7 +1583,7 @@ int ext_menu_back_action(void *action_arg) {
 }
 
 ENROLL_WIRE_SECTION __attribute__((unused)) static int ext_try_start_face_enroll(ExtUiCtx *u, int32_t slot) {
-    if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA != 0u) {
+    if (ext_is_video_mode()) {
         u->face_video_warn = 1u;
         return 0; /* Video mode: remain in menu displaying "Switch to Photo Mode" */
     }
@@ -1835,8 +1837,8 @@ int ext_menu_activate(void *action_arg) {
         if (s.safe_bypass || s.fp_enroll_state != Z8_ENROLL_IDLE ||
             (target && (target > s.fp_person_count || !s.fp_persons[target - 1u].valid))) return 0;
         if (row != 1u && row != 2u) return 0;
-        if (*(const volatile uint32_t *)(uintptr_t)PHOTO_VIDEO_SW_VA) {
-            if (!target && row == 1u) {
+        if (ext_is_video_mode()) {
+            if (row == 1u) {
                 show_photo_notice(u, a);
                 return 0;
             }

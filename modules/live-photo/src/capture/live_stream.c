@@ -45,6 +45,7 @@ static inline int filmsim_runtime_live_layer0_feed_active(void) { return 0; }
 #endif
 #else
 #include "filmsim_runtime.h"
+#include "../../../../core/layer0/v71r7_lut_abi.h"
 #endif
 #include <string.h>
 
@@ -92,9 +93,11 @@ static inline int live_encoder_is_parked(const live_encoder *e) { (void)e; retur
  * so live_primary stays well below PortraitPB 0x401FCD00.
  * Keep live_stream_step() (calling filmsim_runtime_live_*) in .text! */
 #ifndef LIVE_HOST_TEST
-#define LIVE_V70_SEC __attribute__((section(".filmsim"),noinline))
+#define LIVE_V70_SEC     __attribute__((section(".filmsim"),noinline))
+#define LIVE_LP_PVTR_SEC __attribute__((section(".reserve_slot_a.lp_pvtr"),noinline))
 #else
 #define LIVE_V70_SEC
+#define LIVE_LP_PVTR_SEC
 #endif
 /* Keep 8 preview slots at 2.5 fps (~8.4 MiB) for the center NCDT thumbnail;
  * LIVE_PREVIEW_SLOTS (50) stays fixed in live_stream.h to preserve Wave5 ABI. */
@@ -117,6 +120,10 @@ struct live_flip_obs *live_host_get_flip_obs(void) {
 void live_host_set_observer(live_host_observe_fn fn) { host_observer_cb = fn; }
 void live_host_bind_cont(struct live_cont_state *cs) { host_cont_ptr = cs; }
 struct live_cont_state *live_host_get_cont(void) { return host_cont_ptr; }
+static uint64_t host_pool0_head_seq = 0u;
+void live_host_set_pool0_head_seq(uint64_t head_seq) {
+ __atomic_store_n(&host_pool0_head_seq, head_seq, __ATOMIC_RELEASE);
+}
 #endif
 
 static struct live_flip_obs *stream_flip_obs(struct live_stream *s) {
@@ -158,6 +165,7 @@ void live_stream_init(struct live_stream *s) {
  s->tune=(struct live_tune){0x314e544cu,1,-1,1,LA_WINDOW_US,0u,LA_MAX_GAP_US,1,350000u,1,1000000u,1,1,1,1,3,400u /* v37 */};
 #ifdef LIVE_HOST_TEST
  memset(live_host_get_flip_obs(),0,sizeof(struct live_flip_obs));
+ host_pool0_head_seq = 0u;
 #endif
 }
 
@@ -527,6 +535,73 @@ static LIVE_V70_SEC void v70_flip_push(struct live_flip_obs *obs,uint64_t y,uint
  obs->ring_head=(idx+1u)%LIVE_FLIP_RING_CAP;
  if(obs->ring_count<LIVE_FLIP_RING_CAP)obs->ring_count++;
  obs->flip_obs_count++;
+}
+
+/* Zero-MMIO completed Pool 0 frame ingester (fed by 0x40E9A540 V71r7Pool0Tap on bare-metal
+ * and testable on host). Keeps entry->flip_seq == tap_seq (1:1 with Pool 0 hardware
+ * completion counter) and obs->last_s4 == 0 (already completed frame). */
+LIVE_LP_PVTR_SEC
+void live_flip_obs_ingest_completed(struct la_capture *c,struct live_stream *s,
+ struct live_flip_obs *obs,uint64_t tap_seq,uint64_t prev_tap_seq,
+ uint64_t flip_ts,uint64_t now,uint32_t epoch,
+ uintptr_t y_norm,uintptr_t uv_norm,uint32_t width,uint32_t height,
+ uint32_t y_stride,uint32_t uv_stride) {
+ if(!c || !s || !obs || !tap_seq || !y_norm || !uv_norm || !width || !height)return;
+ struct live_diag *D=&s->diag;
+ D->new_seq++;
+ if(now>=flip_ts){
+  D->last_age_us=now-flip_ts;
+  if(D->last_age_us>D->max_age_us)D->max_age_us=D->last_age_us;
+ }
+ {
+  unsigned k;
+  for(k=0;k<D->nbufs && D->bufs[k]!=y_norm;k++){}
+  if(k==D->nbufs){
+   if(D->nbufs>=8u){
+    D->nbufs=0;s->trans_n=0;s->last_y=0;
+    live_flip_obs_reset(obs);
+   }
+   D->bufs[D->nbufs++]=y_norm;
+  }
+ }
+ if(obs->last_obs_us && flip_ts<obs->last_obs_us){
+  flip_ts=(now>=obs->last_obs_us)?now:obs->last_obs_us;
+ }
+ if(prev_tap_seq && tap_seq==prev_tap_seq+1ULL && obs->last_obs_us && flip_ts>obs->last_obs_us){
+  uint64_t dt_obs=flip_ts-obs->last_obs_us;
+  if(dt_obs>=3500u && dt_obs<=50000u){
+   uint32_t d32=(uint32_t)dt_obs;
+   obs->flip_dt_us=obs->flip_dt_us?((obs->flip_dt_us*3u+d32)>>2):d32;
+  }
+ }
+ /* Deduplicate if the exact same buffer + tap_seq was already pushed */
+ if(obs->ring_count){
+  uint32_t prev_idx=(obs->ring_head+LIVE_FLIP_RING_CAP-1u)%LIVE_FLIP_RING_CAP;
+  if(obs->ring[prev_idx].flip_seq==tap_seq)return;
+ }
+ obs->last_s4=0u;
+ obs->last_s4_uv=0u;
+ obs->obs_pending_flip=0u;
+ obs->flip_seq_head=tap_seq-1ULL;
+ v70_flip_push(obs,y_norm,uv_norm,flip_ts,width,height,y_stride,uv_stride,epoch,LIVE_FLIP_FLAG_P0TAP);
+ obs->last_obs_us=flip_ts;
+ obs->last_w=width;obs->last_h=height;obs->last_ys=y_stride;obs->last_uvs=uv_stride;
+ obs->last_epoch=epoch;
+ s->last_y=y_norm;s->last_gen=tap_seq;
+}
+
+static LIVE_LP_PVTR_SEC int lp_pool0_wrapped_since(const struct live_flip_entry *cand) {
+ if(!cand || !(cand->flags&LIVE_FLIP_FLAG_P0TAP) || !cand->flip_seq)return 0;
+#ifdef LIVE_HOST_TEST
+ uint64_t head=__atomic_load_n(&host_pool0_head_seq,__ATOMIC_ACQUIRE);
+#else
+ const V71r7Pool0Tap *tap=v71r7_pool0_tap();
+ if(__atomic_load_n(&tap->magic,__ATOMIC_ACQUIRE)!=V71R7_POOL0_TAP_MAGIC)return 0;
+ uint64_t head=__atomic_load_n(&tap->head_seq,__ATOMIC_ACQUIRE);
+#endif
+ /* Pool 0 is a 6-buffer round-robin ring without display backpressure: once 5 newer
+  * frames have completed, C0 DMA has rotated back onto cand->y for frame (flip_seq + 6). */
+ return (head>cand->flip_seq && (head-cand->flip_seq)>=5ULL)?1:0;
 }
 
 LIVE_V70_SEC
@@ -1857,6 +1932,22 @@ static __attribute__((noinline,minsize)) void rec_torn(
  struct live_fr *fr,const struct live_diag *d0) {
  s->fr_dropped++;fr->flags|=1u;cand->flags|=LIVE_FLIP_FLAG_CONSUMED;
  c->dropped++;s->copy_dropped++;
+#ifndef LIVE_HOST_TEST
+ {
+  V71r7PvTelem *pv=v71r7_pv_telem();
+  if(__atomic_load_n(&pv->magic,__ATOMIC_ACQUIRE)==V71R7_PV_TELEM_MAGIC){
+   if(fr->flags&8u){
+    __atomic_fetch_add(&pv->lp_pool_wrap_drops,1U,__ATOMIC_RELAXED);
+    __atomic_store_n(&pv->last_anom_kind,V71R7_PV_ANOM_LP_POOL_WRAP,__ATOMIC_RELEASE);
+   }else{
+    uint32_t masks=(uint32_t)fr->torn_y|((uint32_t)fr->torn_uv<<16);
+    __atomic_store_n(&pv->lp_last_torn_masks,masks,__ATOMIC_RELAXED);
+    __atomic_fetch_add(&pv->lp_fr_torn_drops,1U,__ATOMIC_RELAXED);
+    __atomic_store_n(&pv->last_anom_kind,V71R7_PV_ANOM_LP_ROW_TEAR,__ATOMIC_RELEASE);
+   }
+  }
+ }
+#endif
  fr_push(s,fr,d0);
 }
 static __attribute__((noinline,minsize)) int submit_nv12_slot(
@@ -2084,6 +2175,11 @@ void live_stream_step(struct la_capture *c,struct live_stream *s,uint64_t now,in
    }
    D->geometry_since=0;
 
+   if(lp_pool0_wrapped_since(cand)){
+    fr.flags|=8u;fr.torn_y=0xFFFFu;
+    rec_torn(c,s,cand,&fr,&d0);fr_on=0;
+    continue;
+   }
    struct la_source source={
     (const uint8_t *)(uintptr_t)cand->y,(const uint8_t *)(uintptr_t)cand->uv,
     cand->width,cand->height,cand->y_stride,cand->uv_stride,
@@ -2135,6 +2231,7 @@ void live_stream_step(struct la_capture *c,struct live_stream *s,uint64_t now,in
     }
     if(gtile)filmsim_runtime_live_release();
     rec_conv_dt(c,s,&fr,seq_before,clock_us()-t2);
+    if(valid && lp_pool0_wrapped_since(cand)){fr.flags|=8u;fr.torn_y=0xFFFFu;}
     if(valid && fr_r)fr_post_check(s,&source,&src2,fr_r,pre_y,pre_uv,&fr);
     if(!valid){rec_drop(c,s,&D->convert_fail);cand->flags|=LIVE_FLIP_FLAG_CONSUMED;fr_push(s,&fr,&d0);fr_on=0;continue;}
     if(la_cancelled(c)){rec_drop(c,s,&D->cancelled);goto done;}
@@ -2200,7 +2297,8 @@ void live_stream_step(struct la_capture *c,struct live_stream *s,uint64_t now,in
        valid=v71_prescale_nv12_scalar(ly,luv,lys,luvs,sub_w,sub_h,&src2,lv_cached);
       }
       rec_conv_dt(c,s,&fr,seq_before,clock_us()-t2);
-      if(valid && fr_r)fr_post_check(s,&source,&src2,fr_r,pre_y,pre_uv,&fr);
+      if(valid && lp_pool0_wrapped_since(cand)){fr.flags|=8u;fr.torn_y=0xFFFFu;}
+    if(valid && fr_r)fr_post_check(s,&source,&src2,fr_r,pre_y,pre_uv,&fr);
       if(!valid){
        filmsim_runtime_live_commit_submit_nv12(wslot,sub_w,sub_h,cand->flip_us,0);
        rec_drop(c,s,&D->convert_fail);cand->flags|=LIVE_FLIP_FLAG_CONSUMED;
@@ -2245,6 +2343,7 @@ void live_stream_step(struct la_capture *c,struct live_stream *s,uint64_t now,in
     ? live_scale_1024_to_1280_i420_neon(s->i420,src2.y,src2.uv,src2.height,src2.y_stride,src2.uv_stride,lv_cached)
     : (scaled ? convert_scaled_ex(s->i420,s->width,s->height,&src2,lv_cached) : convert_ex(s->i420,&src2,lv_cached));
    rec_conv_dt(c,s,&fr,seq_before,clock_us()-t2);
+   if(valid && lp_pool0_wrapped_since(cand)){fr.flags|=8u;fr.torn_y=0xFFFFu;}
    if(valid && fr_r)fr_post_check(s,&source,&src2,fr_r,pre_y,pre_uv,&fr);
    if(!valid){s->i420=kept;rec_drop(c,s,&D->convert_fail);cand->flags|=LIVE_FLIP_FLAG_CONSUMED;fr_push(s,&fr,&d0);fr_on=0;continue;}
    if(la_cancelled(c)){s->i420=kept;rec_drop(c,s,&D->cancelled);goto done;}

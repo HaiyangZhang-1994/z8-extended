@@ -963,8 +963,16 @@ static inline int lcd_120_on_60(const Layer0Ctx *s)
 
 #ifdef V71R7_HOST_TEST
 #define V71R7_L0_AUX_SEC
+#define V71R7_L0_PVTR_SEC
+#define V71R7_L0_PVTR_B_SEC
+#define V71R7_L0_PVTR_D_SEC
+#define V71R7_L0_COLD_C_SEC
 #else
-#define V71R7_L0_AUX_SEC __attribute__((section(".reserve_font_a.l0")))
+#define V71R7_L0_AUX_SEC    __attribute__((section(".reserve_font_a.l0")))
+#define V71R7_L0_PVTR_SEC   __attribute__((section(".reserve_slot_a.l0_pvtr")))
+#define V71R7_L0_PVTR_B_SEC __attribute__((section(".reserve_slot_c.l0_pvtr")))
+#define V71R7_L0_PVTR_D_SEC __attribute__((section(".reserve_slot_d.l0_pvtr")))
+#define V71R7_L0_COLD_C_SEC __attribute__((section(".reserve_slot_c.l0_cold")))
 #endif
 
 static void timed(_Atomic uint32_t *last, _Atomic uint32_t *max_v, uint32_t value)
@@ -1662,6 +1670,356 @@ static __attribute__((noinline)) int can_keep_previous(Layer0Ctx *s, unsigned in
  * 6 Verified-Clean Stock ROM Hook Implementations
  * ============================================================================ */
 
+static inline uint64_t l0_pv_norm_va(uint64_t a)
+{
+#ifdef V71R7_HOST_TEST
+    return a;
+#else
+    uint64_t hi = a >> 32U;
+    return (hi >= 0x0CU && hi <= 0x0FU) ? (a - DELTA) : a;
+#endif
+}
+
+static inline uint64_t l0_pv_now_us(uint64_t tick)
+{
+    uint64_t hz = l0_frequency();
+    if (!hz) {
+        hz = UINT64_C(24000000);
+    }
+    return (tick / hz) * UINT64_C(1000000) + ((tick % hz) * UINT64_C(1000000)) / hz;
+}
+
+V71R7_L0_PVTR_D_SEC static __attribute__((noinline))
+V71r7PvTelem *l0_pv_telem_ensure(void)
+{
+    V71r7PvTelem *pv = v71r7_pv_telem();
+    if (__atomic_load_n(&pv->magic, __ATOMIC_ACQUIRE) != V71R7_PV_TELEM_MAGIC) {
+        __atomic_store_n(&pv->version, (uint16_t)V71R7_PV_TELEM_VER, __ATOMIC_RELAXED);
+        __atomic_store_n(&pv->bytes, (uint16_t)sizeof(*pv), __ATOMIC_RELAXED);
+        __atomic_store_n(&pv->magic, V71R7_PV_TELEM_MAGIC, __ATOMIC_RELEASE);
+    }
+    return pv;
+}
+
+V71R7_L0_PVTR_SEC static __attribute__((noinline))
+uint32_t l0_pv_pack_state(const Layer0Ctx *s, uint32_t route, int is_120hz)
+{
+    uint32_t l0_on = 0U, lut_on = 0U, hdf = 0U, grn = 0U;
+    if (s && !layer0_is_dormant_fast(s)) {
+        l0_on = (atomic_load_explicit(&s->metrics.active_banks_mask, memory_order_relaxed) != 0U) ? 1U : 0U;
+        lut_on = atomic_load_explicit(&s->lut_active, memory_order_relaxed) ? 1U : 0U;
+        hdf = atomic_load_explicit(&s->push_wysiwyg_hdf, memory_order_relaxed) & 0xFFU;
+        grn = atomic_load_explicit(&s->push_wysiwyg_grain, memory_order_relaxed) & 0xFFU;
+    }
+    uint32_t lp_on = (filmsim_runtime_live_layer0_feed_active() ||
+                      filmsim_runtime_live_independent_active()) ? 1U : 0U;
+    uint32_t c2_fp = 0U;
+#ifndef V71R7_HOST_TEST
+    /* Pack non-LivePhoto AI/Core2 runtime bits into [31:24]:
+     * [25:24]=C2L3.active_model(0..3), [27:26]=ZFP1.mode(0..3),
+     * [28]=C2L3.ho_busy, [29]=C2L3.ho_defers>0, [30]=ZFP1.lock_skips>0, [31]=C2L3.tear_skips>0 */
+    const volatile uint32_t *c2l = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171FE00);
+    if (c2l[0] == UINT32_C(0x334C3243)) {
+        c2_fp |= (c2l[2] & 3U);
+        if ((c2l[48U + 1U] & 0x1FU) != 0U) c2_fp |= (1U << 4U);
+        if (c2l[48U + 15U] != 0U)          c2_fp |= (1U << 5U);
+        if (c2l[48U + 8U] != 0U)           c2_fp |= (1U << 7U);
+    }
+    const volatile uint32_t *zfp = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A1171B900);
+    if (zfp[0] == UINT32_C(0x3150465A)) {
+        c2_fp |= ((zfp[2] & 3U) << 2U);
+        if (zfp[0xBCU / 4U] != 0U) c2_fp |= (1U << 6U);
+    }
+#endif
+    return (route & 0xFU) | (l0_on << 4U) | (lut_on << 5U) | (lp_on << 6U) |
+           ((is_120hz ? 1U : 0U) << 7U) | (hdf << 8U) | (grn << 16U) | (c2_fp << 24U);
+}
+
+V71R7_L0_PVTR_B_SEC static __attribute__((noinline))
+void l0_pv_mark_anom(V71r7PvTelem *pv, uint32_t kind, uint64_t now_us,
+                     uint32_t state_pack, uint32_t flight_b, uint32_t flight_c)
+{
+    V71r7PvScratch *sc = v71r7_pv_scratch();
+    uint64_t base = __atomic_load_n(&sc->boot_base_us, __ATOMIC_RELAXED);
+    if (!base && now_us) {
+        base = now_us;
+        __atomic_store_n(&sc->boot_base_us, base, __ATOMIC_RELAXED);
+    }
+    uint32_t up_ms = (now_us >= base) ? (uint32_t)((now_us - base) / 1000ULL) : 0U;
+    __atomic_store_n(&pv->last_state_pack, state_pack, __ATOMIC_RELAXED);
+    __atomic_store_n(&pv->last_anom_uptime_ms, up_ms, __ATOMIC_RELAXED);
+    __atomic_store_n(&pv->last_anom_kind, kind, __ATOMIC_RELEASE);
+
+    uint64_t prev_fl = __atomic_load_n(&sc->last_flight_us, __ATOMIC_RELAXED);
+    if (!prev_fl || (now_us >= prev_fl && (now_us - prev_fl) >= UINT64_C(1000000))) {
+        __atomic_store_n(&sc->last_flight_us, now_us ? now_us : 1ULL, __ATOMIC_RELAXED);
+        if (__atomic_load_n(&v71r7_anchor()->magic, __ATOMIC_ACQUIRE) == V71R7_ANCHOR_MAGIC) {
+            v71r7_flight_record(FX_Z8_FLIGHT_PV_TEAR_GUARD, l0_core_id(),
+                                (kind & 0xFFU) | (state_pack << 8U), flight_b, flight_c);
+        }
+    }
+}
+
+/* Always-on ~25 ns lock-free completed Pool 0 tap + stock C0/engine1548 scanout wrap sensor.
+ * Runs BEFORE layer0_is_dormant_fast(s) so both Live Photo (0-MMIO P0TP tap) and PVTR
+ * black-box diagnostics work even when LUT = Off, HDF = Off, Grain = Off! */
+V71R7_L0_PVTR_D_SEC static __attribute__((noinline))
+void l0_pv_on_enqueue(const Layer0Ctx *s, uint32_t route, uintptr_t p, uintptr_t cb,
+                      int has_st, uint64_t st_val, uint64_t tick, uint64_t enq_us)
+{
+    (void)tick;
+    if ((route != 0U && route != 3U) || cb != l0_stock_complete_cb() || !p || (p & 7U)) {
+        return;
+    }
+    if (l0_u8(p) != 1U || l0_u64(p + 8U) != 2U) {
+        return;
+    }
+    uint32_t ys  = l0_u16(p + 0x10U);
+    uint32_t uvs = l0_u16(p + 0x12U);
+    uint32_t w   = l0_u16(p + 0x18U);
+    uint32_t h   = l0_u16(p + 0x1AU);
+    if (w < 64U || h < 64U || w > 4096U || h > 4096U ||
+        ((w | h | ys | uvs) & 1U) != 0U || ys < w || uvs < w || ys > 8192U || uvs > 8192U) {
+        return;
+    }
+    uint64_t y_raw  = l0_u64(p + 0x20U);
+    uint64_t uv_raw = l0_u64(p + 0x28U);
+    uint64_t y_norm  = l0_pv_norm_va(y_raw);
+    uint64_t uv_norm = l0_pv_norm_va(uv_raw);
+    if (!y_norm || !uv_norm) {
+        return;
+    }
+#ifndef V71R7_HOST_TEST
+    if (!((y_norm >= RAM_START && y_norm < RAM_END) ||
+          (y_norm >= UINT64_C(0x840000000) && y_norm < UINT64_C(0x8fff47400))) ||
+        !((uv_norm >= RAM_START && uv_norm < RAM_END) ||
+          (uv_norm >= UINT64_C(0x840000000) && uv_norm < UINT64_C(0x8fff47400)))) {
+        return;
+    }
+#endif
+
+    V71r7Pool0Tap  *tap = v71r7_pool0_tap();
+    V71r7PvTelem   *pv  = l0_pv_telem_ensure();
+    V71r7PvScratch *sc  = v71r7_pv_scratch();
+    if (!__atomic_load_n(&sc->boot_base_us, __ATOMIC_RELAXED) && enq_us) {
+        __atomic_store_n(&sc->boot_base_us, enq_us, __ATOMIC_RELAXED);
+    }
+
+    uint32_t wh = (w << 16U) | h;
+    uint32_t prev_rt = __atomic_load_n(&tap->active_route, __ATOMIC_RELAXED);
+    uint32_t prev_wh = __atomic_load_n(&tap->last_wh, __ATOMIC_RELAXED);
+    int geom_changed = (__atomic_load_n(&tap->magic, __ATOMIC_ACQUIRE) != V71R7_POOL0_TAP_MAGIC) ||
+                       (prev_rt != route) || (prev_wh != wh);
+    if (geom_changed) {
+        __atomic_store_n(&tap->active_route, route, __ATOMIC_RELAXED);
+        __atomic_store_n(&tap->last_wh, wh, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&tap->route_epoch, 1U, __ATOMIC_RELAXED);
+        for (unsigned i = 0U; i < 8U; ++i) {
+            __atomic_store_n(&sc->buf_y[i], 0ULL, __ATOMIC_RELAXED);
+            __atomic_store_n(&sc->buf_seq[i], 0ULL, __ATOMIC_RELAXED);
+        }
+        __atomic_store_n(&pv->pool0_nbufs_seen, 0U, __ATOMIC_RELAXED);
+    }
+
+    uint64_t prev_us = __atomic_exchange_n(&tap->last_enq_us, enq_us, __ATOMIC_RELAXED);
+    uint32_t dt_us = (!geom_changed && prev_us && enq_us >= prev_us && (enq_us - prev_us) <= UINT64_C(1000000))
+                         ? (uint32_t)(enq_us - prev_us)
+                         : 0U;
+    if (dt_us) {
+        __atomic_store_n(&tap->last_dt_us, dt_us, __ATOMIC_RELAXED);
+        __atomic_store_n(&pv->isp_last_dt_us, dt_us, __ATOMIC_RELAXED);
+        if (dt_us >= 3000U && dt_us < 250000U) {
+            uint32_t cur_min = __atomic_load_n(&pv->isp_min_dt_us, __ATOMIC_RELAXED);
+            if (!cur_min || dt_us < cur_min) {
+                __atomic_store_n(&pv->isp_min_dt_us, dt_us, __ATOMIC_RELAXED);
+            }
+            uint32_t cur_max = __atomic_load_n(&pv->isp_max_dt_us, __ATOMIC_RELAXED);
+            if (dt_us > cur_max) {
+                __atomic_store_n(&pv->isp_max_dt_us, dt_us, __ATOMIC_RELAXED);
+            }
+            if (dt_us >= 4000U && dt_us <= 11500U) {
+                __atomic_fetch_add(&pv->isp_120hz_frames, 1U, __ATOMIC_RELAXED);
+            } else if (dt_us >= 40000U) {
+                uint32_t cnt = __atomic_add_fetch(&pv->isp_gap_40ms_cnt, 1U, __ATOMIC_RELAXED);
+                l0_pv_mark_anom(pv, V71R7_PV_ANOM_ISP_GAP_40MS, enq_us,
+                                l0_pv_pack_state(s, route, 0), dt_us, cnt);
+            } else if (dt_us >= 25000U) {
+                __atomic_fetch_add(&pv->isp_gap_25ms_cnt, 1U, __ATOMIC_RELAXED);
+            }
+        }
+    }
+
+    uint64_t seq = __atomic_add_fetch(&tap->alloc_seq, 1ULL, __ATOMIC_RELAXED);
+    V71r7Pool0TapSlot *sl = &tap->slots[(seq - 1ULL) & (V71R7_POOL0_TAP_SLOTS - 1U)];
+    __atomic_store_n(&sl->seq, 0ULL, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&sl->y_norm, y_norm, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->uv_norm, uv_norm, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->enq_us, enq_us, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->source_stamp, has_st ? st_val : 0ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->width, (uint16_t)w, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->height, (uint16_t)h, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->y_stride, (uint16_t)ys, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->uv_stride, (uint16_t)uvs, __ATOMIC_RELAXED);
+    __atomic_store_n(&sl->seq, seq, __ATOMIC_RELEASE);
+
+    uint64_t cur_head = __atomic_load_n(&tap->head_seq, __ATOMIC_RELAXED);
+    while (cur_head < seq &&
+           !__atomic_compare_exchange_n(&tap->head_seq, &cur_head, seq,
+                                        1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+    }
+    if (__atomic_load_n(&tap->magic, __ATOMIC_RELAXED) != V71R7_POOL0_TAP_MAGIC) {
+        __atomic_store_n(&tap->magic, V71R7_POOL0_TAP_MAGIC, __ATOMIC_RELEASE);
+    }
+    __atomic_fetch_add(&pv->isp_frames_total, 1U, __ATOMIC_RELAXED);
+
+    int is_120 = (dt_us >= 4000U && dt_us <= 11500U);
+    uint32_t st_pack = l0_pv_pack_state(s, route, is_120);
+    __atomic_store_n(&pv->last_state_pack, st_pack, __ATOMIC_RELAXED);
+
+    /* Check active engine1548 display scanout buffer BEFORE updating y_norm's buf_seq,
+     * so if y_norm ITSELF is still in DISP_CACHE_DESC (ring_dist == 6) or the next C0
+     * target is in DISP_CACHE_DESC (ring_dist >= 5), we catch the exact overlap! */
+    int l0_sub_active = (s && !layer0_is_dormant_fast(s) &&
+                         atomic_load_explicit(&s->metrics.active_banks_mask, memory_order_relaxed) != 0U);
+    uint16_t nbufs = __atomic_load_n(&pv->pool0_nbufs_seen, __ATOMIC_RELAXED);
+    if (!l0_sub_active && nbufs >= 3U) {
+        uint64_t disp_y = l0_pv_norm_va(l0_disp_cache_desc_y());
+        if (disp_y) {
+            for (unsigned i = 0U; i < nbufs && i < 8U; ++i) {
+                if (__atomic_load_n(&sc->buf_y[i], __ATOMIC_RELAXED) == disp_y) {
+                    uint64_t dseq = __atomic_load_n(&sc->buf_seq[i], __ATOMIC_RELAXED);
+                    if (dseq && seq >= dseq) {
+                        uint64_t dist64 = seq - dseq;
+                        uint16_t dist16 = (dist64 > 65535ULL) ? 65535U : (uint16_t)dist64;
+                        uint16_t prev_md = __atomic_load_n(&pv->max_scan_ring_dist, __ATOMIC_RELAXED);
+                        if (dist16 > prev_md) {
+                            __atomic_store_n(&pv->max_scan_ring_dist, dist16, __ATOMIC_RELAXED);
+                        }
+                        if (dist64 >= 5ULL && dist64 <= 32ULL) {
+                            uint32_t wc = __atomic_add_fetch(&pv->stock_scan_wrap_cnt, 1U, __ATOMIC_RELAXED);
+                            l0_pv_mark_anom(pv, V71R7_PV_ANOM_STOCK_SCAN_WRAP, enq_us,
+                                            st_pack, (uint32_t)dist64, wc);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Record y_norm -> seq in 8-slot Pool 0 membership table */
+    unsigned slot_idx = 8U;
+    for (unsigned i = 0U; i < 8U; ++i) {
+        uint64_t by = __atomic_load_n(&sc->buf_y[i], __ATOMIC_RELAXED);
+        if (by == y_norm) {
+            slot_idx = i;
+            break;
+        }
+        if (!by && slot_idx == 8U) {
+            slot_idx = i;
+        }
+    }
+    if (slot_idx == 8U) {
+        /* Pool switch (>8 distinct buffers): reset table cleanly */
+        for (unsigned i = 1U; i < 8U; ++i) {
+            __atomic_store_n(&sc->buf_y[i], 0ULL, __ATOMIC_RELAXED);
+            __atomic_store_n(&sc->buf_seq[i], 0ULL, __ATOMIC_RELAXED);
+        }
+        slot_idx = 0U;
+        nbufs = 0U;
+    }
+    if (__atomic_load_n(&sc->buf_y[slot_idx], __ATOMIC_RELAXED) != y_norm) {
+        __atomic_store_n(&sc->buf_y[slot_idx], y_norm, __ATOMIC_RELAXED);
+        if (slot_idx + 1U > nbufs) {
+            __atomic_store_n(&pv->pool0_nbufs_seen, (uint16_t)(slot_idx + 1U), __ATOMIC_RELAXED);
+        }
+    }
+    __atomic_store_n(&sc->buf_seq[slot_idx], seq, __ATOMIC_RELAXED);
+}
+
+/* Always-on ~15 ns VSync cadence & gap sensor (runs even when Layer 0 is dormant). */
+V71R7_L0_PVTR_SEC static __attribute__((noinline))
+void l0_pv_on_vsync(uint32_t route)
+{
+    if (route != 0U && route != 3U) {
+        return;
+    }
+    unsigned idx = (route == 0U) ? 0U : 1U;
+    uint64_t now_us = l0_pv_now_us(l0_ticks());
+    V71r7PvTelem   *pv = l0_pv_telem_ensure();
+    V71r7PvScratch *sc = v71r7_pv_scratch();
+    __atomic_fetch_add(&sc->vsync_seq[idx], 1ULL, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pv->vsync_frames_total, 1U, __ATOMIC_RELAXED);
+    uint64_t prev_us = __atomic_exchange_n(&sc->last_vsync_us[idx], now_us, __ATOMIC_RELAXED);
+    if (prev_us && now_us >= prev_us) {
+        uint64_t dt64 = now_us - prev_us;
+        if (dt64 >= 3000ULL && dt64 < 250000ULL) {
+            uint32_t dt = (uint32_t)dt64;
+            __atomic_store_n(&pv->vsync_last_dt_us, dt, __ATOMIC_RELAXED);
+            uint32_t mx = __atomic_load_n(&pv->vsync_max_dt_us, __ATOMIC_RELAXED);
+            if (dt > mx) {
+                __atomic_store_n(&pv->vsync_max_dt_us, dt, __ATOMIC_RELAXED);
+            }
+            if (dt >= 25000U) {
+                __atomic_fetch_add(&pv->vsync_gap_25ms_cnt, 1U, __ATOMIC_RELAXED);
+            }
+        }
+    }
+}
+
+/* Always-on ~15 ns mid-VSync double-flip detector at 0x40CD862C (runs even when dormant). */
+V71R7_L0_PVTR_SEC static __attribute__((noinline))
+void l0_pv_on_display_swap(const Layer0Ctx *s, uint32_t device, const void *layer_desc)
+{
+    uintptr_t d = (uintptr_t)layer_desc;
+    if ((device != 0U && device != 2U) || !d || (d & 7U) || l0_u32(d) != 0U) {
+        return;
+    }
+    unsigned idx = (device == 0U) ? 0U : 1U;
+    uint64_t y_norm = l0_pv_norm_va(l0_u64(d + DESC_Y));
+    if (!y_norm) {
+        return;
+    }
+    V71r7PvScratch *sc = v71r7_pv_scratch();
+    uint64_t vseq = __atomic_load_n(&sc->vsync_seq[idx], __ATOMIC_RELAXED);
+    uint64_t now_us = l0_pv_now_us(l0_ticks());
+    uint64_t prev_y = __atomic_load_n(&sc->last_disp_y[idx], __ATOMIC_RELAXED);
+    if (prev_y && prev_y != y_norm) {
+        uint64_t prev_vs = __atomic_load_n(&sc->last_disp_vsync[idx], __ATOMIC_RELAXED);
+        uint64_t prev_us = __atomic_load_n(&sc->last_disp_flip_us[idx], __ATOMIC_RELAXED);
+        if (vseq != 0ULL && vseq == prev_vs && prev_us && now_us >= prev_us &&
+            (now_us - prev_us) >= 500ULL && (now_us - prev_us) < 12000ULL) {
+            V71r7PvTelem *pv = l0_pv_telem_ensure();
+            uint32_t fc = __atomic_add_fetch(&pv->disp_mid_vsync_flip_cnt, 1U, __ATOMIC_RELAXED);
+            l0_pv_mark_anom(pv, V71R7_PV_ANOM_MID_VSYNC_FLIP, now_us,
+                            l0_pv_pack_state(s, idx ? 3U : 0U, 0),
+                            (uint32_t)(now_us - prev_us), fc);
+        }
+    }
+    if (prev_y != y_norm) {
+        __atomic_store_n(&sc->last_disp_y[idx], y_norm, __ATOMIC_RELAXED);
+        __atomic_store_n(&sc->last_disp_vsync[idx], vseq, __ATOMIC_RELAXED);
+        __atomic_store_n(&sc->last_disp_flip_us[idx], now_us, __ATOMIC_RELAXED);
+    }
+}
+
+V71R7_L0_PVTR_B_SEC static __attribute__((noinline))
+void l0_pv_record_l0_tear(const Layer0Ctx *s, uint32_t route, int is_lag0,
+                          int chroma, unsigned row, unsigned band)
+{
+    V71r7PvTelem *pv = l0_pv_telem_ensure();
+    uint64_t now_us = l0_pv_now_us(l0_ticks());
+    uint32_t info = (row & 0xFFFFU) | ((band & 0xFFU) << 16U) |
+                    ((route & 0xFU) << 24U) | ((chroma ? 1U : 0U) << 28U);
+    __atomic_store_n(&pv->l0_last_tear_info, info, __ATOMIC_RELAXED);
+    uint32_t cnt = is_lag0
+                       ? __atomic_add_fetch(&pv->l0_lag0_tear_drops, 1U, __ATOMIC_RELAXED)
+                       : __atomic_add_fetch(&pv->l0_copy_tear_aborts, 1U, __ATOMIC_RELAXED);
+    l0_pv_mark_anom(pv, is_lag0 ? V71R7_PV_ANOM_L0_LAG0_TEAR : V71R7_PV_ANOM_L0_COPY_TEAR,
+                    now_us, l0_pv_pack_state(s, route, 0), info, cnt);
+}
+
 static void record_meta(Layer0Ctx *s, uint32_t route, uintptr_t p, uintptr_t rect,
                         uintptr_t stamp, uintptr_t cb)
 {
@@ -1784,8 +2142,11 @@ uint32_t v71r7_layer0_enqueue_hook_c(uint32_t route, const void *pkt, const void
     {
         int has_st = (stamp != (const void *)0 && (((uintptr_t)stamp & 3U) == 0U));
         uint64_t st_val = has_st ? read_stamp((uintptr_t)stamp) : 0ULL;
-        uint64_t enq_us = tick_ms(l0_ticks()) * 1000ULL;
+        uint64_t tick = l0_ticks();
+        uint64_t enq_us = l0_pv_now_us(tick);
         z8_faceprio_layer0_tap_sync_c(route, pkt, has_st, st_val, enq_us);
+        l0_pv_on_enqueue(layer0_ctx_get(), route, (uintptr_t)pkt, (uintptr_t)cb,
+                         has_st, st_val, tick, enq_us);
     }
     Layer0Ctx *s = layer0_ctx_get();
     if (!s || layer0_is_dormant_fast(s)) {
@@ -1803,6 +2164,7 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
 {
     Layer0Ctx *s = layer0_ctx_get();
     if (!s || layer0_is_dormant_fast(s)) {
+        l0_pv_on_display_swap(s, device, layer_desc);
         return l0_stock_display(device, layer_desc);
     }
     atomic_fetch_add(&s->metrics.hook_active, 1U);
@@ -1869,16 +2231,30 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
          * the SAME 60 Hz VSync (which overwrites the first frame before scan-out and causes
          * 8/25/33 ms judder). Anchoring on vsync_seq(s, index) prevents +8.33 ms half-phase
          * drift while holding `previous` on the mid-VSync 8.33 ms call (< 13 ms on same VSync). */
-        uint32_t cur_vsync_lo =
-            (uint32_t)atomic_load_explicit(vsync_seq(s, index), memory_order_relaxed);
+        /* V71.7-r25/r30: Immediate 1-bank-per-VSync cadence lock whenever hardware VSync is
+         * active (cur_vsync != 0): NEVER substitute two different banks inside the SAME VSync
+         * (cur_vsync_lo == r->last_present_vsync_lo within sub-VSync window < 13 ms @ 60 Hz or
+         * < 6 ms @ 120 Hz EVF), even during the first 3 frames of a 60->120 Hz pan/AF-C boost
+         * before src_120_on_60 debounces, or during 60 Hz APPLV post-stall frame bunching! */
+        uint64_t cur_vsync =
+            atomic_load_explicit(vsync_seq(s, index), memory_order_relaxed);
+        uint32_t cur_vsync_lo = (uint32_t)cur_vsync;
         int src_120_on_60 = (index == EVF) ? (evf_src_is_120hz(s) && !evf_is_120hz(s))
                                            : (index == LCD && lcd_120_on_60(s));
-        int hold_60hz = (ready >= 0 && src_120_on_60 &&
+        uint32_t same_vsync_win_us = (index == EVF && evf_is_120hz(s)) ? 6000U : 13000U;
+        uint32_t since_present_us = (r->last_present_tick != 0U)
+                                        ? duration_us(r->last_present_tick)
+                                        : UINT32_MAX;
+        int hold_60hz = (ready >= 0 &&
+                         (src_120_on_60 || (cur_vsync != 0ULL && since_present_us >= 500U)) &&
                          r->last_present_tick != 0U &&
                          r->last_present_ticket == ticket &&
                          cur_vsync_lo == r->last_present_vsync_lo &&
-                         duration_us(r->last_present_tick) < 13000U &&
+                         since_present_us < same_vsync_win_us &&
                          can_keep_previous(s, index, previous, ticket, now));
+        if (hold_60hz && index == LCD) {
+            __atomic_fetch_add(&l0_pv_telem_ensure()->l0_lcd_120_holds, 1U, __ATOMIC_RELAXED);
+        }
         int hold_frame = hold_3t || hold_60hz;
         if (ready >= 0 && !hold_frame && claim(&s->bank[ready].state, BANK_READY, BANK_WORKING)) {
             Bank *bank = &s->bank[ready];
@@ -1915,6 +2291,7 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
         l0_s64(d + DESC_UV, (uint64_t)(bank->raw_y + g->private_uv_offset));
     }
 
+    l0_pv_on_display_swap(s, device, layer_desc);
     uint32_t rc = l0_stock_display(device, layer_desc);
 
     /* Immediately restore caller's original Layer 0 pointers on return! */
@@ -1999,6 +2376,7 @@ uint32_t v71r7_layer0_display_hook_c(uint32_t device, void *layer_desc)
 /* Hooks #3 & #4: 0x40CD72A4 (LCD) & 0x40CD72D4 (EVF) (BL 0x40CD9640 -> v71r7_layer0_vsync_hook). */
 void v71r7_layer0_vsync_hook_c(uint32_t route)
 {
+    l0_pv_on_vsync(route);
     Layer0Ctx *s = layer0_ctx_get();
     if (!s || layer0_is_dormant_fast(s)) {
         l0_stock_vsync(route);
@@ -2435,6 +2813,7 @@ verify_spot:;
         return 1;
     }
     l0_record_mismatch(s, chroma, (chroma ? g->height : 0U) + bad_row);
+    l0_pv_record_l0_tear(s, g->route, 0, chroma, bad_row, 0xFFU);
     return 0;
 }
 
@@ -2449,10 +2828,12 @@ static __attribute__((noinline)) int l0_pool_acquire(Layer0Ctx *s)
         return 1;
     }
     atomic_fetch_add_explicit(&s->pool_lock_waits, 1U, memory_order_relaxed);
+    __atomic_fetch_add(&l0_pv_telem_ensure()->l0_pool_lock_waits, 1U, __ATOMIC_RELAXED);
     if (l0_pool_lock_timed(POOL_LOCK_WAIT_MS) == 1) {
         atomic_fetch_add_explicit(&s->pool_lock_wait_ok, 1U, memory_order_relaxed);
         return 1;
     }
+    __atomic_fetch_add(&l0_pv_telem_ensure()->l0_pool_lock_fails, 1U, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -2516,6 +2897,7 @@ int l0_source_wrapped_or_dma_unsafe(const RouteState *r, const SourcePlanes *sou
             seen_other_fwd = 1;
         } else if (seen_other_fwd) {
             *recycled_out = 1;
+            __atomic_fetch_add(&l0_pv_telem_ensure()->l0_recycled_skips, 1U, __ATOMIC_RELAXED);
             return 1;
         }
     }
@@ -2533,6 +2915,7 @@ int l0_source_wrapped_or_dma_unsafe(const RouteState *r, const SourcePlanes *sou
             } else {
                 if (seen_other_back && d >= 3U && (head - gen) >= (uint64_t)(d - 1U)) {
                     *recycled_out = 1;
+                    __atomic_fetch_add(&l0_pv_telem_ensure()->l0_recycled_skips, 1U, __ATOMIC_RELAXED);
                     return 1;
                 }
                 break;
@@ -2596,6 +2979,7 @@ int l0_guard_verify(Layer0Ctx *s, const L0FullFrameGuard *gd, const Stage *stage
                 l0_u64(rr + l) != gl[b] || l0_u64(rr + rt) != gr[b]) {
                 ++s->lag0_tear_drops;
                 l0_record_mismatch(s, chroma, (chroma ? height : 0U) + r);
+                l0_pv_record_l0_tear(s, g->route, 0, chroma, r, b);
                 return 0;
             }
         }
@@ -2613,6 +2997,7 @@ int l0_guard_verify(Layer0Ctx *s, const L0FullFrameGuard *gd, const Stage *stage
             l0_u64(rr + l) != gd->y_l[b] || l0_u64(rr + rt) != gd->y_r[b]) {
             ++s->lag0_tear_drops;
             l0_record_mismatch(s, 0, r);
+            l0_pv_record_l0_tear(s, g->route, 0, 0, r, b);
             return 0;
         }
     }
@@ -2628,6 +3013,7 @@ int l0_guard_verify(Layer0Ctx *s, const L0FullFrameGuard *gd, const Stage *stage
             l0_u64(rr + l) != gd->uv_l[b] || l0_u64(rr + rt) != gd->uv_r[b]) {
             ++s->lag0_tear_drops;
             l0_record_mismatch(s, 1, height + r);
+            l0_pv_record_l0_tear(s, g->route, 0, 1, r, L0_GUARD_Y_BANDS + b);
             return 0;
         }
     }
@@ -3231,6 +3617,9 @@ void layer0_live_push_commit(Xm6FusedState *f, const Geometry *g,
     if (f && f->claimed) {
         filmsim_runtime_live_commit_layer0_push(&f->push, g->width, g->height,
                                                 cap_us, lut_gen, hdf_lvl, ok);
+        if (ok > 0) {
+            __atomic_fetch_add(&l0_pv_telem_ensure()->l0_reverse_pushes, 1U, __ATOMIC_RELAXED);
+        }
         f->claimed = 0U;
     }
 }
@@ -3478,6 +3867,7 @@ int layer0_verify_lag0_respot(Layer0Ctx *s, const Stage *stage, const Geometry *
     if (bad_uv) {
         l0_record_mismatch(s, 1, g->height + uv_row);
     }
+    l0_pv_record_l0_tear(s, g->route, 1, bad_y ? 0 : 1, bad_y ? y_row : uv_row, 12U);
     return 0;
 }
 
@@ -3744,13 +4134,17 @@ uint32_t layer0_render_bank(Layer0Ctx *s, const Stage *stage, const SourcePlanes
     direct_stage.use_stnp = lut_active ? 0U : 1U;
 
     /* Single-Pass Live->LCD Shared Frame Consumer (legacy fallback ONLY when Layer0->Live
-     * reverse sharing is NOT active; LCD No-LUT with active HDF callback skips legacy
-     * forward reuse so LCD runs XM6 HDF directly at 60 fps and feeds Live via fs_l0_feed!). */
+     * reverse sharing is NOT active; LCD LUT-only (hdf_level == 0) and active XM6 HDF
+     * skip legacy forward reuse so LCD runs copy_source_frame under POOL_MUTEX + 16-band
+     * raw pre/post guard at 60 fps and feeds Live via fs_l0_feed instead of getting
+     * trapped forever in 30 fps live_reused!). */
     int live_reused = 0;
     uint64_t eff_captured_ms = stage->captured_ms;
     uint64_t eff_captured_tick = stage->captured_tick;
-    int prefer_reverse_feed = (!lut_active && wstate->active && wstate->hdf_level > 0U &&
-                               has_wops && wops->apply_hdf_nv12 != NULL);
+    int prefer_reverse_feed = (lut_active && wstate->hdf_level == 0U) ||
+                              (wstate->active && wstate->hdf_level > 0U &&
+                               has_wops && (!lut_active ? (wops->apply_hdf_nv12 != NULL)
+                                                        : (wops->begin_hdf_nv12 != NULL)));
     if (index == LCD && g->width == 1024U && (g->height == 682U || g->height == 680U || g->height == 576U) &&
         (lut_active || wstate->hdf_level > 0U) &&
         !prefer_reverse_feed &&
@@ -3791,6 +4185,7 @@ uint32_t layer0_render_bank(Layer0Ctx *s, const Stage *stage, const SourcePlanes
                 atomic_store_explicit(&s->metrics.last_copy_us, reuse_us, memory_order_relaxed);
                 atomic_store(&s->metrics.last_captured_ms, eff_captured_ms);
                 COUNT(s, live_reuse_hits);
+                __atomic_fetch_add(&l0_pv_telem_ensure()->l0_live_reuse_hits, 1U, __ATOMIC_RELAXED);
                 stages_applied |= (reused_stages & (V71R7_L0_STAGE_LUT | V71R7_L0_STAGE_HDF |
                                                     V71R7_L0_STAGE_GRAIN));
                 live_reused = 1;
@@ -4457,6 +4852,8 @@ static __attribute__((noinline)) uint32_t make_frame(Layer0Ctx *s, int lut_activ
                 } else {
                     if (index == EVF) {
                         evf_note_pace_skip(s, head - lag, live_indep);
+                    } else {
+                        __atomic_fetch_add(&l0_pv_telem_ensure()->l0_lcd_120_holds, 1U, __ATOMIC_RELAXED);
                     }
                     if (need_vsync == 1U) {
                         int wake = l0_fast_yield_vsync(s, vseq_p, ref_vsync, need_vsync,
@@ -5162,7 +5559,7 @@ void v71r7_layer0_pool_resume(void)
 
 /* POWER_OFF_SYNC (10): close FxZ8LutIoGate, drain VSync banks (<= 100 ms) + Still/IO leases
  * (<= 500 ms), release 14.55 MiB photo_workspace cleanly BEFORE BSShutdown (ev=7). */
-V71R7_BANK2_COLD void v71r7_layer0_power_off_sync(void)
+V71R7_L0_COLD_C_SEC void v71r7_layer0_power_off_sync(void)
 {
     FxZ8LutIoGate *gate = v71r7_io_gate();
     fx_z8_lut_io_close(gate, 0);

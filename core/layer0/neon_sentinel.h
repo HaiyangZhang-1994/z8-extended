@@ -16,8 +16,10 @@
 /* Reserved 128-byte DRAM slot inside 0xA11640000..0xA11644000 (zero .data/.bss) */
 #define V71R7_DRAM_NEON_SENTINEL_VA  UINT64_C(0xA11640080)
 _Static_assert(V71R7_DRAM_NEON_SENTINEL_VA >= V71R7_DRAM_ANCHOR_VA + 0x80u &&
-               V71R7_DRAM_NEON_SENTINEL_VA + 0x80u <= V71R7_DRAM_FLIGHT_RING_VA,
-               "V71R7_DRAM_NEON_SENTINEL_VA must lie cleanly inside DRAM anchor gap");
+               V71R7_DRAM_NEON_SENTINEL_VA + 0x80u <= V71R7_DRAM_PV_TELEM_VA &&
+               V71R7_DRAM_PV_SCRATCH_VA + 0xC0u <= V71R7_DRAM_POOL0_TAP_VA &&
+               V71R7_DRAM_POOL0_TAP_VA + 0x100u <= V71R7_DRAM_FLIGHT_RING_VA,
+               "Fixed DRAM anchor slots (NEON_SENTINEL/PV_TELEM/PV_SCRATCH/POOL0_TAP) must not overlap");
 
 enum {
     V71R7_NEON_UNAVAILABLE = 0u,

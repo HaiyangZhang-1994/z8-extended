@@ -8360,26 +8360,48 @@ int z8_fp_bird_copy_strip_nv12_hd(
         int32_t sw  = fp_clamp_i32(src_w, 2, fw - sx0);
         int32_t dh_i = (int32_t)dst_h;
         if (y_cpu && uv_cpu) {
+            int32_t prev_sy = -1, prev_suy = -1;
             for (int32_t y = 0; y < strip_h; ++y) {
                 int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
-                fp_dc_ivac_range_nb(y_cpu + (size_t)sy * (size_t)y_stride + (size_t)sx0, (size_t)sw);
+                if (sy != prev_sy) {
+                    fp_dc_ivac_range_nb(y_cpu + (size_t)sy * (size_t)y_stride + (size_t)sx0, (size_t)sw);
+                    prev_sy = sy;
+                }
                 if ((y & 1) == 0) {
                     int32_t suy = sy >> 1;
-                    fp_dc_ivac_range_nb(uv_cpu + (size_t)suy * (size_t)uv_stride + (size_t)(sx0 & ~1), (size_t)((sw + 1) & ~1));
+                    if (suy != prev_suy) {
+                        fp_dc_ivac_range_nb(uv_cpu + (size_t)suy * (size_t)uv_stride + (size_t)(sx0 & ~1),
+                                            (size_t)((sw + 1) & ~1));
+                        prev_suy = suy;
+                    }
                 }
             }
             w_dsb_sy();
         }
         uint32_t step_x_q16 = (((uint32_t)sw) << 16) / dst_w;
         uint32_t ustep = step_x_q16 * 2u;
+        int32_t prev_sy = -1;
         for (int32_t y = 0; y < strip_h; ++y) {
             int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
-            const uint8_t *srow = ys + (size_t)sy * (size_t)y_stride + (size_t)sx0;
             uint8_t *drow = out_y + (size_t)y * (size_t)dst_w;
-            uint32_t acc = 0u;
-            for (uint32_t x = 0u; x < dst_w; ++x, acc += step_x_q16) {
-                drow[x] = srow[acc >> 16];
+            if (y > 0 && sy == prev_sy) {
+                fp_copy_row_wide(drow, out_y + (size_t)(y - 1) * (size_t)dst_w, dst_w);
+            } else if (step_x_q16 == 0x10000u) {
+                fp_copy_row_wide(drow, ys + (size_t)sy * (size_t)y_stride + (size_t)sx0, dst_w);
+            } else {
+                const uint8_t *srow = ys + (size_t)sy * (size_t)y_stride + (size_t)sx0;
+                uint32_t acc = 0u, x = 0u;
+                for (; x + 4u <= dst_w; x += 4u) {
+                    drow[x]      = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 1u] = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 2u] = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 3u] = srow[acc >> 16]; acc += step_x_q16;
+                }
+                for (; x < dst_w; ++x, acc += step_x_q16) {
+                    drow[x] = srow[acc >> 16];
+                }
             }
+            prev_sy = sy;
             if ((y & 1) == 0) {
                 const uint8_t *urow = us + (size_t)(sy >> 1) * (size_t)uv_stride;
                 uint8_t *du = out_uv + (size_t)(y >> 1) * (size_t)dst_w;
@@ -10928,7 +10950,10 @@ static PBF_462 int pbf_infer_body(
     const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
     int models_loading = (int)hm.models_loading;
 
+    ctx->t463.a1a_fp   = a1a_mdl   ? a1a_mdl->model_fingerprint   : 0u;
+    ctx->t463.land5_fp = land5_mdl ? land5_mdl->model_fingerprint : 0u;
     fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
+    fp_audit_gallery_facenp_trust(&ctx->t463, &ctx->gallery_v2, ctx->gal_v2_loaded, 0);
     if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u)
         PBF_MODEL_FAIL(7u | (((uint32_t)ctx->t463.facenp_pcs_bad & 0xFFu) << 8u) |
                        ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
@@ -10938,7 +10963,25 @@ static PBF_462 int pbf_infer_body(
         PBF_MODEL_FAIL(9u | ((hub->slots[Z8_AI_SLOT_FACE_LAND5].state & 0xFFu) << 8u));
     if (models_loading)
         PBF_MODEL_FAIL(10u);
-    if (z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
+#ifdef Z8_FACEPRIO_HOST_TEST
+    z8_face_backend_choice_t pbf_bc = (fp_dsp_ops() != (const z8_facenp_dsp_ops_t *)0)
+        ? Z8_FACE_BACKEND_NEUPRO_XL
+        : z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+#else
+    z8_face_backend_choice_t pbf_bc = z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+    for (uint32_t r = 0u;
+         pbf_bc != Z8_FACE_BACKEND_NEUPRO_XL &&
+         hub->router_last_reason == (uint32_t)Z8_ROUTE_FALLBACK_C2_BUSY &&
+         r < 12u && !PBF_GET(p->cancel) &&
+         z8_ai_rg_epoch_fresh(hub, start_epoch) &&
+         !__atomic_load_n(&hub->router_breaker_tripped, __ATOMIC_ACQUIRE) &&
+         !z8_ai_rg_c2_is_quarantined(z8_ai_rg_state());
+         ++r) {
+        w_dly_tsk(15u);
+        pbf_bc = z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+    }
+#endif
+    if (pbf_bc != Z8_FACE_BACKEND_NEUPRO_XL)
         PBF_MODEL_FAIL(11u | ((hub->router_last_reason & 0xFFu) << 8u) |
                        ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
     void *arena = (void *)0;
@@ -11037,7 +11080,17 @@ static PBF_462 int pbf_infer_body(
 #if defined(Z8_ENROLL_DETAIL)
     ctx->align_index = 0u;
 #endif
-    if (fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta))
+    int fn_rc = fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta);
+    for (uint32_t r = 0u;
+         fn_rc == Z8_FACENP_ERR_DSP_DISPATCH && r < 12u && !PBF_GET(p->cancel) &&
+         z8_ai_rg_epoch_fresh(hub, start_epoch) &&
+         !__atomic_load_n(&hub->router_breaker_tripped, __ATOMIC_ACQUIRE) &&
+         !z8_ai_rg_c2_is_quarantined(z8_ai_rg_state());
+         ++r) {
+        w_dly_tsk(15u);
+        fn_rc = fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta);
+    }
+    if (fn_rc)
         PBF_MODEL_FAIL(13u);
     if (!(meta & 1u)) PBF_FAIL(PBF_Q_LM, 8);
     uint32_t dim = (meta & 2u) ? 128u : 64u;
@@ -13204,6 +13257,18 @@ uint32_t z8_conc_host_get_enroll_pend_mask(void) {
 uint32_t z8_conc_host_get_gal_v2_count(void) {
     z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(0, Z8_AI_CTX_PART_INIT);
     return (ctx && ctx->gal_v2_loaded) ? ctx->gallery_v2.person_count : 0u;
+}
+uint32_t z8_conc_host_get_t463_trust(uint32_t *out_a1a_fp, uint32_t *out_land5_fp) {
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(0, Z8_AI_CTX_PART_INIT);
+    if (!ctx) {
+        if (out_a1a_fp)   *out_a1a_fp   = 0u;
+        if (out_land5_fp) *out_land5_fp = 0u;
+        return 0u;
+    }
+    if (out_a1a_fp)   *out_a1a_fp   = ctx->t463.a1a_fp;
+    if (out_land5_fp) *out_land5_fp = ctx->t463.land5_fp;
+    return (uint32_t)ctx->t463.person_fn_valid_mask |
+           ((uint32_t)ctx->t463.person_a1a_valid_mask << 8u);
 }
 void z8_conc_host_reset_ctx_state(void) {
     volatile z8_faceprio_state_t *st = w_fp_state();

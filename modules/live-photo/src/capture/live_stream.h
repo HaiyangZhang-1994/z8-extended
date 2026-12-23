@@ -88,6 +88,7 @@ enum {EV_PRESS=1,EV_ACCEPT,EV_SHORT,EV_IGNORED,EV_SOFT_CANCEL,EV_RELEASE,EV_C0,E
 #define LIVE_FLIP_FLAG_CONSUMED 1u
 #define LIVE_FLIP_FLAG_INTERP   2u
 #define LIVE_FLIP_FLAG_BOOT     4u
+#define LIVE_FLIP_FLAG_P0TAP    8u
 #define LIVE_CFR_REPEAT_GRACE_US 28000u
 #define LIVE_FILMSIM_CPU2_GRACE_US 22000u
 #define LIVE_FLIP_PENDING_MAX_US 12000u
@@ -188,6 +189,14 @@ void live_flip_obs_ingest_snapshot(struct la_capture *c,struct live_stream *s,
  struct live_flip_obs *obs,uint64_t seq,uint64_t stamp,uint64_t now,uint32_t epoch,
  uintptr_t cur_y,uintptr_t cur_uv,uint32_t width,uint32_t height,
  uint32_t y_stride,uint32_t uv_stride);
+void live_flip_obs_ingest_completed(struct la_capture *c,struct live_stream *s,
+ struct live_flip_obs *obs,uint64_t tap_seq,uint64_t prev_tap_seq,
+ uint64_t flip_ts,uint64_t now,uint32_t epoch,
+ uintptr_t y_norm,uintptr_t uv_norm,uint32_t width,uint32_t height,
+ uint32_t y_stride,uint32_t uv_stride);
+#ifdef LIVE_HOST_TEST
+void live_host_set_pool0_head_seq(uint64_t head_seq);
+#endif
 
 /* ===================== V71.7-r13 Model 2A Continuous Overlapping State ===================== */
 enum live_cap_job_state {

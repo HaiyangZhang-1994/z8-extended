@@ -9,6 +9,33 @@
 #ifndef ICON32_NATIVE_ADDR
 #define ICON32_NATIVE_ADDR(a) ((uintptr_t)UINT64_C(a))
 #endif
+#ifndef ICON32_VG_RPC_LOCK
+#if defined(__aarch64__) && defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 0) && !defined(V71R7_HOST_TEST)
+/* On real EXPEED 7 hardware (OVG_RPC_MODE [0xA02E8C6B8] != 0), all stock OpenVG
+ * wrappers serialize via vg_rpc_lock (0xA02E8C658 / 0x402e5550..0x402e5564) and
+ * execute on the dedicated "GRAPHIC" worker thread (including paths such as
+ * 0x40340600 inside 0x403efed8 that do NOT hold graphics_mutex 0xA02E8C6C0).
+ * Lock order strictly follows stock ROM: gui_mutex -> graphics_mutex -> vg_rpc_lock.
+ * vgFinish (0x40251268) is verified lock-free and drains the 2D GPU FIFO/DMA
+ * before vgDestroyImage frees pixel memory or vg_rpc_lock is released. */
+#define ICON32_VG_RPC_LOCK()   ((void (*)(void))ICON32_NATIVE_ADDR(0x402e5550))()
+#define ICON32_VG_RPC_UNLOCK() ((void (*)(void))ICON32_NATIVE_ADDR(0x402e5564))()
+#define ICON32_VG_FINISH()     ((void (*)(void))ICON32_NATIVE_ADDR(0x40251268))()
+static uintptr_t icon32_active_backing_locked(void) {
+    uintptr_t tbl=*(const volatile uintptr_t *)ICON32_NATIVE_ADDR(0xa02e8c6f0);
+    if(tbl<UINT64_C(0xa00000000) || tbl>UINT64_C(0xa40000000)-33u*24u)return 0;
+    uint32_t slot=((uint32_t (*)(void))ICON32_NATIVE_ADDR(0x402e6fb0))();
+    if(slot>32u)return 0;
+    return *(const volatile uintptr_t *)(tbl+(uintptr_t)slot*24u);
+}
+#define ICON32_ACTIVE_BACKING() icon32_active_backing_locked()
+#else
+#define ICON32_VG_RPC_LOCK()    ((void)0)
+#define ICON32_VG_RPC_UNLOCK()  ((void)0)
+#define ICON32_VG_FINISH()      ((void)0)
+#define ICON32_ACTIVE_BACKING() ((uintptr_t)0)
+#endif
+#endif
 #ifndef ICON32_SELECT
 /* Called only while the GUI and graphics locks are held. 4032586c forwards
  * the root tuple in this order. 4033e748 tests bit 0 of its fourth argument
@@ -95,8 +122,20 @@ static uint32_t icon32_paint_scene(FxNativeDisplay *d,const FxNativeDisplayProfi
     if(!icon32_unobstructed(d,p,rect,!erase))return 2;
     ICON32_VG(p,gui_bind_target,void (*)(void *))(d->object);
     ICON32_VG(p,native_graphics_acquire,void (*)(void))();
-    uintptr_t backing=ICON32_SELECT(d);
-    if(!backing || (erase && backing!=*last_backing)){
+    uintptr_t backing=0;
+    for(uint32_t attempt=0u;attempt<2u;++attempt) {
+        backing=ICON32_SELECT(d);
+        if(!backing || (erase && backing!=*last_backing)) {
+            ICON32_VG(p,native_graphics_release,void (*)(void))();
+            return 0;
+        }
+        ICON32_VG_RPC_LOCK();
+        uintptr_t active=ICON32_ACTIVE_BACKING();
+        if(!active || active==backing)break;
+        ICON32_VG_RPC_UNLOCK();
+        backing=0;
+    }
+    if(!backing) {
         ICON32_VG(p,native_graphics_release,void (*)(void))();
         return 0;
     }
@@ -138,7 +177,10 @@ static uint32_t icon32_paint_scene(FxNativeDisplay *d,const FxNativeDisplayProfi
                 if(!error) {
                     ICON32_VG(p,vgLoadMatrix,void (*)(const void *))(matrix);
                     error=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
-                    if(!error)ICON32_VG(p,vgDrawImage,void (*)(uint32_t))(handle);
+                    if(!error) {
+                        ICON32_VG(p,vgDrawImage,void (*)(uint32_t))(handle);
+                        ICON32_VG_FINISH();
+                    }
                     ICON32_VG(p,vgLoadMatrix,void (*)(const void *))(saved);
                 }
             }
@@ -175,11 +217,13 @@ static uint32_t icon32_paint_scene(FxNativeDisplay *d,const FxNativeDisplayProfi
             }
         }
 restore_color:
+        ICON32_VG_FINISH();
         ICON32_VG(p,vgSetfv,void (*)(uint32_t,int32_t,const void *))(0x1121u,4,saved);
     }
 restore:
     for(uint32_t i=changed;i-->0;)ICON32_VG(p,vgSeti,void (*)(uint32_t,int32_t))(keys[i],old[i]);
     uint32_t last=ICON32_VG(p,vgGetError,uint32_t (*)(void))();
+    ICON32_VG_RPC_UNLOCK();
     ICON32_VG(p,native_graphics_release,void (*)(void))();
     d->error=error?error:last;
     if(d->error)return 0;

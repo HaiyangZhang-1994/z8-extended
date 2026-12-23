@@ -501,6 +501,15 @@ static uint64_t m1_norm_dram_va(uint64_t p) {
 #endif
 }
 
+/* At every submit of Slot 29 the stock dispatcher (0x40C91BF0) turns the pointers of its block into addresses of the
+ * accelerator, where they lie.  So once live view has started, the block holds those.  Takes any form, gives the ARM's. */
+uint64_t z8_m1_slot29_arm_va(uint64_t p) {
+#ifndef Z8_M1_ARM64_HOST_TEST
+    if (p >= UINT64_C(0x40000000) && p < UINT64_C(0x80000000)) return p + UINT64_C(0x9C0000000);
+#endif
+    return m1_norm_dram_va(p);
+}
+
 __attribute__((noinline))
 static void m1_cache_op(void *addr, uint32_t bytes, int is_civac) {
     if (!addr || !bytes) return;
@@ -1199,17 +1208,23 @@ static uint64_t m1_validate_slot29_in_param(uint64_t pool_base) {
     uint64_t gpriv_va = *(const volatile uint64_t *)(b + 0x38u);
     uint32_t gpriv_sz = *(const volatile uint32_t *)(b + 0x40u);
     uint64_t pool_norm  = m1_norm_dram_va(pool_base);
-    uint64_t veh_norm   = m1_norm_dram_va(veh_va);
-    uint64_t ani_norm   = m1_norm_dram_va(ani_va);
-    uint64_t gpriv_norm = m1_norm_dram_va(gpriv_va);
+    uint64_t veh_norm   = z8_m1_slot29_arm_va(veh_va);
+    uint64_t ani_norm   = z8_m1_slot29_arm_va(ani_va);
+    uint64_t gpriv_norm = z8_m1_slot29_arm_va(gpriv_va);
     if (hdr_sz != Z8_C2_SLOT29_MAGIC_SIZE) return 0u;
     if (veh_norm != pool_norm + Z8_C2_STOCK_VEH_OFF || veh_sz != Z8_C2_STOCK_VEH_BYTES) return 0u;
     if (ani_norm != pool_norm + Z8_C2_STOCK_ANI_OFF || ani_sz != Z8_C2_STOCK_ANI_BYTES) return 0u;
-    if (!m1_dram_alias_ok(gpriv_va) || !m1_dram_ok(gpriv_norm) || gpriv_sz < Z8_C2_GPRIVATE_MIN_BYTES) return 0u;
-    if (veh_va != veh_norm)     *(volatile uint64_t *)(b + 0x08u) = veh_norm;
-    if (ani_va != ani_norm)     *(volatile uint64_t *)(b + 0x18u) = ani_norm;
-    if (gpriv_va != gpriv_norm) *(volatile uint64_t *)(b + 0x38u) = gpriv_norm;
+    if (!m1_dram_ok(gpriv_norm) || gpriv_sz < Z8_C2_GPRIVATE_MIN_BYTES) return 0u;
     return s29_norm;
+}
+
+/* The block as the stock dispatcher takes it, right before a submit. */
+void z8_m1_slot29_to_arm(uint64_t s29_in) {
+    for (uint32_t at = 0x08u; at <= 0x38u; at += 0x10u) {
+        volatile uint64_t *p = (volatile uint64_t *)(uintptr_t)(s29_in + at);
+        if (*p) *p = z8_m1_slot29_arm_va(*p);
+    }
+    m1_cache_op((void *)(uintptr_t)s29_in, 0x48u, 0);
 }
 
 /* ============================================================================
@@ -1247,7 +1262,7 @@ static int m1_prepare_hd_mode3_input(
     uint64_t pool_base = m1_get_dsp_pool();
     uint64_t s29_in = m1_validate_slot29_in_param(pool_base);
     if (!s29_in) return 0;
-    uint64_t gpriv_va = m1_norm_dram_va(*(const volatile uint64_t *)(uintptr_t)(s29_in + 0x38u));
+    uint64_t gpriv_va = z8_m1_slot29_arm_va(*(const volatile uint64_t *)(uintptr_t)(s29_in + 0x38u));
     if (!m1_dram_ok(gpriv_va)) return 0;
     uint64_t arena_va = (gpriv_va + 0x18u + 63u) & ~(uint64_t)63u;
     uint32_t plane = in_w * in_h;
@@ -1501,7 +1516,7 @@ static void m1_decode_hd_v5_complete(Z8M1U384ArmState *st, uint32_t infer_us) {
     uint64_t pool_base = m1_get_dsp_pool();
     uint64_t s29_in = m1_validate_slot29_in_param(pool_base);
     if (!s29_in || off_coarse == 0u || off_fine == 0u) return;
-    uint64_t gpriv_va = m1_norm_dram_va(*(const volatile uint64_t *)(uintptr_t)(s29_in + 0x38u));
+    uint64_t gpriv_va = z8_m1_slot29_arm_va(*(const volatile uint64_t *)(uintptr_t)(s29_in + 0x38u));
     if (!m1_dram_ok(gpriv_va)) return;
     uint64_t arena_va = (gpriv_va + 0x18u + 63u) & ~(uint64_t)63u;
 
@@ -2153,7 +2168,7 @@ static int m1_dispatch_recovery_slot29(Z8M1U384ArmState *st, Z8Core2LoaderExtTel
         return 0;
     }
 
-    m1_cache_op((void *)(uintptr_t)s29_in, 0x48u, 0);
+    z8_m1_slot29_to_arm(s29_in);
 
     uint32_t next_seq = st->seq + 1u;
     if (next_seq == 0u) next_seq = 1u;
@@ -2235,7 +2250,7 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
         return 0;
     }
 
-    m1_cache_op((void *)(uintptr_t)s29_in, 0x48u, 0);
+    z8_m1_slot29_to_arm(s29_in);
 
     uint32_t next_seq = st->seq + 1u;
     if (next_seq == 0u) next_seq = 1u;

@@ -711,6 +711,7 @@ void z8_c2_hd_restore_slot29(volatile z8_bhaf_state_t *st) {
         return;
     }
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu;
+    z8_m1_slot29_to_arm(s29_va);
     int rc = z8_xm6_c2_submit_slot29_sync(s29_va, &dt_us, &dsp_st);
     st->last_dsp_st = dsp_st;
     if (rc == 0 && dsp_st == 0u) {
@@ -842,9 +843,7 @@ int z8_c2_hd_open(volatile z8_bhaf_state_t *st, uint32_t model, uint32_t subj, u
     uint64_t raw_s29 = *(const volatile uint64_t *)(uintptr_t)Z8_M1_CORE2_MGR_VA;
     uint64_t s29_va = (raw_s29 >= UINT64_C(0x0E00000000) && raw_s29 < UINT64_C(0x0E80000000))
                     ? (raw_s29 - UINT64_C(0x400000000)) : raw_s29;
-    uint64_t raw_gpriv = *(const volatile uint64_t *)(uintptr_t)(s29_va + 0x38u);
-    uint64_t gpriv_va  = (raw_gpriv >= UINT64_C(0x0E00000000) && raw_gpriv < UINT64_C(0x0E80000000))
-                       ? (raw_gpriv - UINT64_C(0x400000000)) : raw_gpriv;
+    uint64_t gpriv_va = z8_m1_slot29_arm_va(*(const volatile uint64_t *)(uintptr_t)(s29_va + 0x38u));
     if (gpriv_va < UINT64_C(0x0A00000000) || gpriv_va >= UINT64_C(0x0A80000000)) {
         st->last_err = 0x301u;
         return -6;

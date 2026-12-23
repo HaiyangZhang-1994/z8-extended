@@ -64,6 +64,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40A78000..0x40A80000` | 32.0 KiB | `modules/ai-af` (`menu_aux`) | Multi-line `?` help index (`Page 0x7`), zh-TW/JA help strings & menu renderers (capped `< 0x40A7F800` clear of playback icons) |
 | `0x40ACFB00..0x40AD2E00` | 12.75 KiB | `core` (`reserve_lang_a`) | P0 Re-ID FSM, body tier classifier & zh-CN `?` help strings (reclaimed via `share_tables.py`) |
 | `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
+| `0x40ADD000..0x40AE0000` | 12.0 KiB | `compat/spaf` *(optional)* | Relocated single-point AF v36-lite core/arena + safe-bypass gates (registered in `modules/registry.json`, alias-audited) |
 | `0x40AEF900..0x40AF2C00` | 12.75 KiB | `core` (`reserve_lang_c`) | Body Re-ID FSM step & shared Core 2 / XM6 read-only tables (reclaimed via `share_tables.py`) |
 | `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers |
 | `0x40AF4000..0x40AFA000` | 24.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R7/R9` `area_p2_quick`, `area_p2_variants`, `area_hlg_develop` (RW-alias `0xA100F9F80`) |

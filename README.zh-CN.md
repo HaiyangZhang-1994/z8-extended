@@ -28,6 +28,7 @@
   - **照片拍摄菜单第 47 行** *（可选 `lut-3d`）*：`选择 LUT`（`Page 0x5D6`）
 - **公开版零 USB Hook 规范**：全部实验室 HIL、USB Bulk 写接口（`0x95E4` / `0x95E5`）、`AFY1` 帧遥测、Core 2 计时与 `usb_unblock` 钩子已彻底清除。`modules/usb-diag`（严格只读 `0x95E0..0x95E3`）**默认关闭**（链接零开销空桩，安装 **0 个 USB PTP ROM Hook**）；仅在显式指定 `--enable usb-diag` 时启用。
 - **非 Fork 外部 `NikonFirmwarePatch v0.5.2` 兼容（`compat/nfp/`）**：本仓库不 Fork、不内置任何上游 `NikonFirmwarePatch` 源码或成品。传入 `--with-nfp /path/to/NikonFirmwarePatch` 即可动态重定位外部未修改原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）至 `0x40B50000` 以下（原生 `.fp_f2_menu` 位于 `0x40B6B000..0x40B70000` 完整避让 NFP `precapture` + `FAIL_PAGE`；自动剔除 `About NFP` 保留设定菜单第 0 行；6 处共享 Hook 全部协调串联）。
+- **可选单点 AF 外部适配器（`compat/spaf/`）**：面向 South-Bridge `z8-single-point-subject-detection` `v36-lite`。使用 `--with-spaf <外部仓库路径>` 在构建时读取未修改的 `data/`，把 1,552 B core 和 7,600 B arena 重定位到已注册的物理别名安全的 `spaf_core` bank（`0x40ADD000..0x40AE0000`），动态串联 `live_ui_menu_text` 与 NFP Q3 钩子，并为运行期入口加 safe-bypass 门控。仓库不保存预生成二进制 diff。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。实验性，z8-extended 适配层尚未真机验证。
 - **零跨仓编译依赖**：内置纯 Python 标准库 `.bin` 封包编解码器（`core/package/z8_package.py`）、原生 macOS SwiftUI 打包器（`compat/nfp/macos/`）及独立 C64/竖屏工具链，单仓即可独立完成构建。
 
 ### 关联仓库
@@ -63,6 +64,7 @@
 | **`modules/portrait-video`** | 必选 | **9:16 竖屏视频**：持久化竖拍录制、原生竖排 OSD/直方图布局、MP4 `tkhd` 旋转标记与兼容 NFP 的回放比例修正。 |
 | **`modules/usb-diag`** | **可选（默认关闭）** | 严格只读 USB PTP 诊断（仅 `0x95E0..0x95E3`，零写操作/HIL 指令）+ 主机探针 [`z8_nf_probe.py`](modules/usb-diag/host/z8_nf_probe.py)。默认构建安装 **0 个 USB PTP ROM Hook**；需显式传 `--enable usb-diag` 启用。 |
 | **`compat/nfp`** | **可选（外部）** | 非 Fork 外部重定位适配器，兼容原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）：Open-Gate 8.3K/4.1K 3:2 N-RAW、S-Log3/Log3G10、SDR HEIF（含机内 HEIF 润饰与视频角标）、4:3/2.39:1/65:24 裁切画幅（含不裁切 FX RAW、HLG 显影、实时遮罩、标记线、润饰剪裁、C120 剪裁）、像素位移合成、C15/C30 RAW 预拍。 |
+| **`compat/spaf`** | **可选（外部适配器）** | `--with-spaf` 外部适配器，适配 South-Bridge 单点 AF 主体侦测 `v36-lite`：动态重定位 core/arena 到已注册的物理别名安全 `spaf_core` bank，串联当前菜单文本处理器与 NFP Q3 钩子，标题 id 迁到 `0xFAD`，运行期入口加 safe-bypass 门控；提供照片单点 AF 识别框、AF 点框共存、原生「活动拍摄对象侦测选项」菜单与持久化掩码。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。 |
 
 ---
 
@@ -152,6 +154,14 @@ python3 -B compat/nfp/packager.py --patch \
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 ```
 
+# D. 可选：单点 AF 主体侦测外部适配器（外部仓库，不内置数据）
+git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
+python3 -B build.py \
+  --stock /path/to/Z_8_0311.bin \
+  --output-dir build/z8-extended-full-spaf \
+  --profile full --with-spaf /tmp/z8-single-point \
+  --version 04.71 --tag p3
+
 ### 3. macOS 14+ 原生图形打包器（`Z8 Extended Packager.app`）
 
 一键编译并启动 100% 原创 `GPL-3.0-only` SwiftUI 图形打包器（亦支持对外部原版 `Z8 Patch Builder.app` 生成非 Fork 桥接副本，详见 [`compat/nfp/macos/README.zh-CN.md`](compat/nfp/macos/README.zh-CN.md)）：
@@ -223,3 +233,4 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 上游致谢与协议边界：
 - `core/layer0/` 与 `modules/lut-3d/` 改编自 PIPA 的 `GPL-3.0-only` LUT 预览与 `.cube` 调色模块（`Fenestra-Z8-C311-source`），用于纯 EL1 静态集成；
 - `compat/nfp/` 面向外部原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch)（`v0.5.2`，`GPL-3.0-only`）提供非 Fork 动态重定位兼容层，仓库内零内置上游文件。
+- `compat/spaf/` 提供 South-Bridge [`z8-single-point-subject-detection`](https://github.com/South-Bridge/z8-single-point-subject-detection) `v36-lite` 的 GPL-3.0 兼容叠加层；原始数据/功能为 GPL-3.0，默认模块配置不启用。

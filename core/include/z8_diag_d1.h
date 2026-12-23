@@ -43,6 +43,7 @@ extern "C" {
 #define Z8_DIAG_SEC_EXT2   __attribute__((section(".reserve_font_b.diag")))
 #define Z8_DIAG_SEC_EXT3   __attribute__((section(".reserve_slot_b.diag")))
 #define Z8_DIAG_SEC_EXT4   __attribute__((section(".reserve_slot_c.diag")))
+#define Z8_DIAG_SEC_AF     __attribute__((section(".reserve_slot_b.diag_af")))
 #define Z8_DIAG_SEC_P2_TXT __attribute__((section(".diag_p2_fzh.text")))
 #define Z8_DIAG_SEC_P2_A   __attribute__((section(".reserve_slot_b.diag2")))
 #define Z8_DIAG_SEC_P2_B   __attribute__((section(".reserve_slot_b.diag2")))
@@ -75,6 +76,7 @@ extern "C" {
 #define Z8_DIAG_SEC_EXT2
 #define Z8_DIAG_SEC_EXT3
 #define Z8_DIAG_SEC_EXT4
+#define Z8_DIAG_SEC_AF
 #define Z8_DIAG_SEC_P2_TXT
 #define Z8_DIAG_SEC_P2_A
 #define Z8_DIAG_SEC_P2_B
@@ -119,7 +121,7 @@ extern "C" {
 #define Z8_DIAG_ANCHOR_BYTES          2048u
 #define Z8_DIAG_ANCHOR_MAGIC          UINT32_C(0x3147445A) /* 'ZDG1' */
 #define Z8_DIAG_ABI_VER               1u
-#define Z8_DIAG_FW_VER_STR            "04.71.d4"
+#define Z8_DIAG_FW_VER_STR            "04.71.d9"
 
 /* ROM build_id word (stamped by packager at 0x401FE060) */
 #define Z8_DIAG_BUILD_ID_VA           UINT64_C(0x401FE060)
@@ -219,6 +221,10 @@ enum z8_diag_event_id {
     Z8_DIAG_EV_STALL_CORE2       = 0x0215u, /* Phase 1.1: Core 2 lease >= 2 s / FXCRASH   */
     Z8_DIAG_EV_STALL_CPU2        = 0x0216u, /* Phase 1.1: PB watchdog saw CPU2 hung >= 8s */
     Z8_DIAG_EV_PREV_CRASH_BOOT   = 0x0217u, /* Phase 1.1: Boot post-mortem after OPEN     */
+    Z8_DIAG_EV_PV_SCAN_OVERLAP   = 0x0220u, /* PVTR: stock_scan_wrap/mid_vsync/gap_40ms   */
+    Z8_DIAG_EV_PV_L0_TEAR_DROP   = 0x0221u, /* PVTR: l0_copy_tear/lag0_tear/lock_fails    */
+    Z8_DIAG_EV_PV_LIVE_TORN      = 0x0222u, /* PVTR: lp_pool_wrap_drops + lp_fr_torn_drops*/
+    Z8_DIAG_EV_AF_DUAL_ERR       = 0x0223u, /* AFDM: Core2 dual-model err/mismatch/fb chg */
 
     /* 0x0300..0x03FF: Generic warnings & export */
     Z8_DIAG_EV_WARN              = 0x0301u,
@@ -322,6 +328,9 @@ enum z8_diag_trigger_kind {
 #define Z8_DIAG_TLV_BRDC             UINT32_C(0x43445242) /* 'BRDC' (96 B: 6-lane crumbs)  */
 #define Z8_DIAG_TLV_PCRS             UINT32_C(0x53524350) /* 'PCRS' (128 B: prev crash)    */
 #define Z8_DIAG_TLV_PHRP             UINT32_C(0x50524850) /* 'PHRP' (64 B Phase 2 / E1 TLV)*/
+#define Z8_DIAG_TLV_PVTR             UINT32_C(0x52545650) /* 'PVTR' (128 B: preview tear)  */
+#define Z8_DIAG_TLV_AFDM             UINT32_C(0x4D444641) /* 'AFDM' (192 B: dual-NPU AF)   */
+#define Z8_DIAG_TLV_AFST             UINT32_C(0x54534641) /* 'AFST' (192 B: AF strategy)   */
 
 /* ============================================================================
  * 2b. Phase 2 Photo-Linked AF Trajectory & Recipe Replay Frozen ABI
@@ -337,6 +346,16 @@ enum z8_diag_trigger_kind {
 #define Z8_DIAG_SHOTS_FILE_MAGIC      UINT32_C(0x4648535A) /* 'ZSHF' */
 #define Z8_DIAG_SHOTS_CHUNK_MAGIC     UINT32_C(0x4348535A) /* 'ZSHC' */
 #define Z8_DIAG_SHOTS_VER             1u
+
+/* Enriched Z8DiagAfxB1.b1_ext_flags bits (flow into Z8DiagTrkFrame.b1_ext_flags16[15:8]) */
+#define Z8_DIAG_B1EXT_VIP_LOCKED     (1u << 0)
+#define Z8_DIAG_B1EXT_L5_EYE         (1u << 1)
+#define Z8_DIAG_B1EXT_BIRD_ASYM      (1u << 2)
+#define Z8_DIAG_B1EXT_C2_ACTIVE      (1u << 3)
+#define Z8_DIAG_B1EXT_C2_ZOOM        (1u << 4) /* Core 2 crop zoom > 1.0x active           */
+#define Z8_DIAG_B1EXT_RESCUE_OR_HOLD (1u << 5) /* Core 2 IPU rescue or PLN1 cockpit hold   */
+#define Z8_DIAG_B1EXT_POL_GUARD      (1u << 6) /* ZSP1 anatomical lock or depth spike guard*/
+#define Z8_DIAG_B1EXT_CVT_ACTIVE     (1u << 7) /* CVT1 override or Birds AF-ON low thresh  */
 
 /* Z8DiagAfxB1 (exact 16 B, indexed by frame_id & 127u; single writer = Hook B1;
  * protocol: store frame_id=0 RELAXED -> dmb ishst -> write payload -> store frame_id=fid RELEASE) */
@@ -825,6 +844,146 @@ typedef struct z8_diag_tlv_pcrs {
 } Z8DiagTlvPcrs;
 _Static_assert(sizeof(Z8DiagTlvPcrs) == 128u, "Z8DiagTlvPcrs must be 128 B");
 
+/* Dual-Model Coordination & Funnel Snapshot TLV ('AFDM', exact 192 B, 0 PII/names/embeddings) */
+#define Z8_DIAG_AFDM_HAS_ASY1        (1u << 0) /* 0x0A11722D00 ('ASY1') */
+#define Z8_DIAG_AFDM_HAS_M1B1        (1u << 1) /* 0x0A1171E400 ('M1B1') */
+#define Z8_DIAG_AFDM_HAS_AHD1        (1u << 2) /* 0x0A11722E00 ('AHD1') */
+#define Z8_DIAG_AFDM_HAS_FC2Z        (1u << 3) /* 0x0A11722700 ('FC2Z') */
+#define Z8_DIAG_AFDM_HAS_AC2Z        (1u << 4) /* 0x0A11724000 ('AC2Z') */
+#define Z8_DIAG_AFDM_HAS_ZRB1        (1u << 5) /* 0x0A11725180 ('ZRB1') */
+
+typedef struct z8_diag_tlv_afdm {
+    /* +0x00..+0x2F (48 B): Core 2 Coordinator, M1 Auto-HD & Route-B Summary */
+    uint32_t present_mask;            /* +0x00: Z8_DIAG_AFDM_HAS_*                     */
+    uint32_t m1_state_pack;           /* +0x04: [7:0]=load_err,[15:8]=last_err,[19:16]=stage_req,
+                                       *        [20]=s29_done,[21]=attempted,[22]=active,[23]=clobbered,
+                                       *        [31:24]=req_parse_flags & 0xFF         */
+    uint32_t c2_coord_pack;           /* +0x08: [7:0]=c2l3_active_model,[15:8]=handoff_state,
+                                       *        [19:16]=zrb_veh_st,[23:20]=zrb_ani_st,[31:24]=zrb_err */
+    uint32_t c2_active_ticks_ok;      /* +0x0C: C2L3.reserved[13] (30Hz Slot36 ok)     */
+    uint32_t c2_stock_coalesced;      /* +0x10: C2L3.reserved[14] (0.21ms PINGs)       */
+    uint32_t c2_handoff_defers;       /* +0x14: C2L3.reserved[15] (Bakery defers)      */
+    uint32_t auto_hd_frames_ok;       /* +0x18: ASY1 +0xC0 (or M1B1 frames_ok)         */
+    uint32_t auto_hd_frames_err;      /* +0x1C: ASY1 +0xC4 (or M1B1 frames_err)        */
+    uint32_t auto_hd_crop_infer_us;   /* +0x20: [15:0]=sat16(crop_us),[31:16]=sat16(infer_us) */
+    uint32_t auto_hd_e2e_dec_us;      /* +0x24: [15:0]=sat16(dec_us), [31:16]=sat16(e2e_us)   */
+    uint32_t auto_hd_drops_pack;      /* +0x28: [15:0]=sat16(stale_drops),[31:16]=sat16(tear_skips) */
+    uint32_t auto_hd_cands_pack;      /* +0x2C: [7:0]=ani_std,[15:8]=veh_std,[23:16]=spikes_20ms,[31:24]=l0_fb */
+
+    /* +0x30..+0x5F (48 B): Birds Dual-NPU (PCNNP744/74R Core 1 + BIRD_C2 Core 2) */
+    uint32_t bird_real_nn_frames;     /* +0x30: ASY1 +0x2C                             */
+    uint32_t bird_pred_hold_frames;   /* +0x34: ASY1 +0x30                             */
+    uint32_t bird_stale_drops;        /* +0x38: ASY1 +0x20                             */
+    uint32_t bird_eye_fallbacks;      /* +0x3C: ASY1 +0x24                             */
+    uint32_t bird_strict_eye_vetoes;  /* +0x40: ASY1 +0x28                             */
+    uint32_t bird_subj_confirm_vetoes;/* +0x44: ASY1 +0x48                             */
+    uint32_t bird_b1_real_nn_applied; /* +0x48: ASY1 +0x3C                             */
+    uint32_t bird_load_shed_skips;    /* +0x4C: ASY1 +0x34                             */
+    uint32_t bird_c2_err_count;       /* +0x50: ASY1 +0x44                             */
+    uint32_t bird_ewma_total_us;      /* +0x54: ASY1 +0x38                             */
+    uint32_t bird_b1_last_meta;       /* +0x58: ASY1 +0x58                             */
+    uint32_t bird_b1_last_confs;      /* +0x5C: ASY1 +0x5C                             */
+
+    /* +0x60..+0x8F (48 B): People Dual-NPU / 3-Engine (PCNNP700 + FACE_C2 + FACENP + BODYNP) */
+    uint32_t ppl_b1_hook_calls;       /* +0x60: ASY1 +0x0C                             */
+    uint32_t ppl_fc2z_b1_entries;     /* +0x64: ASY1 +0x14                             */
+    uint32_t ppl_fc2z_b1_mbox_valid;  /* +0x68: ASY1 +0x18                             */
+    uint32_t ppl_fc2z_b1_subj_matched;/* +0x6C: ASY1 +0xB4                             */
+    uint32_t ppl_fc2z_b1_rescues;     /* +0x70: ASY1 +0xA8                             */
+    uint32_t ppl_fc2z_b1_eye_refines; /* +0x74: ASY1 +0xAC                             */
+    uint32_t ppl_fc2z_b1_geom_rejects;/* +0x78: ASY1 +0xB0                             */
+    uint32_t ppl_fc2z_b1_drop_packed; /* +0x7C: ASY1 +0xBC [native_eye,non_hum,age,nomatch] */
+    uint32_t ppl_over_33ms_frames;    /* +0x80: ASY1 +0x70                             */
+    uint32_t ppl_ewma_tick_us;        /* +0x84: ASY1 +0x9C                             */
+    uint32_t ppl_competing_strict_cnt;/* +0x88: ASY1 +0xA0                             */
+    uint32_t ppl_err_mismatch_pack;   /* +0x8C: [15:0]=sat16(ppl_c2_err),[31:16]=bundle_mismatch */
+
+    /* +0x90..+0xBF (48 B): Animal Dual-NPU ('AC2Z' @ 0x0A11724000) & 'FC2Z' Live Zoom */
+    uint32_t ac2z_status_pack;        /* +0x90: [0]=en,[1]=act,[2]=rdy,[3]=rst_req,[7:4]=trig,
+                                       *        [11:8]=ani_cnt,[12]=sw1,[23:16]=miss,[31:24]=err */
+    uint32_t ac2z_s36_runs;           /* +0x94: AC2Z +0x38                             */
+    uint32_t ac2z_zoom_runs;          /* +0x98: AC2Z +0x3C                             */
+    uint32_t ac2z_patrol_1x_runs;     /* +0x9C: AC2Z +0x40                             */
+    uint32_t ac2z_slot31_publishes;   /* +0xA0: AC2Z +0x44                             */
+    uint32_t ac2z_b1_eye_refines;     /* +0xA4: AC2Z +0x48                             */
+    uint32_t ac2z_b1_rescues;         /* +0xA8: AC2Z +0x4C                             */
+    uint32_t ac2z_b1_geom_rejects;    /* +0xAC: AC2Z +0x50                             */
+    uint32_t ac2z_timing_pack;        /* +0xB0: [15:0]=sat16(crop_us),[31:16]=sat16(s36_us) */
+    uint32_t ac2z_zoom_eye_pack;      /* +0xB4: [15:0]=zoom_q8,[31:16]=ani0_eye_score  */
+    uint32_t ac2z_head_body_pack;     /* +0xB8: [15:0]=ani0_head_sc,[31:16]=ani0_body_sc*/
+    uint32_t fc2z_live_pack;          /* +0xBC: [15:0]=fc2z_zoom_q8,[16]=act,[23:20]=faces */
+} Z8DiagTlvAfdm;
+_Static_assert(sizeof(Z8DiagTlvAfdm) == 192u, "Z8DiagTlvAfdm must be exact 192 B");
+
+/* AF Strategy Engines Snapshot TLV ('AFST', exact 192 B: ZSP1 + CVT1 + B1L4 + OSB1 + PLN1) */
+#define Z8_DIAG_AFST_HAS_ZSP1        (1u << 0) /* 0x0A11725000 ('ZSP1') */
+#define Z8_DIAG_AFST_HAS_CVT1        (1u << 1) /* 0x0A1171D800 ('CVT1') */
+#define Z8_DIAG_AFST_HAS_B1L4        (1u << 2) /* 0x0A11723700 ('B1L4') */
+#define Z8_DIAG_AFST_HAS_OSB1        (1u << 3) /* 0x0A11723740 ('OSB1') */
+#define Z8_DIAG_AFST_HAS_PLN1        (1u << 4) /* 0x0A11723780 ('PLN1') */
+
+typedef struct z8_diag_tlv_afst {
+    /* +0x00..+0x4F (80 B): SubjectPolicy v2 ('ZSP1' @ 0x0A11725000) */
+    uint32_t present_mask;            /* +0x00: Z8_DIAG_AFST_HAS_*                     */
+    uint32_t zsp_ctrl_pack;           /* +0x04: [0]=en,[3:1]=profile,[15:8]=feat,[23:16]=flags,
+                                       *        [24]=coast_act,[25]=pan_act,[27:26]=anat_lock,
+                                       *        [28]=vip_kin,[31:29]=sat3(depth_spike) */
+    int32_t  zsp_active_gid;          /* +0x08: ZSP1 +0x040                            */
+    int32_t  zsp_last_orig_gid;       /* +0x0C: ZSP1 +0x118                            */
+    uint32_t zsp_part_depth_pack;     /* +0x10: [7:0]=(u8)part_active_cat,[15:8]=(u8)active_depth_bin,
+                                       *        [31:16]=(u16)active_vz_q4              */
+    uint32_t zsp_hook_calls;          /* +0x14: ZSP1 +0x0E0                            */
+    uint32_t zsp_sticky_holds;        /* +0x18: ZSP1 +0x0F4                            */
+    uint32_t zsp_decoy_blocks;        /* +0x1C: ZSP1 +0x0F8                            */
+    uint32_t zsp_pan_switches;        /* +0x20: ZSP1 +0x0FC                            */
+    uint32_t zsp_coast_holds;         /* +0x24: ZSP1 +0x100                            */
+    uint32_t zsp_coast_reacqs;        /* +0x28: ZSP1 +0x104                            */
+    uint32_t zsp_part_stabilizations; /* +0x2C: ZSP1 +0x10C                            */
+    uint32_t zsp_promotions;          /* +0x30: ZSP1 +0x110                            */
+    uint32_t zsp_bypass_pack;         /* +0x34: [15:0]=sat16(bypass_manual),[31:16]=sat16(bypass_vip) */
+    uint32_t zsp_depth_decoy_blocks;  /* +0x38: ZSP1 +0x138                            */
+    uint32_t zsp_adaptive_p4_pack;    /* +0x3C: [15:0]=sat16(p4_fast),[31:16]=sat16(p4_hold) */
+    uint32_t zsp_b1_coast_handoffs;   /* +0x40: ZSP1 +0x144                            */
+    uint32_t zsp_cross_gid_reacqs;    /* +0x44: ZSP1 +0x170                            */
+    uint32_t zsp_anat_lock_holds;     /* +0x48: ZSP1 +0x174                            */
+    uint32_t zsp_af_area_acqs;        /* +0x4C: ZSP1 +0x178                            */
+
+    /* +0x50..+0x8F (64 B): CV Consumer Thresholds ('CVT1' @ 0x0A1171D800) */
+    uint32_t cvt_ctrl_pack;           /* +0x50: [0]=en,[7:1]=flags&0x7F,[15:8]=last_subj_mode,
+                                       *        [16]=last_birds_afon,[17]=state_176ad,
+                                       *        [23:18]=active_rules_cnt,[31:24]=named_cnt */
+    uint32_t cvt_s1_calls;            /* +0x54: CVT1 +0x014                            */
+    uint32_t cvt_s1_admits;           /* +0x58: CVT1 +0x01C                            */
+    uint32_t cvt_s1_rejects;          /* +0x5C: CVT1 +0x020                            */
+    uint32_t cvt_s1_overrides;        /* +0x60: CVT1 +0x018                            */
+    uint32_t cvt_s1_delta_pack;       /* +0x64: [15:0]=sat16(d_admits),[31:16]=sat16(d_rejects) */
+    uint32_t cvt_s2_calls;            /* +0x68: CVT1 +0x02C                            */
+    uint32_t cvt_s2_admits;           /* +0x6C: CVT1 +0x034                            */
+    uint32_t cvt_s2_rejects;          /* +0x70: CVT1 +0x038                            */
+    uint32_t cvt_s2_overrides;        /* +0x74: CVT1 +0x030                            */
+    uint32_t cvt_s2_delta_pack;       /* +0x78: [15:0]=sat16(d_admits),[31:16]=sat16(d_rejects) */
+    uint32_t cvt_birds_afon_frames;   /* +0x7C: CVT1 +0x06C                            */
+    uint32_t cvt_last_s1_th_pack;     /* +0x80: [15:0]=(u16)stock_th,[31:16]=(u16)eff_th*/
+    uint32_t cvt_last_s1_meta_pack;   /* +0x84: [15:0]=(u16)score,[23:16]=part,[30:24]=tbl,[31]=is_trk */
+    uint32_t cvt_last_s2_th_pack;     /* +0x88: [15:0]=(u16)stock_th,[31:16]=(u16)eff_th*/
+    uint32_t cvt_last_s2_meta_pack;   /* +0x8C: [15:0]=(u16)score,[23:16]=part,[31:24]=tbl */
+
+    /* +0x90..+0xBF (48 B): B1L4 (0x3700) + OSB1 (0x3740) + PLN1 (0x3780) */
+    uint32_t l4_hook_calls;           /* +0x90: B1L4 telem +0x00                       */
+    uint32_t l4_sync_hits;            /* +0x94: B1L4 telem +0x04                       */
+    uint32_t l4_eye_floor_hits;       /* +0x98: B1L4 telem +0x08                       */
+    uint32_t l4_last_sens_wh;         /* +0x9C: B1L4 telem +0x0C (lo16=sw, hi16=sh)    */
+    uint32_t b1l4_last_pack;          /* +0xA0: [7:0]=flags,[15:8]=subj_type,[23:16]=aux,[31:24]=(u8)final_slot */
+    uint32_t osb_total_calls;         /* +0xA4: OSB1 +0x1C                             */
+    uint32_t osb_trk_corrections;     /* +0xA8: OSB1 +0x24                             */
+    uint32_t osb_bias_xy_q8;          /* +0xAC: [15:0]=(u16)bias_x_q8,[31:16]=(u16)bias_y_q8 */
+    uint32_t pln_cockpit_refines;     /* +0xB0: PLN1 +0x28                             */
+    uint32_t pln_cockpit_holds;       /* +0xB4: PLN1 +0x2C                             */
+    uint32_t pln_whole_steers;        /* +0xB8: PLN1 +0x30                             */
+    uint32_t pln_state_pack;          /* +0xBC: [7:0]=ref_kind,[15:8]=hold_ttl,[23:16]=(u8)coh_dir,[31:24]=coh_streak */
+} Z8DiagTlvAfst;
+_Static_assert(sizeof(Z8DiagTlvAfst) == 192u, "Z8DiagTlvAfst must be exact 192 B");
+
 /* Per-slot compact AI model summary inside ERR_0..7.BIN fixed header (16 B x 9 = 144 B) */
 typedef struct z8_diag_slot_snap {
     uint32_t state;        /* +0x00: z8_ai_slot_state_t */
@@ -1083,7 +1242,9 @@ typedef struct z8_diag_anchor {
     uint32_t         press_pending_fb;    /* +0x3DC: 1 if press awaits resize       */
     uint32_t         csv_header_written;  /* +0x3E0: 1 once SHOT_IDX.CSV header ok  */
     uint32_t         shots_io_err;        /* +0x3E4: last SHOTS/CSV I/O err         */
-    uint32_t         ctrl_reserved[6];    /* +0x3E8..+0x3FF (24 B free expansion)   */
+    uint32_t         pv_shadow[3];        /* +0x3E8..+0x3F3: 1 Hz PVTR shadows      */
+    uint32_t         af_dual_shadow;      /* +0x3F4: 1 Hz AFDM err/fallback shadow  */
+    uint32_t         ctrl_reserved[2];    /* +0x3F8..+0x3FF (8 B free expansion)    */
 
     /* 0x400..0x7FF (1,024 B): Pre-Heap Early-Boot Event Buffer (16 x 64 B) */
     Z8DiagEvA        early_ring[Z8_DIAG_EARLY_RING_CAP];
@@ -1447,6 +1608,19 @@ typedef struct z8_diag_host_ops {
     void     *aft1_ring;         /* z8_aft1_ring_t* (16,640 B)           */
     void     *l2t1_ring;         /* z8_l2_ring_trace_t* (23,808 B)       */
     uint32_t *slot13_loaded_ptr; /* 0 = Slot 13 unused, 1 = PCNNP770     */
+    void     *pvtr;              /* V71r7PvTelem* (128 B 'PVTR')         */
+    void     *asy1;              /* z8_async_af_telem_t* (256 B 'ASY1')  */
+    void     *m1b1;              /* Z8M1U384ArmState* (1024 B 'M1B1')    */
+    void     *ahd1;              /* z8_ahd1_ring_t* (2112 B 'AHD1')      */
+    void     *fc2z;              /* FC2Z state* (512 B 'FC2Z')           */
+    void     *ac2z;              /* z8_ac2z_state_t* (512 B 'AC2Z')      */
+    void     *zrb1;              /* Z8RouteBState* (128 B 'ZRB1')        */
+    void     *zsp1;              /* z8_subject_policy_state_t* (384 B)   */
+    void     *cvt1;              /* Z8CvThreshState* (1024 B 'CVT1')     */
+    void     *b1l4_mbox;         /* z8_b1_l4_sync_mbox_t* (32 B 'B1L4')  */
+    void     *b1l4_telem;        /* z8_b1_l4_sync_telem_t* (16 B)        */
+    void     *osb1;              /* z8_osd_bias_state_t* (64 B 'OSB1')   */
+    void     *pln1;              /* z8_b1_plane_stab_t* (64 B 'PLN1')    */
 } Z8DiagHostOps;
 
 void z8_diag_set_host_ops(const Z8DiagHostOps *ops);

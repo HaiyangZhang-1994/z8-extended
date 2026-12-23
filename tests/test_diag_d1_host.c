@@ -35,6 +35,26 @@
 #include "z8_faceprio_abi.h"
 #include "z8_hdf_async.h"
 #include "sq_engine.h"
+#include "z8_async_af_telem.h"
+#include "m1/z8_m1_u384_arm64.h"
+#ifndef Z8_C2_MODEL_ANI_C2
+#define Z8_C2_MODEL_ANI_C2 4u
+#endif
+#include "z8_route_b_loader.h"
+#include "z8_subject_policy_abi.h"
+#include "z8_subject_policy_v2_abi.h"
+#include "z8_cv_thresh_abi.h"
+#include "z8_af_b1_abi.h"
+#if defined(__has_include)
+#if __has_include("z8_ani_c2_zoom.h")
+#include "z8_ani_c2_zoom.h"
+#define TEST_HAS_AC2Z_HDR 1
+#endif
+#if __has_include("integration/z8_face_c2_zoom.h")
+#include "integration/z8_face_c2_zoom.h"
+#define TEST_HAS_FC2Z_HDR 1
+#endif
+#endif
 
 /* ============================================================================
  * 1. Compile-Time ABI Offset Verification Against Real Firmware Headers
@@ -113,6 +133,224 @@ _Static_assert(offsetof(FxZ8FlightRecord, seq)                  == 0x0Cu, "FX se
 _Static_assert(offsetof(FxZ8FlightRecord, reserved)             == 0x1Cu, "FX reserved");
 _Static_assert(sizeof(FxZ8FlightRecord)                         == 32u,   "FX rec size");
 _Static_assert(sizeof(FxZ8WatchdogStatus)                       == 32u,   "FX wd size");
+
+_Static_assert(sizeof(V71r7PvTelem)                             == 128u,  "PVTR 128B");
+_Static_assert(offsetof(V71r7PvTelem, isp_gap_40ms_cnt)         == 0x24u, "PVTR isp_gap_40ms");
+_Static_assert(offsetof(V71r7PvTelem, stock_scan_wrap_cnt)      == 0x34u, "PVTR stock_scan_wrap");
+_Static_assert(offsetof(V71r7PvTelem, disp_mid_vsync_flip_cnt)  == 0x38u, "PVTR mid_vsync_flip");
+_Static_assert(offsetof(V71r7PvTelem, l0_copy_tear_aborts)      == 0x40u, "PVTR l0_copy_tear");
+_Static_assert(offsetof(V71r7PvTelem, l0_lag0_tear_drops)       == 0x44u, "PVTR l0_lag0_tear");
+_Static_assert(offsetof(V71r7PvTelem, l0_pool_lock_fails)       == 0x54u, "PVTR l0_pool_lock_fails");
+_Static_assert(offsetof(V71r7PvTelem, lp_pool_wrap_drops)       == 0x68u, "PVTR lp_pool_wrap");
+_Static_assert(offsetof(V71r7PvTelem, lp_fr_torn_drops)         == 0x6Cu, "PVTR lp_fr_torn");
+_Static_assert(offsetof(V71r7PvTelem, last_state_pack)          == 0x74u, "PVTR last_state_pack");
+_Static_assert(offsetof(V71r7PvTelem, last_anom_kind)           == 0x7Cu, "PVTR last_anom_kind");
+
+/* AFDM / AFST Dual-Model & Strategy Engine ABI Offset Verification */
+_Static_assert(sizeof(z8_async_af_telem_t)                      == 256u,  "ASY1 256B");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_b1_hook_calls)       == 0x0Cu, "ASY1 ppl_b1_hook_calls");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_entries)     == 0x14u, "ASY1 ppl_fc2z_b1_entries");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_mbox_valid)  == 0x18u, "ASY1 ppl_fc2z_b1_mbox_valid");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_stale_drops)        == 0x20u, "ASY1 bird_stale_drops");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_eye_fallbacks)      == 0x24u, "ASY1 bird_eye_fallbacks");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_strict_eye_vetoes)  == 0x28u, "ASY1 bird_strict_eye_vetoes");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_real_nn_frames)     == 0x2Cu, "ASY1 bird_real_nn_frames");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_pred_hold_frames)   == 0x30u, "ASY1 bird_pred_hold_frames");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_load_shed_skips)    == 0x34u, "ASY1 bird_load_shed_skips");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_ewma_total_us)      == 0x38u, "ASY1 bird_ewma_total_us");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_real_nn_applied) == 0x3Cu, "ASY1 bird_b1_real_nn_applied");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_c2_err_count)       == 0x44u, "ASY1 bird_c2_err_count");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_subj_confirm_vetoes)== 0x48u, "ASY1 bird_subj_confirm_vetoes");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_last_meta)       == 0x58u, "ASY1 bird_b1_last_meta");
+_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_last_confs)      == 0x5Cu, "ASY1 bird_b1_last_confs");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_over_33ms_frames)    == 0x70u, "ASY1 ppl_over_33ms_frames");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_c2_err_count)        == 0x80u, "ASY1 ppl_c2_err_count");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_bundle_mismatch_flags)== 0x88u,"ASY1 ppl_bundle_mismatch");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_ewma_tick_us)        == 0x9Cu, "ASY1 ppl_ewma_tick_us");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_competing_strict_cnt)== 0xA0u, "ASY1 ppl_competing_strict");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_rescues)     == 0xA8u, "ASY1 ppl_fc2z_b1_rescues");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_eye_refines) == 0xACu, "ASY1 ppl_fc2z_b1_eye_refines");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_geom_rejects)== 0xB0u, "ASY1 ppl_fc2z_b1_geom_rejects");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_subj_matched)== 0xB4u, "ASY1 ppl_fc2z_b1_subj_matched");
+_Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_drop_packed) == 0xBCu, "ASY1 ppl_fc2z_b1_drop_packed");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_frames_ok)       == 0xC0u, "ASY1 auto_hd_frames_ok");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_frames_err)      == 0xC4u, "ASY1 auto_hd_frames_err");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_last_dec_us)     == 0xC8u, "ASY1 auto_hd_last_dec_us");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_last_crop_us)    == 0xCCu, "ASY1 auto_hd_last_crop_us");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_last_ani_counts) == 0xD4u, "ASY1 auto_hd_last_ani_counts");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_last_veh_counts) == 0xD8u, "ASY1 auto_hd_last_veh_counts");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_stale_drops)     == 0xE4u, "ASY1 auto_hd_stale_drops");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_last_infer_us)   == 0xE8u, "ASY1 auto_hd_last_infer_us");
+_Static_assert(offsetof(z8_async_af_telem_t, auto_hd_tear_skips)      == 0xF0u, "ASY1 auto_hd_tear_skips");
+
+_Static_assert(sizeof(z8_ahd1_ring_t)                           == 2112u, "AHD1 2112B");
+_Static_assert(offsetof(z8_ahd1_ring_t, write_idx)              == 0x08u, "AHD1 write_idx");
+_Static_assert(offsetof(z8_ahd1_ring_t, total_frames)           == 0x0Cu, "AHD1 total_frames");
+_Static_assert(offsetof(z8_ahd1_ring_t, spikes_gt20ms)          == 0x10u, "AHD1 spikes_gt20ms");
+_Static_assert(offsetof(z8_ahd1_ring_t, l0_fallback_cnt)        == 0x14u, "AHD1 l0_fallback_cnt");
+_Static_assert(offsetof(z8_ahd1_ring_t, entries)                == 0x40u, "AHD1 entries");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, crop_total_us)   == 0x08u, "AHD1 ent crop_total_us");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, infer_us)        == 0x20u, "AHD1 ent infer_us");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, dec_us)          == 0x24u, "AHD1 ent dec_us");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, e2e_us)          == 0x28u, "AHD1 ent e2e_us");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, ani_std)         == 0x30u, "AHD1 ent ani_std");
+_Static_assert(offsetof(z8_ahd1_frame_entry_t, veh_std)         == 0x34u, "AHD1 ent veh_std");
+
+_Static_assert(sizeof(Z8M1U384ArmState)                         == 1024u, "M1B1 1024B");
+_Static_assert(offsetof(Z8M1U384ArmState, active)               == 0x008u,"M1B1 active");
+_Static_assert(offsetof(Z8M1U384ArmState, slot29_done)          == 0x010u,"M1B1 slot29_done");
+_Static_assert(offsetof(Z8M1U384ArmState, load_attempted)       == 0x014u,"M1B1 load_attempted");
+_Static_assert(offsetof(Z8M1U384ArmState, load_err)             == 0x018u,"M1B1 load_err");
+_Static_assert(offsetof(Z8M1U384ArmState, frames_ok)            == 0x020u,"M1B1 frames_ok");
+_Static_assert(offsetof(Z8M1U384ArmState, frames_err)           == 0x024u,"M1B1 frames_err");
+_Static_assert(offsetof(Z8M1U384ArmState, diag_stage_req)       == 0x080u,"M1B1 diag_stage_req");
+_Static_assert(offsetof(Z8M1U384ArmState, last_err)             == 0x090u,"M1B1 last_err");
+_Static_assert(offsetof(Z8M1U384ArmState, qdata_clobbered)      == 0x0B4u,"M1B1 qdata_clobbered");
+_Static_assert(offsetof(Z8M1U384ArmState, req_parse_flags)      == 0x0BCu,"M1B1 req_parse_flags");
+
+_Static_assert(offsetof(Z8Core2LoaderExtTelem, active_model)    == 0x08u, "C2L3 active_model");
+_Static_assert(offsetof(Z8Core2LoaderExtTelem, reserved[1])     == 0xC4u, "C2L3 handoff_state");
+_Static_assert(offsetof(Z8Core2LoaderExtTelem, reserved[13])    == 0xF4u, "C2L3 active_ticks_ok");
+_Static_assert(offsetof(Z8Core2LoaderExtTelem, reserved[14])    == 0xF8u, "C2L3 stock_coalesced");
+_Static_assert(offsetof(Z8Core2LoaderExtTelem, reserved[15])    == 0xFCu, "C2L3 handoff_defers");
+
+_Static_assert(sizeof(Z8RouteBState)                            == 128u,  "ZRB1 128B");
+_Static_assert(offsetof(Z8RouteBState, veh_state)               == 0x18u, "ZRB1 veh_state");
+_Static_assert(offsetof(Z8RouteBState, ani_state)               == 0x1Cu, "ZRB1 ani_state");
+_Static_assert(offsetof(Z8RouteBState, last_err)                == 0x30u, "ZRB1 last_err");
+
+#ifdef TEST_HAS_FC2Z_HDR
+_Static_assert(sizeof(z8_fc2z_state_t)                          == 512u,  "FC2Z 512B");
+_Static_assert(offsetof(z8_fc2z_state_t, active)                == 0x0Cu, "FC2Z active");
+_Static_assert(offsetof(z8_fc2z_state_t, mbox.person_count)     == 0x8Au, "FC2Z person_count");
+_Static_assert(offsetof(z8_fc2z_state_t, mbox.zoom_q8)          == 0x8Cu, "FC2Z zoom_q8");
+#endif
+
+#ifdef TEST_HAS_AC2Z_HDR
+_Static_assert(sizeof(z8_ac2z_state_t)                          == 512u,  "AC2Z 512B");
+_Static_assert(offsetof(z8_ac2z_state_t, enabled)               == 0x08u, "AC2Z enabled");
+_Static_assert(offsetof(z8_ac2z_state_t, active)                == 0x0Cu, "AC2Z active");
+_Static_assert(offsetof(z8_ac2z_state_t, bundle_ready)          == 0x10u, "AC2Z bundle_ready");
+_Static_assert(offsetof(z8_ac2z_state_t, restore_requested)     == 0x18u, "AC2Z restore_requested");
+_Static_assert(offsetof(z8_ac2z_state_t, last_crop_us)          == 0x28u, "AC2Z last_crop_us");
+_Static_assert(offsetof(z8_ac2z_state_t, last_s36_us)           == 0x2Cu, "AC2Z last_s36_us");
+_Static_assert(offsetof(z8_ac2z_state_t, s36_runs)              == 0x38u, "AC2Z s36_runs");
+_Static_assert(offsetof(z8_ac2z_state_t, zoom_runs)             == 0x3Cu, "AC2Z zoom_runs");
+_Static_assert(offsetof(z8_ac2z_state_t, patrol_1x_runs)        == 0x40u, "AC2Z patrol_1x_runs");
+_Static_assert(offsetof(z8_ac2z_state_t, slot31_publishes)      == 0x44u, "AC2Z slot31_publishes");
+_Static_assert(offsetof(z8_ac2z_state_t, b1_eye_refines)        == 0x48u, "AC2Z b1_eye_refines");
+_Static_assert(offsetof(z8_ac2z_state_t, b1_rescues)            == 0x4Cu, "AC2Z b1_rescues");
+_Static_assert(offsetof(z8_ac2z_state_t, b1_geom_rejects)       == 0x50u, "AC2Z b1_geom_rejects");
+_Static_assert(offsetof(z8_ac2z_state_t, last_err)              == 0x54u, "AC2Z last_err");
+_Static_assert(offsetof(z8_ac2z_state_t, miss_streak)           == 0x5Eu, "AC2Z miss_streak");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.trigger)          == 0x89u, "AC2Z mbox.trigger");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.animal_count)     == 0x8Au, "AC2Z mbox.animal_count");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.sw1_active)       == 0x8Bu, "AC2Z mbox.sw1_active");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.zoom_q8)          == 0x8Cu, "AC2Z mbox.zoom_q8");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.animals[0].flags) == 0x9Cu, "AC2Z ani0.flags");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.animals[0].body_score) == 0x9Eu, "AC2Z ani0.body_score");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.animals[0].head_score) == 0xA0u, "AC2Z ani0.head_score");
+_Static_assert(offsetof(z8_ac2z_state_t, mbox.animals[0].eye_score)  == 0xA2u, "AC2Z ani0.eye_score");
+#endif
+
+_Static_assert(sizeof(z8_subject_policy_state_t)                == 384u,  "ZSP1 384B");
+_Static_assert(offsetof(z8_subject_policy_state_t, enabled)     == 0x008u,"ZSP1 enabled");
+_Static_assert(offsetof(z8_subject_policy_state_t, profile)     == 0x00Cu,"ZSP1 profile");
+_Static_assert(offsetof(z8_subject_policy_state_t, feature_mask)== 0x010u,"ZSP1 feature_mask");
+_Static_assert(offsetof(z8_subject_policy_state_t, flags)       == 0x014u,"ZSP1 flags");
+_Static_assert(offsetof(z8_subject_policy_state_t, active_gid)  == 0x040u,"ZSP1 active_gid");
+_Static_assert(offsetof(z8_subject_policy_state_t, coast_active)== 0x054u,"ZSP1 coast_active");
+_Static_assert(offsetof(z8_subject_policy_state_t, part_active_cat) == 0x080u, "ZSP1 part_active_cat");
+_Static_assert(offsetof(z8_subject_policy_state_t, pan_active)  == 0x090u,"ZSP1 pan_active");
+_Static_assert(offsetof(z8_subject_policy_state_t, hook_calls)  == 0x0E0u,"ZSP1 hook_calls");
+_Static_assert(offsetof(z8_subject_policy_state_t, bypass_manual)== 0x0E8u,"ZSP1 bypass_manual");
+_Static_assert(offsetof(z8_subject_policy_state_t, bypass_vip)  == 0x0ECu,"ZSP1 bypass_vip");
+_Static_assert(offsetof(z8_subject_policy_state_t, sticky_holds)== 0x0F4u,"ZSP1 sticky_holds");
+_Static_assert(offsetof(z8_subject_policy_state_t, decoy_blocks)== 0x0F8u,"ZSP1 decoy_blocks");
+_Static_assert(offsetof(z8_subject_policy_state_t, pan_switches)== 0x0FCu,"ZSP1 pan_switches");
+_Static_assert(offsetof(z8_subject_policy_state_t, coast_holds) == 0x100u,"ZSP1 coast_holds");
+_Static_assert(offsetof(z8_subject_policy_state_t, coast_reacqs)== 0x104u,"ZSP1 coast_reacqs");
+_Static_assert(offsetof(z8_subject_policy_state_t, part_stabilizations) == 0x10Cu, "ZSP1 part_stab");
+_Static_assert(offsetof(z8_subject_policy_state_t, promotions)  == 0x110u,"ZSP1 promotions");
+_Static_assert(offsetof(z8_subject_policy_state_t, last_orig_primary_gid) == 0x118u, "ZSP1 last_orig_gid");
+_Static_assert(offsetof(z8_subject_policy_state_t, reserved)    == 0x120u,"ZSP1 reserved");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, active_depth_bin)   == 0x12Cu, "ZSP1 active_depth_bin");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, depth_decoy_blocks) == 0x138u, "ZSP1 depth_decoy_blocks");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, adaptive_part_fast) == 0x13Cu, "ZSP1 adaptive_part_fast");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, adaptive_part_hold) == 0x140u, "ZSP1 adaptive_part_hold");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, b1_coast_handoffs)  == 0x144u, "ZSP1 b1_coast_handoffs");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, active_vz_q4)       == 0x168u, "ZSP1 active_vz_q4");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, anat_pose_lock)     == 0x16Au, "ZSP1 anat_pose_lock");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, vip_kin_armed)      == 0x16Bu, "ZSP1 vip_kin_armed");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, depth_spike_streak) == 0x16Cu, "ZSP1 depth_spike_streak");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, cross_gid_db_reacqs)== 0x170u, "ZSP1 cross_gid_reacqs");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, anat_lock_holds)    == 0x174u, "ZSP1 anat_lock_holds");
+_Static_assert(0x120u + offsetof(z8_pol_v2_ext_t, af_area_acqs)       == 0x178u, "ZSP1 af_area_acqs");
+
+_Static_assert(sizeof(Z8CvThreshState)                          == 1024u, "CVT1 1024B");
+_Static_assert(offsetof(Z8CvThreshState, enabled)               == 0x008u,"CVT1 enabled");
+_Static_assert(offsetof(Z8CvThreshState, flags)                 == 0x00Cu,"CVT1 flags");
+_Static_assert(offsetof(Z8CvThreshState, s1_calls)              == 0x014u,"CVT1 s1_calls");
+_Static_assert(offsetof(Z8CvThreshState, s1_overrides)          == 0x018u,"CVT1 s1_overrides");
+_Static_assert(offsetof(Z8CvThreshState, s1_admits)             == 0x01Cu,"CVT1 s1_admits");
+_Static_assert(offsetof(Z8CvThreshState, s1_rejects)            == 0x020u,"CVT1 s1_rejects");
+_Static_assert(offsetof(Z8CvThreshState, s1_delta_admits)       == 0x024u,"CVT1 s1_delta_admits");
+_Static_assert(offsetof(Z8CvThreshState, s1_delta_rejects)      == 0x028u,"CVT1 s1_delta_rejects");
+_Static_assert(offsetof(Z8CvThreshState, s2_calls)              == 0x02Cu,"CVT1 s2_calls");
+_Static_assert(offsetof(Z8CvThreshState, s2_overrides)          == 0x030u,"CVT1 s2_overrides");
+_Static_assert(offsetof(Z8CvThreshState, s2_admits)             == 0x034u,"CVT1 s2_admits");
+_Static_assert(offsetof(Z8CvThreshState, s2_rejects)            == 0x038u,"CVT1 s2_rejects");
+_Static_assert(offsetof(Z8CvThreshState, s2_delta_admits)       == 0x03Cu,"CVT1 s2_delta_admits");
+_Static_assert(offsetof(Z8CvThreshState, s2_delta_rejects)      == 0x040u,"CVT1 s2_delta_rejects");
+_Static_assert(offsetof(Z8CvThreshState, active_rules_mask)     == 0x044u,"CVT1 active_rules_mask");
+_Static_assert(offsetof(Z8CvThreshState, named_active_mask)     == 0x048u,"CVT1 named_active_mask");
+_Static_assert(offsetof(Z8CvThreshState, last_subj_mode)        == 0x050u,"CVT1 last_subj_mode");
+_Static_assert(offsetof(Z8CvThreshState, last_birds_afon)       == 0x052u,"CVT1 last_birds_afon");
+_Static_assert(offsetof(Z8CvThreshState, last_state_176ad)      == 0x053u,"CVT1 last_state_176ad");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_tbl)           == 0x054u,"CVT1 last_s1_tbl");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_part)          == 0x055u,"CVT1 last_s1_part");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_stock_th)      == 0x058u,"CVT1 last_s1_stock_th");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_eff_th)        == 0x05Au,"CVT1 last_s1_eff_th");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_score)         == 0x05Cu,"CVT1 last_s1_score");
+_Static_assert(offsetof(Z8CvThreshState, last_s1_is_track)      == 0x05Eu,"CVT1 last_s1_is_track");
+_Static_assert(offsetof(Z8CvThreshState, last_s2_tbl)           == 0x060u,"CVT1 last_s2_tbl");
+_Static_assert(offsetof(Z8CvThreshState, last_s2_part)          == 0x061u,"CVT1 last_s2_part");
+_Static_assert(offsetof(Z8CvThreshState, last_s2_stock_th)      == 0x064u,"CVT1 last_s2_stock_th");
+_Static_assert(offsetof(Z8CvThreshState, last_s2_eff_th)        == 0x066u,"CVT1 last_s2_eff_th");
+_Static_assert(offsetof(Z8CvThreshState, last_s2_score)         == 0x068u,"CVT1 last_s2_score");
+_Static_assert(offsetof(Z8CvThreshState, birds_afon_frames)     == 0x06Cu,"CVT1 birds_afon_frames");
+
+_Static_assert(sizeof(z8_b1_l4_sync_mbox_t)                     == 32u,   "B1L4 mbox 32B");
+_Static_assert(offsetof(z8_b1_l4_sync_mbox_t, magic)            == 0x04u, "B1L4 magic");
+_Static_assert(offsetof(z8_b1_l4_sync_mbox_t, flags)            == 0x0Cu, "B1L4 flags");
+_Static_assert(offsetof(z8_b1_l4_sync_mbox_t, subj_type)        == 0x0Du, "B1L4 subj_type");
+_Static_assert(offsetof(z8_b1_l4_sync_mbox_t, aux_code)         == 0x0Eu, "B1L4 aux_code");
+_Static_assert(offsetof(z8_b1_l4_sync_mbox_t, final_slot)       == 0x0Fu, "B1L4 final_slot");
+_Static_assert(sizeof(z8_b1_l4_sync_telem_t)                    == 16u,   "B1L4 telem 16B");
+_Static_assert(offsetof(z8_b1_l4_sync_telem_t, l4_hook_calls)   == 0x00u, "B1L4 telem hook_calls");
+_Static_assert(offsetof(z8_b1_l4_sync_telem_t, l4_sync_hits)    == 0x04u, "B1L4 telem sync_hits");
+_Static_assert(offsetof(z8_b1_l4_sync_telem_t, l4_eye_floor_hits)== 0x08u,"B1L4 telem eye_floor_hits");
+_Static_assert(offsetof(z8_b1_l4_sync_telem_t, l4_last_sens_wh) == 0x0Cu, "B1L4 telem last_sens_wh");
+
+#ifdef Z8_OSD_BIAS_MAGIC
+_Static_assert(sizeof(z8_osd_bias_state_t)                      == 64u,   "OSB1 64B");
+_Static_assert(offsetof(z8_osd_bias_state_t, bias_x_q8)         == 0x10u, "OSB1 bias_x_q8");
+_Static_assert(offsetof(z8_osd_bias_state_t, bias_y_q8)         == 0x14u, "OSB1 bias_y_q8");
+_Static_assert(offsetof(z8_osd_bias_state_t, total_calls)       == 0x1Cu, "OSB1 total_calls");
+_Static_assert(offsetof(z8_osd_bias_state_t, trk_corrections)   == 0x24u, "OSB1 trk_corrections");
+#endif
+
+#ifdef Z8_B1_PLANE_STAB_MAGIC
+_Static_assert(sizeof(z8_b1_plane_stab_t)                       == 64u,   "PLN1 64B");
+_Static_assert(offsetof(z8_b1_plane_stab_t, last_fid)           == 0x08u, "PLN1 last_fid");
+_Static_assert(offsetof(z8_b1_plane_stab_t, ref_kind)           == 0x24u, "PLN1 ref_kind");
+_Static_assert(offsetof(z8_b1_plane_stab_t, hold_ttl)           == 0x25u, "PLN1 hold_ttl");
+_Static_assert(offsetof(z8_b1_plane_stab_t, coh_dir)            == 0x26u, "PLN1 coh_dir");
+_Static_assert(offsetof(z8_b1_plane_stab_t, coh_streak)         == 0x27u, "PLN1 coh_streak");
+_Static_assert(offsetof(z8_b1_plane_stab_t, cockpit_refines)    == 0x28u, "PLN1 cockpit_refines");
+_Static_assert(offsetof(z8_b1_plane_stab_t, cockpit_holds)      == 0x2Cu, "PLN1 cockpit_holds");
+_Static_assert(offsetof(z8_b1_plane_stab_t, whole_steers)       == 0x30u, "PLN1 whole_steers");
+#endif
 
 /* ============================================================================
  * 2. Virtual FAT Filesystem & Mock Harness
@@ -206,6 +444,21 @@ typedef struct {
     uint32_t          pb_io_inflight;
     uint32_t          crash_log_calls;
     char              last_crash_reason[32];
+    V71r7PvTelem      pvtr;
+
+    /* AFDM & AFST mock DRAM blocks */
+    z8_async_af_telem_t        asy1;
+    Z8M1U384ArmState           m1b1;
+    z8_ahd1_ring_t             ahd1;
+    uint8_t                    fc2z_raw[512];
+    uint8_t                    ac2z_raw[512];
+    Z8RouteBState              zrb1;
+    z8_subject_policy_state_t  zsp1;
+    Z8CvThreshState            cvt1;
+    z8_b1_l4_sync_mbox_t       b1l4_mbox;
+    z8_b1_l4_sync_telem_t      b1l4_telem;
+    uint8_t                    osb1_raw[64];
+    uint8_t                    pln1_raw[64];
 
     Z8DiagHostOps     ops;
 } TestEnv;
@@ -523,6 +776,22 @@ static void env_init(TestEnv *e) {
     e->ops.usb_conn_ptr        = &e->usb_conn;
     e->ops.standby_kept_ptr    = &e->standby_kept;
     e->ops.pb_io_inflight_ptr  = &e->pb_io_inflight;
+    e->pvtr.magic              = V71R7_PV_TELEM_MAGIC;
+    e->pvtr.version            = V71R7_PV_TELEM_VER;
+    e->pvtr.bytes              = (uint16_t)sizeof(V71r7PvTelem);
+    e->ops.pvtr                = &e->pvtr;
+    e->ops.asy1                = &e->asy1;
+    e->ops.m1b1                = &e->m1b1;
+    e->ops.ahd1                = &e->ahd1;
+    e->ops.fc2z                = e->fc2z_raw;
+    e->ops.ac2z                = e->ac2z_raw;
+    e->ops.zrb1                = &e->zrb1;
+    e->ops.zsp1                = &e->zsp1;
+    e->ops.cvt1                = &e->cvt1;
+    e->ops.b1l4_mbox           = &e->b1l4_mbox;
+    e->ops.b1l4_telem          = &e->b1l4_telem;
+    e->ops.osb1                = e->osb1_raw;
+    e->ops.pln1                = e->pln1_raw;
 
     z8_diag_set_host_ops(&e->ops);
 }
@@ -931,7 +1200,7 @@ static void test_privacy_whitelist_and_dcf_scrub(void) {
     Z8DiagErrHeader hdr;
     memcpy(&hdr, f->data, sizeof(hdr));
     assert(hdr.af_master_on == 1u && hdr.af_preset == 3u);
-    assert(hdr.tlv_count == 21u); /* 20 Phase 1.1 TLVs + PHRP (64 B) */
+    assert(hdr.tlv_count == 24u); /* 20 Phase 1.1 TLVs + PHRP + PVTR + AFDM + AFST */
     assert(hdr.fx_rec_count == 1u && hdr.fx_hb_count == 8u && hdr.fx_wd_present == 1u);
 
     /* Assert ZERO privacy leaks anywhere in ERR_0.BIN */
@@ -1445,6 +1714,449 @@ static void test_phase11_stalls_cpu2_watchdog_and_prev_crash(void) {
     printf("[PASS] test_phase11_stalls_cpu2_watchdog_and_prev_crash\n");
 }
 
+static void test_pvtr_preview_tearing_poll_and_tlv(void) {
+    TestEnv *e = calloc(1, sizeof(TestEnv));
+    assert(e != NULL);
+    env_init(e);
+
+    e->now_us = 1000000ULL;
+    z8_diag_on_boot_card_ready('A', e->now_us);
+    z8_diag_worker_tick('A', 1000000ULL); /* seeds pv_shadow[0..2] */
+    assert(e->anchor.warn_dirty == 0u);
+
+    /* Simulate HDF=0, Grain=0, LivePhoto=0, LUT=0 preview stall + C0 Pool 0 scanout wrap */
+    e->pvtr.isp_frames_total      = 420u;
+    e->pvtr.vsync_frames_total    = 210u;
+    e->pvtr.isp_max_dt_us         = 61800u;
+    e->pvtr.isp_120hz_frames      = 410u;
+    e->pvtr.isp_gap_40ms_cnt      = 1u;
+    e->pvtr.stock_scan_wrap_cnt   = 2u;
+    e->pvtr.max_scan_ring_dist    = 6u;
+    e->pvtr.pool0_nbufs_seen      = 6u;
+    e->pvtr.last_state_pack       = (0u) | (1u << 7u) | ((2u | (1u << 4u) | (1u << 5u)) << 24u);
+    e->pvtr.last_anom_uptime_ms   = 2150u;
+    e->pvtr.last_anom_kind        = V71R7_PV_ANOM_STOCK_SCAN_WRAP;
+
+    e->now_us = 2100000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    uint16_t arg_anom = 0u;
+    assert(has_eva_id(e, Z8_DIAG_EV_PV_SCAN_OVERLAP, &arg_anom));
+    assert(arg_anom == V71R7_PV_ANOM_STOCK_SCAN_WRAP);
+    assert(e->anchor.warn_dirty == 1u);
+
+    /* Next 1 Hz tick: Layer 0 tear guard + Live Photo torn frame counters also advance */
+    e->pvtr.l0_copy_tear_aborts   = 1u;
+    e->pvtr.lp_fr_torn_drops      = 1u;
+    e->pvtr.last_anom_kind        = V71R7_PV_ANOM_L0_COPY_TEAR;
+    e->now_us = 3200000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    assert(has_eva_id(e, Z8_DIAG_EV_PV_L0_TEAR_DROP, NULL));
+    assert(has_eva_id(e, Z8_DIAG_EV_PV_LIVE_TORN, NULL));
+
+    /* After 10 s idle from last warning (3.2s + 10.1s = 13.3s), auto-flushes ERR_0.BIN with TRIG_WARN */
+    uint32_t d0 = e->anchor.err_dumps_total;
+    e->now_us = 13300000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    assert(e->anchor.err_dumps_total == d0 + 1u);
+
+    VfsFile *ef = vfs_find(e, "A:\\FWEXT\\DIAG\\ERR_0.BIN");
+    assert(ef != NULL);
+    Z8DiagErrHeader hdr;
+    memcpy(&hdr, ef->data, sizeof(hdr));
+    assert(hdr.trigger_kind == Z8_DIAG_TRIG_WARN);
+    assert(strcmp(hdr.fw_ver, "04.71.d9") == 0);
+    assert(hdr.payload_crc32 == host_crc32(ef->data + 16u, ef->size - 16u));
+
+    uint16_t pv_len = 0u;
+    const uint8_t *pvp = find_tlv_in_pkg(ef, Z8_DIAG_TLV_PVTR, &pv_len);
+    assert(pvp != NULL && pv_len == sizeof(V71r7PvTelem));
+    V71r7PvTelem got;
+    memcpy(&got, pvp, sizeof(got));
+    assert(got.magic == V71R7_PV_TELEM_MAGIC);
+    assert(got.stock_scan_wrap_cnt == 2u && got.max_scan_ring_dist == 6u);
+    assert(got.isp_gap_40ms_cnt == 1u && got.isp_max_dt_us == 61800u);
+
+    env_free(e);
+    free(e);
+    printf("[PASS] test_pvtr_preview_tearing_poll_and_tlv\n");
+}
+
+static void put_u32(uint8_t *b, uint32_t off, uint32_t v) { memcpy(b + off, &v, 4u); }
+static void put_i32(uint8_t *b, uint32_t off, int32_t v)  { memcpy(b + off, &v, 4u); }
+static void put_u16(uint8_t *b, uint32_t off, uint16_t v) { memcpy(b + off, &v, 2u); }
+
+static void test_afdm_afst_dual_model_and_strategy_tlvs(void) {
+    TestEnv *e = calloc(1, sizeof(TestEnv));
+    assert(e != NULL);
+    env_init(e);
+
+    /* Plant privacy canary to prove AFDM/AFST never leak PII */
+    const char *canary = "AFDM_SECRET_VIP!";
+    memcpy((void *)&e->ai_ui.persons[0], canary, 16u);
+
+    /* 1. Populate ASY1 */
+    e->asy1.magic                     = Z8_ASY1_MAGIC;
+    e->asy1.version                   = Z8_ASY1_VERSION;
+    e->asy1.ppl_b1_hook_calls         = 500u;
+    e->asy1.ppl_fc2z_b1_entries       = 420u;
+    e->asy1.ppl_fc2z_b1_mbox_valid    = 410u;
+    e->asy1.bird_stale_drops          = 3u;
+    e->asy1.bird_eye_fallbacks        = 7u;
+    e->asy1.bird_strict_eye_vetoes    = 2u;
+    e->asy1.bird_real_nn_frames       = 1234u;
+    e->asy1.bird_pred_hold_frames     = 56u;
+    e->asy1.bird_load_shed_skips      = 4u;
+    e->asy1.bird_ewma_total_us        = 11200u;
+    e->asy1.bird_b1_real_nn_applied   = 999u;
+    e->asy1.bird_c2_err_count         = 1u;
+    e->asy1.bird_subj_confirm_vetoes  = 9u;
+    e->asy1.bird_b1_last_meta         = 0x12345678u;
+    e->asy1.bird_b1_last_confs        = 0x03840320u;
+    e->asy1.ppl_over_33ms_frames      = 5u;
+    e->asy1.ppl_c2_err_count          = 2u;
+    e->asy1.ppl_bundle_mismatch_flags = 0x0003u;
+    e->asy1.ppl_ewma_tick_us          = 18900u;
+    e->asy1.ppl_competing_strict_cnt  = 6u;
+    e->asy1.ppl_fc2z_b1_rescues       = 11u;
+    e->asy1.ppl_fc2z_b1_eye_refines   = 88u;
+    e->asy1.ppl_fc2z_b1_geom_rejects  = 4u;
+    e->asy1.ppl_fc2z_b1_subj_matched  = 390u;
+    e->asy1.ppl_fc2z_b1_drop_packed   = 0x04030201u;
+    e->asy1.auto_hd_frames_ok         = 300u;
+    e->asy1.auto_hd_frames_err        = 2u;
+    e->asy1.auto_hd_last_dec_us       = 1450u;
+    e->asy1.auto_hd_last_crop_us      = 3200u;
+    e->asy1.auto_hd_last_ani_counts   = (5u << 16u) | 3u;
+    e->asy1.auto_hd_last_veh_counts   = (4u << 16u) | 2u;
+    e->asy1.auto_hd_stale_drops       = 12u;
+    e->asy1.auto_hd_last_infer_us     = 8100u;
+    e->asy1.auto_hd_tear_skips        = 7u;
+
+    /* 2. Populate M1B1 & C2L3 */
+    e->m1b1.magic           = Z8_M1_ARM_MAGIC;
+    e->m1b1.version         = Z8_M1_ARM_VERSION;
+    e->m1b1.active          = 1u;
+    e->m1b1.slot29_done     = 1u;
+    e->m1b1.load_attempted  = 1u;
+    e->m1b1.load_err        = 7u;
+    e->m1b1.diag_stage_req  = 4u;
+    e->m1b1.last_err        = 13u;
+    e->m1b1.qdata_clobbered = 1u;
+    e->m1b1.req_parse_flags = 0x5Au;
+
+    e->c2l3[0x08u / 4u] = Z8_C2_MODEL_ANI_C2; /* active_model = 4 */
+    e->c2l3[0xC4u / 4u] = 0x12u;              /* handoff_state */
+    e->c2l3[0xF4u / 4u] = 777u;               /* active_ticks_ok */
+    e->c2l3[0xF8u / 4u] = 888u;               /* stock_coalesced */
+    e->c2l3[0xFCu / 4u] = 19u;                /* handoff_defers */
+
+    /* 3. Populate AHD1 */
+    e->ahd1.magic           = Z8_AHD1_MAGIC;
+    e->ahd1.version         = Z8_AHD1_VERSION;
+    e->ahd1.write_idx       = 33u; /* latest committed is slot (33-1)&31 = 0 */
+    e->ahd1.total_frames    = 33u;
+    e->ahd1.spikes_gt20ms   = 4u;
+    e->ahd1.l0_fallback_cnt = 1u;
+    e->ahd1.entries[0].e2e_us  = 12750u;
+    e->ahd1.entries[0].ani_std = 3u;
+    e->ahd1.entries[0].veh_std = 2u;
+
+    /* 4. Populate FC2Z & AC2Z & ZRB1 */
+    put_u32(e->fc2z_raw, 0x00u, 0x5A324346u); /* 'FC2Z' */
+    put_u32(e->fc2z_raw, 0x0Cu, 1u);          /* active */
+    e->fc2z_raw[0x8Au] = 2u;                  /* person_count */
+    put_u16(e->fc2z_raw, 0x8Cu, 683u);        /* zoom_q8 */
+
+    put_u32(e->ac2z_raw, 0x00u, 0x5A324341u); /* 'AC2Z' */
+    put_u32(e->ac2z_raw, 0x08u, 1u);          /* enabled */
+    put_u32(e->ac2z_raw, 0x0Cu, 1u);          /* active */
+    put_u32(e->ac2z_raw, 0x10u, 1u);          /* bundle_ready */
+    put_u32(e->ac2z_raw, 0x18u, 0u);          /* restore_requested */
+    put_u32(e->ac2z_raw, 0x28u, 2400u);       /* last_crop_us */
+    put_u32(e->ac2z_raw, 0x2Cu, 9600u);       /* last_s36_us */
+    put_u32(e->ac2z_raw, 0x38u, 111u);        /* s36_runs */
+    put_u32(e->ac2z_raw, 0x3Cu, 77u);         /* zoom_runs */
+    put_u32(e->ac2z_raw, 0x40u, 34u);         /* patrol_1x_runs */
+    put_u32(e->ac2z_raw, 0x44u, 98u);         /* slot31_publishes */
+    put_u32(e->ac2z_raw, 0x48u, 45u);         /* b1_eye_refines */
+    put_u32(e->ac2z_raw, 0x4Cu, 12u);         /* b1_rescues */
+    put_u32(e->ac2z_raw, 0x50u, 3u);          /* b1_geom_rejects */
+    put_u32(e->ac2z_raw, 0x54u, 2u);          /* last_err */
+    e->ac2z_raw[0x5Eu] = 5u;                  /* miss_streak */
+    e->ac2z_raw[0x89u] = 3u;                  /* trigger */
+    e->ac2z_raw[0x8Au] = 2u;                  /* animal_count */
+    e->ac2z_raw[0x8Bu] = 1u;                  /* sw1_active */
+    put_u16(e->ac2z_raw, 0x8Cu, 512u);        /* zoom_q8 = 2.0x */
+    put_u16(e->ac2z_raw, 0x9Eu, 780u);        /* ani0 body_score */
+    put_u16(e->ac2z_raw, 0xA0u, 850u);        /* ani0 head_score */
+    put_u16(e->ac2z_raw, 0xA2u, 920u);        /* ani0 eye_score */
+
+    e->zrb1.magic     = Z8_ROUTEB_MAGIC;
+    e->zrb1.veh_state = Z8_RB_ST_COMMITTED;
+    e->zrb1.ani_state = Z8_RB_ST_REJECTED;
+    e->zrb1.last_err  = Z8_RB_ERR_CRC_MISMATCH;
+
+    /* 5. Populate ZSP1 (v1 + v2 overlay) */
+    e->zsp1.magic               = Z8_SUBJ_POLICY_MAGIC;
+    e->zsp1.enabled             = 1u;
+    e->zsp1.profile             = Z8_POL_PROFILE_BIRD_ANIMAL;
+    e->zsp1.feature_mask        = Z8_POL_V2_FEAT_ALL;
+    e->zsp1.flags               = Z8_POL_FLAG_DEFAULT_MASK;
+    e->zsp1.active_gid          = 42;
+    e->zsp1.coast_active        = 1u;
+    e->zsp1.part_active_cat     = 10;
+    e->zsp1.pan_active          = 0u;
+    e->zsp1.hook_calls          = 2000u;
+    e->zsp1.bypass_manual       = 15u;
+    e->zsp1.bypass_vip          = 8u;
+    e->zsp1.sticky_holds        = 120u;
+    e->zsp1.decoy_blocks        = 33u;
+    e->zsp1.pan_switches        = 9u;
+    e->zsp1.coast_holds         = 27u;
+    e->zsp1.coast_reacqs        = 4u;
+    e->zsp1.part_stabilizations = 61u;
+    e->zsp1.promotions          = 18u;
+    e->zsp1.last_orig_primary_gid = 99;
+    z8_pol_v2_ext_t *v2 = (z8_pol_v2_ext_t *)(void *)e->zsp1.reserved;
+    v2->active_depth_bin    = 14;
+    v2->depth_decoy_blocks  = 21u;
+    v2->adaptive_part_fast  = 11u;
+    v2->adaptive_part_hold  = 29u;
+    v2->b1_coast_handoffs   = 13u;
+    v2->active_vz_q4        = -12;
+    v2->anat_pose_lock      = 3u;
+    v2->vip_kin_armed       = 1u;
+    v2->depth_spike_streak  = 9u; /* saturates to 7 in 3-bit field! */
+    v2->cross_gid_db_reacqs = 5u;
+    v2->anat_lock_holds     = 17u;
+    v2->af_area_acqs        = 23u;
+
+    /* 6. Populate CVT1 */
+    e->cvt1.magic             = Z8_CVT_MAGIC;
+    e->cvt1.enabled           = 1u;
+    e->cvt1.flags             = Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | Z8_CVT_FLAG_FORCE_BIRDS_AFON;
+    e->cvt1.s1_calls          = 900u;
+    e->cvt1.s1_overrides      = 120u;
+    e->cvt1.s1_admits         = 700u;
+    e->cvt1.s1_rejects        = 200u;
+    e->cvt1.s1_delta_admits   = 40u;
+    e->cvt1.s1_delta_rejects  = 5u;
+    e->cvt1.s2_calls          = 650u;
+    e->cvt1.s2_overrides      = 80u;
+    e->cvt1.s2_admits         = 600u;
+    e->cvt1.s2_rejects        = 50u;
+    e->cvt1.s2_delta_admits   = 30u;
+    e->cvt1.s2_delta_rejects  = 2u;
+    e->cvt1.active_rules_mask = 0x0000010Bu; /* 4 bits set */
+    e->cvt1.named_active_mask = 0x00000015u; /* 3 bits set */
+    e->cvt1.last_subj_mode    = Z8_CVT_SUBJ_BIRDS;
+    e->cvt1.last_birds_afon   = 1u;
+    e->cvt1.last_state_176ad  = 1u;
+    e->cvt1.last_s1_tbl       = Z8_CVT_TBL_S1_TRACK;
+    e->cvt1.last_s1_part      = 14u;
+    e->cvt1.last_s1_stock_th  = 800;
+    e->cvt1.last_s1_eff_th    = 400;
+    e->cvt1.last_s1_score     = 650;
+    e->cvt1.last_s1_is_track  = 1u;
+    e->cvt1.last_s2_tbl       = Z8_CVT_TBL_S2_FRESH;
+    e->cvt1.last_s2_part      = 10u;
+    e->cvt1.last_s2_stock_th  = 800;
+    e->cvt1.last_s2_eff_th    = 600;
+    e->cvt1.last_s2_score     = 720;
+    e->cvt1.birds_afon_frames = 333u;
+
+    /* 7. Populate B1L4 + OSB1 (with extreme bias clamping) + PLN1 */
+    e->b1l4_mbox.magic       = Z8_B1_L4_SYNC_MAGIC;
+    e->b1l4_mbox.flags       = 0x23u;
+    e->b1l4_mbox.subj_type   = 1u;
+    e->b1l4_mbox.aux_code    = 2u;
+    e->b1l4_mbox.final_slot  = 3;
+    e->b1l4_telem.l4_hook_calls     = 444u;
+    e->b1l4_telem.l4_sync_hits      = 222u;
+    e->b1l4_telem.l4_eye_floor_hits = 55u;
+    e->b1l4_telem.l4_last_sens_wh   = (302u << 16u) | 302u;
+
+    put_u32(e->osb1_raw, 0x00u, 0x3142534Fu); /* 'OSB1' */
+    put_i32(e->osb1_raw, 0x10u, 50000);       /* clamps to +32767 */
+    put_i32(e->osb1_raw, 0x14u, -40000);      /* clamps to -32768 */
+    put_u32(e->osb1_raw, 0x1Cu, 610u);        /* total_calls */
+    put_u32(e->osb1_raw, 0x24u, 290u);        /* trk_corrections */
+
+    put_u32(e->pln1_raw, 0x00u, 0x314E4C50u); /* 'PLN1' */
+    e->pln1_raw[0x24u] = 2u;                  /* ref_kind */
+    e->pln1_raw[0x25u] = 4u;                  /* hold_ttl */
+    e->pln1_raw[0x26u] = (uint8_t)(int8_t)-1; /* coh_dir = -1 */
+    e->pln1_raw[0x27u] = 6u;                  /* coh_streak */
+    put_u32(e->pln1_raw, 0x28u, 15u);         /* cockpit_refines */
+    put_u32(e->pln1_raw, 0x2Cu, 8u);          /* cockpit_holds */
+    put_u32(e->pln1_raw, 0x30u, 22u);         /* whole_steers */
+
+    /* Boot & seed 1 Hz poll baseline (af_err0 = 1 + 2 + 2 + 2 + 3 + 1 = 11) */
+    e->now_us = 1000000ULL;
+    z8_diag_on_boot_card_ready('A', e->now_us);
+    z8_diag_worker_tick('A', 1000000ULL);
+    assert(e->anchor.af_dual_shadow == 11u);
+    assert(e->anchor.warn_dirty == 0u);
+
+    /* Advance dual-model errors on next 1 Hz tick -> emits Z8_DIAG_EV_AF_DUAL_ERR (0x0223) */
+    e->asy1.bird_c2_err_count = 3u;           /* +2 */
+    e->ahd1.l0_fallback_cnt   = 2u;           /* +1 -> total 14 */
+    e->now_us = 2100000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    assert(e->anchor.af_dual_shadow == 14u);
+    assert(e->anchor.warn_dirty == 1u);
+
+    Z8DiagEvA eva[64];
+    uint32_t na = z8_diag_snapshot_eva(eva, 64u);
+    int found_af_err = 0;
+    for (uint32_t i = 0u; i < na; ++i) {
+        if (eva[i].id == Z8_DIAG_EV_AF_DUAL_ERR) {
+            assert((eva[i].flags & Z8_DIAG_EVF_WARN) != 0u);
+            assert(eva[i].arg16 == Z8_C2_MODEL_ANI_C2);
+            assert(eva[i].a == 11u && eva[i].b == 14u);
+            uint32_t exp_c = 0x3Fu | (3u << 8u) | (2u << 16u) | (7u << 24u);
+            assert(eva[i].c == exp_c);
+            found_af_err = 1;
+        }
+    }
+    assert(found_af_err == 1);
+
+    /* Wait 10 s idle -> auto-flushes ERR_0.BIN */
+    e->now_us = 12200000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    VfsFile *ef = vfs_find(e, "A:\\FWEXT\\DIAG\\ERR_0.BIN");
+    assert(ef != NULL && ef->size <= Z8_DIAG_ERR_PKG_MAX_BYTES);
+    Z8DiagErrHeader hdr;
+    memcpy(&hdr, ef->data, sizeof(hdr));
+    assert(hdr.payload_crc32 == host_crc32(ef->data + 16u, ef->size - 16u));
+    assert(!mem_contains(ef->data, ef->size, canary, 16u));
+
+    /* Verify Z8DiagTlvAfdm ('AFDM', 192 B) */
+    uint16_t len = 0u;
+    const uint8_t *p = find_tlv_in_pkg(ef, Z8_DIAG_TLV_AFDM, &len);
+    assert(p != NULL && len == sizeof(Z8DiagTlvAfdm));
+    Z8DiagTlvAfdm afdm;
+    memcpy(&afdm, p, sizeof(afdm));
+    assert(afdm.present_mask == 0x3Fu);
+    assert((afdm.m1_state_pack & 0xFFu) == 7u);
+    assert(((afdm.m1_state_pack >> 8u) & 0xFFu) == 13u);
+    assert(((afdm.m1_state_pack >> 16u) & 0xFu) == 4u);
+    assert(((afdm.m1_state_pack >> 20u) & 0xFu) == 0xFu);
+    assert(((afdm.m1_state_pack >> 24u) & 0xFFu) == 0x5Au);
+    assert((afdm.c2_coord_pack & 0xFFu) == Z8_C2_MODEL_ANI_C2);
+    assert(((afdm.c2_coord_pack >> 8u) & 0xFFu) == 0x12u);
+    assert(((afdm.c2_coord_pack >> 16u) & 0xFu) == Z8_RB_ST_COMMITTED);
+    assert(((afdm.c2_coord_pack >> 20u) & 0xFu) == Z8_RB_ST_REJECTED);
+    assert(((afdm.c2_coord_pack >> 24u) & 0xFFu) == Z8_RB_ERR_CRC_MISMATCH);
+    assert(afdm.c2_active_ticks_ok == 777u && afdm.c2_stock_coalesced == 888u && afdm.c2_handoff_defers == 19u);
+    assert(afdm.auto_hd_frames_ok == 300u && afdm.auto_hd_frames_err == 2u);
+    assert((afdm.auto_hd_crop_infer_us & 0xFFFFu) == 3200u && (afdm.auto_hd_crop_infer_us >> 16u) == 8100u);
+    assert((afdm.auto_hd_e2e_dec_us & 0xFFFFu) == 1450u && (afdm.auto_hd_e2e_dec_us >> 16u) == 12750u);
+    assert((afdm.auto_hd_drops_pack & 0xFFFFu) == 12u && (afdm.auto_hd_drops_pack >> 16u) == 7u);
+    assert(afdm.auto_hd_cands_pack == (3u | (2u << 8u) | (4u << 16u) | (2u << 24u)));
+    assert(afdm.bird_real_nn_frames == 1234u && afdm.bird_pred_hold_frames == 56u);
+    assert(afdm.bird_stale_drops == 3u && afdm.bird_eye_fallbacks == 7u && afdm.bird_strict_eye_vetoes == 2u);
+    assert(afdm.bird_subj_confirm_vetoes == 9u && afdm.bird_b1_real_nn_applied == 999u);
+    assert(afdm.bird_load_shed_skips == 4u && afdm.bird_c2_err_count == 3u && afdm.bird_ewma_total_us == 11200u);
+    assert(afdm.bird_b1_last_meta == 0x12345678u && afdm.bird_b1_last_confs == 0x03840320u);
+    assert(afdm.ppl_b1_hook_calls == 500u && afdm.ppl_fc2z_b1_entries == 420u && afdm.ppl_fc2z_b1_mbox_valid == 410u);
+    assert(afdm.ppl_fc2z_b1_subj_matched == 390u && afdm.ppl_fc2z_b1_rescues == 11u);
+    assert(afdm.ppl_fc2z_b1_eye_refines == 88u && afdm.ppl_fc2z_b1_geom_rejects == 4u);
+    assert(afdm.ppl_fc2z_b1_drop_packed == 0x04030201u && afdm.ppl_over_33ms_frames == 5u);
+    assert(afdm.ppl_ewma_tick_us == 18900u && afdm.ppl_competing_strict_cnt == 6u);
+    assert(afdm.ppl_err_mismatch_pack == (2u | (3u << 16u)));
+    assert((afdm.ac2z_status_pack & 0xFu) == 0x7u); /* en=1,act=1,rdy=1,rst=0 */
+    assert(((afdm.ac2z_status_pack >> 4u) & 0xFu) == 3u);
+    assert(((afdm.ac2z_status_pack >> 8u) & 0xFu) == 2u);
+    assert(((afdm.ac2z_status_pack >> 12u) & 1u) == 1u);
+    assert(((afdm.ac2z_status_pack >> 16u) & 0xFFu) == 5u);
+    assert(((afdm.ac2z_status_pack >> 24u) & 0xFFu) == 2u);
+    assert(afdm.ac2z_s36_runs == 111u && afdm.ac2z_zoom_runs == 77u && afdm.ac2z_patrol_1x_runs == 34u);
+    assert(afdm.ac2z_slot31_publishes == 98u && afdm.ac2z_b1_eye_refines == 45u);
+    assert(afdm.ac2z_b1_rescues == 12u && afdm.ac2z_b1_geom_rejects == 3u);
+    assert(afdm.ac2z_timing_pack == (2400u | (9600u << 16u)));
+    assert(afdm.ac2z_zoom_eye_pack == (512u | (920u << 16u)));
+    assert(afdm.ac2z_head_body_pack == (850u | (780u << 16u)));
+    assert(afdm.fc2z_live_pack == (683u | (1u << 16u) | (2u << 20u)));
+
+    /* Verify Z8DiagTlvAfst ('AFST', 192 B) */
+    p = find_tlv_in_pkg(ef, Z8_DIAG_TLV_AFST, &len);
+    assert(p != NULL && len == sizeof(Z8DiagTlvAfst));
+    Z8DiagTlvAfst afst;
+    memcpy(&afst, p, sizeof(afst));
+    assert(afst.present_mask == 0x1Fu);
+    assert((afst.zsp_ctrl_pack & 1u) == 1u);
+    assert(((afst.zsp_ctrl_pack >> 1u) & 7u) == Z8_POL_PROFILE_BIRD_ANIMAL);
+    assert(((afst.zsp_ctrl_pack >> 8u) & 0xFFu) == Z8_POL_V2_FEAT_ALL);
+    assert(((afst.zsp_ctrl_pack >> 16u) & 0xFFu) == Z8_POL_FLAG_DEFAULT_MASK);
+    assert(((afst.zsp_ctrl_pack >> 24u) & 1u) == 1u); /* coast_act */
+    assert(((afst.zsp_ctrl_pack >> 25u) & 1u) == 0u); /* pan_act */
+    assert(((afst.zsp_ctrl_pack >> 26u) & 3u) == 3u); /* anat_lock */
+    assert(((afst.zsp_ctrl_pack >> 28u) & 1u) == 1u); /* vip_kin */
+    assert(((afst.zsp_ctrl_pack >> 29u) & 7u) == 7u); /* sat3(9) == 7 */
+    assert(afst.zsp_active_gid == 42 && afst.zsp_last_orig_gid == 99);
+    assert((afst.zsp_part_depth_pack & 0xFFu) == 10u);
+    assert(((afst.zsp_part_depth_pack >> 8u) & 0xFFu) == 14u);
+    assert((int16_t)(afst.zsp_part_depth_pack >> 16u) == -12);
+    assert(afst.zsp_hook_calls == 2000u && afst.zsp_sticky_holds == 120u && afst.zsp_decoy_blocks == 33u);
+    assert(afst.zsp_pan_switches == 9u && afst.zsp_coast_holds == 27u && afst.zsp_coast_reacqs == 4u);
+    assert(afst.zsp_part_stabilizations == 61u && afst.zsp_promotions == 18u);
+    assert(afst.zsp_bypass_pack == (15u | (8u << 16u)));
+    assert(afst.zsp_depth_decoy_blocks == 21u);
+    assert(afst.zsp_adaptive_p4_pack == (11u | (29u << 16u)));
+    assert(afst.zsp_b1_coast_handoffs == 13u && afst.zsp_cross_gid_reacqs == 5u);
+    assert(afst.zsp_anat_lock_holds == 17u && afst.zsp_af_area_acqs == 23u);
+
+    assert((afst.cvt_ctrl_pack & 1u) == 1u);
+    assert(((afst.cvt_ctrl_pack >> 1u) & 0x7Fu) == (Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | Z8_CVT_FLAG_FORCE_BIRDS_AFON));
+    assert(((afst.cvt_ctrl_pack >> 8u) & 0xFFu) == Z8_CVT_SUBJ_BIRDS);
+    assert(((afst.cvt_ctrl_pack >> 16u) & 3u) == 3u); /* afon=1, 176ad=1 */
+    assert(((afst.cvt_ctrl_pack >> 18u) & 0x3Fu) == 4u); /* popcnt(0x10B) == 4 */
+    assert(((afst.cvt_ctrl_pack >> 24u) & 0xFFu) == 3u); /* popcnt(0x15) == 3 */
+    assert(afst.cvt_s1_calls == 900u && afst.cvt_s1_admits == 700u && afst.cvt_s1_rejects == 200u && afst.cvt_s1_overrides == 120u);
+    assert(afst.cvt_s1_delta_pack == (40u | (5u << 16u)));
+    assert(afst.cvt_s2_calls == 650u && afst.cvt_s2_admits == 600u && afst.cvt_s2_rejects == 50u && afst.cvt_s2_overrides == 80u);
+    assert(afst.cvt_s2_delta_pack == (30u | (2u << 16u)));
+    assert(afst.cvt_birds_afon_frames == 333u);
+    assert(afst.cvt_last_s1_th_pack == (800u | (400u << 16u)));
+    assert(afst.cvt_last_s1_meta_pack == (650u | (14u << 16u) | (Z8_CVT_TBL_S1_TRACK << 24u) | (1u << 31u)));
+    assert(afst.cvt_last_s2_th_pack == (800u | (600u << 16u)));
+    assert(afst.cvt_last_s2_meta_pack == (720u | (10u << 16u) | (Z8_CVT_TBL_S2_FRESH << 24u)));
+
+    assert(afst.l4_hook_calls == 444u && afst.l4_sync_hits == 222u && afst.l4_eye_floor_hits == 55u);
+    assert(afst.l4_last_sens_wh == ((302u << 16u) | 302u));
+    assert(afst.b1l4_last_pack == (0x23u | (1u << 8u) | (2u << 16u) | (3u << 24u)));
+    assert(afst.osb_total_calls == 610u && afst.osb_trk_corrections == 290u);
+    assert((int16_t)(afst.osb_bias_xy_q8 & 0xFFFFu) == 32767);
+    assert((int16_t)(afst.osb_bias_xy_q8 >> 16u) == -32768);
+    assert(afst.pln_cockpit_refines == 15u && afst.pln_cockpit_holds == 8u && afst.pln_whole_steers == 22u);
+    assert(afst.pln_state_pack == (2u | (4u << 8u) | (0xFFu << 16u) | (6u << 24u)));
+
+    /* Edge check: B1L4 telem-only presence & M1B1 fallback when ASY1 absent */
+    e->asy1.magic = 0u;
+    e->m1b1.frames_ok = 77u;
+    e->m1b1.frames_err = 9u;
+    e->b1l4_mbox.magic = 0u;
+    z8_diag_request_manual_export();
+    z8_diag_worker_tick('A', 12500000ULL);
+    VfsFile *ef1 = vfs_find(e, "A:\\FWEXT\\DIAG\\ERR_1.BIN");
+    assert(ef1 != NULL);
+    p = find_tlv_in_pkg(ef1, Z8_DIAG_TLV_AFDM, &len);
+    assert(p != NULL && len == sizeof(Z8DiagTlvAfdm));
+    memcpy(&afdm, p, sizeof(afdm));
+    assert((afdm.present_mask & Z8_DIAG_AFDM_HAS_ASY1) == 0u);
+    assert(afdm.auto_hd_frames_ok == 77u && afdm.auto_hd_frames_err == 9u);
+    p = find_tlv_in_pkg(ef1, Z8_DIAG_TLV_AFST, &len);
+    assert(p != NULL && len == sizeof(Z8DiagTlvAfst));
+    memcpy(&afst, p, sizeof(afst));
+    assert((afst.present_mask & Z8_DIAG_AFST_HAS_B1L4) != 0u);
+    assert(afst.l4_hook_calls == 444u && afst.b1l4_last_pack == 0u);
+
+    env_free(e);
+    free(e);
+    printf("[PASS] test_afdm_afst_dual_model_and_strategy_tlvs\n");
+}
+
 int main(void) {
     test_early_drain_oom_and_safeflag();
     test_session_4rows_and_corrupt_crc();
@@ -1455,6 +2167,8 @@ int main(void) {
     test_concurrency_and_busy_drops();
     test_phase11_card_ecfg_nbod_mfbx();
     test_phase11_stalls_cpu2_watchdog_and_prev_crash();
-    printf("ALL 04.71.d1 PHASE 1.1 HOST TESTS PASSED!\n");
+    test_pvtr_preview_tearing_poll_and_tlv();
+    test_afdm_afst_dual_model_and_strategy_tlvs();
+    printf("ALL 04.71.d9 PHASE 1.1 + PVTR + AFDM/AFST HOST TESTS PASSED!\n");
     return 0;
 }

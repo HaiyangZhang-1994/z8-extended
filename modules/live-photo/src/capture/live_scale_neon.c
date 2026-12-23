@@ -942,9 +942,11 @@ int live_scale_1024_to_1280_nv12_neon_grain(
     unsigned src_h, unsigned src_y_stride, unsigned src_uv_stride,
     int lv_cached, int clean_dcache, const int8_t *grain_tile)
 {
+    unsigned dst_h  = (src_h == 576u) ? 720u : LS_DST_H;
+    unsigned dst_ch = dst_h >> 1;
     if (!dst_y || !dst_uv || !src_y || !src_uv ||
         src_h < 2u || src_h > LS_MAX_DIM || (src_h & 1u) != 0u ||
-        coded_h < LS_DST_H || coded_h > LS_MAX_DIM || (coded_h & 1u) != 0u ||
+        coded_h < dst_h || coded_h > LS_MAX_DIM || (coded_h & 1u) != 0u ||
         dst_y_stride < LS_DST_W || dst_uv_stride < LS_DST_W ||
         dst_y_stride > LS_MAX_STRIDE || dst_uv_stride > LS_MAX_STRIDE ||
         src_y_stride < LS_SRC_W || src_uv_stride < LS_SRC_W ||
@@ -955,17 +957,17 @@ int live_scale_1024_to_1280_nv12_neon_grain(
     uint8_t hbuf[2][LS_DST_W] __attribute__((aligned(16)));
     uint8_t stage[LS_DST_W]   __attribute__((aligned(16)));
 
-    /* --- Luma: 1024 x src_h -> 1280 x 852 + bottom-row pad to coded_h --- */
+    /* --- Luma: 1024 x src_h -> 1280 x dst_h + bottom-row pad to coded_h --- */
     int32_t row_idx[2] = {-1, -1};
     uint32_t y_num = (src_h - 1u) << 4;
-    uint32_t y_den = LS_DST_H - 1u;
+    uint32_t y_den = dst_h - 1u;
     uint32_t y_qs = y_num / y_den;
     uint32_t y_rs = y_num % y_den;
     uint32_t fy = 0u, y_rem = 0u;
     unsigned last_y_slot = 0u;
     unsigned strip0 = 0u;
 
-    for (unsigned y = 0u; y < LS_DST_H; ++y) {
+    for (unsigned y = 0u; y < dst_h; ++y) {
         unsigned iy = fy >> 4;
         unsigned wy = fy & 15u;
         unsigned iy1 = (iy + 1u < src_h) ? (iy + 1u) : iy;
@@ -1005,9 +1007,9 @@ int live_scale_1024_to_1280_nv12_neon_grain(
 
     /* Replicate final active luma row (grained when grain_tile != NULL) to coded_h */
     const uint8_t *pad_y_src = grain_tile
-        ? (const uint8_t *)(dst_y + (size_t)(LS_DST_H - 1u) * dst_y_stride)
+        ? (const uint8_t *)(dst_y + (size_t)(dst_h - 1u) * dst_y_stride)
         : hbuf[last_y_slot];
-    for (unsigned py = LS_DST_H; py < coded_h; ++py) {
+    for (unsigned py = dst_h; py < coded_h; ++py) {
         if (grain_tile) {
             ls_copy_bytes(dst_y + (size_t)py * dst_y_stride, pad_y_src, LS_DST_W, 0);
         } else {
@@ -1028,14 +1030,14 @@ int live_scale_1024_to_1280_nv12_neon_grain(
     row_idx[0] = -1;
     row_idx[1] = -1;
     uint32_t cy_num = (sh_c - 1u) << 4;
-    uint32_t cy_den = LS_DST_CH - 1u;
+    uint32_t cy_den = dst_ch - 1u;
     uint32_t cy_qs = cy_num / cy_den;
     uint32_t cy_rs = cy_num % cy_den;
     uint32_t cfy = 0u, cy_rem = 0u;
     unsigned last_c_slot = 0u;
     strip0 = 0u;
 
-    for (unsigned y = 0u; y < LS_DST_CH; ++y) {
+    for (unsigned y = 0u; y < dst_ch; ++y) {
         unsigned iy = cfy >> 4;
         unsigned wy = cfy & 15u;
         unsigned iy1 = (iy + 1u < sh_c) ? (iy + 1u) : iy;
@@ -1065,7 +1067,7 @@ int live_scale_1024_to_1280_nv12_neon_grain(
         }
     }
 
-    for (unsigned py = LS_DST_CH; py < coded_ch; ++py) {
+    for (unsigned py = dst_ch; py < coded_ch; ++py) {
         ls_vblend_row(dst_uv + (size_t)py * dst_uv_stride, hbuf[last_c_slot], hbuf[last_c_slot], 0u, stage);
         if (clean_dcache && ((py & 7u) == 7u)) {
             ls_clean_strip(dst_uv, dst_uv_stride, LS_DST_W, strip0, py + 1u);
@@ -1416,21 +1418,23 @@ void live_preview_nv12_to_i420_1024x680(
         return;
     }
 
+    unsigned prev_h  = (src_w == LS_DST_W && src_h == 720u) ? 576u : LS_PREV_H;
+    unsigned prev_ch = prev_h >> 1;
     uint8_t *dst_y = dst_i420;
-    uint8_t *dst_u = dst_i420 + (size_t)LS_PREV_W * LS_PREV_H;
-    uint8_t *dst_v = dst_u + (size_t)LS_PREV_CW * LS_PREV_CH;
+    uint8_t *dst_u = dst_i420 + (size_t)LS_PREV_W * prev_h;
+    uint8_t *dst_v = dst_u + (size_t)LS_PREV_CW * prev_ch;
 
     if (src_w == LS_DST_W) {
-        unsigned yq = src_h / LS_PREV_H, yr = src_h % LS_PREV_H, syi = 0u, rem = 0u;
+        unsigned yq = src_h / prev_h, yr = src_h % prev_h, syi = 0u, rem = 0u;
 #if LS_USE_NEON
         uint8_t srow[LS_DST_W] __attribute__((aligned(16)));
         uint8_t drow[LS_PREV_W] __attribute__((aligned(16)));
-        for (unsigned y = 0u; y < LS_PREV_H; ++y) {
+        for (unsigned y = 0u; y < prev_h; ++y) {
             const uint8_t *rp = src_y + (size_t)syi * src_y_stride;
             syi += yq;
             rem += yr;
-            if (rem >= LS_PREV_H) {
-                rem -= LS_PREV_H;
+            if (rem >= prev_h) {
+                rem -= prev_h;
                 syi++;
             }
             const uint8_t *sp = rp;
@@ -1447,14 +1451,14 @@ void live_preview_nv12_to_i420_1024x680(
             }
         }
         unsigned ch = src_h >> 1;
-        unsigned cq = ch / LS_PREV_CH, cr = ch % LS_PREV_CH, cyi = 0u, crem = 0u;
+        unsigned cq = ch / prev_ch, cr = ch % prev_ch, cyi = 0u, crem = 0u;
         int dst_uv_aligned = ((((uintptr_t)dst_u | (uintptr_t)dst_v) & 15u) == 0u);
-        for (unsigned y = 0u; y < LS_PREV_CH; ++y) {
+        for (unsigned y = 0u; y < prev_ch; ++y) {
             const uint8_t *rp = src_uv + (size_t)cyi * src_uv_stride;
             cyi += cq;
             crem += cr;
-            if (crem >= LS_PREV_CH) {
-                crem -= LS_PREV_CH;
+            if (crem >= prev_ch) {
+                crem -= prev_ch;
                 cyi++;
             }
             const uint8_t *sp = rp;
@@ -1473,12 +1477,12 @@ void live_preview_nv12_to_i420_1024x680(
             }
         }
 #else
-        for (unsigned y = 0u; y < LS_PREV_H; ++y) {
+        for (unsigned y = 0u; y < prev_h; ++y) {
             const uint8_t *rp = src_y + (size_t)syi * src_y_stride;
             syi += yq;
             rem += yr;
-            if (rem >= LS_PREV_H) {
-                rem -= LS_PREV_H;
+            if (rem >= prev_h) {
+                rem -= prev_h;
                 syi++;
             }
             uint8_t *dp = dst_y + (size_t)y * LS_PREV_W;
@@ -1490,13 +1494,13 @@ void live_preview_nv12_to_i420_1024x680(
             }
         }
         unsigned ch = src_h >> 1;
-        unsigned cq = ch / LS_PREV_CH, cr = ch % LS_PREV_CH, cyi = 0u, crem = 0u;
-        for (unsigned y = 0u; y < LS_PREV_CH; ++y) {
+        unsigned cq = ch / prev_ch, cr = ch % prev_ch, cyi = 0u, crem = 0u;
+        for (unsigned y = 0u; y < prev_ch; ++y) {
             const uint8_t *rp = src_uv + (size_t)cyi * src_uv_stride;
             cyi += cq;
             crem += cr;
-            if (crem >= LS_PREV_CH) {
-                crem -= LS_PREV_CH;
+            if (crem >= prev_ch) {
+                crem -= prev_ch;
                 cyi++;
             }
             uint8_t *du = dst_u + (size_t)y * LS_PREV_CW;
@@ -1512,9 +1516,9 @@ void live_preview_nv12_to_i420_1024x680(
         return;
     }
 
-    /* Generic nearest-neighbor NV12 -> 1024x682 I420 fallback (matching V69 preview_push). */
-    for (unsigned y = 0u; y < LS_PREV_H; ++y) {
-        const uint8_t *row = src_y + (size_t)((uint64_t)y * src_h / LS_PREV_H) * src_y_stride;
+    /* Generic nearest-neighbor NV12 -> 1024xprev_h I420 fallback (matching V69 preview_push). */
+    for (unsigned y = 0u; y < prev_h; ++y) {
+        const uint8_t *row = src_y + (size_t)((uint64_t)y * src_h / prev_h) * src_y_stride;
         uint8_t *dp = dst_y + (size_t)y * LS_PREV_W;
         LS_NO_VEC_UNROLL
         for (unsigned x = 0u; x < LS_PREV_W; ++x) {
@@ -1522,8 +1526,8 @@ void live_preview_nv12_to_i420_1024x680(
         }
     }
     unsigned sw_c = src_w >> 1, sh_c = src_h >> 1;
-    for (unsigned y = 0u; y < LS_PREV_CH; ++y) {
-        const uint8_t *row = src_uv + (size_t)((uint64_t)y * sh_c / LS_PREV_CH) * src_uv_stride;
+    for (unsigned y = 0u; y < prev_ch; ++y) {
+        const uint8_t *row = src_uv + (size_t)((uint64_t)y * sh_c / prev_ch) * src_uv_stride;
         uint8_t *du = dst_u + (size_t)y * LS_PREV_CW;
         uint8_t *dv = dst_v + (size_t)y * LS_PREV_CW;
         LS_NO_VEC_UNROLL

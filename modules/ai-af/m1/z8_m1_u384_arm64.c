@@ -265,7 +265,18 @@ static void m1_handoff_wait_step(void) {
         z8_rg_yield();
     }
 #else
-    m1_micro_settle(100u);
+    uint64_t daif = 0u;
+    const volatile uint32_t *pcb = (const volatile uint32_t *)0;
+    __asm__ volatile("mrs %0, daif; mrs %1, tpidr_el1" : "=r"(daif), "=r"(pcb));
+    if ((daif & 0x80u) == 0u && pcb != (const volatile uint32_t *)0 &&
+        pcb[0x50u / 4u] == 0u && pcb[0x14u / 4u] != 0u) {
+        /* Sleep 1 ms in uITRON scheduler instead of 31..65 ms CPU busy-spin:
+         * prevents starving APPLV/DISPLAY on CPU0 and eliminates CPU1 prio-inversion
+         * where higher-prio stock CV submitter starved prio-30 z8_fp_worker! */
+        (void)((int32_t (*)(uint32_t))(uintptr_t)UINT64_C(0x40187B00))(1u);
+    } else {
+        m1_micro_settle(100u);
+    }
 #endif
 }
 
@@ -1984,9 +1995,6 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *e
     if (target_model == Z8_C2_MODEL_NONE) {
         st->load_err = Z8_M1_LERR_MODE_MISMATCH;
         st->last_err = Z8_M1_LERR_MODE_MISMATCH;
-        if (dflags & Z8_M1_DFLAG_CONTINUOUS) {
-            st->load_attempted = 0u;
-        }
         m1_sync_summary_word(st, ext);
         z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
         return;
@@ -2396,6 +2404,18 @@ void pb_m1_on_submit(void *req_ptr) {
         m1_arm_disarm_or_restore(st, ext, Z8_M1_RREASON_SAFE_BYPASS);
     }
 #endif
+
+    /* Re-arm continuous bootstrap ONLY when subject mode actually changes away from a
+     * mismatched mode (eliminates 30 Hz synchronous FAT32 open() storm while staying
+     * in People/Birds/Airplanes/Off!). */
+    if (!safe_now && st->slot29_done && st->load_attempted && !st->active &&
+        !st->qdata_clobbered && !ext->restore_pending && !ext->restore_inflight &&
+        !st->safe_bypass_ping && (st->diag_flags & Z8_M1_DFLAG_CONTINUOUS) != 0u &&
+        st->load_err == Z8_M1_LERR_MODE_MISMATCH &&
+        m1_get_subj_mode() != ext->last_subj_mode) {
+        st->load_attempted = 0u;
+        st->stage_done     = 0u;
+    }
 
     /* Post-Slot-29 one-time bootstrap (or re-bootstrap after returning to target mode) */
     if (!safe_now && st->slot29_done && !st->load_attempted &&
@@ -3004,10 +3024,14 @@ int z8_m1_u384_active_tick(uint32_t *out_sleep_ms) {
     }
 #endif
 
-    /* In menu-driven Auto/Auto480 mode, allow seamless re-bootstrap after returning from Birds/People */
+    /* In menu-driven Auto/Auto480 mode, allow seamless re-bootstrap after returning from
+     * Birds/People (load_err == OK after restore or MODE_MISMATCH), NEVER after LERR_ABSENT
+     * or corrupt bundle (which previously caused a 30 Hz FAT32 open() storm when .BIN absent!). */
     if (st->load_attempted && !st->active && !st->qdata_clobbered &&
         !ext->restore_pending && !ext->restore_inflight && !st->safe_bypass_ping &&
-        ext->active_model == Z8_C2_MODEL_NONE && m1_get_subj_mode() == Z8_C2_SUBJ_AUTO) {
+        ext->active_model == Z8_C2_MODEL_NONE &&
+        (st->load_err == Z8_M1_LERR_OK || st->load_err == Z8_M1_LERR_MODE_MISMATCH) &&
+        m1_get_subj_mode() == Z8_C2_SUBJ_AUTO) {
         uint32_t mw_re = m1_read_menu_c2_word();
         uint32_t cm_re = z8_nf_c2_word_mode(mw_re);
         if ((mw_re & Z8_NF_C2_BIT_REQ_OVRD) == 0u &&

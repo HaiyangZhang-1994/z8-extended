@@ -1,8 +1,8 @@
-# USB Debugging, HIL & Black-Box Diagnostics Guide (`feat/usb-debug-diag` / `04.71.d4`)
+# USB Debugging, HIL & Black-Box Diagnostics Guide (`feat/usb-debug-diag` / `04.71.d9`)
 
 **English** | [简体中文](usb-debug-and-diagnostics.zh-CN.md) · [Back to README](../README.md)
 
-This document explains the two diagnostic subsystems included on the standalone **`feat/usb-debug-diag`** branch (`04.71.d4`, `bcdDevice = 0x0471`):
+This document explains the two diagnostic subsystems included on the standalone **`feat/usb-debug-diag`** branch (`04.71.d9`, `bcdDevice = 0x0471`):
 
 1. **Anti-Battery-Pull Fault/Crash Black-Box + Photo-Linked AF Trajectory & Recipe Replay (`core/diag/`)**: always-on, zero-privacy-leak diagnostic recorders writing structured TLV bundles and per-shot AF trajectory records under `FWEXT\DIAG\`.
 2. **Clean-Room Pure-EL1 USB Debug & HIL Engine (`modules/usb-diag/`)**: enabled by default on this branch for read-only memory/register inspection, hands-free virtual key/shutter automation, high-speed `0x95E4` USB 3.2 card staging & firmware updates, and USB-connected playback/recording/FW-update UI unblocking — and cleanly removable via `--disable usb-diag`.
@@ -16,7 +16,7 @@ Every configuration builds directly from an official Nikon Z8 `C 3.11` (`Z_8_031
 ```bash
 git clone -b feat/usb-debug-diag https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# A. Default diagnostic + USB Debug/HIL build (04.71.d4, all modules enabled)
+# A. Default diagnostic + USB Debug/HIL build (04.71.d9, all modules enabled)
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir out/diag-full
@@ -54,7 +54,17 @@ When a field tester hits an unexpected freeze, lockup, slow enrollment, model lo
 | :--- | :--- |
 | `SESS_0.BIN`, `SESS_1.BIN` | Alternating boot session ledgers (`boot_seq`, `build_id`, active drive, clean-shutdown marker). Detects an unclean power-off / battery pull on the next boot and emits a `TRIG_PREV_CRASH` incident automatically. |
 | `LAST_OP.BIN` | Lightweight checkpoint written before high-risk operations (model load, face enrollment start, async I/O) so an in-flight freeze leaves exact proof of which step stalled. |
-| `ERR_0.BIN` .. `ERR_7.BIN` | Rotating 8-slot TLV fault bundles (`CARD`, `ECFG`, `NBOD`, `BRDC`, `MFBX`, `PCRS`, ring events, and self-heal counters), each protected by IEEE CRC32. |
+| `ERR_0.BIN` .. `ERR_7.BIN` | Rotating 8-slot TLV fault bundles (24 standard whitelist TLVs, 25 on `PREV_CRASH`: `CARD`, `ECFG`, `NBOD`, `BRDC`, `MFBX`, `PCRS`, `PHRP`, `PVTR`, `AFDM`, `AFST`, ring events, and self-heal counters), each protected by IEEE CRC32. |
+
+### Always-On `04.71.d9` Preview, Dual-Model & AF Strategy TLVs
+
+In addition to core fault/crash black-box records, `04.71.d9` captures three dedicated always-on telemetry TLVs inside `ERR_0..7.BIN` (24 standard whitelist TLVs, or 25 when `PCRS` is attached on `PREV_CRASH`, preserving strict zero-PII guarantees):
+
+| TLV / Event | Size | Scope |
+| :--- | :---: | :--- |
+| **`PVTR`** + `0x0220..0x0222` | `128 B` | Always-on preview tearing & DMA-chase jelly telemetry (`stock_scan_wrap`, mid-VSYNC flips, 25/40 ms ISP gaps, L0 copy/lag0 tear aborts, LivePhoto pool/FR torn drops) paired with `PV_SCAN_OVERLAP` (`0x0220`), `PV_L0_TEAR_DROP` (`0x0221`), and `PV_LIVE_TORN` (`0x0222`). |
+| **`AFDM`** + `0x0223` | `192 B` | Dual-Model Core 1 + Core 2 coordination funnel covering `M1 Auto-HD`, `BIRD_C2`, `FACE_C2` (3-engine People pipeline), `ANI_C2` (Animal zoom/patrol), and `Route-B`, paired with `AF_DUAL_ERR` (`0x0223`) on Core 2 error, bundle mismatch, or fallback deltas. |
+| **`AFST`** | `192 B` | AF strategy engines snapshot covering `SubjectPolicy v2` (`ZSP1` sticky/decoy/coast/anatomical-lock counters), `CVT1` dual-stage consumer thresholds (including Birds `AF-ON` 600/400 low-threshold frames), `B1L4` window sync, `OSB1` DET-TRK bias tracking, and `PLN1` airplane cockpit refine/hold. |
 
 ### Privacy Guarantees for Testers
 
@@ -82,19 +92,29 @@ If you are filing a bug report, zip `FWEXT\DIAG\` (excluding `DCIM/` photos unle
 
 ---
 
-## 3. Phase 2: Photo-Linked AF Trajectory & Color Recipe Replay
+## 3. Phase 2: Photo-Linked AF Trajectory, Strategy Forensics & Color Recipe Replay
 
-During normal still shooting, the Phase 2 recorder pairs each captured shutter event with a ring of pre/post-shutter AF frames (`AFT1` / `AFX1` strategy trace, subject boxes, PDAF depth bin, Core 2 sub-NPU state, and active FilmSim/HDF/Grain/LUT recipe) and appends CRC32-checked chunks to a bounded 4 × 1 MiB rotating log:
+During normal still shooting, the Phase 2 recorder pairs each captured shutter event with a ring of pre/post-shutter AF frames (`AFT1` / `L2T1` / `AFX_B1` / `AFX_L4` / `PDAF_DEPTH` strategy trace, subject boxes, 30-bin PDAF depth, Core 2 sub-NPU state including `c2_kind = 4` `ANI_C2`, and active FilmSim/HDF/Grain/LUT recipe) and appends CRC32-checked chunks to a bounded 4 × 1 MiB rotating log:
 
 - `<Card>:\FWEXT\DIAG\SHOTS_00.BIN` .. `SHOTS_03.BIN`
 - `<Card>:\FWEXT\DIAG\SHOT_IDX.CSV`
 
-### Generating an Offline Single-File HTML Replay
+Each 96-byte `Z8DiagTrkFrame` carries all 8 enriched `Z8DiagAfxB1.b1_ext_flags` bits in `b1_ext_flags16[15:8]`:
+- `bits [3:0]`: `VIP_LOCKED`, `L5_EYE`, `BIRD_ASYM`, `C2_ACTIVE`
+- `bits [7:4]`: `C2_ZOOM` (Core 2 high-res local crop zoom > 1.0×), `RESCUE_OR_HOLD` (Core 2 IPU dropout rescue or Airplane `PLN1` rigid cockpit hold), `POL_GUARD` (`ZSP1` anatomical pose lock or bilateral PDAF depth spike guard), and `CVT_ACTIVE` (`CVT1` threshold override or Birds `AF-ON` 600/400 low threshold)
 
-Run `tools/z8_photo_af_replay.py` against `FWEXT\DIAG\` and (optionally) your `DCIM/` folder to pair each `DSC_XXXX` record with its JPEG or embedded `.NEF` preview:
+### Per-Shot AF Strategy Diagnostics & Offline Single-File HTML Replay
+
+Run `tools/z8_photo_af_replay.py` against `FWEXT\DIAG\` and (optionally) your `DCIM/` folder to pair each `DSC_XXXX` record with its JPEG or embedded `.NEF` preview and run automated per-shot + session AF strategy forensics (`af_diagnosis` & `af_strategy_summary`):
+
+- **Pre-shutter target stability**: counts `final_gid` switches in `[-1000 ms .. 0 ms]` (`PRE_SHUTTER_GID_SWITCH`) and detects `SubjectPolicy v2` / `VIP` overrides holding against stock Nikon hijacking (`POLICY_ANTI_HIJACK_HELD`).
+- **Part hierarchy & B1 refinement**: flags pre-shutter Eye/Cockpit lock dropping to Head/Body at shutter (`EYE_DROP_AT_SHUTTER`), `b1_mutated_rate`, and `l4_window_area_ratio`.
+- **Tracking source & coasting mix**: `DET` / `TRK` / `PRED` / `COAST` / `MANUAL` pre-shutter breakdown and `SHUTTER_DURING_COAST` / high `det_age >= 6` warnings.
+- **Dual-Model Core 1 + Core 2 contribution**: dominant `c2_kind` (`BIRD_C2`, `FACE_C2`, `M1_AUTO`, `ANI_C2`), `DUAL_NPU_ZOOM_LOCK`, peak `c2_zoom_x`, mean/anchor `c2_conf`, and `RESCUE_OR_HOLD` / `POL_GUARD` / `CVT_ACTIVE` frame counts.
+- **37×25 PDAF bimodal depth conflict**: tracks foreground/background separation (`bin_gap >= 3`), Hook B1 background bleed trimming (`B1_DEPTH_DECOY_TRIMMED`), and warns on `bin_gap >= 4` at shutter without `DEPTH_SHRUNK` (`BIMODAL_BG_RISK`).
 
 ```bash
-# Summary table in terminal
+# Summary table in terminal (includes session AF strategy verdict & tag counts)
 python3 tools/z8_photo_af_replay.py /path/to/FWEXT/DIAG
 
 # Generate a 100% offline, self-contained HTML replay viewer + JSON export
@@ -105,7 +125,7 @@ python3 tools/z8_photo_af_replay.py \
   --json af_replay.json
 ```
 
-The generated HTML file has **zero external URLs** and embeds previews locally as data URLs so you can inspect AF tracking decisions frame by frame completely offline.
+The generated HTML5 player has **zero external URLs**, embeds previews locally as data URLs, and surfaces both the Dual-Model badge (`ANI_C2`/`BIRD_C2`/`FACE_C2`/`M1_AUTO`, zoom, and `b1_ext_flags` pills) and the per-shot **AF Strategy Diagnosis** tags & notes directly in the inspector panel.
 
 > [!IMPORTANT]
 > **Optical & Focus Disclaimer**: AF trajectory boxes and `in_focus` / `AFT1` telemetry reflect the camera's internal AF decision state recorded in DRAM around the shutter timestamp. They are diagnostic decision traces and are **not** a guarantee of final optical sharpness at the focal plane.

@@ -25,6 +25,9 @@
 #ifdef V71R7_HOST_TEST
 #define V71R7_DRAM_HOST_MOD_VA      UINT64_C(0xA11640048) /* 4B host mock: 0=loaded, 1=disabled */
 #endif
+#define V71R7_DRAM_POOL0_TAP_VA     UINT64_C(0xA11640080) /* 256 B lock-free completed Pool 0 tap */
+#define V71R7_DRAM_PV_TELEM_VA      UINT64_C(0xA11640180) /* 128 B 'PVTR' preview tear/jelly TLV  */
+#define V71R7_DRAM_PV_SCRATCH_VA    UINT64_C(0xA11640200) /* 192 B ring-dist & VSync flip scratch */
 #define V71R7_DRAM_FLIGHT_RING_VA   UINT64_C(0xA11641000)
 #define V71R7_DRAM_FLIGHT_HEAD_VA   UINT64_C(0xA11641800) /* 64 * 32 B = 0x800 */
 #define V71R7_DRAM_HEARTBEATS_VA    UINT64_C(0xA11641808) /* 8 * 32 B = 0x100 */
@@ -136,7 +139,8 @@ enum {
     FX_Z8_FLIGHT_NEON_SENTINEL_FAIL = 21,
     FX_Z8_FLIGHT_POWER_CANCEL = 22,
     FX_Z8_FLIGHT_L0_WYSIWYG = 23,
-    FX_Z8_FLIGHT_BOOT = 24
+    FX_Z8_FLIGHT_BOOT = 24,
+    FX_Z8_FLIGHT_PV_TEAR_GUARD = 25
 };
 
 enum {
@@ -463,7 +467,7 @@ void v71r7_anchor_init_once(void);
 #endif
 
 #ifndef V71R7_HOST_TEST
-#include "z8_nf_shared.h"
+#include "../include/z8_nf_shared.h"
 #endif
 
 /* Pure-EL1: Lock-free module gate via Z8NfControlState (0xA1171B090).
@@ -604,6 +608,128 @@ static inline char v71r7_active_card_drive(void) {
     }
     return 'A';
 #endif
+}
+
+/* ============================================================================
+ * 4c. Lock-Free Completed Pool 0 Frame Tap ('P0TP', 256 B @ 0xA11640080) &
+ *     Always-On Preview Tearing / DMA-Chase Jelly Telemetry ('PVTR', 128 B @ 0xA11640180)
+ *
+ *     Active even when LUT = Off, HDF = Off, Grain = Off:
+ *     - Eliminates Live Photo's unsynchronized 0x40C269CC / *(u32*)0x1543101C = 1 C0 MMIO poke.
+ *     - Measures ISP Pool 0 (60/120 Hz) & VSync cadence, APPLV scheduling gaps (>=25/40 ms),
+ *       stock C0 6-buffer ring wrap onto active engine1548 scanout, mid-VSync Layer 0 flips,
+ *       Layer 0 pre/post band tear & POOL_MUTEX waits, and Live Photo wrap/row-tear drops.
+ * ============================================================================ */
+#define V71R7_POOL0_TAP_MAGIC       UINT32_C(0x50543050) /* 'P0TP' */
+#define V71R7_POOL0_TAP_SLOTS       4u
+#define V71R7_PV_TELEM_MAGIC        UINT32_C(0x52545650) /* 'PVTR' */
+#define V71R7_PV_TELEM_VER          1u
+
+enum V71r7PvAnomKind {
+    V71R7_PV_ANOM_NONE            = 0u,
+    V71R7_PV_ANOM_STOCK_SCAN_WRAP = 1u, /* C0 6-buf Pool 0 wrapped onto active display scanout */
+    V71R7_PV_ANOM_MID_VSYNC_FLIP  = 2u, /* Display Layer 0 buffer flipped twice within 1 VSync */
+    V71R7_PV_ANOM_ISP_GAP_40MS    = 3u, /* APPLV enqueue stalled >= 40 ms (>= 120 Hz wrap win) */
+    V71R7_PV_ANOM_L0_COPY_TEAR    = 4u, /* Layer 0 pre/post raw band guard caught torn copy    */
+    V71R7_PV_ANOM_L0_LAG0_TEAR    = 5u, /* Layer 0 lag=0 post-grade respot caught overwrite    */
+    V71R7_PV_ANOM_LP_POOL_WRAP    = 6u, /* Live Photo caught Pool 0 ring advance >= 5 frames   */
+    V71R7_PV_ANOM_LP_ROW_TEAR     = 7u  /* Live Photo 16-row pre/post hash caught torn copy    */
+};
+
+typedef struct {
+    uint64_t seq;          /* +0x00: 0 while writing; enq_seq (>= 1) once published (RELEASE) */
+    uint64_t y_norm;       /* +0x08: normalized Pool 0 Y plane VA (0x0A.../0x084... or host)  */
+    uint64_t uv_norm;      /* +0x10: normalized Pool 0 UV plane VA                            */
+    uint64_t enq_us;       /* +0x18: completion timestamp in CNTPCT/24 us domain              */
+    uint64_t source_stamp; /* +0x20: stock C0/APPLV 64-bit source timestamp                   */
+    uint16_t width;        /* +0x28 */
+    uint16_t height;       /* +0x2A */
+    uint16_t y_stride;     /* +0x2C */
+    uint16_t uv_stride;    /* +0x2E */
+} V71r7Pool0TapSlot;
+
+_Static_assert(sizeof(V71r7Pool0TapSlot) == 48u, "V71r7Pool0TapSlot ABI == 48 B");
+
+typedef struct {
+    uint32_t          magic;        /* +0x00: V71R7_POOL0_TAP_MAGIC ('P0TP')              */
+    uint32_t          active_route; /* +0x04: 0 = Rear LCD, 3 = EVF                       */
+    uint64_t          alloc_seq;    /* +0x08: atomic writer reservation counter           */
+    uint64_t          head_seq;     /* +0x10: highest published completed Pool 0 enq_seq  */
+    uint64_t          last_enq_us;  /* +0x18: latest completion timestamp (us)            */
+    uint32_t          last_dt_us;   /* +0x20: latest inter-frame dt (us)                  */
+    uint32_t          route_epoch;  /* +0x24: bumped when route or (width,height) changes */
+    uint32_t          last_wh;      /* +0x28: (width << 16) | height                      */
+    uint32_t          reserved[5];  /* +0x2C..+0x3F                                       */
+    V71r7Pool0TapSlot slots[V71R7_POOL0_TAP_SLOTS]; /* +0x40..+0xFF (192 B)               */
+} V71r7Pool0Tap;
+
+_Static_assert(sizeof(V71r7Pool0Tap) == 256u, "V71r7Pool0Tap ABI == 256 B");
+
+typedef struct {
+    uint32_t magic;                  /* +0x00: V71R7_PV_TELEM_MAGIC ('PVTR')                 */
+    uint16_t version;                /* +0x04: V71R7_PV_TELEM_VER (1)                        */
+    uint16_t bytes;                  /* +0x06: sizeof(V71r7PvTelem) == 128                   */
+    uint32_t isp_frames_total;       /* +0x08: completed Pool 0 NV12 frames at 0x40E9A540    */
+    uint32_t vsync_frames_total;     /* +0x0C: LCD+EVF VSync interrupts at 0x40CD72A4/72D4   */
+    uint32_t isp_last_dt_us;         /* +0x10: latest ISP inter-frame dt (us)                */
+    uint32_t isp_min_dt_us;          /* +0x14: min steady-state ISP dt (us)                  */
+    uint32_t isp_max_dt_us;          /* +0x18: max steady-state ISP dt < 250 ms (us)         */
+    uint32_t isp_120hz_frames;       /* +0x1C: frames with 4000 <= dt_us <= 11500            */
+    uint32_t isp_gap_25ms_cnt;       /* +0x20: 25 ms <= dt_us < 40 ms APPLV scheduling delay */
+    uint32_t isp_gap_40ms_cnt;       /* +0x24: 40 ms <= dt_us < 250 ms (>= 120 Hz 6-buf!)    */
+    uint32_t vsync_last_dt_us;       /* +0x28: latest active-route VSync dt (us)             */
+    uint32_t vsync_max_dt_us;        /* +0x2C: max steady-state VSync dt < 250 ms (us)       */
+    uint32_t vsync_gap_25ms_cnt;     /* +0x30: 25 ms <= vsync_dt < 250 ms missed VSync count */
+    uint32_t stock_scan_wrap_cnt;    /* +0x34: Pool 0 ring dist >= 5 on active disp scanout  */
+    uint32_t disp_mid_vsync_flip_cnt;/* +0x38: display buffer flipped twice within 1 VSync   */
+    uint16_t max_scan_ring_dist;     /* +0x3C: peak (enq_seq - disp_buf_seq) on stock scan   */
+    uint16_t pool0_nbufs_seen;       /* +0x3E: distinct Pool 0 Y buffer addresses seen (1..8)*/
+    uint32_t l0_copy_tear_aborts;    /* +0x40: Layer 0 pre/post raw band tear aborts         */
+    uint32_t l0_lag0_tear_drops;     /* +0x44: Layer 0 lag=0 post-grade respot tear drops    */
+    uint32_t l0_recycled_skips;      /* +0x48: Layer 0 Pool 0 ring-wrap pre-copy skips       */
+    uint32_t l0_last_tear_info;      /* +0x4C: [15:0]=row, [23:16]=band, [27:24]=rt, [28]=uv */
+    uint32_t l0_pool_lock_waits;     /* +0x50: POOL_MUTEX 0ms try-lock contended -> 2ms wait */
+    uint32_t l0_pool_lock_fails;     /* +0x54: POOL_MUTEX 2ms timed lock failed              */
+    uint32_t l0_lcd_120_holds;       /* +0x58: Rear LCD 120->60 Hz cadence lock holds        */
+    uint32_t l0_reverse_pushes;      /* +0x5C: Layer 0 -> Live 60 fps reverse-feed pushes    */
+    uint32_t l0_live_reuse_hits;     /* +0x60: legacy Live -> LCD 30 fps forward reuse hits  */
+    uint32_t lp_tap_frames;          /* +0x64: Live Photo frames fed via zero-MMIO P0TP tap  */
+    uint32_t lp_pool_wrap_drops;     /* +0x68: Live Photo drops from Pool 0 dist >= 5 wrap   */
+    uint32_t lp_fr_torn_drops;       /* +0x6C: Live Photo drops from 16-row pre/post hash    */
+    uint32_t lp_last_torn_masks;     /* +0x70: [15:0]=torn_y_mask, [31:16]=torn_uv_mask      */
+    uint32_t last_state_pack;        /* +0x74: [3:0]=rt,[4]=l0,[5]=lut,[6]=lp,[7]=120,[15:8]=hdf,[23:16]=grn,[31:24]=c2/fp */
+    uint32_t last_anom_uptime_ms;    /* +0x78: boot-relative ms of latest tear/wrap/gap      */
+    uint32_t last_anom_kind;         /* +0x7C: V71r7PvAnomKind of latest tear/wrap/gap       */
+} V71r7PvTelem;
+
+_Static_assert(sizeof(V71r7PvTelem) == 128u, "V71r7PvTelem ('PVTR') ABI == 128 B");
+
+typedef struct {
+    uint64_t buf_y[8];              /* +0x00..+0x3F: observed Pool 0 normalized Y addresses  */
+    uint64_t buf_seq[8];            /* +0x40..+0x7F: latest enq_seq for each buf_y[i]        */
+    uint64_t last_vsync_us[2];      /* +0x80..+0x8F: [0]=LCD, [1]=EVF last VSync timestamp   */
+    uint64_t vsync_seq[2];          /* +0x90..+0x9F: [0]=LCD, [1]=EVF always-on VSync count  */
+    uint64_t last_disp_y[2];        /* +0xA0..+0xAF: [0]=LCD, [1]=EVF last 0x40CD862C Y addr */
+    uint64_t last_disp_vsync[2];    /* +0xB0..+0xBF: VSync seq at last 0x40CD862C Y change   */
+    uint64_t last_disp_flip_us[2];  /* +0xC0..+0xCF: timestamp (us) of last Y change         */
+    uint64_t last_flight_us;        /* +0xD0..+0xD7: 1 Hz rate-limiter for FX_Z8_FLIGHT_PV   */
+    uint64_t boot_base_us;          /* +0xD8..+0xDF: first observed us for relative uptime   */
+} V71r7PvScratch;
+
+_Static_assert(sizeof(V71r7PvScratch) == 224u &&
+               V71R7_DRAM_PV_SCRATCH_VA + sizeof(V71r7PvScratch) <= V71R7_DRAM_FLIGHT_RING_VA,
+               "V71r7PvScratch fits cleanly below V71R7_DRAM_FLIGHT_RING_VA");
+
+static inline V71r7Pool0Tap *v71r7_pool0_tap(void) {
+    return V71R7_DRAM_PTR(V71r7Pool0Tap, V71R7_DRAM_POOL0_TAP_VA);
+}
+
+static inline V71r7PvTelem *v71r7_pv_telem(void) {
+    return V71R7_DRAM_PTR(V71r7PvTelem, V71R7_DRAM_PV_TELEM_VA);
+}
+
+static inline V71r7PvScratch *v71r7_pv_scratch(void) {
+    return V71R7_DRAM_PTR(V71r7PvScratch, V71R7_DRAM_PV_SCRATCH_VA);
 }
 
 /* ============================================================================

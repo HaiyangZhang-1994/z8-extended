@@ -2484,6 +2484,81 @@ static void test_17_r29_ev_c0_confirmed_busy_and_500ms_drop(void) {
     printf("PASS [17] V71.7-r29 EV_C0 / exp_signal_epoch / ticket busy gate & 500 ms silent AF-S drop (zero ABI shift)!\n");
 }
 
+/* ===================== Test 18: V71.7-r30 Zero-MMIO P0TP Completed Ingest & 6-Buf Pool 0 Wrap Guard ===================== */
+static uint64_t g_p0_seq = 0u;
+static uint8_t *g_p0_y[6], *g_p0_uv[6];
+static void p0tap_mock_observer(struct la_capture *c, struct live_stream *s,
+                                struct live_flip_obs *obs, uint64_t now) {
+    uint64_t q = g_p0_seq;
+    if (!q) return;
+    unsigned bi = (unsigned)((q - 1ULL) % 6ULL);
+    live_flip_obs_ingest_completed(c, s, obs, q, (q > 1ULL) ? (q - 1ULL) : 0ULL,
+                                   now, now, c->cancel_epoch,
+                                   (uintptr_t)g_p0_y[bi], (uintptr_t)g_p0_uv[bi],
+                                   1024u, 682u, 1024u, 1024u);
+}
+
+static void test_18_r30_p0tap_completed_ingest_and_pool0_wrap_guard(void) {
+    struct harness h;
+    harness_init(&h, 1);
+    for (unsigned i = 0; i < 6u; ++i) {
+        g_p0_y[i]  = aligned_alloc(64, 1024u * 682u);
+        g_p0_uv[i] = aligned_alloc(64, 1024u * 341u);
+        assert(g_p0_y[i] && g_p0_uv[i]);
+        memset(g_p0_y[i],  (int)(30u + i * 15u), 1024u * 682u);
+        memset(g_p0_uv[i], (int)(100u + i * 5u), 1024u * 341u);
+    }
+    live_host_set_observer(p0tap_mock_observer);
+    g_p0_seq = 0u;
+
+    /* 18a: Steady 60 Hz P0TP completed-frame feed (last_s4 == 0, 0 pending-flip polls) */
+    uint64_t t = 1000000u;
+    for (unsigned f = 1u; f <= 20u; ++f) {
+        g_p0_seq = f;
+        live_host_set_pool0_head_seq(f);
+        h.now_clock = t;
+        live_stream_step(&h.c, h.s, t, 1, h_clock);
+        t += 16683u;
+    }
+    struct live_flip_obs *obs = live_host_get_flip_obs();
+    assert(obs->last_s4 == 0u && obs->obs_pending_flip == 0u);
+    assert(h.s->diag.nbufs == 6u);
+    assert(h.c.copied >= 8u);
+    uint32_t torn_before = h.s->fr_dropped;
+
+    /* 18b: Simulate Pool 0 6-buffer DMA wrap right as candidates (seq=20,21) are selected:
+     *      Ingest seq=21 into obs->ring, then jump hardware Pool 0 head_seq to 26 (dist == 5,6 >= 5)
+     *      WITHOUT ingesting 22..26 yet (simulating C0/APPLV racing ahead during CPU0 preemption).
+     *      lp_pool0_wrapped_since() MUST deterministically reject ALL wrapped candidates via rec_torn()! */
+    h.s->fr_drop = 1u;
+    g_p0_seq = 21u;
+    p0tap_mock_observer(&h.c, h.s, obs, t);
+    g_p0_seq = 0u; /* Pause observer so live_stream_step attempts to copy unconsumed seq=21 & seq=20 */
+    live_host_set_pool0_head_seq(26u); /* 26 - 21 == 5 & 26 - 20 == 6 -> active C0 DMA wrap! */
+    t += 33367u;
+    h.now_clock = t;
+    uint64_t copied_pre = h.c.copied;
+    live_stream_step(&h.c, h.s, t, 1, h_clock);
+    assert(h.s->fr_dropped >= torn_before + 1u);
+    assert(h.c.copied == copied_pre); /* Zero wrapped Pool 0 frames entered Wave5! */
+
+    /* 18c: Next fresh untorn P0TP frame (seq=27, head=27 -> dist=0) resumes cleanly! */
+    g_p0_seq = 27u;
+    live_host_set_pool0_head_seq(27u);
+    h.now_clock = t + 1000u;
+    live_stream_step(&h.c, h.s, t + 1000u, 1, h_clock);
+    assert(h.c.copied == copied_pre + 1u);
+
+    live_host_set_observer(0);
+    live_host_set_pool0_head_seq(0u);
+    for (unsigned i = 0; i < 6u; ++i) {
+        free(g_p0_y[i]);
+        free(g_p0_uv[i]);
+    }
+    harness_destroy(&h);
+    printf("PASS [18] V71.7-r30 zero-MMIO P0TP completed ingest (last_s4==0) & 6-buf Pool 0 wrap guard (dist>=5 rejected)!\n");
+}
+
 int main(void) {
     test_abi_and_granules();
     test_cont_ring_wrap_and_pin();
@@ -2502,6 +2577,7 @@ int main(void) {
     test_15_primary_100live_nef_and_pair_copy();
     test_16_r24_fast_ready_ncdt_patch_and_pair_journal();
     test_17_r29_ev_c0_confirmed_busy_and_500ms_drop();
-    puts("ALL 17 MODEL 2A + R29 EV_C0 BUSY GATE ASAN+UBSAN SUITES PASSED!");
+    test_18_r30_p0tap_completed_ingest_and_pool0_wrap_guard();
+    puts("ALL 18 MODEL 2A + R30 P0TAP ZERO-MMIO & POOL0 WRAP GUARD ASAN+UBSAN SUITES PASSED!");
     return 0;
 }

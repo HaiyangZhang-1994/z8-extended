@@ -47,6 +47,7 @@
 #define ROM_DCACHE_CIVAC DIAG_FN(UINT64_C(0x40D2B9C8), int (*)(void *, uint32_t))
 
 #define DIAG_TAIL_BASE_VA      UINT64_C(0x0A1171B000)
+#define DIAG_VA_PV_TELEM       UINT64_C(0x0A11640180)
 #define DIAG_VA_FX_RING        UINT64_C(0x0A11641000)
 #define DIAG_VA_C2_BASE        UINT64_C(0x0A02E7FA64)
 #define DIAG_VA_C2_MB          UINT64_C(0x0A02E80200)
@@ -78,8 +79,33 @@
 #define MAGIC_AIH1   UINT32_C(0x31484941)
 #define MAGIC_AIE1   UINT32_C(0x31454941)
 #define MAGIC_V717   UINT32_C(0x56373137)
+#define MAGIC_PVTR   UINT32_C(0x52545650)
 #define MAGIC_LAR1   UINT32_C(0x4C415231)
 #define MAGIC_Z8BN   UINT32_C(0x4E42385A)
+#define MAGIC_ASY1   UINT32_C(0x31595341)
+#define MAGIC_M1B1   UINT32_C(0x3142314D)
+#define MAGIC_AHD1   UINT32_C(0x31444841)
+#define MAGIC_FC2Z   UINT32_C(0x5A324346)
+#define MAGIC_AC2Z   UINT32_C(0x5A324341)
+#define MAGIC_ZRB1   UINT32_C(0x3142525A)
+#define MAGIC_ZSP1   UINT32_C(0x3150535A)
+#define MAGIC_CVT1   UINT32_C(0x31545643)
+#define MAGIC_B1L4   UINT32_C(0x344C3142)
+#define MAGIC_OSB1   UINT32_C(0x3142534F)
+#define MAGIC_PLN1   UINT32_C(0x314E4C50)
+
+#define DIAG_REL_CVT1        0x2800u /* 0x0A1171D800 (256 B prefix of 1024 B) */
+#define DIAG_REL_M1B1        0x3400u /* 0x0A1171E400 (1024 B)                 */
+#define DIAG_REL_FC2Z        0x7700u /* 0x0A11722700 (512 B)                  */
+#define DIAG_REL_ASY1        0x7D00u /* 0x0A11722D00 (256 B)                  */
+#define DIAG_REL_AHD1        0x7E00u /* 0x0A11722E00 (2112 B)                 */
+#define DIAG_REL_B1L4_MBOX   0x8700u /* 0x0A11723700 (32 B, magic @ +0x04)    */
+#define DIAG_REL_B1L4_TELEM  0x8720u /* 0x0A11723720 (16 B)                   */
+#define DIAG_REL_OSB1        0x8740u /* 0x0A11723740 (64 B)                   */
+#define DIAG_REL_PLN1        0x8780u /* 0x0A11723780 (64 B)                   */
+#define DIAG_REL_AC2Z        0x9000u /* 0x0A11724000 (512 B)                  */
+#define DIAG_REL_ZSP1        0xA000u /* 0x0A11725000 (384 B)                  */
+#define DIAG_REL_ZRB1        0xA180u /* 0x0A11725180 (128 B)                  */
 
 #define OFF_AIH_LDR_STATE       0x008u
 #define OFF_AIH_CHUNKS_READ     0x054u
@@ -227,12 +253,16 @@ static inline const Z8DiagHostOps *diag_hops(void) {
 }
 
 #define RD32(p, off) __atomic_load_n((const volatile uint32_t *)((const volatile uint8_t *)(p) + (off)), __ATOMIC_RELAXED)
+#define RD16(p, off) __atomic_load_n((const volatile uint16_t *)((const volatile uint8_t *)(p) + (off)), __ATOMIC_RELAXED)
+#define RD8(p, off)  __atomic_load_n((const volatile uint8_t *)((const volatile uint8_t *)(p) + (off)), __ATOMIC_RELAXED)
 #define WR32(p, v)   __atomic_store_n((p), (v), __ATOMIC_RELAXED)
 #define WR64(p, v)   __atomic_store_n((p), (v), __ATOMIC_RELAXED)
 #define RD_A32(p)    __atomic_load_n((p), __ATOMIC_RELAXED)
 #define RD_A64(p)    __atomic_load_n((p), __ATOMIC_RELAXED)
 #else
 #define RD32(p, off) (*(const volatile uint32_t *)((const volatile uint8_t *)(p) + (off)))
+#define RD16(p, off) (*(const volatile uint16_t *)((const volatile uint8_t *)(p) + (off)))
+#define RD8(p, off)  (*(const volatile uint8_t *)((const volatile uint8_t *)(p) + (off)))
 #define WR32(p, v)   (*(p) = (v))
 #define WR64(p, v)   (*(p) = (v))
 #define RD_A32(p)    (*(p))
@@ -1038,6 +1068,7 @@ static Z8_DIAG_SEC_EXT  Z8_DIAG_NOINLINE uint32_t diag_append_ext_tlvs(volatile 
                                                                        const Z8DiagTlvCard *card_snap,
                                                                        uint8_t *buf, uint32_t off,
                                                                        uint32_t cap, uint32_t *tlv_cnt);
+static Z8_DIAG_SEC_AF   Z8_DIAG_NOINLINE void     diag_poll_pvtr_1hz(volatile Z8DiagAnchor *anc, int seeded);
 static Z8_DIAG_SEC_IO   Z8_DIAG_NOINLINE uint32_t diag_flush_err_pkg_to_card(volatile Z8DiagAnchor *anc,
                                                                              char drv, uint32_t trigger_kind,
                                                                              uint64_t now_us);
@@ -1620,6 +1651,7 @@ static Z8_DIAG_SEC_POLL void diag_poll_1hz(volatile Z8DiagAnchor *anc, uint64_t 
     uint32_t v7 = lb ? ((RD32(lrt, OFF_LR_LOG_ERR) & 0xFFFu) | ((RD32(lb, OFF_LR_TX_ERR - OFF_LR_TASK_ERR) & 0x3FFu) << 12u) |
                         (RD32(lb, 0u) << 22u)) : 0u;
     diag_poll_cmp(anc, 7u, v7);
+    diag_poll_pvtr_1hz(anc, (int)anc->poll_seeded);
     anc->poll_seeded = 1u;
 
     /* 6-subsystem Stall & Watchdog checks (immediate ERR_k.BIN flush, §4.5 + Phase 1.1) */
@@ -2045,7 +2077,7 @@ static Z8_DIAG_SEC_EXT Z8_DIAG_NOINLINE void diag_fill_nbod(Z8DiagTlvNbod *nb) {
 #endif
 }
 
-static Z8_DIAG_SEC_EXT uint32_t diag_push_tlv(uint8_t *buf, uint32_t off, uint32_t cap,
+static Z8_DIAG_SEC_EXT Z8_DIAG_NOINLINE uint32_t diag_push_tlv(uint8_t *buf, uint32_t off, uint32_t cap,
                                               uint32_t tag, const void *src, uint32_t len,
                                               uint32_t *tlv_cnt) {
     if (off + 8u + len > cap) return off;
@@ -2055,6 +2087,391 @@ static Z8_DIAG_SEC_EXT uint32_t diag_push_tlv(uint8_t *buf, uint32_t off, uint32
     diag_copy(buf + off + 8u, src, len);
     (*tlv_cnt)++;
     return off + 8u + len;
+}
+
+/* ============================================================================
+ * 9.5 Preview Tear ('PVTR') & Dual-Model / Strategy AF ('AFDM' + 'AFST')
+ *     Placed exclusively in Z8_DIAG_SEC_AF (.reserve_slot_b.diag_af / _ro)
+ * ============================================================================ */
+
+#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_DIAG_HOST_TEST)
+#define DIAG_RODATA_AF __attribute__((section(".reserve_slot_b.diag_af_ro")))
+#else
+#define DIAG_RODATA_AF
+#endif
+
+enum diag_af_blk_id {
+    AFB_ASY1 = 0, AFB_M1B1, AFB_AHD1, AFB_FC2Z, AFB_AC2Z, AFB_ZRB1,
+    AFB_ZSP1, AFB_CVT1, AFB_B1L4_MBOX, AFB_B1L4_TELEM, AFB_OSB1, AFB_PLN1,
+    AFB_COUNT
+};
+
+typedef struct { uint16_t rel; uint16_t len; uint32_t magic; } DiagAfBlkDesc;
+
+static const DIAG_RODATA_AF DiagAfBlkDesc k_af_blks[AFB_COUNT] = {
+    { DIAG_REL_ASY1,        256u, MAGIC_ASY1 },
+    { DIAG_REL_M1B1,       1024u, MAGIC_M1B1 },
+    { DIAG_REL_AHD1,       2112u, MAGIC_AHD1 },
+    { DIAG_REL_FC2Z,        512u, MAGIC_FC2Z },
+    { DIAG_REL_AC2Z,        512u, MAGIC_AC2Z },
+    { DIAG_REL_ZRB1,        128u, MAGIC_ZRB1 },
+    { DIAG_REL_ZSP1,        384u, MAGIC_ZSP1 },
+    { DIAG_REL_CVT1,        256u, MAGIC_CVT1 },
+    { DIAG_REL_B1L4_MBOX,    32u, MAGIC_B1L4 },
+    { DIAG_REL_B1L4_TELEM,   16u, 0u         },
+    { DIAG_REL_OSB1,         64u, MAGIC_OSB1 },
+    { DIAG_REL_PLN1,         64u, MAGIC_PLN1 }
+};
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE const volatile void *diag_af_blk(uint32_t id) {
+    if (id >= AFB_COUNT) return NULL;
+    const DiagAfBlkDesc *d = &k_af_blks[id];
+    uint64_t va = DIAG_TAIL_BASE_VA + (uint64_t)d->rel;
+    if (!z8_diag_va_allowed(va, d->len)) return NULL;
+#ifdef Z8_DIAG_HOST_TEST
+    const Z8DiagHostOps *h = diag_hops();
+    if (!h) return NULL;
+    void *const ptrs[AFB_COUNT] = {
+        h->asy1, h->m1b1, h->ahd1, h->fc2z, h->ac2z, h->zrb1,
+        h->zsp1, h->cvt1, h->b1l4_mbox, h->b1l4_telem, h->osb1, h->pln1
+    };
+    const volatile void *p = (const volatile void *)ptrs[id];
+#else
+    const volatile void *p = (const volatile void *)(uintptr_t)va;
+#endif
+    if (!p) return NULL;
+    uint32_t moff = (id == AFB_B1L4_MBOX) ? 4u : 0u;
+    if (d->magic && __atomic_load_n((const volatile uint32_t *)((const volatile uint8_t *)p + moff),
+                                    __ATOMIC_ACQUIRE) != d->magic) {
+        return NULL;
+    }
+    return p;
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE uint32_t diag_pack_sat16(uint32_t lo, uint32_t hi) {
+    if (lo > 0xFFFFu) lo = 0xFFFFu;
+    if (hi > 0xFFFFu) hi = 0xFFFFu;
+    return lo | (hi << 16u);
+}
+
+static inline uint32_t diag_sat8(uint32_t v) { return (v > 0xFFu) ? 0xFFu : v; }
+
+static Z8_DIAG_SEC_AF uint16_t diag_clamp_i16_u16(int32_t v) {
+    if (v < -32768) v = -32768;
+    else if (v > 32767) v = 32767;
+    return (uint16_t)(int16_t)v;
+}
+
+static Z8_DIAG_SEC_AF uint32_t diag_popcnt32(uint32_t x) {
+    uint32_t c = 0u;
+    while (x) { x &= (x - 1u); c++; }
+    return c;
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE const volatile void *diag_pvtr_ptr(void) {
+#ifdef Z8_DIAG_HOST_TEST
+    const Z8DiagHostOps *h = diag_hops();
+    const volatile void *p = (h && h->pvtr) ? (const volatile void *)h->pvtr : NULL;
+#else
+    const volatile void *p = (const volatile void *)(uintptr_t)DIAG_VA_PV_TELEM;
+#endif
+    if (!p || !z8_diag_va_allowed(DIAG_VA_PV_TELEM, 128u)) return NULL;
+    return (__atomic_load_n((const volatile uint32_t *)p, __ATOMIC_ACQUIRE) == MAGIC_PVTR) ? p : NULL;
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_fill_afdm_tlv(Z8DiagTlvAfdm *out, uint32_t *out_err_sum) {
+    diag_zero(out, sizeof(*out));
+    const volatile void *b[6];
+    uint32_t pm = 0u;
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        b[i] = diag_af_blk(i);
+        if (b[i]) pm |= (1u << i);
+    }
+    const volatile void *asy  = b[AFB_ASY1];
+    const volatile void *m1   = b[AFB_M1B1];
+    const volatile void *ahd  = b[AFB_AHD1];
+    const volatile void *fc   = b[AFB_FC2Z];
+    const volatile void *ac   = b[AFB_AC2Z];
+    const volatile void *zrb  = b[AFB_ZRB1];
+    const volatile void *c2l3 = z8_diag_va_allowed(DIAG_TAIL_BASE_VA + 0x4E00u, 256u) ? diag_blk_ok(BLK_C2L3) : NULL;
+    out->present_mask = pm;
+
+    if (m1) {
+        out->m1_state_pack =
+            (RD32(m1, 0x018u) & 0xFFu) |
+            ((RD32(m1, 0x090u) & 0xFFu) << 8u) |
+            ((RD32(m1, 0x080u) & 0x0Fu) << 16u) |
+            ((RD32(m1, 0x010u) ? 1u : 0u) << 20u) |
+            ((RD32(m1, 0x014u) ? 1u : 0u) << 21u) |
+            ((RD32(m1, 0x008u) ? 1u : 0u) << 22u) |
+            ((RD32(m1, 0x0B4u) ? 1u : 0u) << 23u) |
+            ((RD32(m1, 0x0BCu) & 0xFFu) << 24u);
+    }
+
+    uint32_t c2_mdl = c2l3 ? (RD32(c2l3, 0x08u) & 0xFFu) : 0u;
+    uint32_t c2_ho  = c2l3 ? (RD32(c2l3, 0xC4u) & 0xFFu) : 0u;
+    uint32_t z_veh  = zrb  ? (RD32(zrb,  0x18u) & 0x0Fu) : 0u;
+    uint32_t z_ani  = zrb  ? (RD32(zrb,  0x1Cu) & 0x0Fu) : 0u;
+    uint32_t z_err  = zrb  ? (RD32(zrb,  0x30u) & 0xFFu) : 0u;
+    out->c2_coord_pack = c2_mdl | (c2_ho << 8u) | (z_veh << 16u) | (z_ani << 20u) | (z_err << 24u);
+
+    if (c2l3) diag_copy(&out->c2_active_ticks_ok, (const volatile uint8_t *)c2l3 + 0xF4u, 12u);
+
+    uint32_t ahd_ok  = asy ? RD32(asy, 0xC0u) : 0u;
+    uint32_t ahd_err = asy ? RD32(asy, 0xC4u) : 0u;
+    if (m1 && (!asy || (!ahd_ok && !ahd_err))) {
+        ahd_ok  = RD32(m1, 0x20u);
+        ahd_err = RD32(m1, 0x24u);
+    }
+    out->auto_hd_frames_ok  = ahd_ok;
+    out->auto_hd_frames_err = ahd_err;
+
+    uint32_t crop_us  = asy ? RD32(asy, 0xCCu) : 0u;
+    uint32_t infer_us = asy ? RD32(asy, 0xE8u) : 0u;
+    uint32_t dec_us   = asy ? RD32(asy, 0xC8u) : 0u;
+    uint32_t e2e_us   = 0u;
+    uint32_t ani_std  = asy ? (RD32(asy, 0xD4u) & 0xFFFFu) : 0u;
+    uint32_t veh_std  = asy ? (RD32(asy, 0xD8u) & 0xFFFFu) : 0u;
+    uint32_t spikes   = ahd ? RD32(ahd, 0x10u) : 0u;
+    uint32_t l0_fb    = ahd ? RD32(ahd, 0x14u) : 0u;
+    if (ahd && RD32(ahd, 0x0Cu) > 0u) {
+        uint32_t idx = (RD32(ahd, 0x08u) - 1u) & 31u;
+        const volatile uint8_t *ent = (const volatile uint8_t *)ahd + 0x40u + idx * 64u;
+        if (!crop_us)  crop_us  = RD32(ent, 0x08u);
+        if (!infer_us) infer_us = RD32(ent, 0x20u);
+        if (!dec_us)   dec_us   = RD32(ent, 0x24u);
+        e2e_us = RD32(ent, 0x28u);
+        if (!asy || (!ani_std && !veh_std)) {
+            ani_std = RD16(ent, 0x30u);
+            veh_std = RD16(ent, 0x34u);
+        }
+    }
+    if (!e2e_us) e2e_us = crop_us + infer_us + dec_us;
+    out->auto_hd_crop_infer_us = diag_pack_sat16(crop_us, infer_us);
+    out->auto_hd_e2e_dec_us    = diag_pack_sat16(dec_us, e2e_us);
+    out->auto_hd_drops_pack    = diag_pack_sat16(asy ? RD32(asy, 0xE4u) : 0u,
+                                                 asy ? RD32(asy, 0xF0u) : (c2l3 ? RD32(c2l3, 0xE0u) : 0u));
+    out->auto_hd_cands_pack    = diag_sat8(ani_std) | (diag_sat8(veh_std) << 8u) |
+                                 (diag_sat8(spikes) << 16u) | (diag_sat8(l0_fb) << 24u);
+
+    uint32_t bird_err = 0u, ppl_err = 0u, ppl_mis = 0u, ac_err = 0u;
+    if (asy) {
+        const volatile uint8_t *ab = (const volatile uint8_t *)asy;
+        diag_copy(&out->bird_real_nn_frames, ab + 0x2Cu, 8u);
+        diag_copy(&out->bird_stale_drops,    ab + 0x20u, 12u);
+        out->bird_subj_confirm_vetoes = RD32(asy, 0x48u);
+        out->bird_b1_real_nn_applied  = RD32(asy, 0x3Cu);
+        out->bird_load_shed_skips     = RD32(asy, 0x34u);
+        bird_err                      = RD32(asy, 0x44u);
+        out->bird_c2_err_count        = bird_err;
+        out->bird_ewma_total_us       = RD32(asy, 0x38u);
+        diag_copy(&out->bird_b1_last_meta,   ab + 0x58u, 8u);
+
+        out->ppl_b1_hook_calls        = RD32(asy, 0x0Cu);
+        diag_copy(&out->ppl_fc2z_b1_entries, ab + 0x14u, 8u);
+        out->ppl_fc2z_b1_subj_matched = RD32(asy, 0xB4u);
+        diag_copy(&out->ppl_fc2z_b1_rescues, ab + 0xA8u, 12u);
+        out->ppl_fc2z_b1_drop_packed  = RD32(asy, 0xBCu);
+        out->ppl_over_33ms_frames     = RD32(asy, 0x70u);
+        diag_copy(&out->ppl_ewma_tick_us,    ab + 0x9Cu, 8u);
+        ppl_err = RD32(asy, 0x80u);
+        ppl_mis = RD32(asy, 0x88u);
+        out->ppl_err_mismatch_pack    = diag_pack_sat16(ppl_err, ppl_mis & 0xFFFFu);
+    }
+
+    if (ac) {
+        ac_err = RD32(ac, 0x54u);
+        out->ac2z_status_pack =
+            (RD32(ac, 0x08u) ? 1u : 0u) |
+            ((RD32(ac, 0x0Cu) ? 1u : 0u) << 1u) |
+            ((RD32(ac, 0x10u) ? 1u : 0u) << 2u) |
+            ((RD32(ac, 0x18u) ? 1u : 0u) << 3u) |
+            (((uint32_t)RD8(ac, 0x89u) & 0x0Fu) << 4u) |
+            (((uint32_t)RD8(ac, 0x8Au) & 0x0Fu) << 8u) |
+            ((RD8(ac, 0x8Bu) ? 1u : 0u) << 12u) |
+            ((uint32_t)RD8(ac, 0x5Eu) << 16u) |
+            ((ac_err & 0xFFu) << 24u);
+        diag_copy(&out->ac2z_s36_runs, (const volatile uint8_t *)ac + 0x38u, 28u);
+        out->ac2z_timing_pack    = diag_pack_sat16(RD32(ac, 0x28u), RD32(ac, 0x2Cu));
+        out->ac2z_zoom_eye_pack  = (uint32_t)RD16(ac, 0x8Cu) | ((uint32_t)RD16(ac, 0xA2u) << 16u);
+        out->ac2z_head_body_pack = (uint32_t)RD16(ac, 0xA0u) | ((uint32_t)RD16(ac, 0x9Eu) << 16u);
+    }
+
+    if (fc) {
+        out->fc2z_live_pack =
+            (uint32_t)RD16(fc, 0x8Cu) |
+            ((RD32(fc, 0x0Cu) ? 1u : 0u) << 16u) |
+            (((uint32_t)RD8(fc, 0x8Au) & 0x0Fu) << 20u);
+    }
+
+    if (out_err_sum) {
+        *out_err_sum = bird_err + ppl_err + ahd_err + ac_err + ppl_mis + l0_fb;
+    }
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_fill_afst_tlv(Z8DiagTlvAfst *out) {
+    diag_zero(out, sizeof(*out));
+    const volatile void *zsp = diag_af_blk(AFB_ZSP1);
+    const volatile void *cvt = diag_af_blk(AFB_CVT1);
+    const volatile void *mb  = diag_af_blk(AFB_B1L4_MBOX);
+    const volatile void *tm  = diag_af_blk(AFB_B1L4_TELEM);
+    const volatile void *osb = diag_af_blk(AFB_OSB1);
+    const volatile void *pln = diag_af_blk(AFB_PLN1);
+
+    uint32_t pm = 0u;
+    uint32_t l4_calls = tm ? RD32(tm, 0x00u) : 0u;
+    int has_b1l4 = (mb != NULL || l4_calls != 0u) ? 1 : 0;
+    if (zsp)      pm |= Z8_DIAG_AFST_HAS_ZSP1;
+    if (cvt)      pm |= Z8_DIAG_AFST_HAS_CVT1;
+    if (has_b1l4) pm |= Z8_DIAG_AFST_HAS_B1L4;
+    if (osb)      pm |= Z8_DIAG_AFST_HAS_OSB1;
+    if (pln)      pm |= Z8_DIAG_AFST_HAS_PLN1;
+    out->present_mask = pm;
+
+    if (zsp) {
+        const volatile uint8_t *zb = (const volatile uint8_t *)zsp;
+        uint32_t spk = RD8(zsp, 0x16Cu);
+        if (spk > 7u) spk = 7u;
+        out->zsp_ctrl_pack =
+            (RD32(zsp, 0x008u) ? 1u : 0u) |
+            ((RD32(zsp, 0x00Cu) & 7u) << 1u) |
+            ((RD32(zsp, 0x010u) & 0xFFu) << 8u) |
+            ((RD32(zsp, 0x014u) & 0xFFu) << 16u) |
+            ((RD32(zsp, 0x054u) ? 1u : 0u) << 24u) |
+            ((RD32(zsp, 0x090u) ? 1u : 0u) << 25u) |
+            (((uint32_t)RD8(zsp, 0x16Au) & 3u) << 26u) |
+            ((RD8(zsp, 0x16Bu) ? 1u : 0u) << 28u) |
+            (spk << 29u);
+        out->zsp_active_gid    = (int32_t)RD32(zsp, 0x040u);
+        out->zsp_last_orig_gid = (int32_t)RD32(zsp, 0x118u);
+        out->zsp_part_depth_pack =
+            (RD32(zsp, 0x080u) & 0xFFu) |
+            ((RD32(zsp, 0x12Cu) & 0xFFu) << 8u) |
+            ((uint32_t)RD16(zsp, 0x168u) << 16u);
+        out->zsp_hook_calls         = RD32(zsp, 0x0E0u);
+        diag_copy(&out->zsp_sticky_holds,        zb + 0x0F4u, 20u);
+        diag_copy(&out->zsp_part_stabilizations, zb + 0x10Cu, 8u);
+        out->zsp_bypass_pack        = diag_pack_sat16(RD32(zsp, 0x0E8u), RD32(zsp, 0x0ECu));
+        out->zsp_depth_decoy_blocks = RD32(zsp, 0x138u);
+        out->zsp_adaptive_p4_pack   = diag_pack_sat16(RD32(zsp, 0x13Cu), RD32(zsp, 0x140u));
+        out->zsp_b1_coast_handoffs  = RD32(zsp, 0x144u);
+        diag_copy(&out->zsp_cross_gid_reacqs,    zb + 0x170u, 12u);
+    }
+
+    if (cvt) {
+        uint32_t rcnt = diag_popcnt32(RD32(cvt, 0x044u));
+        uint32_t ncnt = diag_popcnt32(RD32(cvt, 0x048u) & 0x00FFFFFFu);
+        out->cvt_ctrl_pack =
+            (RD32(cvt, 0x008u) ? 1u : 0u) |
+            ((RD32(cvt, 0x00Cu) & 0x7Fu) << 1u) |
+            ((uint32_t)RD8(cvt, 0x050u) << 8u) |
+            ((RD8(cvt, 0x052u) ? 1u : 0u) << 16u) |
+            ((RD8(cvt, 0x053u) ? 1u : 0u) << 17u) |
+            ((rcnt & 0x3Fu) << 18u) |
+            ((ncnt & 0xFFu) << 24u);
+        out->cvt_s1_calls          = RD32(cvt, 0x014u);
+        out->cvt_s1_overrides      = RD32(cvt, 0x018u);
+        out->cvt_s1_admits         = RD32(cvt, 0x01Cu);
+        out->cvt_s1_rejects        = RD32(cvt, 0x020u);
+        out->cvt_s1_delta_pack     = diag_pack_sat16(RD32(cvt, 0x024u), RD32(cvt, 0x028u));
+        out->cvt_s2_calls          = RD32(cvt, 0x02Cu);
+        out->cvt_s2_overrides      = RD32(cvt, 0x030u);
+        out->cvt_s2_admits         = RD32(cvt, 0x034u);
+        out->cvt_s2_rejects        = RD32(cvt, 0x038u);
+        out->cvt_s2_delta_pack     = diag_pack_sat16(RD32(cvt, 0x03Cu), RD32(cvt, 0x040u));
+        out->cvt_birds_afon_frames = RD32(cvt, 0x06Cu);
+        out->cvt_last_s1_th_pack   = RD32(cvt, 0x058u);
+        out->cvt_last_s1_meta_pack = (uint32_t)RD16(cvt, 0x05Cu) |
+                                     ((uint32_t)RD8(cvt, 0x055u) << 16u) |
+                                     (((uint32_t)RD8(cvt, 0x054u) & 0x7Fu) << 24u) |
+                                     ((RD8(cvt, 0x05Eu) ? 1u : 0u) << 31u);
+        out->cvt_last_s2_th_pack   = RD32(cvt, 0x064u);
+        out->cvt_last_s2_meta_pack = (uint32_t)RD16(cvt, 0x068u) |
+                                     ((uint32_t)RD8(cvt, 0x061u) << 16u) |
+                                     ((uint32_t)RD8(cvt, 0x060u) << 24u);
+    }
+
+    if (has_b1l4) {
+        if (tm) diag_copy(&out->l4_hook_calls, tm, 16u);
+        if (mb) out->b1l4_last_pack = RD32(mb, 0x0Cu);
+    }
+
+    if (osb) {
+        out->osb_total_calls     = RD32(osb, 0x1Cu);
+        out->osb_trk_corrections = RD32(osb, 0x24u);
+        out->osb_bias_xy_q8      = (uint32_t)diag_clamp_i16_u16((int32_t)RD32(osb, 0x10u)) |
+                                   ((uint32_t)diag_clamp_i16_u16((int32_t)RD32(osb, 0x14u)) << 16u);
+    }
+
+    if (pln) {
+        diag_copy(&out->pln_cockpit_refines, (const volatile uint8_t *)pln + 0x28u, 12u);
+        out->pln_state_pack = RD32(pln, 0x24u);
+    }
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE uint32_t diag_append_af_tlvs(uint8_t *buf, uint32_t off,
+                                                                    uint32_t cap, uint32_t *tlv_cnt) {
+    union {
+        uint8_t       pvtr[128];
+        Z8DiagTlvAfdm afdm;
+        Z8DiagTlvAfst afst;
+    } u;
+    const volatile void *pv = diag_pvtr_ptr();
+    if (pv) diag_copy(u.pvtr, pv, 128u);
+    else    diag_zero(u.pvtr, 128u);
+    off = diag_push_tlv(buf, off, cap, Z8_DIAG_TLV_PVTR, u.pvtr, (uint32_t)sizeof(u.pvtr), tlv_cnt);
+    diag_fill_afdm_tlv(&u.afdm, NULL);
+    off = diag_push_tlv(buf, off, cap, Z8_DIAG_TLV_AFDM, &u.afdm, (uint32_t)sizeof(u.afdm), tlv_cnt);
+    diag_fill_afst_tlv(&u.afst);
+    off = diag_push_tlv(buf, off, cap, Z8_DIAG_TLV_AFST, &u.afst, (uint32_t)sizeof(u.afst), tlv_cnt);
+    return off;
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_poll_afdm_1hz(volatile Z8DiagAnchor *anc, int seeded) {
+    Z8DiagTlvAfdm afdm;
+    uint32_t af_err = 0u;
+    diag_fill_afdm_tlv(&afdm, &af_err);
+    uint32_t prev = anc->af_dual_shadow;
+    anc->af_dual_shadow = af_err;
+    if (seeded && af_err > prev) {
+        uint32_t pack_c = (afdm.present_mask & 0xFFu) |
+                          (((afdm.ppl_err_mismatch_pack >> 16u) & 0xFFu) << 8u) |
+                          (((afdm.ac2z_status_pack >> 24u) & 0xFFu) << 16u) |
+                          ((afdm.m1_state_pack & 0xFFu) << 24u);
+        diag_ev_core((uint32_t)Z8_DIAG_EV_AF_DUAL_ERR | ((afdm.c2_coord_pack & 0xFFu) << 16u),
+                     Z8_DIAG_EVF_WARN, prev, af_err, pack_c, NULL);
+    }
+}
+
+static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_poll_pvtr_1hz(volatile Z8DiagAnchor *anc, int seeded) {
+    static const Z8_DIAG_RODATA uint16_t k_pv_ev[3] = {
+        Z8_DIAG_EV_PV_SCAN_OVERLAP,
+        Z8_DIAG_EV_PV_L0_TEAR_DROP,
+        Z8_DIAG_EV_PV_LIVE_TORN
+    };
+    const volatile void *pv = diag_pvtr_ptr();
+    uint32_t cur[3] = { 0u, 0u, 0u };
+    uint32_t pack = 0u, anom = 0u;
+    if (pv) {
+        /* V71r7PvTelem ('PVTR', 128 B @ 0x0A11640180):
+         * [0] stock scanout overlap / mid-VSync double-flip / >=40ms APPLV enqueue stall
+         * [1] Layer 0 raw band tear abort / lag=0 tear drop / POOL_MUTEX 2ms lock fail
+         * [2] Live Photo P0TP ring-wrap drop / 16-row pre+post hash tear drop */
+        cur[0] = RD32(pv, 0x34u) + RD32(pv, 0x38u) + RD32(pv, 0x24u);
+        cur[1] = RD32(pv, 0x40u) + RD32(pv, 0x44u) + RD32(pv, 0x54u);
+        cur[2] = RD32(pv, 0x68u) + RD32(pv, 0x6Cu);
+        pack   = RD32(pv, 0x74u);
+        anom   = RD32(pv, 0x7Cu);
+    }
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        uint32_t prev = anc->pv_shadow[i];
+        anc->pv_shadow[i] = cur[i];
+        if (seeded && cur[i] > prev) {
+            diag_ev_core((uint32_t)k_pv_ev[i] | ((anom & 0xFFFFu) << 16u),
+                         Z8_DIAG_EVF_WARN, prev, cur[i], pack, NULL);
+        }
+    }
+    diag_poll_afdm_1hz(anc, seeded);
 }
 
 static Z8_DIAG_SEC_EXT Z8_DIAG_NOINLINE uint32_t diag_append_ext_tlvs(volatile Z8DiagAnchor *anc,
@@ -2085,7 +2502,8 @@ static Z8_DIAG_SEC_EXT Z8_DIAG_NOINLINE uint32_t diag_append_ext_tlvs(volatile Z
     Z8DiagTlvPhrp phrp;
     z8_diag_fill_phrp_tlv(&phrp);
     off = diag_push_tlv(buf, off, cap, Z8_DIAG_TLV_PHRP, &phrp, (uint32_t)sizeof(phrp), tlv_cnt);
-    return off;
+
+    return diag_append_af_tlvs(buf, off, cap, tlv_cnt);
 }
 
 static Z8_DIAG_SEC_EXT3 Z8_DIAG_NOINLINE void diag_write_last_op(char drv, uint32_t op_id, uint32_t stage,

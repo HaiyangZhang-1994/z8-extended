@@ -8847,26 +8847,48 @@ int z8_fp_bird_copy_strip_nv12_hd(
         int32_t sw  = fp_clamp_i32(src_w, 2, fw - sx0);
         int32_t dh_i = (int32_t)dst_h;
         if (y_cpu && uv_cpu) {
+            int32_t prev_sy = -1, prev_suy = -1;
             for (int32_t y = 0; y < strip_h; ++y) {
                 int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
-                fp_dc_ivac_range_nb(y_cpu + (size_t)sy * (size_t)y_stride + (size_t)sx0, (size_t)sw);
+                if (sy != prev_sy) {
+                    fp_dc_ivac_range_nb(y_cpu + (size_t)sy * (size_t)y_stride + (size_t)sx0, (size_t)sw);
+                    prev_sy = sy;
+                }
                 if ((y & 1) == 0) {
                     int32_t suy = sy >> 1;
-                    fp_dc_ivac_range_nb(uv_cpu + (size_t)suy * (size_t)uv_stride + (size_t)(sx0 & ~1), (size_t)((sw + 1) & ~1));
+                    if (suy != prev_suy) {
+                        fp_dc_ivac_range_nb(uv_cpu + (size_t)suy * (size_t)uv_stride + (size_t)(sx0 & ~1),
+                                            (size_t)((sw + 1) & ~1));
+                        prev_suy = suy;
+                    }
                 }
             }
             w_dsb_sy();
         }
         uint32_t step_x_q16 = (((uint32_t)sw) << 16) / dst_w;
         uint32_t ustep = step_x_q16 * 2u;
+        int32_t prev_sy = -1;
         for (int32_t y = 0; y < strip_h; ++y) {
             int32_t sy = fp_clamp_i32(eff_y0 + ((strip_y0 + y) * src_h) / dh_i, 0, fh - 1);
-            const uint8_t *srow = ys + (size_t)sy * (size_t)y_stride + (size_t)sx0;
             uint8_t *drow = out_y + (size_t)y * (size_t)dst_w;
-            uint32_t acc = 0u;
-            for (uint32_t x = 0u; x < dst_w; ++x, acc += step_x_q16) {
-                drow[x] = srow[acc >> 16];
+            if (y > 0 && sy == prev_sy) {
+                fp_copy_row_wide(drow, out_y + (size_t)(y - 1) * (size_t)dst_w, dst_w);
+            } else if (step_x_q16 == 0x10000u) {
+                fp_copy_row_wide(drow, ys + (size_t)sy * (size_t)y_stride + (size_t)sx0, dst_w);
+            } else {
+                const uint8_t *srow = ys + (size_t)sy * (size_t)y_stride + (size_t)sx0;
+                uint32_t acc = 0u, x = 0u;
+                for (; x + 4u <= dst_w; x += 4u) {
+                    drow[x]      = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 1u] = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 2u] = srow[acc >> 16]; acc += step_x_q16;
+                    drow[x + 3u] = srow[acc >> 16]; acc += step_x_q16;
+                }
+                for (; x < dst_w; ++x, acc += step_x_q16) {
+                    drow[x] = srow[acc >> 16];
+                }
             }
+            prev_sy = sy;
             if ((y & 1) == 0) {
                 const uint8_t *urow = us + (size_t)(sy >> 1) * (size_t)uv_stride;
                 uint8_t *du = out_uv + (size_t)(y >> 1) * (size_t)dst_w;

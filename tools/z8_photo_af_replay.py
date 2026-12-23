@@ -228,6 +228,40 @@ C2_KIND_NAMES: Dict[int, str] = {
     4: "ANI_C2",
 }
 
+# Enriched Z8DiagAfxB1.b1_ext_flags bits packed in b1_ext_flags16[15:8]
+B1_EXT_VIP_LOCKED = 1 << 0
+B1_EXT_L5_EYE = 1 << 1
+B1_EXT_BIRD_ASYM = 1 << 2
+B1_EXT_C2_ACTIVE = 1 << 3
+B1_EXT_C2_ZOOM = 1 << 4
+B1_EXT_RESCUE_OR_HOLD = 1 << 5
+B1_EXT_POL_GUARD = 1 << 6
+B1_EXT_CVT_ACTIVE = 1 << 7
+
+B1_EXT_FLAG_BITS: List[Tuple[int, str]] = [
+    (B1_EXT_VIP_LOCKED, "VIP_LOCKED"),
+    (B1_EXT_L5_EYE, "L5_EYE"),
+    (B1_EXT_BIRD_ASYM, "BIRD_ASYM"),
+    (B1_EXT_C2_ACTIVE, "C2_ACTIVE"),
+    (B1_EXT_C2_ZOOM, "C2_ZOOM"),
+    (B1_EXT_RESCUE_OR_HOLD, "RESCUE_OR_HOLD"),
+    (B1_EXT_POL_GUARD, "POL_GUARD"),
+    (B1_EXT_CVT_ACTIVE, "CVT_ACTIVE"),
+]
+
+_EYE_PART_IDS = frozenset((2, 7))  # EYE, BIRD_EYE
+_NON_EYE_PART_IDS = frozenset((0, 1, 3, 4, 5, 6))  # BODY, HEAD, FACE, VEHICLE, BIRD_BODY, BIRD_HEAD
+_AF_RISK_TAGS = frozenset((
+    "UNFOCUSED_RELEASE",
+    "BIMODAL_BG_RISK",
+    "SHUTTER_DURING_COAST",
+))
+_AF_WARN_TAGS = frozenset((
+    "PRE_SHUTTER_GID_SWITCH",
+    "EYE_DROP_AT_SHUTTER",
+    "HIGH_DET_AGE_AT_SHUTTER",
+))
+
 HDF_STYLE_NAMES: Dict[int, str] = {
     0: "OFF",
     1: "CLASSIC",
@@ -303,6 +337,11 @@ def crc32_ieee(data: bytes) -> int:
 
 def decode_mask(mask: int, table: Sequence[Tuple[int, str]]) -> List[str]:
     return [name for bit, name in table if mask & bit]
+
+
+def decode_b1_ext_flags(b1_ext_flags16: int) -> List[str]:
+    """Decode the 8 high-byte Z8_DIAG_B1EXT_* flags from b1_ext_flags16."""
+    return decode_mask((b1_ext_flags16 >> 8) & 0xFF, B1_EXT_FLAG_BITS)
 
 
 def cstr_from_bytes(buf: bytes) -> str:
@@ -424,6 +463,7 @@ def parse_trk_frame(buf: bytes, offset: int = 0) -> Dict[str, Any]:
     c2_kind = (bird_c2_pack >> 4) & 0x0F
     l4_sel = l4_sel_flags & 0x0F
     l4_flags = (l4_sel_flags >> 4) & 0x0F
+    b1_ext_hi8 = (b1_ext_flags16 >> 8) & 0xFF
 
     # Only expose source-backed values when the corresponding src_valid_mask bit is 1.
     # Missing sources return None so stale DRAM values are never surfaced or plotted.
@@ -505,6 +545,8 @@ def parse_trk_frame(buf: bytes, offset: int = 0) -> Dict[str, Any]:
         "c2_zoom": round(c2_zoom_q8 / 256.0, 2) if has_afx_b1 else None,
         "c2_conf": c2_conf if has_afx_b1 else None,
         "b1_ext_flags16": b1_ext_flags16 if has_afx_b1 else None,
+        "b1_ext_flags": b1_ext_hi8 if has_afx_b1 else None,
+        "b1_ext_flag_names": decode_mask(b1_ext_hi8, B1_EXT_FLAG_BITS) if has_afx_b1 else [],
     }
 
 
@@ -866,6 +908,432 @@ def _popcount(x: int) -> int:
     return bin(x & 0xFF).count("1")
 
 
+def _frame_dt_ms(frame: Dict[str, Any], shot_ts_ms: int) -> int:
+    dt = frame.get("dt_ms")
+    if dt is not None:
+        return int(dt)
+    return int(frame.get("uptime_ms", 0)) - int(shot_ts_ms)
+
+
+def _frame_b1_ext_hi8(frame: Dict[str, Any]) -> int:
+    if not frame.get("sources", {}).get("afx_b1"):
+        return 0
+    hi8 = frame.get("b1_ext_flags")
+    if hi8 is not None:
+        return int(hi8) & 0xFF
+    raw16 = frame.get("b1_ext_flags16")
+    return ((int(raw16) >> 8) & 0xFF) if raw16 is not None else 0
+
+
+def _frame_is_eye_locked(frame: Dict[str, Any]) -> bool:
+    srcs = frame.get("sources", {})
+    if srcs.get("l2t1") and frame.get("final_part") in _EYE_PART_IDS:
+        return True
+    if srcs.get("afx_b1") and (_frame_b1_ext_hi8(frame) & B1_EXT_L5_EYE):
+        return True
+    return False
+
+
+def _compute_window_area_ratio(frame: Dict[str, Any]) -> Optional[float]:
+    """Compute post-B1 / L4 window area relative to pre-B1 CV box area."""
+    pre = frame.get("pre_box")
+    if not pre or pre["w"] <= 0 or pre["h"] <= 0:
+        return None
+    cv_w = float(frame.get("cv_w") or DEFAULT_CV_W)
+    cv_h = float(frame.get("cv_h") or DEFAULT_CV_H)
+    pre_norm = (pre["w"] * pre["h"]) / max(1.0, cv_w * cv_h)
+    if pre_norm <= 0.0:
+        return None
+
+    l4 = frame.get("l4_box")
+    if l4 and l4["w"] > 0 and l4["h"] > 0:
+        l4_norm = (l4["w"] * l4["h"]) / float(SENSOR_FX_W * SENSOR_FX_H)
+        return round(l4_norm / pre_norm, 3)
+
+    post = frame.get("post_box")
+    if post and post["w"] > 0 and post["h"] > 0:
+        post_norm = (post["w"] * post["h"]) / max(1.0, cv_w * cv_h)
+        return round(post_norm / pre_norm, 3)
+
+    return None
+
+
+def analyze_shot_af_strategy(shot: Dict[str, Any]) -> Dict[str, Any]:
+    """Run automated per-shot AF strategy & dual-model forensics over a shot timeline."""
+    frames: List[Dict[str, Any]] = shot.get("frames") or []
+    shot_ts = int(shot.get("shot_ts_ms", 0))
+    anchor = shot.get("anchor_frame")
+    if anchor is None and frames:
+        aidx = shot.get("anchor_index")
+        if aidx is not None and 0 <= aidx < len(frames):
+            anchor = frames[aidx]
+        else:
+            anchor = min(frames, key=lambda fr: abs(_frame_dt_ms(fr, shot_ts)))
+
+    pre_frames = [fr for fr in frames if _frame_dt_ms(fr, shot_ts) <= 0]
+    pre_1s_frames = [fr for fr in frames if -1000 <= _frame_dt_ms(fr, shot_ts) <= 0]
+    eval_pre = pre_frames if pre_frames else frames
+    anchor_dt = _frame_dt_ms(anchor, shot_ts) if anchor is not None else 0
+
+    # 1. Pre-shutter target stability ([-1000 ms .. 0 ms])
+    gid_switches = 0
+    prev_gid: Optional[int] = None
+    last_switch_dt: Optional[int] = None
+    policy_override_frames = 0
+
+    for fr in pre_1s_frames:
+        if not fr.get("sources", {}).get("l2t1"):
+            continue
+        sgid = fr.get("stock_gid")
+        fgid = fr.get("final_gid")
+        if sgid is not None and fgid is not None and sgid != fgid:
+            policy_override_frames += 1
+        if fgid is not None and fgid >= 0:
+            if prev_gid is not None and fgid != prev_gid:
+                gid_switches += 1
+                last_switch_dt = _frame_dt_ms(fr, shot_ts)
+            prev_gid = fgid
+
+    anchor_l2 = bool(anchor and anchor.get("sources", {}).get("l2t1"))
+    anchor_stock_gid = anchor.get("stock_gid") if anchor_l2 else None
+    anchor_final_gid = anchor.get("final_gid") if anchor_l2 else None
+    policy_override_at_anchor = bool(
+        anchor_l2
+        and anchor_stock_gid is not None
+        and anchor_final_gid is not None
+        and anchor_stock_gid != anchor_final_gid
+    )
+
+    # 2. Part hierarchy & eye-lock verdict
+    pre_before_anchor = [
+        fr for fr in pre_frames
+        if (anchor is None or fr is not anchor) and _frame_dt_ms(fr, shot_ts) < anchor_dt
+    ]
+    pre_eye_frames = sum(1 for fr in pre_before_anchor if _frame_is_eye_locked(fr))
+    anchor_is_eye = _frame_is_eye_locked(anchor) if anchor is not None else False
+    anchor_part = anchor.get("final_part_name") if anchor_l2 else None
+    anchor_part_id = anchor.get("final_part") if anchor_l2 else None
+    eye_drop_at_shutter = bool(
+        pre_eye_frames > 0
+        and anchor is not None
+        and not anchor_is_eye
+        and anchor_l2
+        and (anchor_part_id in _NON_EYE_PART_IDS or anchor_part_id == -1)
+    )
+
+    b1_mutated_frames = sum(1 for fr in eval_pre if fr.get("b1_mutated"))
+    b1_mutated_rate = round(b1_mutated_frames / len(eval_pre), 3) if eval_pre else 0.0
+
+    area_ratio: Optional[float] = None
+    if anchor is not None:
+        area_ratio = _compute_window_area_ratio(anchor)
+    if area_ratio is None:
+        ratios = [
+            r for fr in eval_pre
+            if fr.get("b1_mutated")
+            for r in (_compute_window_area_ratio(fr),)
+            if r is not None
+        ]
+        if ratios:
+            area_ratio = round(sum(ratios) / len(ratios), 3)
+
+    part_stability = {
+        "pre_eye_frames": pre_eye_frames,
+        "anchor_part": anchor_part,
+        "anchor_is_eye": anchor_is_eye,
+        "eye_drop_at_shutter": eye_drop_at_shutter,
+        "b1_mutated_frames": b1_mutated_frames,
+        "b1_mutated_rate": b1_mutated_rate,
+        "l4_window_area_ratio": area_ratio,
+    }
+
+    # 3. Tracking source & occlusion coasting mix in pre-shutter window
+    mix_counts = {"DET": 0, "TRK": 0, "PRED": 0, "COAST": 0, "MANUAL": 0}
+    coast_frames = 0
+    manual_frames = 0
+    det_ages: List[int] = []
+
+    for fr in eval_pre:
+        srcs = fr.get("sources", {})
+        is_manual = bool(fr.get("manual"))
+        is_coast = bool(fr.get("coast"))
+        if is_manual:
+            manual_frames += 1
+        if is_coast:
+            coast_frames += 1
+        if is_manual:
+            mix_counts["MANUAL"] += 1
+        elif is_coast:
+            mix_counts["COAST"] += 1
+        elif srcs.get("l2t1"):
+            ps = fr.get("pos_src_name")
+            if ps in mix_counts:
+                mix_counts[ps] += 1
+        if srcs.get("l2t1") and fr.get("det_age") is not None:
+            det_ages.append(int(fr["det_age"]))
+
+    anchor_det_age = int(anchor["det_age"]) if (anchor_l2 and anchor.get("det_age") is not None) else None
+    shutter_during_coast = bool(anchor is not None and anchor.get("coast"))
+    shutter_high_det_age = bool(anchor_det_age is not None and anchor_det_age >= 6)
+
+    tracking_source_mix = {
+        "DET": mix_counts["DET"],
+        "TRK": mix_counts["TRK"],
+        "PRED": mix_counts["PRED"],
+        "COAST": mix_counts["COAST"],
+        "MANUAL": mix_counts["MANUAL"],
+        "pre_shutter_frames": len(eval_pre),
+        "coast_frames": coast_frames,
+        "manual_frames": manual_frames,
+        "shutter_during_coast": shutter_during_coast,
+        "shutter_high_det_age": shutter_high_det_age,
+        "anchor_det_age": anchor_det_age,
+        "max_det_age_pre_shutter": max(det_ages) if det_ages else None,
+    }
+
+    # 4. Dual-Model Core 1 + Core 2 contribution
+    c2_kind_counts: Dict[str, int] = {}
+    c2_active_frames = 0
+    c2_zoom_frames = 0
+    peak_c2_zoom_q8 = 0
+    c2_confs: List[int] = []
+    rescue_or_hold_frames = 0
+    pol_guard_frames = 0
+    cvt_active_frames = 0
+    vip_locked_frames = 0
+
+    for fr in frames:
+        if not fr.get("sources", {}).get("afx_b1"):
+            continue
+        hi8 = _frame_b1_ext_hi8(fr)
+        ck = fr.get("c2_kind") or 0
+        ck_name = fr.get("c2_kind_name") or C2_KIND_NAMES.get(ck, f"C2_{ck}")
+        zq8 = int(fr.get("c2_zoom_q8") or 0)
+        conf = int(fr.get("c2_conf") or 0)
+
+        if ck != 0:
+            c2_kind_counts[ck_name] = c2_kind_counts.get(ck_name, 0) + 1
+        is_c2_act = bool(hi8 & B1_EXT_C2_ACTIVE) or (ck != 0 and (conf > 0 or zq8 > 0))
+        if is_c2_act:
+            c2_active_frames += 1
+            if conf > 0:
+                c2_confs.append(conf)
+        if bool(hi8 & B1_EXT_C2_ZOOM) or zq8 > 256:
+            c2_zoom_frames += 1
+        if zq8 > peak_c2_zoom_q8:
+            peak_c2_zoom_q8 = zq8
+        if hi8 & B1_EXT_RESCUE_OR_HOLD:
+            rescue_or_hold_frames += 1
+        if hi8 & B1_EXT_POL_GUARD:
+            pol_guard_frames += 1
+        if hi8 & B1_EXT_CVT_ACTIVE:
+            cvt_active_frames += 1
+        if (hi8 & B1_EXT_VIP_LOCKED) or (fr.get("vip_id") is not None and fr["vip_id"] >= 0):
+            vip_locked_frames += 1
+
+    dominant_c2_kind = (
+        max(c2_kind_counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        if c2_kind_counts
+        else "NONE"
+    )
+    anchor_b1 = bool(anchor and anchor.get("sources", {}).get("afx_b1"))
+    dual_model = {
+        "dominant_c2_kind": dominant_c2_kind,
+        "c2_kind_counts": c2_kind_counts,
+        "c2_active_frames": c2_active_frames,
+        "c2_zoom_frames": c2_zoom_frames,
+        "peak_c2_zoom_x": round(peak_c2_zoom_q8 / 256.0, 2) if peak_c2_zoom_q8 > 0 else 0.0,
+        "mean_c2_conf": round(sum(c2_confs) / len(c2_confs), 1) if c2_confs else None,
+        "anchor_c2_kind": anchor.get("c2_kind_name") if anchor_b1 else None,
+        "anchor_c2_conf": anchor.get("c2_conf") if anchor_b1 else None,
+        "anchor_b1_ext_flags": anchor.get("b1_ext_flag_names", []) if anchor_b1 else [],
+        "rescue_or_hold_frames": rescue_or_hold_frames,
+        "pol_guard_frames": pol_guard_frames,
+        "cvt_active_frames": cvt_active_frames,
+        "vip_locked_frames": vip_locked_frames,
+    }
+
+    # 5. 37x25 PDAF bimodal depth conflict
+    pdaf_valid_frames = 0
+    bimodal_frames = 0
+    depth_shrunk_frames = 0
+    bin_gaps: List[int] = []
+
+    for fr in frames:
+        if fr.get("depth_shrunk"):
+            depth_shrunk_frames += 1
+        if fr.get("sources", {}).get("pdaf_depth"):
+            pdaf_valid_frames += 1
+            bg = fr.get("bin_gap")
+            if bg is not None:
+                bin_gaps.append(int(bg))
+                if int(bg) >= 3:
+                    bimodal_frames += 1
+
+    anchor_pdaf = bool(anchor and anchor.get("sources", {}).get("pdaf_depth"))
+    anchor_bin_gap = int(anchor["bin_gap"]) if (anchor_pdaf and anchor.get("bin_gap") is not None) else None
+    anchor_depth_shrunk = bool(anchor and anchor.get("depth_shrunk"))
+    bimodal_bg_risk = bool(
+        anchor_bin_gap is not None and anchor_bin_gap >= 4 and not anchor_depth_shrunk
+    )
+
+    pdaf_depth = {
+        "valid_frames": pdaf_valid_frames,
+        "bimodal_frames": bimodal_frames,
+        "depth_shrunk_frames": depth_shrunk_frames,
+        "max_bin_gap": max(bin_gaps) if bin_gaps else None,
+        "anchor_bin_gap": anchor_bin_gap,
+        "anchor_depth_shrunk": anchor_depth_shrunk,
+        "bimodal_bg_risk": bimodal_bg_risk,
+    }
+
+    # 6. Actionable tags, verdict & concise diagnostic notes
+    tags: List[str] = []
+    notes: List[str] = []
+
+    in_focus_val = (
+        anchor.get("in_focus")
+        if (anchor is not None and anchor.get("in_focus") is not None)
+        else shot.get("recipe", {}).get("in_focus")
+    )
+
+    if dual_model["c2_zoom_frames"] > 0 and dominant_c2_kind != "NONE":
+        tags.append("DUAL_NPU_ZOOM_LOCK")
+        notes.append(
+            f"Dual-NPU {dominant_c2_kind} zoom active ({c2_zoom_frames}f, peak {dual_model['peak_c2_zoom_x']:.2f}x"
+            + (f", mean conf {dual_model['mean_c2_conf']}" if dual_model["mean_c2_conf"] is not None else "")
+            + ")."
+        )
+    elif c2_active_frames > 0 and dominant_c2_kind != "NONE":
+        notes.append(f"Dual-NPU {dominant_c2_kind} active on {c2_active_frames}f (1.0x patrol).")
+
+    if depth_shrunk_frames > 0:
+        tags.append("B1_DEPTH_DECOY_TRIMMED")
+        notes.append(
+            f"Hook B1 trimmed background PDAF bleed on {depth_shrunk_frames}f"
+            + (f" (max bin_gap={pdaf_depth['max_bin_gap']})." if pdaf_depth["max_bin_gap"] is not None else ".")
+        )
+
+    if policy_override_at_anchor and gid_switches == 0:
+        tags.append("POLICY_ANTI_HIJACK_HELD")
+        notes.append(
+            f"SubjectPolicy/VIP held GID {anchor_final_gid} against stock Nikon GID {anchor_stock_gid} at shutter."
+        )
+
+    if eye_drop_at_shutter:
+        tags.append("EYE_DROP_AT_SHUTTER")
+        notes.append(
+            f"Eye/cockpit lock ({pre_eye_frames}f pre-shutter) downgraded to {anchor_part or 'NONE'} at shutter."
+        )
+
+    if gid_switches > 0:
+        tags.append("PRE_SHUTTER_GID_SWITCH")
+        dt_part = f" (last switch at {last_switch_dt} ms)" if last_switch_dt is not None else ""
+        notes.append(f"Primary target final_gid switched {gid_switches}x within 1.0 s before shutter{dt_part}.")
+
+    if shutter_during_coast:
+        tags.append("SHUTTER_DURING_COAST")
+        notes.append(
+            f"Shutter released while tracker was COASTING (coast_frames={coast_frames}"
+            + (f", anchor det_age={anchor_det_age}" if anchor_det_age is not None else "")
+            + ")."
+        )
+    elif shutter_high_det_age:
+        tags.append("HIGH_DET_AGE_AT_SHUTTER")
+        notes.append(f"Shutter released with stale detector hit (det_age={anchor_det_age} >= 6 frames).")
+
+    if bimodal_bg_risk:
+        tags.append("BIMODAL_BG_RISK")
+        notes.append(
+            f"Bimodal PDAF depth separation at shutter (bin_gap={anchor_bin_gap} >= 4) without B1 DEPTH_SHRUNK protection."
+        )
+
+    if in_focus_val is False:
+        tags.append("UNFOCUSED_RELEASE")
+        notes.append("AFT1 in_focus latch was 0 (unlocked) at shutter release.")
+
+    if rescue_or_hold_frames > 0:
+        notes.append(f"Core 2 IPU rescue / PLN1 rigid cockpit hold active on {rescue_or_hold_frames}f.")
+    if pol_guard_frames > 0:
+        notes.append(f"ZSP1 anatomical pose lock / depth spike guard active on {pol_guard_frames}f.")
+    if cvt_active_frames > 0:
+        notes.append(f"CVT1 threshold override / Birds AF-ON low-threshold active on {cvt_active_frames}f.")
+
+    if not frames:
+        verdict = "NO_FRAMES"
+    elif any(t in _AF_RISK_TAGS for t in tags):
+        verdict = "RISK"
+    elif any(t in _AF_WARN_TAGS for t in tags):
+        verdict = "WARN"
+    else:
+        verdict = "OK"
+
+    if not notes and frames:
+        notes.append("Stable AF tracking across pre-shutter window with no strategy warnings.")
+
+    return {
+        "verdict": verdict,
+        "tags": tags,
+        "notes": notes,
+        "gid_switches_pre_shutter": gid_switches,
+        "policy_override_at_anchor": policy_override_at_anchor,
+        "target_stability": {
+            "gid_switches_pre_shutter": gid_switches,
+            "policy_override_at_anchor": policy_override_at_anchor,
+            "policy_override_frames": policy_override_frames,
+            "anchor_stock_gid": anchor_stock_gid,
+            "anchor_final_gid": anchor_final_gid,
+            "last_gid_switch_dt_ms": last_switch_dt,
+        },
+        "part_stability": part_stability,
+        "tracking_source_mix": tracking_source_mix,
+        "dual_model": dual_model,
+        "pdaf_depth": pdaf_depth,
+    }
+
+
+def session_af_strategy_summary(shots: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Aggregate per-shot af_diagnosis metrics into a session-level AF strategy summary."""
+    verdict_counts: Dict[str, int] = {"OK": 0, "WARN": 0, "RISK": 0, "NO_FRAMES": 0}
+    tag_counts: Dict[str, int] = {}
+    c2_kind_counts: Dict[str, int] = {}
+    shots_analyzed = 0
+    peak_zoom_x = 0.0
+
+    for s in shots:
+        diag = s.get("af_diagnosis")
+        if diag is None:
+            diag = analyze_shot_af_strategy(s)
+        v = diag["verdict"]
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        if v != "NO_FRAMES":
+            shots_analyzed += 1
+        for t in diag["tags"]:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
+        dm = diag["dual_model"]
+        dk = dm["dominant_c2_kind"]
+        if dk and dk != "NONE":
+            c2_kind_counts[dk] = c2_kind_counts.get(dk, 0) + 1
+        if dm["peak_c2_zoom_x"] > peak_zoom_x:
+            peak_zoom_x = dm["peak_c2_zoom_x"]
+
+    return {
+        "shots_analyzed": shots_analyzed,
+        "verdict_counts": verdict_counts,
+        "tag_counts": tag_counts,
+        "c2_kind_counts": c2_kind_counts,
+        "pre_shutter_gid_switch_shots": tag_counts.get("PRE_SHUTTER_GID_SWITCH", 0),
+        "eye_drop_at_shutter_shots": tag_counts.get("EYE_DROP_AT_SHUTTER", 0),
+        "shutter_during_coast_shots": tag_counts.get("SHUTTER_DURING_COAST", 0),
+        "bimodal_bg_risk_shots": tag_counts.get("BIMODAL_BG_RISK", 0),
+        "depth_trimmed_shots": tag_counts.get("B1_DEPTH_DECOY_TRIMMED", 0),
+        "dual_npu_zoom_shots": tag_counts.get("DUAL_NPU_ZOOM_LOCK", 0),
+        "policy_override_shots": tag_counts.get("POLICY_ANTI_HIJACK_HELD", 0),
+        "unfocused_release_shots": tag_counts.get("UNFOCUSED_RELEASE", 0),
+        "peak_c2_zoom_x": round(peak_zoom_x, 2),
+    }
+
+
 def load_replay_dataset(
     target: Path,
     csv_path: Optional[Path] = None,
@@ -1086,6 +1554,11 @@ def load_replay_dataset(
 
     shots.sort(key=lambda s: (s["boot_seq"], s["shot_seq"], s["shot_ts_ms"]))
 
+    # Attach automated per-shot AF strategy diagnosis and compute session summary
+    for s in shots:
+        s["af_diagnosis"] = analyze_shot_af_strategy(s)
+    af_strategy_summary = session_af_strategy_summary(shots)
+
     # Aggregate summary metrics
     flag_counts: Dict[str, int] = {}
     for s in shots:
@@ -1146,6 +1619,7 @@ def load_replay_dataset(
             "integrity_flag_counts": flag_counts,
             "integrity_ok": (chunks_corrupt == 0 and len(all_errors) == 0),
         },
+        "af_strategy_summary": af_strategy_summary,
         "errors": all_errors,
         "warnings": all_warnings,
         "shots": shots,
@@ -1161,6 +1635,7 @@ def summarize_for_diag_decode(target: Path) -> Optional[Dict[str, Any]]:
     summary = dict(ds["summary"])
     summary["present"] = True
     summary["csv_path"] = ds["csv_path"]
+    summary["af_strategy_summary"] = ds["af_strategy_summary"]
     summary["shots_files"] = [
         {
             "name": Path(f["path"]).name if f["path"] else None,
@@ -1189,6 +1664,8 @@ def summarize_for_diag_decode(target: Path) -> Optional[Dict[str, Any]]:
             "reconstructed_frames": s["reconstructed_frame_count"],
             "stored_frames": s["stored_frame_count"],
             "integrity_flags": s["integrity_flag_names"],
+            "af_verdict": s["af_diagnosis"]["verdict"],
+            "af_tags": s["af_diagnosis"]["tags"],
         }
         for s in ds["shots"][:32]
     ]
@@ -1483,6 +1960,16 @@ def format_terminal_table(dataset: Dict[str, Any]) -> str:
                  f"Timeline frames: {sm['total_timeline_frames']} | "
                  f"Burst-reconstructed: {sm['burst_reconstructed_shots']}")
     lines.append(f"[NOTE] {IN_FOCUS_DISCLAIMER}")
+    af_sum = dataset.get("af_strategy_summary")
+    if af_sum and af_sum.get("shots_analyzed", 0) > 0:
+        vc = af_sum.get("verdict_counts", {})
+        tc = af_sum.get("tag_counts", {})
+        tag_str = ", ".join(f"{k}={v}" for k, v in sorted(tc.items())) if tc else "none"
+        lines.append(
+            f"AF Strategy: analyzed={af_sum['shots_analyzed']} "
+            f"(OK={vc.get('OK', 0)}, WARN={vc.get('WARN', 0)}, RISK={vc.get('RISK', 0)}) | "
+            f"peak_c2_zoom={af_sum.get('peak_c2_zoom_x', 0.0):.2f}x | tags: {tag_str}"
+        )
     lines.append("=" * 112)
 
     if dataset["errors"]:
@@ -1592,6 +2079,7 @@ def build_replay_html(
         "input_path": Path(dataset["input_path"]).name,
         "disclaimer": IN_FOCUS_DISCLAIMER,
         "summary": dataset["summary"],
+        "af_strategy_summary": dataset.get("af_strategy_summary") or session_af_strategy_summary(shots),
         "sensor": {"w": SENSOR_FX_W, "h": SENSOR_FX_H, "pdaf_cols": PDAF_GRID_COLS, "pdaf_rows": PDAF_GRID_ROWS},
         "shots": [
             {
@@ -1614,6 +2102,7 @@ def build_replay_html(
                 "reconstructed_frame_count": s["reconstructed_frame_count"],
                 "reconstructed_from_burst": s["reconstructed_from_burst"],
                 "recipe": s["recipe"],
+                "af_diagnosis": s.get("af_diagnosis") or analyze_shot_af_strategy(s),
                 "frames": s["frames"],
                 "photo": photos_map.get(f"{s['boot_seq']}:{s['shot_seq']}")
                 or photos_map.get((s["dcf_stem"] or "").upper()),
@@ -1858,6 +2347,15 @@ button:hover {{ border-color: var(--accent); }}
 .pdaf-bin.near {{ background: #22c55e; }}
 .pdaf-bin.far {{ background: #f97316; }}
 .pdaf-bin.span {{ background: #1e3a5f; }}
+.diag-notes {{
+  margin: 6px 0 0 0;
+  padding-left: 16px;
+  color: var(--text);
+  font-size: 11.5px;
+}}
+.diag-notes li {{
+  margin-bottom: 3px;
+}}
 @media (max-width: 1100px) {{
   .layout {{ grid-template-columns: 1fr; height: auto; }}
   .sidebar {{ max-height: 200px; border-right: none; border-bottom: 1px solid var(--border); }}
@@ -1928,6 +2426,13 @@ button:hover {{ border-color: var(--accent); }}
 
   <aside class="inspector">
     <div class="card">
+      <h3>AF Strategy Diagnosis</h3>
+      <div id="diagPills" class="pills" style="margin-bottom:6px;"></div>
+      <div id="diagKv" class="kv"></div>
+      <ul id="diagNotes" class="diag-notes"></ul>
+    </div>
+
+    <div class="card">
       <h3>Frame Telemetry</h3>
       <div id="srcPills" class="pills"></div>
       <div id="trkPills" class="pills" style="margin-bottom:6px;"></div>
@@ -1941,7 +2446,8 @@ button:hover {{ border-color: var(--accent); }}
     </div>
 
     <div class="card">
-      <h3>VIP / Bird FSM / Core 2</h3>
+      <h3>Dual-Model / VIP / Bird FSM</h3>
+      <div id="b1Pills" class="pills" style="margin-bottom:6px;"></div>
       <div id="b1Kv" class="kv"></div>
     </div>
 
@@ -2402,6 +2908,41 @@ button:hover {{ border-color: var(--accent); }}
 
   function renderInspector(shot, frame) {{
     const rec = shot.recipe;
+    const diag = shot.af_diagnosis || null;
+    const diagNotesEl = document.getElementById("diagNotes");
+    diagNotesEl.textContent = "";
+    if (diag) {{
+      const vCls = diag.verdict === "OK" ? "ok" : (diag.verdict === "WARN" ? "warn" : (diag.verdict === "RISK" ? "err" : ""));
+      const riskSet = new Set(["UNFOCUSED_RELEASE", "BIMODAL_BG_RISK", "SHUTTER_DURING_COAST"]);
+      const warnSet = new Set(["PRE_SHUTTER_GID_SWITCH", "EYE_DROP_AT_SHUTTER", "HIGH_DET_AGE_AT_SHUTTER"]);
+      const okSet = new Set(["DUAL_NPU_ZOOM_LOCK", "B1_DEPTH_DECOY_TRIMMED", "POLICY_ANTI_HIJACK_HELD"]);
+      const dPills = [{{ label: "VERDICT: " + diag.verdict, cls: vCls, tip: "Per-shot AF strategy verdict" }}];
+      for (const t of (diag.tags || [])) {{
+        const cls = riskSet.has(t) ? "err" : (warnSet.has(t) ? "warn" : (okSet.has(t) ? "ok" : "on"));
+        dPills.push({{ label: t, cls: cls, tip: t }});
+      }}
+      setPills("diagPills", dPills);
+      const dm = diag.dual_model || {{}};
+      const ps = diag.part_stability || {{}};
+      const tm = diag.tracking_source_mix || {{}};
+      const pd = diag.pdaf_depth || {{}};
+      setKv("diagKv", [
+        ["GID Switches (-1s)", String(diag.gid_switches_pre_shutter || 0) + (diag.policy_override_at_anchor ? " (Policy Override)" : "")],
+        ["Part / B1 Mut", fmtVal(ps.anchor_part) + " / " + Math.round((ps.b1_mutated_rate || 0) * 100) + "%" + (ps.l4_window_area_ratio != null ? (" (" + ps.l4_window_area_ratio + "x)") : "")],
+        ["Source Mix", "D:" + (tm.DET || 0) + " T:" + (tm.TRK || 0) + " P:" + (tm.PRED || 0) + " C:" + (tm.COAST || 0) + " M:" + (tm.MANUAL || 0)],
+        ["Dual-NPU Peak", (dm.dominant_c2_kind || "NONE") + (dm.peak_c2_zoom_x > 0 ? (" " + dm.peak_c2_zoom_x.toFixed(2) + "x") : "") + (dm.rescue_or_hold_frames > 0 ? (" | R/H:" + dm.rescue_or_hold_frames + "f") : "")],
+        ["PDAF Bimodal", "bimodal:" + (pd.bimodal_frames || 0) + "f / shrunk:" + (pd.depth_shrunk_frames || 0) + "f" + (pd.anchor_bin_gap != null ? (" (t0 gap=" + pd.anchor_bin_gap + ")") : "")],
+      ]);
+      for (const note of (diag.notes || [])) {{
+        const li = document.createElement("li");
+        li.textContent = note;
+        diagNotesEl.appendChild(li);
+      }}
+    }} else {{
+      setPills("diagPills", []);
+      setKv("diagKv", [["Status", "No AF strategy diagnosis"]]);
+    }}
+
     setKv("recipeKv", [
       ["DCF Stem", fmtVal(shot.dcf_stem)],
       ["File ID / dt", shot.file_id + " / " + shot.open_dt_ms + " ms"],
@@ -2422,6 +2963,7 @@ button:hover {{ border-color: var(--accent); }}
     if (!frame) {{
       setPills("srcPills", []);
       setPills("trkPills", []);
+      setPills("b1Pills", []);
       setKv("frameKv", [["Status", "No frames in this shot"]]);
       setKv("pdafKv", [["PDAF Depth", "—"]]);
       setKv("b1Kv", [["VIP / Bird / C2", "—"]]);
@@ -2482,15 +3024,28 @@ button:hover {{ border-color: var(--accent); }}
     }}
 
     if (frame.sources.afx_b1) {{
+      const b1Pills = [];
+      if (frame.c2_kind_name && frame.c2_kind_name !== "NONE") {{
+        const zLbl = frame.c2_zoom && frame.c2_zoom > 0 ? (" " + frame.c2_zoom.toFixed(2) + "x") : "";
+        b1Pills.push({{ label: frame.c2_kind_name + zLbl, cls: "ok", tip: "Active Core 2 dual-model engine & crop zoom" }});
+      }} else {{
+        b1Pills.push({{ label: "C2: NONE", cls: "", tip: "No Core 2 sub-NPU active" }});
+      }}
+      for (const fl of (frame.b1_ext_flag_names || [])) {{
+        const cls = (fl === "RESCUE_OR_HOLD" || fl === "POL_GUARD") ? "warn" : (fl === "C2_ZOOM" || fl === "C2_ACTIVE" || fl === "VIP_LOCKED" || fl === "L5_EYE" ? "on" : "ok");
+        b1Pills.push({{ label: fl, cls: cls, tip: "Z8_DIAG_B1EXT_" + fl }});
+      }}
+      setPills("b1Pills", b1Pills);
       setKv("b1Kv", [
         ["VIP ID / Score", (frame.vip_id >= 0 ? ("VIP #" + frame.vip_id) : "None (-1)") + " / " + fmtVal(frame.vip_score)],
         ["Bird 7-FSM", fmtVal(frame.bird_fsm_name)],
         ["Core 2 Kind", fmtVal(frame.c2_kind_name)],
         ["Core 2 Zoom", fmtVal(frame.c2_zoom, "x")],
         ["Core 2 Conf", fmtVal(frame.c2_conf)],
-        ["B1 Ext Flags", "0x" + frame.b1_ext_flags16.toString(16).toUpperCase().padStart(4, "0")],
+        ["B1 Ext Flags", "0x" + frame.b1_ext_flags16.toString(16).toUpperCase().padStart(4, "0") + (frame.b1_ext_flag_names && frame.b1_ext_flag_names.length ? (" [" + frame.b1_ext_flag_names.join(",") + "]") : "")],
       ]);
     }} else {{
+      setPills("b1Pills", []);
       setKv("b1Kv", [["AFX_B1", "— (AFX_B1 bit=0)"]]);
     }}
   }}
@@ -2672,7 +3227,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     filtered = _filter_shots(dataset["shots"], shot_stem=args.shot, seq=args.seq)
     if args.shot or args.seq is not None:
-        view_dataset = dict(dataset, shots=filtered)
+        view_dataset = dict(
+            dataset,
+            shots=filtered,
+            af_strategy_summary=session_af_strategy_summary(filtered),
+        )
     else:
         view_dataset = dataset
 

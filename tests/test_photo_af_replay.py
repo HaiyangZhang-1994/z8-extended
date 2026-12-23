@@ -781,6 +781,300 @@ def test_shot_idx_csv_and_z8_diag_decode_integration(tmp_path: Path) -> None:
     assert "TRACE_GAP=1" in txt
 
 
+def test_c2_kind_ani_c2_and_b1_ext_flags_all_8_bits() -> None:
+    expected_kinds = {0: "NONE", 1: "BIRD_C2", 2: "FACE_C2", 3: "M1_AUTO", 4: "ANI_C2"}
+    for kind_id, kind_name in expected_kinds.items():
+        raw = pack_trk_frame(100 + kind_id, 1000 + kind_id * 33, c2_kind=kind_id)
+        fr = rep.parse_trk_frame(raw)
+        assert fr["c2_kind"] == kind_id
+        assert fr["c2_kind_name"] == kind_name
+
+    # Verify each of the 8 high-byte Z8_DIAG_B1EXT_* bits individually (including new bits 4..7)
+    bit_names = [
+        (0, "VIP_LOCKED"),
+        (1, "L5_EYE"),
+        (2, "BIRD_ASYM"),
+        (3, "C2_ACTIVE"),
+        (4, "C2_ZOOM"),
+        (5, "RESCUE_OR_HOLD"),
+        (6, "POL_GUARD"),
+        (7, "CVT_ACTIVE"),
+    ]
+    for bit, name in bit_names:
+        flags16 = ((1 << bit) << 8) | 0x005A
+        raw = pack_trk_frame(200 + bit, 2000 + bit * 33, c2_kind=4, b1_ext_flags16=flags16)
+        fr = rep.parse_trk_frame(raw)
+        assert fr["b1_ext_flags16"] == flags16
+        assert fr["b1_ext_flags"] == (1 << bit)
+        assert fr["b1_ext_flag_names"] == [name]
+        assert rep.decode_b1_ext_flags(flags16) == [name]
+
+    # All 8 high-byte bits set simultaneously
+    raw_all = pack_trk_frame(300, 3000, c2_kind=4, b1_ext_flags16=0xFF12)
+    fr_all = rep.parse_trk_frame(raw_all)
+    assert fr_all["c2_kind_name"] == "ANI_C2"
+    assert fr_all["b1_ext_flags"] == 0xFF
+    assert fr_all["b1_ext_flag_names"] == [name for _, name in bit_names]
+
+    # Strict src_valid_mask gating when AFX_B1 is absent
+    raw_no_b1 = pack_trk_frame(
+        301,
+        3033,
+        c2_kind=4,
+        b1_ext_flags16=0xFF12,
+        src_valid_mask=rep.SRC_VALID_L2T1 | rep.SRC_VALID_AFT1,
+    )
+    fr_no_b1 = rep.parse_trk_frame(raw_no_b1)
+    assert fr_no_b1["b1_ext_flags16"] is None
+    assert fr_no_b1["b1_ext_flags"] is None
+    assert fr_no_b1["b1_ext_flag_names"] == []
+
+
+def test_af_strategy_diagnosis_dual_npu_zoom_policy_and_depth_trimmed(tmp_path: Path) -> None:
+    diag_dir = tmp_path / "FWEXT" / "DIAG"
+    diag_dir.mkdir(parents=True)
+
+    ext_hi = (
+        rep.B1_EXT_C2_ACTIVE
+        | rep.B1_EXT_C2_ZOOM
+        | rep.B1_EXT_RESCUE_OR_HOLD
+        | rep.B1_EXT_POL_GUARD
+        | rep.B1_EXT_CVT_ACTIVE
+    )
+    b1_flags16 = (ext_hi << 8) | 0x0007
+    frames_b = []
+    for i in range(6):
+        ts = 20000 - (5 - i) * 100
+        frames_b.append(
+            pack_trk_frame(
+                frame_id=500 + i,
+                uptime_ms=ts,
+                trk_flags=rep.TRK_FLAG_IN_FOCUS | rep.TRK_FLAG_B1_MUTATED | rep.TRK_FLAG_DEPTH_SHRUNK,
+                subj_mode=3,  # ANIMAL
+                stock_gid=5,
+                final_gid=12,
+                stock_part=1,
+                final_part=2,  # EYE
+                pre=(192, 128, 80, 60),
+                post=(192, 128, 40, 30),
+                l4=(4128, 2752, 860, 645),
+                near_bin=7,
+                far_bin=16,
+                bin_gap=9,
+                pos_src_mode=1 if i < 2 else 0,
+                c2_kind=4,  # ANI_C2
+                c2_zoom_q8=512 if i >= 2 else 256,  # 2.00x peak
+                c2_conf=890,
+                b1_ext_flags16=b1_flags16,
+            )
+        )
+
+    ch = pack_chunk(1, 1, 20000, 505, 18500, 20500, "DSC_7001", frames_b, subj_mode=3)
+    (diag_dir / "SHOTS_00.BIN").write_bytes(pack_file_hdr(0, 1) + ch)
+
+    ds = rep.load_replay_dataset(diag_dir)
+    shot = ds["shots"][0]
+    diag = shot["af_diagnosis"]
+
+    assert diag["verdict"] == "OK"
+    assert diag["gid_switches_pre_shutter"] == 0
+    assert diag["policy_override_at_anchor"] is True
+    assert "DUAL_NPU_ZOOM_LOCK" in diag["tags"]
+    assert "B1_DEPTH_DECOY_TRIMMED" in diag["tags"]
+    assert "POLICY_ANTI_HIJACK_HELD" in diag["tags"]
+    assert "BIMODAL_BG_RISK" not in diag["tags"]
+
+    dm = diag["dual_model"]
+    assert dm["dominant_c2_kind"] == "ANI_C2"
+    assert dm["c2_active_frames"] == 6
+    assert dm["c2_zoom_frames"] == 6
+    assert dm["peak_c2_zoom_x"] == 2.0
+    assert dm["mean_c2_conf"] == 890.0
+    assert dm["anchor_c2_conf"] == 890
+    assert dm["rescue_or_hold_frames"] == 6
+    assert dm["pol_guard_frames"] == 6
+    assert dm["cvt_active_frames"] == 6
+
+    ps = diag["part_stability"]
+    assert ps["eye_drop_at_shutter"] is False
+    assert ps["b1_mutated_rate"] == 1.0
+    assert ps["l4_window_area_ratio"] is not None and ps["l4_window_area_ratio"] < 0.5
+
+    pd = diag["pdaf_depth"]
+    assert pd["bimodal_frames"] == 6
+    assert pd["depth_shrunk_frames"] == 6
+    assert pd["bimodal_bg_risk"] is False
+
+
+def test_af_strategy_diagnosis_gid_switch_and_eye_drop(tmp_path: Path) -> None:
+    diag_dir = tmp_path / "FWEXT" / "DIAG"
+    diag_dir.mkdir(parents=True)
+
+    frames_b = [
+        pack_trk_frame(600, 29200, stock_gid=10, final_gid=10, final_part=7, bin_gap=1),  # BIRD_EYE
+        pack_trk_frame(601, 29500, stock_gid=12, final_gid=12, final_part=7, bin_gap=1),  # switch #1
+        pack_trk_frame(602, 29800, stock_gid=15, final_gid=15, final_part=7, bin_gap=1),  # switch #2
+        pack_trk_frame(603, 30000, stock_gid=15, final_gid=15, final_part=5, bin_gap=1),  # dropped to BIRD_BODY
+    ]
+    ch = pack_chunk(1, 1, 30000, 603, 28500, 30500, "DSC_7002", frames_b)
+    (diag_dir / "SHOTS_00.BIN").write_bytes(pack_file_hdr(0, 1) + ch)
+
+    ds = rep.load_replay_dataset(diag_dir)
+    diag = ds["shots"][0]["af_diagnosis"]
+
+    assert diag["verdict"] == "WARN"
+    assert diag["gid_switches_pre_shutter"] == 2
+    assert diag["target_stability"]["last_gid_switch_dt_ms"] == -200
+    assert diag["part_stability"]["pre_eye_frames"] == 3
+    assert diag["part_stability"]["eye_drop_at_shutter"] is True
+    assert diag["part_stability"]["anchor_part"] == "BIRD_BODY"
+    assert "PRE_SHUTTER_GID_SWITCH" in diag["tags"]
+    assert "EYE_DROP_AT_SHUTTER" in diag["tags"]
+
+
+def test_af_strategy_diagnosis_coast_bimodal_bg_risk_and_unfocused(tmp_path: Path) -> None:
+    diag_dir = tmp_path / "FWEXT" / "DIAG"
+    diag_dir.mkdir(parents=True)
+
+    frames_b = [
+        pack_trk_frame(
+            700,
+            39600,
+            trk_flags=rep.TRK_FLAG_IN_FOCUS,
+            pos_src_mode=1,
+            det_age=0,
+            bin_gap=2,
+            c2_kind=0,
+            c2_zoom_q8=0,
+            c2_conf=0,
+            b1_ext_flags16=0,
+        ),
+        pack_trk_frame(
+            701,
+            39800,
+            trk_flags=rep.TRK_FLAG_COAST,
+            pos_src_mode=2,
+            det_age=5,
+            bin_gap=5,
+            c2_kind=0,
+            c2_zoom_q8=0,
+            c2_conf=0,
+            b1_ext_flags16=0,
+        ),
+        pack_trk_frame(
+            702,
+            40000,
+            trk_flags=rep.TRK_FLAG_COAST,  # not IN_FOCUS, not DEPTH_SHRUNK
+            pos_src_mode=2,
+            det_age=8,
+            near_bin=4,
+            far_bin=10,
+            bin_gap=6,
+            c2_kind=0,
+            c2_zoom_q8=0,
+            c2_conf=0,
+            b1_ext_flags16=0,
+        ),
+    ]
+    ch = pack_chunk(1, 1, 40000, 702, 38500, 40500, "DSC_7003", frames_b, shutter_flags=0x06)
+    (diag_dir / "SHOTS_00.BIN").write_bytes(pack_file_hdr(0, 1) + ch)
+
+    ds = rep.load_replay_dataset(diag_dir)
+    diag = ds["shots"][0]["af_diagnosis"]
+
+    assert diag["verdict"] == "RISK"
+    assert diag["tracking_source_mix"]["DET"] == 1
+    assert diag["tracking_source_mix"]["COAST"] == 2
+    assert diag["tracking_source_mix"]["shutter_during_coast"] is True
+    assert diag["tracking_source_mix"]["shutter_high_det_age"] is True
+    assert diag["tracking_source_mix"]["anchor_det_age"] == 8
+    assert diag["pdaf_depth"]["bimodal_frames"] == 2
+    assert diag["pdaf_depth"]["depth_shrunk_frames"] == 0
+    assert diag["pdaf_depth"]["bimodal_bg_risk"] is True
+    assert "SHUTTER_DURING_COAST" in diag["tags"]
+    assert "BIMODAL_BG_RISK" in diag["tags"]
+    assert "UNFOCUSED_RELEASE" in diag["tags"]
+
+
+def test_session_af_strategy_summary_and_html_inspector_rendering(tmp_path: Path) -> None:
+    diag_dir = tmp_path / "FWEXT" / "DIAG"
+    diag_dir.mkdir(parents=True)
+
+    f_ok = pack_trk_frame(
+        800,
+        50000,
+        trk_flags=rep.TRK_FLAG_IN_FOCUS | rep.TRK_FLAG_DEPTH_SHRUNK,
+        stock_gid=1,
+        final_gid=2,
+        bin_gap=5,
+        c2_kind=4,  # ANI_C2
+        c2_zoom_q8=640,  # 2.50x
+        c2_conf=910,
+        b1_ext_flags16=((rep.B1_EXT_C2_ACTIVE | rep.B1_EXT_C2_ZOOM | rep.B1_EXT_POL_GUARD) << 8),
+    )
+    f_risk = pack_trk_frame(
+        900,
+        60000,
+        trk_flags=rep.TRK_FLAG_COAST,
+        stock_gid=3,
+        final_gid=3,
+        det_age=7,
+        bin_gap=7,
+        c2_kind=0,
+        c2_zoom_q8=0,
+        c2_conf=0,
+        b1_ext_flags16=0,
+    )
+    c1 = pack_chunk(1, 1, 50000, 800, 48500, 50500, "DSC_8001", [f_ok])
+    c2 = pack_chunk(2, 1, 60000, 900, 58500, 60500, "DSC_8002", [f_risk], shutter_flags=0x06)
+    (diag_dir / "SHOTS_00.BIN").write_bytes(pack_file_hdr(0, 1) + c1 + c2)
+
+    ds = rep.load_replay_dataset(diag_dir)
+    af_sum = ds["af_strategy_summary"]
+    assert af_sum["shots_analyzed"] == 2
+    assert af_sum["verdict_counts"]["OK"] == 1
+    assert af_sum["verdict_counts"]["RISK"] == 1
+    assert af_sum["c2_kind_counts"]["ANI_C2"] == 1
+    assert af_sum["dual_npu_zoom_shots"] == 1
+    assert af_sum["depth_trimmed_shots"] == 1
+    assert af_sum["policy_override_shots"] == 1
+    assert af_sum["bimodal_bg_risk_shots"] == 1
+    assert af_sum["shutter_during_coast_shots"] == 1
+    assert af_sum["unfocused_release_shots"] == 1
+    assert af_sum["peak_c2_zoom_x"] == 2.5
+
+    # Verify summarize_for_diag_decode exposes af_strategy_summary cleanly
+    dec_sum = rep.summarize_for_diag_decode(diag_dir)
+    assert dec_sum is not None
+    assert dec_sum["af_strategy_summary"]["shots_analyzed"] == 2
+    assert dec_sum["af_strategy_summary"]["peak_c2_zoom_x"] == 2.5
+    assert dec_sum["shots_preview"][0]["af_verdict"] == "OK"
+    assert "DUAL_NPU_ZOOM_LOCK" in dec_sum["shots_preview"][0]["af_tags"]
+    assert dec_sum["shots_preview"][1]["af_verdict"] == "RISK"
+
+    # Verify HTML5 player rendering (0 external URLs + diagnosis panel + dual-model pills)
+    html_text = rep.build_replay_html(ds)
+    assert "http://" not in html_text
+    assert "https://" not in html_text
+    assert "AF Strategy Diagnosis" in html_text
+    assert "Dual-Model / VIP / Bird FSM" in html_text
+    assert 'id="diagPills"' in html_text
+    assert 'id="diagNotes"' in html_text
+    assert 'id="b1Pills"' in html_text
+
+    m = re.search(
+        r'<script id="replay-data" type="application/json">(.*?)</script>',
+        html_text,
+        flags=re.DOTALL,
+    )
+    assert m is not None
+    embedded = json.loads(m.group(1))
+    assert embedded["af_strategy_summary"]["c2_kind_counts"]["ANI_C2"] == 1
+    assert embedded["shots"][0]["af_diagnosis"]["verdict"] == "OK"
+    assert "POL_GUARD" in embedded["shots"][0]["frames"][0]["b1_ext_flag_names"]
+    assert embedded["shots"][1]["af_diagnosis"]["verdict"] == "RISK"
+
+
 def test_license_headers_and_zero_personal_paths() -> None:
     forbidden_mac = "/" + "Users/"
     forbidden_lin = "/" + "home/"

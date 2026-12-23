@@ -1,8 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "native_capture.h"
 #include <stddef.h>
+#ifdef LIVE_HOST_TEST
 #include <string.h>
-#include "runtime.h"
+#endif
+#include "../runtime.h"
+#ifndef LIVE_HOST_TEST
+#include "../../../../core/layer0/v71r7_lut_abi.h"
+#endif
 #define FN(a,t) ((t)(uintptr_t)(a))
 static uint32_t read32(uintptr_t address){return *(volatile uint32_t *)address;}
 int la_native_geometry(struct la_native_geometry *g) {return la_native_geometry_k(g,1);}
@@ -86,64 +91,36 @@ void la_native_yield(void) {FN(UINT64_C(0x40187b00),int32_t (*)(uint32_t))(0);}
 #endif
 static uintptr_t norm(uintptr_t a){return a>=UINT64_C(0xc00000000)?a-UINT64_C(0x400000000):a;}
 static int snapshot_pick_c(struct la_capture *c,int record,uint64_t generation, uintptr_t *y, uintptr_t *uv) {
-    uint64_t s[33]={0};
-    struct live_runtime *r=(struct live_runtime *)((uint8_t *)c-offsetof(struct live_runtime,capture));
-    struct live_stream *st=&r->stream;uint32_t mode=st->tune.picker;unsigned ch=r->lv_channel<=3?r->lv_channel:1u;
-    FN(UINT64_C(0x40c269cc),void (*)(uintptr_t,void *))(0x15431000,s);
-    if(record){uint32_t i=st->snap_head++%16u;st->snap[i].gen=generation;st->snap[i].s1=s[1];st->snap[i].s2=s[2];st->snap[i].s3=s[3];
-     st->snap[i].s4=s[4];st->snap[i].s11=s[11];st->snap[i].s20=s[20];st->snap[i].s27=s[27];
-     for(unsigned k=0;k<4;k++)r->lv_snap[k]=s[3+k];
-     if(ch!=r->lv_pad){st->diag.nbufs=0;st->trans_n=0;st->last_y=0;st->last_gen=0;st->last_kept_y=0;st->log_pad=0;st->preview_pad=0;r->lv_pad=ch;} /* v17: new channel, new buffers */
-     uintptr_t cur=norm(s[3+ch]);
-     /* v12/v67: pool membership comes from the snapshot word itself. On 8-slot saturation
-      * reset cleanly so a silent pool switch never wedges nbufs at 8. */
-     if(cur){
-      unsigned k;for(k=0;k<st->diag.nbufs&&st->diag.bufs[k]!=cur;k++){}
-      if(k==st->diag.nbufs){
-       if(st->diag.nbufs>=8u){st->diag.nbufs=0;st->trans_n=0;st->last_y=0;}
-       st->diag.bufs[st->diag.nbufs++]=cur;
-      }
-     }
-     if(cur&&st->last_y&&generation==st->last_gen+1u&&cur!=st->last_y){
-      unsigned k;
-      for(k=0;k<st->trans_n&&st->trans[k].to!=cur;k++){}
-      if(k<8u){st->trans[k].from=st->last_y;st->trans[k].to=cur;if(k==st->trans_n)st->trans_n++;}
-     }
-     st->last_y=cur;st->last_gen=generation;}
-#if LA_PICKER == 0
-    if(mode==1){*y=s[20];*uv=s[27];}
-    else{*y=s[3+ch];*uv=s[10+ch];} /* C0+a0/a8 (channel 1); v14: channel ch */
-    if(mode==2||mode==3){
-     uintptr_t cur=norm(*y),d=norm(*uv)-cur,prev=0;
-     for(unsigned k=0;k<st->trans_n;k++)
-      if(st->trans[k].to==cur){prev=st->trans[k].from;break;}
-     if(!prev&&mode==3){
-      uintptr_t best=0,mx=0;
-      for(unsigned k=0;k<st->diag.nbufs;k++){
-       uintptr_t b=st->diag.bufs[k];
-       if(b>mx)mx=b;
-       if(b<cur&&b>best)best=b;
-      }
-      prev=best?best:(mx&&mx!=cur?mx:0);
-     }
-     if(prev){*y=prev;*uv=prev+d;if(record)st->picked_prev++;}else if(record)st->picked_fallback++;
-    }
-#elif LA_PICKER == 1
-    *y=s[20];*uv=s[27]; /* C0+120/128 */
-#elif LA_PICKER == 2
-    uintptr_t bank=read32(0x15431008)&1;
-    uintptr_t row=(generation-1)&3; /* submitted-row timing remains a guess */
-    uintptr_t a=0x15431230+bank*0x200+row*0x80;
-    *y=read32(a)|((uint64_t)(read32(a+4)&15)<<32);
-    *uv=read32(a+8)|((uint64_t)(read32(a+12)&15)<<32);
+#ifdef LIVE_HOST_TEST
+    (void)c;(void)record;(void)generation;(void)y;(void)uv;
+    return 0;
 #else
-#error unsupported LA_PICKER
-#endif
-    if(*y>=UINT64_C(0xc00000000)) *y-=UINT64_C(0x400000000);
-    if(*uv>=UINT64_C(0xc00000000)) *uv-=UINT64_C(0x400000000);
-    /* v17: work RAM, or the image banks (channel 2 buffers) */
+    /* Zero-MMIO completed Pool 0 tap reader: replaces dead stock debug helper 0x40C269CC
+     * (which wrote *(u32*)0x1543101C = 1 into live C0 DMA hardware without C0's mutex). */
+    const V71r7Pool0Tap *tap=v71r7_pool0_tap();
+    if(__atomic_load_n(&tap->magic,__ATOMIC_ACQUIRE)!=V71R7_POOL0_TAP_MAGIC)return 0;
+    uint64_t head=__atomic_load_n(&tap->head_seq,__ATOMIC_ACQUIRE);
+    if(!head)return 0;
+    const V71r7Pool0TapSlot *sl=&tap->slots[(head-1ULL)&(V71R7_POOL0_TAP_SLOTS-1u)];
+    uint64_t s1=__atomic_load_n(&sl->seq,__ATOMIC_ACQUIRE);
+    if(s1!=head)return 0;
+    uintptr_t yn=(uintptr_t)__atomic_load_n(&sl->y_norm,__ATOMIC_RELAXED);
+    uintptr_t un=(uintptr_t)__atomic_load_n(&sl->uv_norm,__ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if(__atomic_load_n(&sl->seq,__ATOMIC_ACQUIRE)!=s1)return 0;
+    yn=norm(yn);un=norm(un);
+    if(record && c){
+     struct live_runtime *r=(struct live_runtime *)((uint8_t *)c-offsetof(struct live_runtime,capture));
+     struct live_stream *st=&r->stream;
+     uint32_t i=st->snap_head++%16u;
+     st->snap[i].gen=generation;st->snap[i].s4=yn;st->snap[i].s11=un;
+     r->lv_snap[1]=yn;
+     st->last_y=yn;st->last_gen=generation;
+    }
+    *y=yn;*uv=un;
     #define LA_RAM(a) (((a)>=UINT64_C(0xa00000000)&&(a)<UINT64_C(0xa40000000))||((a)>=UINT64_C(0x840000000)&&(a)<UINT64_C(0x8fff47400)))
     return LA_RAM(*y) && LA_RAM(*uv);
+#endif
 }
 int la_best_begin(void *ctx,uint64_t generation,uint64_t timestamp,struct la_source *s) {
 #if LA_STRICT_LEASE
@@ -200,58 +177,92 @@ struct live_flip_obs *la_stream_flip_obs(struct live_stream *s) {
 }
 LIVE_V70_NC_SEC
 void la_native_observe_flip(struct la_capture *c,struct live_stream *s,uint64_t now,uint64_t (*clock_us)(void)) {
-#if LA_STRICT_LEASE
+#if LA_STRICT_LEASE || defined(LIVE_HOST_TEST)
  (void)c;(void)s;(void)now;(void)clock_us;return;
 #else
+ (void)clock_us;
  if(!c || !s)return;
  struct live_runtime *r=(struct live_runtime *)((uint8_t *)c-offsetof(struct live_runtime,capture));
  struct live_flip_obs *obs=&r->flip_obs;
- uint64_t seq=__atomic_load_n(&c->irq_seq,__ATOMIC_ACQUIRE);
- uint64_t stamp=__atomic_load_n(&c->irq_timestamp,__ATOMIC_ACQUIRE);
- if(!seq || (seq&1u) || seq!=__atomic_load_n(&c->irq_seq,__ATOMIC_ACQUIRE))return;
- if(!live_flip_obs_should_poll(obs,seq,now)){
-  if(obs->obs_pending_flip && now>=obs->obs_pending_since &&
-     now-obs->obs_pending_since>LIVE_FLIP_PENDING_MAX_US)
-   obs->obs_pending_flip=0u;
-  return;
- }
+ /* Consume completed Pool 0 NV12 frames directly from 0x40E9A540's lock-free V71r7Pool0Tap
+  * ('P0TP' @ 0xA11640080): ZERO calls to 0x40C269CC, ZERO *(u32*)0x1543101C = 1 MMIO pokes
+  * into live C0 DMA hardware, and ZERO 1000 us pending-flip MMIO polling storms! */
+ const V71r7Pool0Tap *tap=v71r7_pool0_tap();
+ if(__atomic_load_n(&tap->magic,__ATOMIC_ACQUIRE)!=V71R7_POOL0_TAP_MAGIC)return;
+ uint64_t head=__atomic_load_n(&tap->head_seq,__ATOMIC_ACQUIRE);
+ if(!head)return;
+
+ uint64_t irq_seq=__atomic_load_n(&c->irq_seq,__ATOMIC_ACQUIRE);
+ uint64_t irq_stamp=__atomic_load_n(&c->irq_timestamp,__ATOMIC_ACQUIRE);
  unsigned ch=r->lv_channel<=3u?r->lv_channel:1u;
- if(ch!=r->lv_pad){
+ uint32_t rt_ep=__atomic_load_n(&tap->route_epoch,__ATOMIC_ACQUIRE);
+ if(ch!=r->lv_pad || rt_ep!=r->tap_route_epoch){
   s->diag.nbufs=0;s->trans_n=0;s->last_y=0;s->last_gen=0;
   s->last_kept_y=0;s->log_pad=0;s->preview_pad=0;
   live_flip_obs_reset(obs);
   r->lv_pad=ch;
+  r->tap_route_epoch=rt_ep;
+  r->tap_obs_seq=(head>1ULL)?(head-1ULL):0ULL;
+ }else if(obs->flip_seq_head==0u && obs->ring_count==0u && r->tap_obs_seq!=head){
+  /* Stream / picker reset since last poll: resync to newest completed frame. */
+  r->tap_obs_seq=(head>1ULL)?(head-1ULL):0ULL;
  }
- struct la_native_geometry g;
- if(!la_native_geometry_k(&g,ch)){
-  obs->obs_seq=seq;obs->last_poll_us=now;obs->obs_pending_flip=0u;
+
+ obs->obs_pending_flip=0u;
+ if(head<=r->tap_obs_seq){
+  if(!(irq_seq&1u))obs->obs_seq=irq_seq;
   return;
  }
- uint64_t snap[33]={0};
- uint64_t t0=clock_us?clock_us():0u;
- FN(UINT64_C(0x40c269cc),void (*)(uintptr_t,void *))(0x15431000,snap);
- if(clock_us){
-  uint64_t dt_snap=clock_us()-t0;
-  s->diag.last_lease_us=dt_snap;
-  if(dt_snap>s->diag.max_lease_us)s->diag.max_lease_us=dt_snap;
+
+ uint64_t prev_tap=r->tap_obs_seq;
+ uint64_t first=(head-prev_tap>V71R7_POOL0_TAP_SLOTS)?(head-(V71R7_POOL0_TAP_SLOTS-1u)):(prev_tap+1ULL);
+ if(prev_tap && first>prev_tap+1ULL){
+  uint64_t skipped=first-(prev_tap+1ULL);
+  c->dropped+=skipped;
+  s->backlog_dropped+=skipped;
  }
- if(seq!=obs->obs_seq){
-  uint32_t i=s->snap_head++%16u;
-  s->snap[i].gen=seq>>1;s->snap[i].s1=snap[1];s->snap[i].s2=snap[2];s->snap[i].s3=snap[3];
-  s->snap[i].s4=snap[4];s->snap[i].s11=snap[11];s->snap[i].s20=snap[20];s->snap[i].s27=snap[27];
- }
- for(unsigned k=0;k<4u;k++)r->lv_snap[k]=snap[3u+k];
- uintptr_t cur_y,cur_uv;
- if(s->tune.picker==1u){cur_y=norm(snap[20]);cur_uv=norm(snap[27]);}
- else{cur_y=norm(snap[3u+ch]);cur_uv=norm(snap[10u+ch]);}
- size_t yn=(size_t)g.y_stride*g.height,un=(size_t)g.uv_stride*(g.height/2u);
- if(!la_ram_span(cur_y,yn) || !la_ram_span(cur_uv,un)){
-  obs->obs_seq=seq;obs->last_poll_us=now;obs->obs_pending_flip=0u;
-  s->diag.lease_fail++;
-  return;
- }
+
  uint32_t epoch=__atomic_load_n(&c->cancel_epoch,__ATOMIC_ACQUIRE);
- live_flip_obs_ingest_snapshot(c,s,obs,seq,stamp,now,epoch,
-                               cur_y,cur_uv,g.width,g.height,g.y_stride,g.uv_stride);
+ V71r7PvTelem *pv=v71r7_pv_telem();
+ uint64_t last_ingested=prev_tap;
+ for(uint64_t q=first;q<=head;++q){
+  const V71r7Pool0TapSlot *sl=&tap->slots[(q-1ULL)&(V71R7_POOL0_TAP_SLOTS-1u)];
+  uint64_t s1=__atomic_load_n(&sl->seq,__ATOMIC_ACQUIRE);
+  if(s1!=q)continue;
+  uintptr_t cur_y=norm((uintptr_t)__atomic_load_n(&sl->y_norm,__ATOMIC_RELAXED));
+  uintptr_t cur_uv=norm((uintptr_t)__atomic_load_n(&sl->uv_norm,__ATOMIC_RELAXED));
+  uint64_t enq_us=__atomic_load_n(&sl->enq_us,__ATOMIC_RELAXED);
+  uint32_t w=__atomic_load_n(&sl->width,__ATOMIC_RELAXED);
+  uint32_t h=__atomic_load_n(&sl->height,__ATOMIC_RELAXED);
+  uint32_t ys=__atomic_load_n(&sl->y_stride,__ATOMIC_RELAXED);
+  uint32_t uvs=__atomic_load_n(&sl->uv_stride,__ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if(__atomic_load_n(&sl->seq,__ATOMIC_ACQUIRE)!=q)continue;
+
+  size_t yn=(size_t)ys*h,un=(size_t)uvs*(h/2u);
+  if(!w || !h || ((w|h|ys|uvs)&1u) || ys<w || uvs<w ||
+     !la_ram_span(cur_y,yn) || !la_ram_span(cur_uv,un)){
+   s->diag.lease_fail++;
+   last_ingested=q;
+   continue;
+  }
+  uint64_t flip_ts=(enq_us && enq_us<=now && (now-enq_us)<UINT64_C(100000))
+                    ? enq_us
+                    : ((irq_stamp && irq_stamp<=now && (now-irq_stamp)<UINT64_C(40000)) ? irq_stamp : now);
+  uint32_t si=s->snap_head++%16u;
+  s->snap[si].gen=q;s->snap[si].s4=cur_y;s->snap[si].s11=cur_uv;
+  r->lv_snap[1]=cur_y;
+  live_flip_obs_ingest_completed(c,s,obs,q,last_ingested,flip_ts,now,epoch,
+                                 cur_y,cur_uv,w,h,ys,uvs);
+  __atomic_fetch_add(&pv->lp_tap_frames,1U,__ATOMIC_RELAXED);
+  last_ingested=q;
+ }
+ r->tap_obs_seq=head;
+ if(!(irq_seq&1u)){
+  obs->obs_seq=irq_seq;
+  c->last_generation=irq_seq;
+ }
+ obs->last_poll_us=now;
+ obs->last_irq_stamp=irq_stamp;
 #endif
 }

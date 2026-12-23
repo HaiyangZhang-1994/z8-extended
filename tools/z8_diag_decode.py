@@ -124,6 +124,10 @@ EV_STALL_PB_DECODE = 0x0214
 EV_STALL_CORE2 = 0x0215
 EV_STALL_CPU2 = 0x0216
 EV_PREV_CRASH_BOOT = 0x0217
+EV_PV_SCAN_OVERLAP = 0x0220
+EV_PV_L0_TEAR_DROP = 0x0221
+EV_PV_LIVE_TORN = 0x0222
+EV_AF_DUAL_ERR = 0x0223
 
 EV_WARN = 0x0301
 EV_MANUAL_EXPORT = 0x0302
@@ -183,6 +187,10 @@ EVENT_NAMES: Dict[int, str] = {
     EV_STALL_CORE2: "STALL_CORE2",
     EV_STALL_CPU2: "STALL_CPU2",
     EV_PREV_CRASH_BOOT: "PREV_CRASH_BOOT",
+    EV_PV_SCAN_OVERLAP: "PV_SCAN_OVERLAP",
+    EV_PV_L0_TEAR_DROP: "PV_L0_TEAR_DROP",
+    EV_PV_LIVE_TORN: "PV_LIVE_TORN",
+    EV_AF_DUAL_ERR: "AF_DUAL_ERR",
     EV_WARN: "WARN",
     EV_MANUAL_EXPORT: "MANUAL_EXPORT",
     EV_IO_ERR: "IO_ERR",
@@ -645,6 +653,25 @@ FX_EVENT_NAMES: Dict[int, str] = {
     22: "POWER_CANCEL",
     23: "L0_WYSIWYG",
     24: "BOOT",
+    25: "PV_TEAR_GUARD",
+}
+
+PV_ANOM_KIND_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "STOCK_SCAN_WRAP (C0 6槽DMA环追尾覆盖正在扫屏的DISP_CACHE_DESC)",
+    2: "MID_VSYNC_FLIP (同一VSync周期内Layer0双翻页造成上下半屏不同步)",
+    3: "ISP_GAP_40MS (APPLV入队调度停顿>=40ms, 触发120Hz环回与预览果冻跳帧)",
+    4: "L0_COPY_TEAR (Layer0 16带源拷贝首尾校验捕获撕裂并丢弃)",
+    5: "L0_LAG0_TEAR (Layer0 lag=0出帧二次抽检捕获覆盖并丢弃)",
+    6: "LP_POOL_WRAP (LivePhoto P0TP检测到Pool0推进>=5帧环回并丢弃)",
+    7: "LP_ROW_TEAR (LivePhoto 16行哈希捕获DMA撕裂并丢弃)",
+}
+
+PV_C2_MODEL_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "M1U384",
+    2: "M1U480",
+    3: "EXT_MODEL_3",
 }
 
 FX_HB_SLOT_NAMES: List[str] = [
@@ -698,6 +725,99 @@ BHAF_FSM_NAMES: Dict[int, str] = {
     6: "LOCAL_RESEARCH",
 }
 
+AFDM_C2_MODEL_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "M1U384/480",
+    2: "BIRD_C2",
+    3: "FACE_C2",
+    4: "ANI_C2",
+}
+
+AFDM_HANDOFF_OWNER_NAMES: Dict[int, str] = {
+    0: "IDLE",
+    1: "STOCK_ASYNC",
+    2: "ACTIVE_WORKER",
+}
+
+AFDM_M1_LERR_NAMES: Dict[int, str] = {
+    0: "OK",
+    1: "SAFE_FLAG",
+    2: "ABSENT",
+    3: "BAD_POOL",
+    4: "NO_BOUNCE",
+    5: "READ_IO",
+    6: "BAD_HDR",
+    7: "HDR_CRC",
+    8: "PAYLOAD_CRC",
+    9: "REG_MAGIC",
+    10: "IOMMU",
+    11: "DIAG_OFF",
+    12: "BAD_REQ",
+    13: "BAD_IMG_IOMMU",
+    14: "BAD_RESP",
+    15: "BUSY_SKIP",
+    16: "STALE_SEQ",
+    17: "MODE_MISMATCH",
+    18: "RESTORE_FAIL",
+}
+
+AFDM_ROUTEB_STATE_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "COMMITTED",
+    2: "REJECTED",
+    3: "SKIPPED",
+}
+
+AFDM_AC2Z_TRIG_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "PATROL_1X",
+    2: "NO_EYE_ZOOM",
+    3: "TINY_HEAD",
+    4: "COAST_RESCUE",
+}
+
+AFDM_PRESENT_BITS: List[Tuple[int, str]] = [
+    (1 << 0, "ASY1"),
+    (1 << 1, "M1B1"),
+    (1 << 2, "AHD1"),
+    (1 << 3, "FC2Z"),
+    (1 << 4, "AC2Z"),
+    (1 << 5, "ZRB1"),
+]
+
+AFST_PRESENT_BITS: List[Tuple[int, str]] = [
+    (1 << 0, "ZSP1"),
+    (1 << 1, "CVT1"),
+    (1 << 2, "B1L4"),
+    (1 << 3, "OSB1"),
+    (1 << 4, "PLN1"),
+]
+
+AFST_POLICY_PROFILE_NAMES: Dict[int, str] = {
+    0: "STOCK",
+    1: "BIRD_ANIMAL",
+    2: "PEOPLE",
+    3: "VEHICLE",
+    4: "FOREGROUND",
+}
+
+AFST_PLN_REF_KIND_NAMES: Dict[int, str] = {
+    0: "NONE",
+    1: "NOSE",
+    2: "WHOLE",
+}
+
+AFST_CVT_SUBJ_NAMES: Dict[int, str] = {
+    0: "OFF",
+    1: "AUTO",
+    2: "PEOPLE",
+    3: "ANIMAL",
+    4: "VEHICLE",
+    5: "BIRDS",
+    6: "AIRPLANES",
+    7: "TRAINS",
+}
+
 TLV_WHITELIST: Dict[int, str] = {
     0x314C5343: "CSL1",
     0x59425453: "STBY",
@@ -722,6 +842,9 @@ TLV_WHITELIST: Dict[int, str] = {
     0x43445242: "BRDC",
     0x53524350: "PCRS",
     0x50524850: "PHRP",
+    0x52545650: "PVTR",
+    0x4D444641: "AFDM",
+    0x54534641: "AFST",
 }
 
 FORBIDDEN_PRIVACY_MARKERS: List[Tuple[bytes, str]] = [
@@ -791,6 +914,11 @@ def u32_to_ascii(val: int, fallback: str = "0000") -> str:
     if all(0x20 <= b <= 0x7E for b in raw):
         return raw.decode("ascii")
     return fallback
+
+
+def s8(val: int) -> int:
+    v = val & 0xFF
+    return v - 0x100 if v >= 0x80 else v
 
 
 def s16(val: int) -> int:
@@ -1342,6 +1470,32 @@ def decode_stall_evb_detail(ev_id: int, raw: bytes, dlen: int) -> Dict[str, Any]
     return {}
 
 
+def decode_pvtr_state_pack(pack: int) -> Dict[str, Any]:
+    route = pack & 0xF
+    route_name = "LCD" if route == 0 else ("EVF" if route == 3 else f"ROUTE_{route}")
+    c2_fp = (pack >> 24) & 0xFF
+    c2_model = c2_fp & 0x3
+    fp_mode = (c2_fp >> 2) & 0x3
+    return {
+        "raw": f"0x{pack:08X}",
+        "route": route,
+        "route_name": route_name,
+        "layer0_active": bool((pack >> 4) & 1),
+        "lut_active": bool((pack >> 5) & 1),
+        "livephoto_active": bool((pack >> 6) & 1),
+        "isp_120hz": bool((pack >> 7) & 1),
+        "hdf_level": (pack >> 8) & 0xFF,
+        "grain_level": (pack >> 16) & 0xFF,
+        "c2_active_model": c2_model,
+        "c2_active_model_name": PV_C2_MODEL_NAMES.get(c2_model, f"MODEL_{c2_model}"),
+        "fp_mode": fp_mode,
+        "c2_ho_busy": bool((c2_fp >> 4) & 1),
+        "c2_ho_defers_nonzero": bool((c2_fp >> 5) & 1),
+        "fp_pool_lock_skips_nonzero": bool((c2_fp >> 6) & 1),
+        "c2_tear_skips_nonzero": bool((c2_fp >> 7) & 1),
+    }
+
+
 def format_eva_summary(ev: Dict[str, Any]) -> str:
     eid = ev["id"]
     arg16 = ev["arg16"]
@@ -1433,6 +1587,28 @@ def format_eva_summary(ev: Dict[str, Any]) -> str:
         EV_STALL_HDA1, EV_STALL_PB_DECODE, EV_STALL_CORE2,
     ):
         return f"zero progress stall: prog={a} aux_lo={b} aux_hi={c}"
+    if eid in (EV_PV_SCAN_OVERLAP, EV_PV_L0_TEAR_DROP, EV_PV_LIVE_TORN):
+        st = decode_pvtr_state_pack(c)
+        anom = PV_ANOM_KIND_NAMES.get(arg16, f"ANOM_{arg16}").split(" ", 1)[0]
+        return (
+            f"cnt={a}->{b} anom={anom} route={st['route_name']} "
+            f"120Hz={int(st['isp_120hz'])} L0={int(st['layer0_active'])} "
+            f"LUT={int(st['lut_active'])} HDF={st['hdf_level']} Grain={st['grain_level']} "
+            f"LP={int(st['livephoto_active'])} C2={st['c2_active_model_name']} "
+            f"ho_busy={int(st['c2_ho_busy'])} fp={st['fp_mode']}"
+        )
+    if eid == EV_AF_DUAL_ERR:
+        c2_mdl_name = AFDM_C2_MODEL_NAMES.get(arg16, f"MODEL_{arg16}")
+        present_mask = c & 0xFF
+        bundle_mismatch = (c >> 8) & 0xFF
+        ac2z_err = (c >> 16) & 0xFF
+        m1_load_err = (c >> 24) & 0xFF
+        m1_err_name = AFDM_M1_LERR_NAMES.get(m1_load_err, str(m1_load_err))
+        return (
+            f"cnt={a}->{b} active_c2_model={arg16}({c2_mdl_name}) "
+            f"present_mask=0x{present_mask:02X} bundle_mismatch=0x{bundle_mismatch:02X} "
+            f"ac2z_err={ac2z_err} m1_load_err={m1_load_err}({m1_err_name})"
+        )
     if eid == EV_MANUAL_EXPORT:
         return f"drv={drive_label(a)}"
     if eid in (
@@ -1685,6 +1861,7 @@ def decode_tlv_payload(
             "last_vid_subj": u32(0x3C),
         })
     elif tag_name == "C2L3" and n >= 256:
+        ho_state = u32(0xC4)
         out.update({
             "magic": u32_to_ascii(u32(0x00)),
             "active_model": u32(0x08),
@@ -1702,6 +1879,13 @@ def decode_tlv_payload(
             "model_switch_cnt": u32(0x78),
             "standby_reset_cnt": u32(0xB0),
             "safe_restore_cnt": u32(0xB4),
+            "handoff_state": ho_state,
+            "handoff_owner": ho_state & 0x0F,
+            "stock_waiting": bool(ho_state & 0x10),
+            "tear_skips": u32(0xE0),
+            "active_ticks_ok": u32(0xF4),
+            "stock_coalesced": u32(0xF8),
+            "handoff_defers": u32(0xFC),
         })
     elif tag_name == "P0UX" and n >= 256:
         out.update({
@@ -2059,6 +2243,330 @@ def decode_tlv_payload(
             "e1_unpaired_opens": w[14],
             "shots_file_gen": (gen_slot >> 8) & 0xFFFFFF,
             "shots_active_slot": gen_slot & 0xFF,
+        })
+    elif tag_name == "PVTR" and n >= 128:
+        magic = u32(0x00)
+        ver, bsz = struct.unpack_from("<HH", payload, 0x04)
+        max_ring_dist, nbufs_seen = struct.unpack_from("<HH", payload, 0x3C)
+        tear_info = u32(0x4C)
+        torn_masks = u32(0x70)
+        state_pack = u32(0x74)
+        anom_kind = u32(0x7C)
+        t_route = (tear_info >> 24) & 0xF
+        out.update({
+            "valid": magic == 0x52545650 and ver == 1 and bsz == 128,
+            "magic": u32_to_ascii(magic, f"0x{magic:08X}"),
+            "version": ver,
+            "bytes": bsz,
+            "isp_frames_total": u32(0x08),
+            "vsync_frames_total": u32(0x0C),
+            "isp_last_dt_us": u32(0x10),
+            "isp_min_dt_us": u32(0x14),
+            "isp_max_dt_us": u32(0x18),
+            "isp_120hz_frames": u32(0x1C),
+            "isp_gap_25ms_cnt": u32(0x20),
+            "isp_gap_40ms_cnt": u32(0x24),
+            "vsync_last_dt_us": u32(0x28),
+            "vsync_max_dt_us": u32(0x2C),
+            "vsync_gap_25ms_cnt": u32(0x30),
+            "stock_scan_wrap_cnt": u32(0x34),
+            "disp_mid_vsync_flip_cnt": u32(0x38),
+            "max_scan_ring_dist": max_ring_dist,
+            "pool0_nbufs_seen": nbufs_seen,
+            "l0_copy_tear_aborts": u32(0x40),
+            "l0_lag0_tear_drops": u32(0x44),
+            "l0_recycled_skips": u32(0x48),
+            "l0_last_tear_info": {
+                "raw": f"0x{tear_info:08X}",
+                "row": tear_info & 0xFFFF,
+                "band": (tear_info >> 16) & 0xFF,
+                "route": t_route,
+                "route_name": "LCD" if t_route == 0 else ("EVF" if t_route == 3 else f"ROUTE_{t_route}"),
+                "plane": "UV" if ((tear_info >> 28) & 1) else "Y",
+            },
+            "l0_pool_lock_waits": u32(0x50),
+            "l0_pool_lock_fails": u32(0x54),
+            "l0_lcd_120_holds": u32(0x58),
+            "l0_reverse_pushes": u32(0x5C),
+            "l0_live_reuse_hits": u32(0x60),
+            "lp_tap_frames": u32(0x64),
+            "lp_pool_wrap_drops": u32(0x68),
+            "lp_fr_torn_drops": u32(0x6C),
+            "lp_last_torn_masks": {
+                "raw": f"0x{torn_masks:08X}",
+                "y_mask": f"0x{torn_masks & 0xFFFF:04X}",
+                "uv_mask": f"0x{(torn_masks >> 16) & 0xFFFF:04X}",
+            },
+            "state": decode_pvtr_state_pack(state_pack),
+            "last_anom_uptime_ms": u32(0x78),
+            "last_anom_kind": anom_kind,
+            "last_anom_kind_name": PV_ANOM_KIND_NAMES.get(anom_kind, f"ANOM_{anom_kind}"),
+        })
+    elif tag_name == "AFDM" and n >= 192:
+        w = struct.unpack_from("<48I", payload, 0)
+        present_mask = w[0]
+        m1_pk = w[1]
+        c2_pk = w[2]
+        active_model = c2_pk & 0xFF
+        ho_state = (c2_pk >> 8) & 0xFF
+        ho_owner = ho_state & 0x0F
+        zrb_veh_st = (c2_pk >> 16) & 0x0F
+        zrb_ani_st = (c2_pk >> 20) & 0x0F
+        zrb_err = (c2_pk >> 24) & 0xFF
+        m1_load_err = m1_pk & 0xFF
+        m1_last_err = (m1_pk >> 8) & 0xFF
+        drop_pk = w[31]
+        ppl_err_pk = w[35]
+        ac2z_st = w[36]
+        ac2z_trig = (ac2z_st >> 4) & 0x0F
+        ac2z_zoom_q8 = w[45] & 0xFFFF
+        fc2z_pk = w[47]
+        fc2z_zoom_q8 = fc2z_pk & 0xFFFF
+        out.update({
+            "present_mask": present_mask,
+            "present": decode_mask_names(present_mask, AFDM_PRESENT_BITS),
+            "core2_coord": {
+                "active_model": active_model,
+                "active_model_name": AFDM_C2_MODEL_NAMES.get(active_model, f"MODEL_{active_model}"),
+                "handoff_owner": ho_owner,
+                "handoff_owner_name": AFDM_HANDOFF_OWNER_NAMES.get(ho_owner, f"OWNER_{ho_owner}"),
+                "stock_waiting": bool(ho_state & 0x10),
+                "active_30hz_ticks_ok": w[3],
+                "stock_coalesced_pings": w[4],
+                "handoff_defers": w[5],
+                "m1_load_err": m1_load_err,
+                "m1_load_err_name": AFDM_M1_LERR_NAMES.get(m1_load_err, f"LERR_{m1_load_err}"),
+                "m1_last_err": m1_last_err,
+                "m1_stage_req": (m1_pk >> 16) & 0x0F,
+                "m1_slot29_done": bool((m1_pk >> 20) & 1),
+                "m1_load_attempted": bool((m1_pk >> 21) & 1),
+                "m1_active": bool((m1_pk >> 22) & 1),
+                "m1_qdata_clobbered": bool((m1_pk >> 23) & 1),
+                "m1_req_parse_flags": (m1_pk >> 24) & 0xFF,
+                "route_b": {
+                    "veh_state": zrb_veh_st,
+                    "veh_state_name": AFDM_ROUTEB_STATE_NAMES.get(zrb_veh_st, f"RB_{zrb_veh_st}"),
+                    "ani_state": zrb_ani_st,
+                    "ani_state_name": AFDM_ROUTEB_STATE_NAMES.get(zrb_ani_st, f"RB_{zrb_ani_st}"),
+                    "last_err": zrb_err,
+                },
+            },
+            "auto_hd": {
+                "frames_ok": w[6],
+                "frames_err": w[7],
+                "crop_us": w[8] & 0xFFFF,
+                "infer_us": (w[8] >> 16) & 0xFFFF,
+                "dec_us": w[9] & 0xFFFF,
+                "e2e_us": (w[9] >> 16) & 0xFFFF,
+                "stale_drops": w[10] & 0xFFFF,
+                "tear_skips": (w[10] >> 16) & 0xFFFF,
+                "ani_std": w[11] & 0xFF,
+                "veh_std": (w[11] >> 8) & 0xFF,
+                "spikes_gt20ms": (w[11] >> 16) & 0xFF,
+                "l0_fallback_cnt": (w[11] >> 24) & 0xFF,
+            },
+            "birds_dual": {
+                "real_nn_frames": w[12],
+                "pred_hold_frames": w[13],
+                "stale_drops": w[14],
+                "eye_fallbacks": w[15],
+                "strict_eye_vetoes": w[16],
+                "subj_confirm_vetoes": w[17],
+                "b1_real_nn_applied": w[18],
+                "load_shed_skips": w[19],
+                "c2_err_count": w[20],
+                "ewma_total_us": w[21],
+                "b1_last_meta": f"0x{w[22]:08X}",
+                "b1_last_confs": {
+                    "max_hb_conf": w[23] & 0xFFFF,
+                    "c2_top_score": (w[23] >> 16) & 0xFFFF,
+                },
+            },
+            "people_dual": {
+                "b1_hook_calls": w[24],
+                "fc2z_b1_entries": w[25],
+                "fc2z_b1_mbox_valid": w[26],
+                "fc2z_b1_subj_matched": w[27],
+                "fc2z_b1_rescues": w[28],
+                "fc2z_b1_eye_refines": w[29],
+                "fc2z_b1_geom_rejects": w[30],
+                "drops": {
+                    "native_eye": drop_pk & 0xFF,
+                    "non_human": (drop_pk >> 8) & 0xFF,
+                    "age_drop": (drop_pk >> 16) & 0xFF,
+                    "no_match": (drop_pk >> 24) & 0xFF,
+                },
+                "over_33ms_frames": w[32],
+                "ewma_tick_us": w[33],
+                "competing_strict_cnt": w[34],
+                "c2_err_count": ppl_err_pk & 0xFFFF,
+                "bundle_mismatch_flags": (ppl_err_pk >> 16) & 0xFFFF,
+                "fc2z_live": {
+                    "active": bool((fc2z_pk >> 16) & 1),
+                    "zoom_q8": fc2z_zoom_q8,
+                    "zoom_x": round(fc2z_zoom_q8 / 256.0, 2),
+                    "face_count": (fc2z_pk >> 20) & 0x0F,
+                },
+            },
+            "animal_dual": {
+                "enabled": bool(ac2z_st & 1),
+                "active": bool((ac2z_st >> 1) & 1),
+                "bundle_ready": bool((ac2z_st >> 2) & 1),
+                "restore_requested": bool((ac2z_st >> 3) & 1),
+                "trigger": ac2z_trig,
+                "trigger_name": AFDM_AC2Z_TRIG_NAMES.get(ac2z_trig, f"TRIG_{ac2z_trig}"),
+                "animal_count": (ac2z_st >> 8) & 0x0F,
+                "sw1_active": bool((ac2z_st >> 12) & 1),
+                "miss_streak": (ac2z_st >> 16) & 0xFF,
+                "last_err": (ac2z_st >> 24) & 0xFF,
+                "s36_runs": w[37],
+                "zoom_runs": w[38],
+                "patrol_1x_runs": w[39],
+                "slot31_publishes": w[40],
+                "b1_eye_refines": w[41],
+                "b1_rescues": w[42],
+                "b1_geom_rejects": w[43],
+                "crop_us": w[44] & 0xFFFF,
+                "s36_us": (w[44] >> 16) & 0xFFFF,
+                "zoom_q8": ac2z_zoom_q8,
+                "zoom_x": round(ac2z_zoom_q8 / 256.0, 2),
+                "eye_score": (w[45] >> 16) & 0xFFFF,
+                "head_score": w[46] & 0xFFFF,
+                "body_score": (w[46] >> 16) & 0xFFFF,
+            },
+        })
+    elif tag_name == "AFST" and n >= 192:
+        w = struct.unpack_from("<IIii44I", payload, 0)
+        present_mask = w[0]
+        zsp_ctrl = w[1]
+        zsp_profile = (zsp_ctrl >> 1) & 0x07
+        zsp_pd = w[4]
+        zsp_byp = w[13]
+        zsp_p4 = w[15]
+        cvt_ctrl = w[20]
+        cvt_subj = (cvt_ctrl >> 8) & 0xFF
+        cvt_s1_d = w[25]
+        cvt_s2_d = w[30]
+        cvt_s1_th = w[32]
+        cvt_s1_meta = w[33]
+        cvt_s2_th = w[34]
+        cvt_s2_meta = w[35]
+        l4_wh = w[39]
+        b1l4_pk = w[40]
+        b1l4_fl = b1l4_pk & 0xFF
+        osb_xy = w[43]
+        bias_x_q8 = s16(osb_xy & 0xFFFF)
+        bias_y_q8 = s16((osb_xy >> 16) & 0xFFFF)
+        pln_pk = w[47]
+        pln_ref_kind = pln_pk & 0xFF
+        out.update({
+            "present_mask": present_mask,
+            "present": decode_mask_names(present_mask, AFST_PRESENT_BITS),
+            "subject_policy": {
+                "enabled": bool(zsp_ctrl & 1),
+                "profile": zsp_profile,
+                "profile_name": AFST_POLICY_PROFILE_NAMES.get(zsp_profile, f"PROFILE_{zsp_profile}"),
+                "feature_mask": (zsp_ctrl >> 8) & 0xFF,
+                "flags": (zsp_ctrl >> 16) & 0xFF,
+                "coast_active": bool((zsp_ctrl >> 24) & 1),
+                "pan_active": bool((zsp_ctrl >> 25) & 1),
+                "anat_pose_lock": (zsp_ctrl >> 26) & 0x03,
+                "vip_kin_armed": bool((zsp_ctrl >> 28) & 1),
+                "depth_spike_streak": (zsp_ctrl >> 29) & 0x07,
+                "active_gid": w[2],
+                "last_orig_gid": w[3],
+                "part_active_cat": s8(zsp_pd & 0xFF),
+                "active_depth_bin": s8((zsp_pd >> 8) & 0xFF),
+                "active_vz_q4": s16((zsp_pd >> 16) & 0xFFFF),
+                "hook_calls": w[5],
+                "sticky_holds": w[6],
+                "decoy_blocks": w[7],
+                "pan_switches": w[8],
+                "coast_holds": w[9],
+                "coast_reacqs": w[10],
+                "part_stabilizations": w[11],
+                "promotions": w[12],
+                "bypass_manual": zsp_byp & 0xFFFF,
+                "bypass_vip": (zsp_byp >> 16) & 0xFFFF,
+                "depth_decoy_blocks": w[14],
+                "p4_fast_releases": zsp_p4 & 0xFFFF,
+                "p4_blink_holds": (zsp_p4 >> 16) & 0xFFFF,
+                "b1_coast_handoffs": w[16],
+                "cross_gid_reacqs": w[17],
+                "anat_lock_holds": w[18],
+                "af_area_acqs": w[19],
+            },
+            "cv_thresh": {
+                "enabled": bool(cvt_ctrl & 1),
+                "flags": (cvt_ctrl >> 1) & 0x7F,
+                "last_subj_mode": cvt_subj,
+                "last_subj_mode_name": AFST_CVT_SUBJ_NAMES.get(cvt_subj, f"SUBJ_{cvt_subj}"),
+                "last_birds_afon": bool((cvt_ctrl >> 16) & 1),
+                "state_176ad": bool((cvt_ctrl >> 17) & 1),
+                "active_rules_cnt": (cvt_ctrl >> 18) & 0x3F,
+                "named_active_cnt": (cvt_ctrl >> 24) & 0xFF,
+                "s1": {
+                    "calls": w[21],
+                    "admits": w[22],
+                    "rejects": w[23],
+                    "overrides": w[24],
+                    "delta_admits": cvt_s1_d & 0xFFFF,
+                    "delta_rejects": (cvt_s1_d >> 16) & 0xFFFF,
+                    "last_stock_th": s16(cvt_s1_th & 0xFFFF),
+                    "last_eff_th": s16((cvt_s1_th >> 16) & 0xFFFF),
+                    "last_score": s16(cvt_s1_meta & 0xFFFF),
+                    "last_part": (cvt_s1_meta >> 16) & 0xFF,
+                    "last_tbl": (cvt_s1_meta >> 24) & 0x7F,
+                    "last_is_track": bool((cvt_s1_meta >> 31) & 1),
+                },
+                "s2": {
+                    "calls": w[26],
+                    "admits": w[27],
+                    "rejects": w[28],
+                    "overrides": w[29],
+                    "delta_admits": cvt_s2_d & 0xFFFF,
+                    "delta_rejects": (cvt_s2_d >> 16) & 0xFFFF,
+                    "last_stock_th": s16(cvt_s2_th & 0xFFFF),
+                    "last_eff_th": s16((cvt_s2_th >> 16) & 0xFFFF),
+                    "last_score": s16(cvt_s2_meta & 0xFFFF),
+                    "last_part": (cvt_s2_meta >> 16) & 0xFF,
+                    "last_tbl": (cvt_s2_meta >> 24) & 0xFF,
+                },
+                "birds_afon_frames": w[31],
+            },
+            "b1_l4_sync": {
+                "l4_hook_calls": w[36],
+                "l4_sync_hits": w[37],
+                "l4_eye_floor_hits": w[38],
+                "last_sensor_w": l4_wh & 0xFFFF,
+                "last_sensor_h": (l4_wh >> 16) & 0xFFFF,
+                "last_valid": bool(b1l4_fl & 1),
+                "last_mutated": bool(b1l4_fl & 2),
+                "last_vetoed": bool(b1l4_fl & 4),
+                "last_same_grp": bool(b1l4_fl & 8),
+                "last_orig_slot": (b1l4_fl >> 4) & 0x0F,
+                "last_subj_type": (b1l4_pk >> 8) & 0xFF,
+                "last_aux_code": (b1l4_pk >> 16) & 0xFF,
+                "last_final_slot": s8((b1l4_pk >> 24) & 0xFF),
+            },
+            "osd_bias": {
+                "total_calls": w[41],
+                "trk_corrections": w[42],
+                "bias_x_q8": bias_x_q8,
+                "bias_y_q8": bias_y_q8,
+                "bias_x_px": round(bias_x_q8 / 256.0, 2),
+                "bias_y_px": round(bias_y_q8 / 256.0, 2),
+            },
+            "airplane_stab": {
+                "cockpit_refines": w[44],
+                "cockpit_holds": w[45],
+                "whole_steers": w[46],
+                "ref_kind": pln_ref_kind,
+                "ref_kind_name": AFST_PLN_REF_KIND_NAMES.get(pln_ref_kind, f"REF_{pln_ref_kind}"),
+                "hold_ttl": (pln_pk >> 8) & 0xFF,
+                "coh_dir": s8((pln_pk >> 16) & 0xFF),
+                "coh_streak": (pln_pk >> 24) & 0xFF,
+            },
         })
     return out
 
@@ -2542,7 +3050,7 @@ def parse_err_bytes(data: bytes, path: Optional[str] = None) -> Dict[str, Any]:
             "core": ev["core"],
             "event_id": f"0x{ev['id']:04X}",
             "event_name": ev["name"],
-            "warn": ev["warn"] or (ev["id"] in STALL_EVENT_IDS) or (ev["id"] == EV_PREV_CRASH_BOOT),
+            "warn": ev["warn"] or (ev["id"] in STALL_EVENT_IDS) or (ev["id"] in (EV_PREV_CRASH_BOOT, EV_AF_DUAL_ERR)),
             "summary": ev["summary"],
         })
     for ev in evb_list:
@@ -3002,6 +3510,422 @@ def _diagnose_prev_crash(pkg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _diagnose_preview_tearing(pkg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    pv = pkg["tlvs"].get("PVTR")
+    pv_evs = [
+        e for e in pkg["eva"]
+        if e["id"] in (EV_PV_SCAN_OVERLAP, EV_PV_L0_TEAR_DROP, EV_PV_LIVE_TORN)
+    ]
+    wrap_cnt = pv.get("stock_scan_wrap_cnt", 0) if pv else 0
+    mid_cnt = pv.get("disp_mid_vsync_flip_cnt", 0) if pv else 0
+    gap40_cnt = pv.get("isp_gap_40ms_cnt", 0) if pv else 0
+    gap25_cnt = pv.get("isp_gap_25ms_cnt", 0) if pv else 0
+    vgap25_cnt = pv.get("vsync_gap_25ms_cnt", 0) if pv else 0
+    l0_copy_aborts = pv.get("l0_copy_tear_aborts", 0) if pv else 0
+    l0_lag0_drops = pv.get("l0_lag0_tear_drops", 0) if pv else 0
+    l0_lock_fails = pv.get("l0_pool_lock_fails", 0) if pv else 0
+    lp_wrap_drops = pv.get("lp_pool_wrap_drops", 0) if pv else 0
+    lp_torn_drops = pv.get("lp_fr_torn_drops", 0) if pv else 0
+
+    total_anom = (
+        wrap_cnt + mid_cnt + gap40_cnt + l0_copy_aborts + l0_lag0_drops
+        + l0_lock_fails + lp_wrap_drops + lp_torn_drops
+    )
+    if total_anom == 0 and not pv_evs:
+        return None
+
+    causes: List[str] = []
+    evidence: List[str] = []
+    st = pv.get("state", {}) if pv else {}
+
+    if wrap_cnt > 0:
+        causes.append("STOCK_SCAN_WRAP")
+        evidence.append(
+            f"原厂 C0 6槽 Pool 0 DMA 环追尾覆盖正在扫屏的 DISP_CACHE_DESC: "
+            f"stock_scan_wrap_cnt={wrap_cnt}, max_scan_ring_dist={pv.get('max_scan_ring_dist', 0)}, "
+            f"pool0_nbufs_seen={pv.get('pool0_nbufs_seen', 0)} (直接导致上下半屏水平撕裂)"
+        )
+    if mid_cnt > 0:
+        causes.append("MID_VSYNC_FLIP")
+        evidence.append(
+            f"同一硬件 VSync 周期内发生多次 Layer 0 显示翻页: disp_mid_vsync_flip_cnt={mid_cnt}"
+        )
+    if gap40_cnt > 0:
+        causes.append("ISP_GAP_40MS")
+        evidence.append(
+            f"APPLV 入队线程出现 >=40ms 调度停顿: isp_gap_40ms_cnt={gap40_cnt} "
+            f"(25..40ms={gap25_cnt}, isp_max_dt={pv.get('isp_max_dt_us', 0)}us, "
+            f"vsync_gap_25ms={vgap25_cnt}, vsync_max_dt={pv.get('vsync_max_dt_us', 0)}us) — "
+            f"120Hz 下 >41.7ms 即跨过 5 帧安全窗口触发果冻跳帧与 DMA 环追尾"
+        )
+    if l0_copy_aborts > 0 or l0_lag0_drops > 0 or l0_lock_fails > 0:
+        causes.append("LAYER0_TEAR_GUARD")
+        ti = pv.get("l0_last_tear_info", {}) if pv else {}
+        evidence.append(
+            f"Layer 0 源撕裂门禁/锁竞争统计: copy_tear_aborts={l0_copy_aborts}, "
+            f"lag0_tear_drops={l0_lag0_drops}, recycled_skips={pv.get('l0_recycled_skips', 0)}, "
+            f"pool_lock_waits={pv.get('l0_pool_lock_waits', 0)}, pool_lock_fails={l0_lock_fails}, "
+            f"last_tear={ti.get('route_name', '?')}:{ti.get('plane', '?')}@row={ti.get('row', 0)}/band={ti.get('band', 0)}"
+        )
+    if lp_wrap_drops > 0 or lp_torn_drops > 0:
+        causes.append("LIVEPHOTO_TEAR_DROP")
+        tm = pv.get("lp_last_torn_masks", {}) if pv else {}
+        evidence.append(
+            f"Live Photo P0TP 撕裂拦截: lp_pool_wrap_drops={lp_wrap_drops}, "
+            f"lp_fr_torn_drops={lp_torn_drops} (masks Y={tm.get('y_mask')}, UV={tm.get('uv_mask')})"
+        )
+    if st:
+        evidence.append(
+            f"异常现场状态快照: route={st.get('route_name')} 120Hz={int(st.get('isp_120hz', False))} "
+            f"L0={int(st.get('layer0_active', False))} LUT={int(st.get('lut_active', False))} "
+            f"HDF={st.get('hdf_level', 0)} Grain={st.get('grain_level', 0)} "
+            f"LivePhoto={int(st.get('livephoto_active', False))} | "
+            f"C2={st.get('c2_active_model_name', 'NONE')}(ho_busy={int(st.get('c2_ho_busy', False))}, "
+            f"ho_defers>0={int(st.get('c2_ho_defers_nonzero', False))}, "
+            f"tear_skips>0={int(st.get('c2_tear_skips_nonzero', False))}) "
+            f"FP(mode={st.get('fp_mode', 0)}, lock_skips>0={int(st.get('fp_pool_lock_skips_nonzero', False))})"
+        )
+    for ev in pv_evs:
+        evidence.append(f"1Hz 遥测告警 EVA {ev['name']} @ {ev['ts_ms']}ms: {ev['summary']}")
+
+    visible_tear = (wrap_cnt + mid_cnt + gap40_cnt + l0_lock_fails) > 0
+    severity = "VISIBLE_TEAR_OR_JELLY" if visible_tear else "GUARD_INTERCEPTED_CLEANLY"
+    if visible_tear:
+        summary = (
+            f"捕获到可见预览撕裂/果冻根因信号 ({', '.join(causes)}): "
+            f"scan_wrap={wrap_cnt}, mid_vsync={mid_cnt}, isp_gap>=40ms={gap40_cnt}, "
+            f"last_anom={pv.get('last_anom_kind_name', 'N/A') if pv else 'EVA'}"
+        )
+    else:
+        summary = (
+            f"捕获到源缓冲 DMA 竞争但已被门禁无损拦截 ({', '.join(causes)}): "
+            f"l0_aborts={l0_copy_aborts + l0_lag0_drops}, lp_drops={lp_wrap_drops + lp_torn_drops}"
+        )
+
+    return {
+        "detected": True,
+        "severity": severity,
+        "causes": causes,
+        "state": st,
+        "evidence": evidence,
+        "summary": summary,
+    }
+
+
+def _diagnose_af_and_dual_model(pkg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Analyze AFDM + AFST + AFB1 + EV_AF_DUAL_ERR for actionable dual-model & AF strategy insights."""
+    tlvs = pkg["tlvs"]
+    hdr = pkg["header"]
+    afdm = tlvs.get("AFDM")
+    afst = tlvs.get("AFST")
+    afb1 = tlvs.get("AFB1", {})
+    af_dual_evs = [e for e in pkg["eva"] if e["id"] == EV_AF_DUAL_ERR]
+
+    c2c = afdm.get("core2_coord", {}) if afdm else {}
+    rb = c2c.get("route_b", {})
+    ahd = afdm.get("auto_hd", {}) if afdm else {}
+    bd = afdm.get("birds_dual", {}) if afdm else {}
+    pd = afdm.get("people_dual", {}) if afdm else {}
+    pd_drops = pd.get("drops", {})
+    fc2z_live = pd.get("fc2z_live", {})
+    ad = afdm.get("animal_dual", {}) if afdm else {}
+
+    zsp = afst.get("subject_policy", {}) if afst else {}
+    cvt = afst.get("cv_thresh", {}) if afst else {}
+    cvt_s1 = cvt.get("s1", {})
+    cvt_s2 = cvt.get("s2", {})
+    b1l4 = afst.get("b1_l4_sync", {}) if afst else {}
+    osb = afst.get("osd_bias", {}) if afst else {}
+    pln = afst.get("airplane_stab", {}) if afst else {}
+
+    afdm_active = bool(
+        afdm and (
+            afdm.get("present")
+            or c2c.get("active_model", 0) != 0
+            or c2c.get("active_30hz_ticks_ok", 0) > 0
+            or c2c.get("m1_load_err", 0) not in (0, 11)
+            or rb.get("veh_state", 0) != 0
+            or rb.get("ani_state", 0) != 0
+            or ahd.get("frames_ok", 0) > 0
+            or ahd.get("frames_err", 0) > 0
+            or bd.get("real_nn_frames", 0) > 0
+            or bd.get("c2_err_count", 0) > 0
+            or pd.get("b1_hook_calls", 0) > 0
+            or pd.get("c2_err_count", 0) > 0
+            or pd.get("bundle_mismatch_flags", 0) != 0
+            or ad.get("s36_runs", 0) > 0
+            or ad.get("last_err", 0) != 0
+            or ad.get("active", False)
+        )
+    )
+    afst_active = bool(
+        afst and (
+            afst.get("present")
+            or zsp.get("hook_calls", 0) > 0
+            or cvt_s1.get("calls", 0) > 0
+            or cvt_s2.get("calls", 0) > 0
+            or b1l4.get("l4_hook_calls", 0) > 0
+            or osb.get("total_calls", 0) > 0
+            or pln.get("cockpit_refines", 0) > 0
+            or pln.get("cockpit_holds", 0) > 0
+            or pln.get("whole_steers", 0) > 0
+        )
+    )
+    if not afdm_active and not afst_active and not af_dual_evs:
+        return None
+
+    # Determine active pipeline
+    c2_mdl = c2c.get("active_model", 0)
+    if c2_mdl != 0:
+        active_pipeline = c2c.get("active_model_name", f"MODEL_{c2_mdl}")
+    elif ahd.get("frames_ok", 0) > 0 or ahd.get("frames_err", 0) > 0:
+        active_pipeline = "AUTO_HD(M1U480)"
+    elif bd.get("real_nn_frames", 0) > 0 or bd.get("b1_real_nn_applied", 0) > 0:
+        active_pipeline = "BIRD_C2"
+    elif pd.get("fc2z_b1_entries", 0) > 0 or fc2z_live.get("active", False):
+        active_pipeline = "FACE_C2"
+    elif ad.get("s36_runs", 0) > 0 or ad.get("active", False):
+        active_pipeline = "ANI_C2"
+    elif pln.get("cockpit_refines", 0) > 0 or pln.get("cockpit_holds", 0) > 0 or pln.get("whole_steers", 0) > 0:
+        active_pipeline = "AIRPLANE_PLN1"
+    elif c2c.get("m1_load_err", 0) == 2 or ad.get("last_err", 0) != 0 or pd.get("bundle_mismatch_flags", 0) != 0:
+        active_pipeline = "SINGLE_MODEL_FALLBACK"
+    else:
+        active_pipeline = "AF_STRATEGY_ONLY"
+
+    findings: List[str] = []
+    recs: List[str] = []
+
+    def add_rec(r: str) -> None:
+        if r not in recs:
+            recs.append(r)
+
+    # 1. Dual-Model Fallback / Missing Bundle / Route-B Rejection
+    m1_lerr = c2c.get("m1_load_err", 0)
+    ac2z_err = ad.get("last_err", 0)
+    ppl_mismatch = pd.get("bundle_mismatch_flags", 0)
+    rb_veh_rej = rb.get("veh_state", 0) == 2
+    rb_ani_rej = rb.get("ani_state", 0) == 2
+    rb_err = rb.get("last_err", 0)
+    c2_errs_total = ahd.get("frames_err", 0) + bd.get("c2_err_count", 0) + pd.get("c2_err_count", 0)
+
+    if m1_lerr == 2:
+        findings.append(
+            "双模型回退 (M1 ABSENT): M1 增强模型加载返回 ABSENT(2)，当前退化为单模型 Core 1 IPU 检测，未启用 Core 2 高分协同。"
+        )
+        add_rec("检查卡内 FWEXT\\ 目录下是否齐全放置 M1U480.BIN / BIRD_C2.BIN / FACE_C2.BIN / ANI_C2.BIN 等 Core 2 协同模型包。")
+    elif m1_lerr not in (0, 11):
+        findings.append(
+            f"双模型加载异常 (M1): m1_load_err={m1_lerr}({c2c.get('m1_load_err_name', m1_lerr)}), "
+            f"m1_last_err={c2c.get('m1_last_err', 0)}，Core 2 协同可能已降级回退。"
+        )
+        add_rec("核对 M1U480.BIN / BIRD_C2.BIN 完整性 (CRC32/Manifest) 及 M1DIAG.REQ 配置，确认未触发安全回退。")
+    if ac2z_err != 0:
+        findings.append(
+            f"动物双模型异常 (AC2Z): last_err={ac2z_err} (bundle_ready={int(ad.get('bundle_ready', False))})，"
+            "动物高分眼部协同回退至单模型 Core 1 IPU。"
+        )
+        add_rec("检查卡内 FWEXT\\ANI_C2.BIN 是否存在且校验无损，并在切换主体模式后观察 Slot 29 恢复状态。")
+    if ppl_mismatch != 0:
+        findings.append(
+            f"人物三引擎组合不匹配 (People Bundle Mismatch): bundle_mismatch_flags=0x{ppl_mismatch:04X}，"
+            "GalleryV2 与当前加载的 FACENP/A1A/LAND5 指纹不一致。"
+        )
+        add_rec("核对卡内 FWEXT\\FACENP.BIN、FACEMDL_A1A.BIN 与 LAND5MDL.BIN 版本是否与 FACEGAL2.BIN 匹配，必要时重新同步模型包。")
+    if rb_veh_rej or rb_ani_rej or rb_err != 0:
+        findings.append(
+            f"Route-B QData 热替换被拒绝 (ZRB1): veh_state={rb.get('veh_state_name', rb.get('veh_state'))}, "
+            f"ani_state={rb.get('ani_state_name', rb.get('ani_state'))}, last_err={rb_err}（已安全保留原厂 ROM 权重）。"
+        )
+        add_rec("校验卡内 QDATA_VEH.BIN / QDATA_ANI.BIN 文件大小与 CRC32，避免使用已重定位或损坏的权重文件。")
+    if c2_errs_total > 0:
+        findings.append(
+            f"Core 2 推理报错累计: auto_hd_err={ahd.get('frames_err', 0)}, "
+            f"bird_c2_err={bd.get('c2_err_count', 0)}, ppl_c2_err={pd.get('c2_err_count', 0)}。"
+        )
+        add_rec("排查 Core 2 Slot 36 超时或邮箱竞争，检查对应模式模型文件与 RG45 隔离记录。")
+
+    # 2. Core 2 Mailbox Staleness / Worker Tick Overrun
+    ppl_over33 = pd.get("over_33ms_frames", 0)
+    ppl_age_drop = pd_drops.get("age_drop", 0)
+    bird_stale = bd.get("stale_drops", 0)
+    bird_shed = bd.get("load_shed_skips", 0)
+    ahd_stale = ahd.get("stale_drops", 0)
+    ahd_tear = ahd.get("tear_skips", 0)
+    ahd_spikes = ahd.get("spikes_gt20ms", 0)
+    ahd_l0_fb = ahd.get("l0_fallback_cnt", 0)
+    ho_defers = c2c.get("handoff_defers", 0)
+
+    if (
+        ppl_over33 > 0 or ppl_age_drop > 0 or bird_stale > 0 or bird_shed > 0
+        or ahd_stale > 0 or ahd_tear > 0 or ahd_spikes > 0 or ahd_l0_fb > 0
+    ):
+        findings.append(
+            f"Core 2 邮箱过期 / 30Hz 帧预算超限: ppl_over_33ms={ppl_over33} (ewma={pd.get('ewma_tick_us', 0)}us, "
+            f"age_drop={ppl_age_drop}), bird_stale={bird_stale} (shed={bird_shed}, ewma={bd.get('ewma_total_us', 0)}us), "
+            f"auto_hd(e2e={ahd.get('e2e_us', 0)}us, crop={ahd.get('crop_us', 0)}us, infer={ahd.get('infer_us', 0)}us, "
+            f"stale={ahd_stale}, tear_skips={ahd_tear}, spikes>20ms={ahd_spikes}, l0_fb={ahd_l0_fb}, ho_defers={ho_defers})。"
+        )
+        add_rec("Core 2 推理或裁剪落后于 30 Hz AF 帧节奏：建议检查裁剪带宽、Layer 0 条带拷贝预算及多引擎减载 (load-shedding) 门限。")
+
+    # 3. Eye Geometry / Twig Veto Ratio
+    bird_strict_v = bd.get("strict_eye_vetoes", 0)
+    bird_subj_v = bd.get("subj_confirm_vetoes", 0)
+    bird_eye_fb = bd.get("eye_fallbacks", 0)
+    bird_applied = bd.get("b1_real_nn_applied", 0)
+    w2_twig_v = afb1.get("wave2_twig_vetoes", 0)
+    w2_eye_h = afb1.get("wave2_eye_hits", 0)
+    ppl_geom_rej = pd.get("fc2z_b1_geom_rejects", 0)
+    ppl_eye_ref = pd.get("fc2z_b1_eye_refines", 0)
+    ppl_rescues = pd.get("fc2z_b1_rescues", 0)
+    ani_geom_rej = ad.get("b1_geom_rejects", 0)
+    ani_eye_ref = ad.get("b1_eye_refines", 0)
+    ani_rescues = ad.get("b1_rescues", 0)
+
+    total_vetoes = bird_strict_v + bird_subj_v + w2_twig_v + ppl_geom_rej + ani_geom_rej
+    total_eye_refines = bird_applied + w2_eye_h + ppl_eye_ref + ani_eye_ref
+    if total_vetoes > 0 or total_eye_refines > 0 or ppl_rescues > 0 or ani_rescues > 0:
+        if total_vetoes > 0 and total_eye_refines == 0:
+            findings.append(
+                f"眼部几何 / 树枝误检门禁拦截偏严: 总拦截={total_vetoes} "
+                f"(bird_strict={bird_strict_v}, bird_subj_confirm={bird_subj_v}, twig={w2_twig_v}, "
+                f"ppl_geom={ppl_geom_rej}, ani_geom={ani_geom_rej})，但有效眼部精修=0 (bird_eye_fb={bird_eye_fb})。"
+            )
+            add_rec("拦截数较高且无有效眼部精修：请检查被摄主体眼部像素尺寸、Core 2 放大裁剪倍率 (zoom_x) 以及眼部几何容差门限是否过严。")
+        elif total_vetoes > 0:
+            findings.append(
+                f"眼部几何 / 树枝反误检工作正常: 拦截背景/异常眼={total_vetoes} "
+                f"(bird_strict={bird_strict_v}, bird_subj_confirm={bird_subj_v}, twig={w2_twig_v}, "
+                f"ppl_geom={ppl_geom_rej}, ani_geom={ani_geom_rej})，同时完成眼部精修={total_eye_refines} "
+                f"(bird_nn={bird_applied}, w2_eye={w2_eye_h}, ppl_ref={ppl_eye_ref}/rescue={ppl_rescues}, "
+                f"ani_ref={ani_eye_ref}/rescue={ani_rescues})。"
+            )
+        else:
+            findings.append(
+                f"双模型眼部精修与救援活跃: 眼部精修={total_eye_refines} "
+                f"(bird_nn={bird_applied}, ppl_ref={ppl_eye_ref}/rescue={ppl_rescues}, "
+                f"ani_ref={ani_eye_ref}/rescue={ani_rescues}, fc2z_zoom={fc2z_live.get('zoom_x', 0)}x, "
+                f"ac2z_zoom={ad.get('zoom_x', 0)}x)。"
+            )
+
+    # 4. SubjectPolicy Decoy & Occlusion Behavior (ZSP1)
+    if zsp.get("hook_calls", 0) > 0:
+        depth_blk = zsp.get("depth_decoy_blocks", 0)
+        decoy_blk = zsp.get("decoy_blocks", 0)
+        coast_h = zsp.get("coast_holds", 0)
+        coast_r = zsp.get("coast_reacqs", 0)
+        xgid_r = zsp.get("cross_gid_reacqs", 0)
+        anat_h = zsp.get("anat_lock_holds", 0)
+        sticky_h = zsp.get("sticky_holds", 0)
+        pan_sw = zsp.get("pan_switches", 0)
+        findings.append(
+            f"主体策略防干扰与遮挡滑行 (ZSP1, profile={zsp.get('profile_name')}): "
+            f"calls={zsp.get('hook_calls', 0)}, sticky_holds={sticky_h}, "
+            f"37x25深度防抢焦={depth_blk}, 诱饵拦截={decoy_blk}, "
+            f"4D遮挡滑行={coast_h} -> 重捕(coast={coast_r}, cross_gid={xgid_r}), "
+            f"解剖姿态锁={anat_h}, 摇拍切主={pan_sw}, P4(fast={zsp.get('p4_fast_releases', 0)}, "
+            f"blink_hold={zsp.get('p4_blink_holds', 0)})。"
+        )
+        if coast_h > 0 and (coast_r + xgid_r) == 0:
+            add_rec("ZSP1 发生遮挡滑行但未触发重捕 (coast_reacqs+cross_gid_reacqs=0)：若主体经常短暂穿障脱锁，可适当放宽遮挡记忆帧数或重捕半径。")
+
+    # 5. Birds Dual-Threshold (800 Standby vs 600/400 AF-ON) & CVT1 Admission
+    s1_calls = cvt_s1.get("calls", 0)
+    s2_calls = cvt_s2.get("calls", 0)
+    if s1_calls > 0 or s2_calls > 0:
+        s1_rej = cvt_s1.get("rejects", 0)
+        s1_adm = cvt_s1.get("admits", 0)
+        afon_frames = cvt.get("birds_afon_frames", 0)
+        cvt_subj = cvt.get("last_subj_mode", 0)
+        cvt_subj_name = cvt.get("last_subj_mode_name", str(cvt_subj))
+        findings.append(
+            f"CV 门槛准入统计 (CVT1, mode={cvt_subj_name}, en={int(cvt.get('enabled', False))}): "
+            f"S1(calls={s1_calls}, admit={s1_adm}, rej={s1_rej}, ovr={cvt_s1.get('overrides', 0)}, "
+            f"d_adm=+{cvt_s1.get('delta_admits', 0)}/d_rej=+{cvt_s1.get('delta_rejects', 0)}, "
+            f"th={cvt_s1.get('last_stock_th', 0)}->{cvt_s1.get('last_eff_th', 0)}, score={cvt_s1.get('last_score', 0)}), "
+            f"S2(calls={s2_calls}, admit={cvt_s2.get('admits', 0)}, rej={cvt_s2.get('rejects', 0)}), "
+            f"birds_afon_frames={afon_frames}。"
+        )
+        is_birds_mode = (cvt_subj == 5) or (hdr and hdr.get("subj_detect_mode") == 5)
+        if is_birds_mode and s1_rej > 0 and afon_frames == 0:
+            findings.append(
+                f"飞鸟双门槛提醒 (Birds Idle 800/801 vs AF-ON 600/400): 飞鸟模式下 S1 拒绝 {s1_rej} 次 "
+                f"(admit={s1_adm})，但全程未观测到 AF-ON 降阈帧 (birds_afon_frames=0) — 相机停留在待机高门槛 800 易漏检小鸟/远鸟。"
+            )
+            add_rec("飞鸟拍摄时请长按 AF-ON / 半按快门触发 600/400 降阈档，或在 CVT1 中微调飞鸟待机 (Idle) 准入门槛。")
+
+    # 6. Airplane Canopy Stabilization (PLN1)
+    pln_ref = pln.get("cockpit_refines", 0)
+    pln_hold = pln.get("cockpit_holds", 0)
+    pln_steer = pln.get("whole_steers", 0)
+    if pln_ref > 0 or pln_hold > 0 or pln_steer > 0:
+        findings.append(
+            f"飞机座舱刚体稳框 (PLN1): cockpit_refines={pln_ref}, "
+            f"cockpit_holds={pln_hold} (刚体座舱桥接短暂漏检), whole_steers={pln_steer}, "
+            f"ref={pln.get('ref_kind_name', 'NONE')}, hold_ttl={pln.get('hold_ttl', 0)}, "
+            f"coh_dir={pln.get('coh_dir', 0)}/streak={pln.get('coh_streak', 0)}。"
+        )
+
+    # 7. B1->L4 Sync & OSD Bias Canceller
+    if b1l4.get("l4_hook_calls", 0) > 0 or osb.get("total_calls", 0) > 0:
+        findings.append(
+            f"B1->L4 对焦窗同步与 OSD 偏移补偿: B1L4(calls={b1l4.get('l4_hook_calls', 0)}, "
+            f"hits={b1l4.get('l4_sync_hits', 0)}, eye_floor={b1l4.get('l4_eye_floor_hits', 0)}, "
+            f"sens={b1l4.get('last_sensor_w', 0)}x{b1l4.get('last_sensor_h', 0)}), "
+            f"OSB1(calls={osb.get('total_calls', 0)}, trk_corr={osb.get('trk_corrections', 0)}, "
+            f"bias=({osb.get('bias_x_px', 0.0)}, {osb.get('bias_y_px', 0.0)})px)。"
+        )
+
+    # 8. 1 Hz AF_DUAL_ERR EVA events
+    for ev in af_dual_evs:
+        findings.append(f"1Hz 双模型异常事件 EVA {ev['name']} @ {ev['ts_ms']}ms: {ev['summary']}")
+
+    if not findings:
+        findings.append(
+            f"双模型与对焦策略模块在线 (AFDM={afdm.get('present', []) if afdm else []}, "
+            f"AFST={afst.get('present', []) if afst else []})，当前未见异常瓶颈。"
+        )
+
+    has_issue = bool(
+        m1_lerr not in (0, 11) or ac2z_err != 0 or ppl_mismatch != 0 or rb_veh_rej or rb_ani_rej
+        or c2_errs_total > 0 or ppl_over33 > 0 or ahd_spikes > 0 or af_dual_evs
+        or (total_vetoes > 0 and total_eye_refines == 0)
+    )
+    if has_issue:
+        summary = (
+            f"双模型协同/对焦策略 [{active_pipeline}] 检测到性能瓶颈或降级信号 "
+            f"(共 {len(findings)} 条诊断, {len(recs)} 条调优建议)"
+        )
+    else:
+        summary = (
+            f"双模型协同/对焦策略 [{active_pipeline}] 运行活跃 "
+            f"(30Hz_ok={c2c.get('active_30hz_ticks_ok', 0)}, zsp_calls={zsp.get('hook_calls', 0)}, "
+            f"cvt_s1={s1_calls})"
+        )
+
+    return {
+        "detected": True,
+        "active_pipeline": active_pipeline,
+        "findings": findings,
+        "tuning_recommendations": recs,
+        "metrics": {
+            "c2_active_model": c2c.get("active_model_name", "NONE"),
+            "c2_active_30hz_ticks_ok": c2c.get("active_30hz_ticks_ok", 0),
+            "c2_errors_total": c2_errs_total,
+            "total_eye_vetoes": total_vetoes,
+            "total_eye_refines": total_eye_refines,
+            "zsp_depth_decoy_blocks": zsp.get("depth_decoy_blocks", 0),
+            "zsp_coast_holds": zsp.get("coast_holds", 0),
+            "zsp_coast_reacqs": zsp.get("coast_reacqs", 0) + zsp.get("cross_gid_reacqs", 0),
+            "cvt_s1_calls": s1_calls,
+            "cvt_s1_rejects": cvt_s1.get("rejects", 0),
+            "cvt_birds_afon_frames": cvt.get("birds_afon_frames", 0),
+            "pln_cockpit_holds": pln_hold,
+        },
+        "summary": summary,
+    }
+
+
 def _collect_non_enroll_findings(pkg: Dict[str, Any], f: Dict[str, Any]) -> List[str]:
     findings: List[str] = []
     hdr = pkg["header"]
@@ -3036,6 +3960,12 @@ def _collect_non_enroll_findings(pkg: Dict[str, Any], f: Dict[str, Any]) -> List
     znf = tlvs.get("ZNF1", {})
     if znf.get("cfg_saves_err", 0):
         findings.append(f"配置保存失败累计: cfg_saves_err={znf['cfg_saves_err']}")
+    pv_diag = _diagnose_preview_tearing(pkg)
+    if pv_diag:
+        findings.append(f"预览撕裂/果冻遥测 (PVTR): {pv_diag['summary']}")
+    af_diag = _diagnose_af_and_dual_model(pkg)
+    if af_diag and af_diag.get("tuning_recommendations"):
+        findings.append(f"双模型/对焦策略诊断 (AFDM/AFST): {af_diag['summary']}")
     if hdr["eva_drops"] or hdr["evb_drops"]:
         findings.append(f"锁竞争丢事件计数: eva_drops={hdr['eva_drops']}, evb_drops={hdr['evb_drops']}")
     return findings
@@ -3559,6 +4489,8 @@ def classify_incident(pkg: Dict[str, Any]) -> Dict[str, Any]:
         "card_findings": card_warnings,
         "hang_diagnosis": _diagnose_hang(pkg, f),
         "crash_postmortem": _diagnose_prev_crash(pkg),
+        "preview_tearing_diagnosis": _diagnose_preview_tearing(pkg),
+        "af_strategy_diagnosis": _diagnose_af_and_dual_model(pkg),
         "non_enroll_findings": _collect_non_enroll_findings(pkg, f),
     }
 
@@ -3892,6 +4824,26 @@ def format_text_report(report: Dict[str, Any], incident_sel: str = "all") -> str
             for ev_l in hdiag["evidence"]:
                 lines.append(f"    * {ev_l}")
 
+        # Preview tearing & jelly diagnosis (if PVTR / EV_PV_* detected)
+        pvdiag = cls.get("preview_tearing_diagnosis")
+        if pvdiag:
+            lines.append("\n  [预览撕裂与果冻诊断 (PVTR)]")
+            lines.append(f"  >>> 结论 [{pvdiag['severity']}]: {pvdiag['summary']}")
+            for ev_l in pvdiag["evidence"]:
+                lines.append(f"    * {ev_l}")
+
+        # Dual-model & AF strategy diagnosis (AFDM / AFST)
+        afdiag = cls.get("af_strategy_diagnosis")
+        if afdiag:
+            lines.append("\n  [双模型协同与对焦策略诊断 (AFDM / AFST)]")
+            lines.append(f"  >>> 结论 [{afdiag['active_pipeline']}]: {afdiag['summary']}")
+            for fl in afdiag["findings"]:
+                lines.append(f"    * {fl}")
+            if afdiag["tuning_recommendations"]:
+                lines.append("  调优建议:")
+                for rec in afdiag["tuning_recommendations"]:
+                    lines.append(f"    -> {rec}")
+
         # Card/folder findings
         if cls.get("card_findings"):
             lines.append("\n  [物理双卡与目录审计告警 (CARD)]")
@@ -4020,6 +4972,68 @@ def format_text_report(report: Dict[str, Any], incident_sel: str = "all") -> str
                         f"e1(p={tv.get('e1_press_cnt', 0)},r={tv.get('e1_resize_cnt', 0)},o={tv.get('e1_open_cnt', 0)},"
                         f"pair={tv.get('e1_paired_files', 0)},unp={tv.get('e1_unpaired_opens', 0)}) "
                         f"gen={tv.get('shots_file_gen', 0)} slot={tv.get('shots_active_slot', 0)}"
+                    )
+                elif tag == "PVTR":
+                    st_p = tv.get("state", {})
+                    lines.append(
+                        f"    - PVTR: valid={int(tv.get('valid', False))} isp={tv.get('isp_frames_total', 0)}"
+                        f"(120Hz={tv.get('isp_120hz_frames', 0)}, max_dt={tv.get('isp_max_dt_us', 0)}us, "
+                        f"gap25={tv.get('isp_gap_25ms_cnt', 0)}, gap40={tv.get('isp_gap_40ms_cnt', 0)}) "
+                        f"vsync={tv.get('vsync_frames_total', 0)}(gap25={tv.get('vsync_gap_25ms_cnt', 0)}) "
+                        f"scan_wrap={tv.get('stock_scan_wrap_cnt', 0)}(max_dist={tv.get('max_scan_ring_dist', 0)}) "
+                        f"mid_vsync={tv.get('disp_mid_vsync_flip_cnt', 0)} "
+                        f"l0(tear={tv.get('l0_copy_tear_aborts', 0)}+{tv.get('l0_lag0_tear_drops', 0)}, "
+                        f"lock_w/f={tv.get('l0_pool_lock_waits', 0)}/{tv.get('l0_pool_lock_fails', 0)}, "
+                        f"lcd_hold={tv.get('l0_lcd_120_holds', 0)}, rev={tv.get('l0_reverse_pushes', 0)}) "
+                        f"lp(tap={tv.get('lp_tap_frames', 0)}, wrap={tv.get('lp_pool_wrap_drops', 0)}, "
+                        f"torn={tv.get('lp_fr_torn_drops', 0)}) "
+                        f"state({st_p.get('route_name', '?')},L0={int(st_p.get('layer0_active', False))},"
+                        f"LUT={int(st_p.get('lut_active', False))},LP={int(st_p.get('livephoto_active', False))},"
+                        f"C2={st_p.get('c2_active_model_name', 'NONE')})"
+                    )
+                elif tag == "AFDM":
+                    c2c = tv.get("core2_coord", {})
+                    rb = c2c.get("route_b", {})
+                    ahd = tv.get("auto_hd", {})
+                    bd = tv.get("birds_dual", {})
+                    pd = tv.get("people_dual", {})
+                    ad = tv.get("animal_dual", {})
+                    lines.append(
+                        f"    - AFDM: present={tv.get('present', [])} "
+                        f"c2(mdl={c2c.get('active_model_name', 'NONE')},30Hz={c2c.get('active_30hz_ticks_ok', 0)},"
+                        f"ho_def={c2c.get('handoff_defers', 0)},m1_err={c2c.get('m1_load_err', 0)},"
+                        f"rb={rb.get('veh_state_name', 'NONE')}/{rb.get('ani_state_name', 'NONE')}) "
+                        f"ahd(ok={ahd.get('frames_ok', 0)},err={ahd.get('frames_err', 0)},e2e={ahd.get('e2e_us', 0)}us,"
+                        f"spikes={ahd.get('spikes_gt20ms', 0)}) "
+                        f"bird(nn={bd.get('real_nn_frames', 0)},b1={bd.get('b1_real_nn_applied', 0)},"
+                        f"stale={bd.get('stale_drops', 0)},veto={bd.get('strict_eye_vetoes', 0)}+{bd.get('subj_confirm_vetoes', 0)}) "
+                        f"ppl(ent={pd.get('fc2z_b1_entries', 0)},ref={pd.get('fc2z_b1_eye_refines', 0)},"
+                        f"rsc={pd.get('fc2z_b1_rescues', 0)},over33={pd.get('over_33ms_frames', 0)},"
+                        f"mm=0x{pd.get('bundle_mismatch_flags', 0):X}) "
+                        f"ani(s36={ad.get('s36_runs', 0)},ref={ad.get('b1_eye_refines', 0)},"
+                        f"trig={ad.get('trigger_name', 'NONE')},zoom={ad.get('zoom_x', 0)}x,err={ad.get('last_err', 0)})"
+                    )
+                elif tag == "AFST":
+                    zsp = tv.get("subject_policy", {})
+                    cvt = tv.get("cv_thresh", {})
+                    s1 = cvt.get("s1", {})
+                    s2 = cvt.get("s2", {})
+                    l4 = tv.get("b1_l4_sync", {})
+                    osb = tv.get("osd_bias", {})
+                    pln = tv.get("airplane_stab", {})
+                    lines.append(
+                        f"    - AFST: present={tv.get('present', [])} "
+                        f"zsp(en={int(zsp.get('enabled', False))},prof={zsp.get('profile_name', 'STOCK')},"
+                        f"calls={zsp.get('hook_calls', 0)},depth_blk={zsp.get('depth_decoy_blocks', 0)},"
+                        f"coast={zsp.get('coast_holds', 0)}->{zsp.get('coast_reacqs', 0)}+{zsp.get('cross_gid_reacqs', 0)},"
+                        f"anat={zsp.get('anat_lock_holds', 0)}) "
+                        f"cvt(en={int(cvt.get('enabled', False))},mode={cvt.get('last_subj_mode_name', 'OFF')},"
+                        f"s1={s1.get('admits', 0)}/{s1.get('rejects', 0)},s2={s2.get('admits', 0)}/{s2.get('rejects', 0)},"
+                        f"bird_afon={cvt.get('birds_afon_frames', 0)}) "
+                        f"b1l4(hits={l4.get('l4_sync_hits', 0)},eye_fl={l4.get('l4_eye_floor_hits', 0)}) "
+                        f"osb(corr={osb.get('trk_corrections', 0)},bias={osb.get('bias_x_px', 0)}/{osb.get('bias_y_px', 0)}px) "
+                        f"pln(ref={pln.get('cockpit_refines', 0)},hold={pln.get('cockpit_holds', 0)},"
+                        f"steer={pln.get('whole_steers', 0)})"
                     )
                 elif tag == "P0DC":
                     lm = tv.get("npu_latch_meta", {})

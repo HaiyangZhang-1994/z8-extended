@@ -559,10 +559,11 @@ int live_nikon_metadata_write(const LivePreviewWriter*w,void*scratch,size_t scra
  be32(tg,(uint32_t)(p-tg));tg[4]='N';tg[5]='C';tg[6]='T';tg[7]='G';
  if(w->write_at(w->ctx,base,h,(size_t)(p-h)))return -1;
  uint64_t at=base+(size_t)(p-h);
+ unsigned prev_h=(facts->width==1280u && facts->height==720u)?576u:LIVE_PREVIEW_HEIGHT;
  for(unsigned i=0;i<4;i++){
   if(at-base>3u*1024u*1024u-16u)return -1;
   uint32_t n=0,max=(uint32_t)(3u*1024u*1024u-(at-base)-16u);
-  if(jpeg_scaled(w,scratch,LIVE_PREVIEW_WIDTH,LIVE_PREVIEW_HEIGHT,sizes[i][0],sizes[i][1],35,
+  if(jpeg_scaled(w,scratch,LIVE_PREVIEW_WIDTH,prev_h,sizes[i][0],sizes[i][1],35,
       io,io_bytes,at+8,max,&n,1)||nbox(w,at,tags[i],n+8))return -1;
   at+=8u+n;if(w->yield)w->yield(w->ctx);
  }

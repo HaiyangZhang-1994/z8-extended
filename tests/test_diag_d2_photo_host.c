@@ -785,7 +785,7 @@ static void test_multiformat_dualcard_and_burst_pairing(void) {
     assert(err0 != NULL);
     Z8DiagErrHeader eh;
     memcpy(&eh, err0->data, sizeof(eh));
-    assert(strcmp(eh.fw_ver, "04.71.d4") == 0);
+    assert(strcmp(eh.fw_ver, Z8_DIAG_FW_VER_STR) == 0);
     assert(ref_crc32(err0->data + 16u, err0->size - 16u) == eh.payload_crc32);
     int found_phrp = 0;
     uint32_t toff = eh.tlv_offset;

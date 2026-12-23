@@ -90,6 +90,8 @@ struct live_runtime {
    uint32_t cont_pad;                /* Bytes 772..775: 8-byte alignment padding */
    struct live_cont_state *cont;     /* Bytes 776..783: V71.7-r13 Model 2A heap state (NULL=legacy) */
    uint32_t standby_pause;           /* Bytes 784..787: V71.7-r17 cancellable standby pause (distinct from shutdown) */
+   uint32_t tap_route_epoch;         /* Bytes 788..791: last observed V71r7Pool0Tap.route_epoch */
+   uint64_t tap_obs_seq;             /* Bytes 792..799: last consumed V71r7Pool0Tap.head_seq (0-MMIO tap) */
   };
  };
  uint32_t lv_regs_n;

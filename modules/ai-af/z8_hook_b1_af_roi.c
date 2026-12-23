@@ -4065,10 +4065,12 @@ static B1_AFX1_B1_SECTION void b1_record_afx1_b1(
     }
 #endif
 #ifndef Z8_AF_B1_HOST_TEST
-    /* Single base pointer 0x0A1171B000 for BHAF (+0x5000), FC2Z (+0x7700), M1B1 (+0x3400) */
+    /* Single base pointer 0x0A1171B000 for BHAF (+0x5000), FC2Z (+0x7700), AC2Z (+0x9000),
+     * M1B1 (+0x3400), PLN1 (+0x8780), ZSP1 (+0xA000), CVT1 (+0x2800). */
     const volatile uint8_t *tail = (const volatile uint8_t *)(uintptr_t)0x0A1171B000ULL;
     const volatile uint8_t *bh = tail + 0x5000u;
     const volatile uint8_t *fc = tail + 0x7700u;
+    const volatile uint8_t *ac = tail + 0x9000u;
     const volatile uint8_t *m1 = tail + 0x3400u;
     if (*(const volatile uint32_t *)bh == 0x46414842u && *(const volatile uint32_t *)(bh + 0x0Cu)) {
         bird_fsm = bh[0xC0u] & 7u;
@@ -4076,24 +4078,56 @@ static B1_AFX1_B1_SECTION void b1_record_afx1_b1(
         c2_zm    = *(const volatile uint16_t *)(bh + 0x7Cu);
         if (!c2_zm) c2_zm = 256u;
         c2_cf    = *(const volatile uint16_t *)(bh + 0x76u);
-        ext_flg |= (uint8_t)(8u | ((*(const volatile uint32_t *)(bh + 0x08u) & 1u) << 2u));
+        ext_flg |= (uint8_t)(Z8_DIAG_B1EXT_C2_ACTIVE | ((*(const volatile uint32_t *)(bh + 0x08u) & 1u) << 2u));
     } else if (*(const volatile uint32_t *)fc == 0x5A324346u && *(const volatile uint32_t *)(fc + 0x0Cu)) {
         c2_kind = 2u;
         c2_zm   = *(const volatile uint16_t *)(fc + 0x8Cu);
         if (fc[0x8Au] > 0u) {
             uint16_t es = *(const volatile uint16_t *)(fc + 0xA0u);
             c2_cf = es ? es : *(const volatile uint16_t *)(fc + 0x9Eu);
+            if (*(const volatile uint16_t *)(fc + 0x9Cu) & (1u << 4u)) {
+                ext_flg |= Z8_DIAG_B1EXT_RESCUE_OR_HOLD;
+            }
         }
-        ext_flg |= 8u;
+        ext_flg |= Z8_DIAG_B1EXT_C2_ACTIVE;
+    } else if (*(const volatile uint32_t *)ac == 0x5A324341u && *(const volatile uint32_t *)(ac + 0x0Cu)) {
+        c2_kind = 4u;
+        c2_zm   = *(const volatile uint16_t *)(ac + 0x8Cu);
+        if (!c2_zm) c2_zm = 256u;
+        if (ac[0x8Au] > 0u) {
+            uint16_t es = *(const volatile uint16_t *)(ac + 0xA2u);
+            uint16_t hs = *(const volatile uint16_t *)(ac + 0xA0u);
+            c2_cf = es ? es : (hs ? hs : *(const volatile uint16_t *)(ac + 0x9Eu));
+            if (*(const volatile uint16_t *)(ac + 0x9Cu) & (1u << 4u)) {
+                ext_flg |= Z8_DIAG_B1EXT_RESCUE_OR_HOLD;
+            }
+        }
+        ext_flg |= Z8_DIAG_B1EXT_C2_ACTIVE;
     } else if (*(const volatile uint32_t *)m1 == 0x3142314Du && *(const volatile uint32_t *)(m1 + 0x08u)) {
         c2_kind = 3u;
         c2_zm   = 256u;
         c2_cf   = (*(const volatile uint32_t *)(m1 + 0x48u) || *(const volatile uint32_t *)(m1 + 0x4Cu)) ? 800u : 0u;
-        ext_flg |= 8u;
+        ext_flg |= Z8_DIAG_B1EXT_C2_ACTIVE;
+    }
+    if (c2_zm > 256u) ext_flg |= Z8_DIAG_B1EXT_C2_ZOOM;
+    const volatile uint8_t *pl = tail + 0x8780u;
+    if (*(const volatile uint32_t *)pl == 0x314E4C50u &&
+        *(const volatile uint32_t *)(pl + 0x08u) == fid && pl[0x25u] > 0u) {
+        ext_flg |= Z8_DIAG_B1EXT_RESCUE_OR_HOLD;
+    }
+    const volatile uint8_t *zsp = tail + 0xA000u;
+    if (*(const volatile uint32_t *)zsp == 0x3150535Au &&
+        (zsp[0x16Au] != 0u || zsp[0x16Cu] != 0u)) {
+        ext_flg |= Z8_DIAG_B1EXT_POL_GUARD;
+    }
+    const volatile uint8_t *cvt = tail + 0x2800u;
+    if (*(const volatile uint32_t *)cvt == 0x31545643u &&
+        (*(const volatile uint32_t *)(cvt + 0x08u) != 0u || cvt[0x52u] != 0u)) {
+        ext_flg |= Z8_DIAG_B1EXT_CVT_ACTIVE;
     }
 #endif
-    if (vip_id >= 0) ext_flg |= (1u << 0u);
-    if (b1_flags & Z8_AFT1_FFLAG_WAVE2_APPLIED) ext_flg |= (1u << 1u);
+    if (vip_id >= 0) ext_flg |= Z8_DIAG_B1EXT_VIP_LOCKED;
+    if (b1_flags & Z8_AFT1_FFLAG_WAVE2_APPLIED) ext_flg |= Z8_DIAG_B1EXT_L5_EYE;
 
     uint8_t fam = 0u;
     if (pkt->entry_count > 0u && pkt->entries[0].priority_inv == 0u) {

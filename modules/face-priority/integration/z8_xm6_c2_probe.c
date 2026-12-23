@@ -744,6 +744,7 @@ C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
         return C2P_ERR_NOT_READY;
     }
 
+    uint32_t m1_ep0 = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
     uint32_t my_seq = z8_ai_rg_next_c2_seq(rg);
     req->seq = my_seq;
 
@@ -767,6 +768,13 @@ C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
     __atomic_store_n(&rg->c2_active_slot35_seq, my_seq, __ATOMIC_SEQ_CST);
     z8_rg_dmb_ish();
 
+    if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+        __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&slot->active_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        return C2P_ERR_NOT_READY;
+    }
+
     uint64_t t0 = c2p_now_us();
     c2p_submit_async_raw(&slot->dsp_req);
 
@@ -778,10 +786,15 @@ C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
     if (ho && ho->drain_ms > 0u)   drain_ms   = ho->drain_ms;
 #endif
     uint64_t budget_us = (uint64_t)timeout_ms * UINT64_C(1000);
+    int reset_aborted = 0;
 
     /* Short <= 2 ms yield prologue for sub-ms PING / fast NeuPro-S completion */
     for (uint32_t sp = 0u; sp < 16384u; ++sp) {
         if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
+            break;
+        }
+        if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+            reset_aborted = 1;
             break;
         }
         z8_rg_yield();
@@ -793,7 +806,11 @@ C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
 
     /* Bounded dly_tsk(1) loop up to timeout_ms */
     uint32_t iters = 0u;
-    while (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
+    while (!reset_aborted && __atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
+        if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+            reset_aborted = 1;
+            break;
+        }
         uint64_t now = c2p_now_us();
         if ((now >= t0 && (now - t0) >= budget_us) || iters >= timeout_ms) {
             break;
@@ -805,6 +822,18 @@ C2P_R463_SEC static uint32_t c2p_submit_slot35_sync(
     uint64_t t1 = c2p_now_us();
     uint32_t dt_us = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0u;
     if (out_us) *out_us = dt_us;
+
+    if (reset_aborted || __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+        /* Core 2 cold-start interrupted this Slot 35 transaction: abort cleanly
+         * without tripping the permanent breaker or consuming zeroed/stale resp! */
+        __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
+            c2p_cancel_async_raw(&slot->dsp_req);
+        }
+        __atomic_store_n(&slot->active_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        return C2P_ERR_NOT_READY;
+    }
 
     if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
         __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
@@ -1453,23 +1482,77 @@ int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va) 
  * fails with INIT_REG and trips the breaker.  So the object goes, and with it
  * what a failure of the life before has left behind.
  */
+static int c2p_has_active_c2_tx(volatile Z8AiResGuardState *rg, const Z8Xm6C2AsyncSlot *slot) {
+    if (rg) {
+        if (__atomic_load_n(&rg->owner_lease[Z8_AI_OWN_C2_DISPATCH], __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&rg->owner_lease[Z8_AI_OWN_C2_PROBE], __ATOMIC_SEQ_CST) != 0u ||
+            __atomic_load_n(&rg->c2_active_slot35_seq, __ATOMIC_SEQ_CST) != 0u) {
+            return 1;
+        }
+    }
+    if (slot && __atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) != 0u) {
+        if (!rg || !z8_ai_rg_c2_is_quarantined(rg)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 C2P_FV_SEC
 void z8_xm6_c2_on_core2_start(void) {
 #if C2P_IMPL_ENABLED
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
     volatile Z8AiHubState *hub = c2p_hub();
-    uintptr_t arena = c2p_get_arena_base();
+    Z8Xm6C2AsyncSlot *slot = (hub && __atomic_load_n(&hub->magic, __ATOMIC_ACQUIRE) == Z8_AI_HUB_MAGIC)
+                           ? c2p_slot_cached() : (Z8Xm6C2AsyncSlot *)0;
 
-    if (arena) {
-        uint8_t *rt_buf = (uint8_t *)(arena + Z8_XM6_C2_OFF_RT_OBJ);
-        c2p_dcache_civac(rt_buf, 256u);
-        if (*(const volatile uint32_t *)rt_buf == Z8_ELF2_CNNHARUNTIME_VTABLE_VA) {
-            c2p_zero_bytes(rt_buf, 256u);
-            c2p_dcache_civac(rt_buf, 256u);
+    /* 1. Publish atomic Core 2 cold-start epoch bump FIRST (zero LL/SC, SeqCst) so any
+     *    in-flight CPU1 Slot 35 / Slot 36 waiter immediately detects the reset and aborts
+     *    cleanly instead of hanging or consuming zeroed resp/runtime state. */
+    uint32_t next_ep = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) + 1u;
+    if (next_ep == 0u) next_ep = 1u;
+    __atomic_store_n(&rg->m1_model_epoch, next_ep, __ATOMIC_SEQ_CST);
+    z8_rg_dmb_ish();
+
+    /* 2. Acquire CPU2 CvAlgorithmService Core 2 Bakery slot (Z8_AI_C2_PART_M1) with a
+     *    short bounded wait so an active CPU1 transaction finishes its epoch-abort exit
+     *    before we zero rt_buf (arena+0x200) or reset c2_active_slot35_seq. */
+    int locked = z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_M1);
+    if (!locked) {
+        uint64_t t0 = c2p_now_us();
+        for (uint32_t sp = 0u; sp < 4096u && !locked; ++sp) {
+            z8_rg_yield();
+            locked = z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_M1);
+            uint64_t now = c2p_now_us();
+            if (now >= t0 && (now - t0) >= UINT64_C(2000)) break;
+        }
+        for (uint32_t m = 0u; m < 8u && !locked; ++m) {
+            c2p_dly_tsk(1u);
+            locked = z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_M1);
         }
     }
-    if (hub && __atomic_load_n(&hub->magic, __ATOMIC_ACQUIRE) == Z8_AI_HUB_MAGIC) {
-        z8_ai_rg_on_core2_slot29_reset(hub);
+    if (!locked) {
+        /* CPU1 still holds Core 2 dispatch/probe lock: do NOT mutate rt_buf or
+         * c2_active_slot35_seq underneath it; the bumped m1_model_epoch causes CPU1
+         * to zero rt_buf and bail out cleanly on its own locked exit path. */
+        return;
     }
+
+    if (!c2p_has_active_c2_tx(rg, slot)) {
+        uintptr_t arena = c2p_get_arena_base();
+        if (arena) {
+            uint8_t *rt_buf = (uint8_t *)(arena + Z8_XM6_C2_OFF_RT_OBJ);
+            c2p_dcache_civac(rt_buf, 256u);
+            if (*(const volatile uint32_t *)rt_buf == Z8_ELF2_CNNHARUNTIME_VTABLE_VA) {
+                c2p_zero_bytes(rt_buf, 256u);
+                c2p_dcache_civac(rt_buf, 256u);
+            }
+        }
+        if (hub && __atomic_load_n(&hub->magic, __ATOMIC_ACQUIRE) == Z8_AI_HUB_MAGIC) {
+            z8_ai_rg_on_core2_slot29_reset(hub);
+        }
+    }
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_M1);
 #endif
 }
 
@@ -1528,6 +1611,7 @@ int z8_xm6_c2_dispatch_neupro_registry(
     }
 
     int rc = 0;
+    uint32_t c2_start_ep = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
     if (!c2p_core2_hw_online_idle()) {
         rc = -5;
         goto out;
@@ -1579,10 +1663,23 @@ int z8_xm6_c2_dispatch_neupro_registry(
     req->out_w             = (uint16_t)out_w;
     req->out_h             = (uint16_t)out_h;
 
+    if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != c2_start_ep) {
+        c2p_zero_bytes(rt_buf, 256u);
+        c2p_dcache_civac(rt_buf, 256u);
+        rc = -5;
+        goto out;
+    }
+
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu, cb_code = 0u;
     uint32_t err = c2p_submit_slot35_sync(
         hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
     );
+    if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != c2_start_ep) {
+        c2p_zero_bytes(rt_buf, 256u);
+        c2p_dcache_civac(rt_buf, 256u);
+        rc = -5;
+        goto out;
+    }
     if (err == C2P_ERR_DSP_STATUS && dsp_st == Z8_XM6_REID_ERR_NEUPRO_INIT_REG &&
         (flags & C2P_FIRST_FLAGS) == 0u) {
         /* The device is not initialised after all: once more, from the start. */
@@ -1593,6 +1690,12 @@ int z8_xm6_c2_dispatch_neupro_registry(
         err = c2p_submit_slot35_sync(
             hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
         );
+        if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != c2_start_ep) {
+            c2p_zero_bytes(rt_buf, 256u);
+            c2p_dcache_civac(rt_buf, 256u);
+            rc = -5;
+            goto out;
+        }
     }
     if (__atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u) {
         __atomic_store_n(&hub->router_breaker_tripped, 1u, __ATOMIC_RELEASE);
@@ -1679,6 +1782,7 @@ static int c2p_submit_custom_slot_sync(
         return -5;
     }
 
+    uint32_t m1_ep0 = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST);
     uint32_t my_seq = z8_ai_rg_next_c2_seq(rg);
     if (resp_arm_va && resp_bytes) {
         c2p_zero_bytes(resp_arm_va, resp_bytes);
@@ -1704,12 +1808,26 @@ static int c2p_submit_custom_slot_sync(
     __atomic_store_n(&rg->c2_active_slot35_seq, my_seq, __ATOMIC_SEQ_CST);
     z8_rg_dmb_ish();
 
+    if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+        __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&slot->active_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_DISPATCH);
+        z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
+        return -5;
+    }
+
     uint64_t t0 = c2p_now_us();
     c2p_submit_async_raw(&slot->dsp_req);
 
     uint64_t budget_us = (uint64_t)C2P_TIMEOUT_MS * UINT64_C(1000);
     uint32_t iters = 0u;
+    int reset_aborted = 0;
     while (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
+        if (__atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+            reset_aborted = 1;
+            break;
+        }
         uint64_t now = c2p_now_us();
         if ((now >= t0 && (now - t0) >= budget_us) || iters >= C2P_TIMEOUT_MS) break;
         c2p_dly_tsk(1u);
@@ -1720,7 +1838,15 @@ static int c2p_submit_custom_slot_sync(
     if (out_us) *out_us = (t1 >= t0) ? (uint32_t)(t1 - t0) : 0u;
 
     int rc = 0;
-    if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
+    if (reset_aborted || __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) != m1_ep0) {
+        __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) == 0u) {
+            c2p_cancel_async_raw(&slot->dsp_req);
+        }
+        __atomic_store_n(&slot->active_seq, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&slot->req_in_flight, 0u, __ATOMIC_SEQ_CST);
+        rc = -5;
+    } else if (__atomic_load_n(&slot->done_flag, __ATOMIC_SEQ_CST) != 0u) {
         __atomic_store_n(&rg->c2_active_slot35_seq, 0u, __ATOMIC_SEQ_CST);
         (void)c2p_wait_mailbox_idle_bounded(2000u);
         uint32_t dsp_st = slot->dsp_req.dsp_status;

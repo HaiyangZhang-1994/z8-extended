@@ -424,8 +424,8 @@ uint32_t z8_fc2z_b1_apply_with_state(
     bh_clear_entry_parts(e0);
     e0->group_id     = (po->matched_gid >= 0) ? po->matched_gid : 29;
     e0->priority_inv = 0u;
-    e0->subject_type = 1u; /* People */
-    e0->aux_code     = (uint32_t)Z8_CAT_FACE_IND;
+    e0->subject_type = 0u; /* Stock ROM Human (0x410FAC20 LUT[0] = 0; unlocks 0x40DA58B8 face gain) */
+    e0->aux_code     = 0u;
     bh_set_part_scaled(&e0->face, po->face_cv_cx, po->face_cv_cy, po->face_cv_w, po->face_cv_h, fw, fh, po->face_score);
     int32_t new_slot = 0; /* Face fallback */
     uint32_t ret = Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED;
@@ -580,8 +580,17 @@ void z8_bhaf_poll_hil_arm(void) {
 
     if (check_req) {
         char path[32] = "A:\\FWEXT\\M1DIAG.REQ";
-        if (drv == 'B') path[0] = 'B';
+        if (drv == 'B') {
+            path[0] = 'B';
+        } else if (fgen == 0u && nfc_ready &&
+                   __atomic_load_n(&nfc->active_drive, __ATOMIC_ACQUIRE) == 2u) {
+            path[0] = 'B';
+        }
         int32_t fd = m1_rom_open(path, 0u, 0x20u);
+        if ((uint32_t)fd == 0x7FFF0000u || fd < 0) {
+            path[0] = (path[0] == 'B') ? 'A' : 'B';
+            fd = m1_rom_open(path, 0u, 0x20u);
+        }
         if ((uint32_t)fd != 0x7FFF0000u && fd >= 0) {
             char buf[256];
             uint32_t got = 0u;
@@ -692,46 +701,21 @@ static uint64_t bh_crop_now_us_cb(void *user) {
 BH_F2_SEC
 void z8_c2_hd_restore_slot29(volatile z8_bhaf_state_t *st) {
     Z8M1U384ArmState *m1 = (Z8M1U384ArmState *)(uintptr_t)Z8_M1_ARM_STATE_VA;
-    Z8Core2LoaderExtTelem *ext = (Z8Core2LoaderExtTelem *)(uintptr_t)Z8_C2_EXT_TELEM_VA;
     if (m1->magic != Z8_M1_ARM_MAGIC || !m1->qdata_clobbered) {
         st->ctrl_flags &= ~Z8_BHAF_CTRL_DISARM_REQ;
         st->model_ready = 0u;
         return;
     }
-    uint32_t rerr = pb_c2_restore_qdata_now(Z8_M1_RREASON_MANUAL_DISARM);
-    if (rerr != Z8_M1_RERR_OK) {
-        st->last_err = 0xE100u | rerr;
-        return;
-    }
-    uint64_t raw_s29 = *(const volatile uint64_t *)(uintptr_t)Z8_M1_CORE2_MGR_VA;
-    uint64_t s29_va = (raw_s29 >= UINT64_C(0x0E00000000) && raw_s29 < UINT64_C(0x0E80000000))
-                    ? (raw_s29 - UINT64_C(0x400000000)) : raw_s29;
-    if (s29_va < UINT64_C(0x0A00000000) || s29_va >= UINT64_C(0x0A80000000)) {
-        st->last_err = 0xE107u;
-        return;
-    }
-    uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu;
-    z8_m1_slot29_to_arm(s29_va);
-    int rc = z8_xm6_c2_submit_slot29_sync(s29_va, &dt_us, &dsp_st);
+    uint32_t dsp_st = 0xDEADBEEFu;
+    uint32_t rerr = pb_c2_restore_slot29_sync(Z8_M1_RREASON_MANUAL_DISARM, &dsp_st);
     st->last_dsp_st = dsp_st;
-    if (rc == 0 && dsp_st == 0u) {
-        m1->qdata_clobbered   = 0u;
-        m1->safe_bypass_ping  = 0u;
-        m1->active            = 0u;
-        m1->rt_inited         = 0u;
-        ext->active_model     = Z8_C2_MODEL_NONE;
-        ext->restore_pending  = 0u;
-        ext->restore_state    = Z8_M1_RESTORE_OK;
-        ext->restore_err      = Z8_M1_RERR_OK;
-        ext->restore_ok_cnt++;
-        ext->restore_slot29_ok++;
-        ext->t_restore_slot29_us = dt_us;
+    if (rerr == Z8_M1_RERR_OK) {
         st->restore_ok_cnt++;
         st->model_ready = 0u;
         st->active      = 0u;
         st->ctrl_flags &= ~Z8_BHAF_CTRL_DISARM_REQ;
     } else {
-        st->last_err = (uint32_t)(0xE200u | ((uint32_t)(-rc) & 0xFFu));
+        st->last_err = 0xE100u | (rerr & 0xFFu);
     }
 }
 

@@ -558,8 +558,20 @@ static int32_t m1_open_ab(const char *tmpl) {
     uint32_t i = 0u;
     while (i < 31u && tmpl[i]) { p[i] = tmpl[i]; ++i; }
     p[i] = '\0';
+    char first = 'A', second = 'B';
+#ifndef Z8_M1_ARM64_HOST_TEST
+    {
+        const volatile Z8NfControlState *nfc = z8_nf_ctrl();
+        if (nfc && __atomic_load_n(&nfc->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC &&
+            __atomic_load_n(&nfc->active_drive, __ATOMIC_ACQUIRE) == 2u) {
+            first = 'B';
+            second = 'A';
+        }
+    }
+#endif
+    const char drives[2] = { first, second };
     for (int d = 0; d < 2; ++d) {
-        p[0] = (char)('A' + d);
+        p[0] = drives[d];
 #ifdef Z8_M1_ARM64_HOST_TEST
         const Z8M1Arm64HostOps *ops = __atomic_load_n(&g_host_ops, __ATOMIC_ACQUIRE);
         int32_t fd = (ops && ops->card_open) ? ops->card_open(ops->user, p) : -1;
@@ -2168,7 +2180,13 @@ static int m1_dispatch_recovery_slot29(Z8M1U384ArmState *st, Z8Core2LoaderExtTel
         return 0;
     }
 
+    /* Serialize s29_in ARM-VA normalization with Core 2 dispatch/probe on CPU2 (PART_M1). */
+    if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_M1)) {
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        return 0;
+    }
     z8_m1_slot29_to_arm(s29_in);
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_M1);
 
     uint32_t next_seq = st->seq + 1u;
     if (next_seq == 0u) next_seq = 1u;
@@ -2250,7 +2268,15 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
         return 0;
     }
 
+    /* Serialize s29_in ARM-VA normalization under CPU1 Core 2 Bakery lock (PART_DISPATCH),
+     * then unlock BEFORE m1_submit_slot29_sync() (which acquires PART_DISPATCH internally). */
+    if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_DISPATCH)) {
+        st->last_err = Z8_M1_LERR_BUSY_SKIP;
+        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
+        return 0;
+    }
     z8_m1_slot29_to_arm(s29_in);
+    z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
 
     uint32_t next_seq = st->seq + 1u;
     if (next_seq == 0u) next_seq = 1u;
@@ -3297,6 +3323,39 @@ uint32_t pb_c2_restore_qdata_now(uint32_t reason) {
     m1_sync_summary_word(st, ext);
     z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
     return rerr;
+}
+
+uint32_t pb_c2_restore_slot29_sync(uint32_t reason, uint32_t *out_dsp_st) {
+    if (out_dsp_st) *out_dsp_st = 0xDEADBEEFu;
+    Z8M1U384ArmState *st = m1_get_state_raw();
+    if (!st || __atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) != Z8_M1_ARM_MAGIC ||
+        __atomic_load_n(&st->version, __ATOMIC_ACQUIRE) != Z8_M1_ARM_VERSION) {
+        if (out_dsp_st) *out_dsp_st = 0u;
+        return Z8_M1_RERR_OK;
+    }
+    Z8Core2LoaderExtTelem *ext = m1_get_ext();
+    if (!st->qdata_clobbered) {
+        if (out_dsp_st) *out_dsp_st = 0u;
+        return Z8_M1_RERR_OK;
+    }
+    if (!m1_ho_claim_active(ext)) {
+        return Z8_M1_LERR_BUSY_SKIP;
+    }
+    if (!st->qdata_clobbered) {
+        m1_ho_release_active(ext);
+        if (out_dsp_st) *out_dsp_st = 0u;
+        return Z8_M1_RERR_OK;
+    }
+    volatile Z8AiHubState *hub = m1_get_hub();
+    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
+    ext->last_restore_reason = reason ? reason : Z8_M1_RREASON_MANUAL_DISARM;
+    int ok = m1_active_execute_recovery_slot29(st, ext, hub, rg);
+    if (out_dsp_st) *out_dsp_st = ext->slot29_last_dsp_st;
+    uint32_t ret = ok ? Z8_M1_RERR_OK
+                      : (ext->restore_err ? ext->restore_err
+                                          : (st->last_err ? st->last_err : Z8_M1_RERR_SLOT29_FAIL));
+    m1_ho_release_active(ext);
+    return ret;
 }
 
 uint32_t pb_c2_prepare_model(uint32_t target_model, uint32_t subj_mode, uint64_t img_arm_va) {

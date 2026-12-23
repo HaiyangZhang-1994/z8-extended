@@ -79,21 +79,28 @@ static void test_afopt_cfg_compat_and_crc(void) {
     assert(legacy.c2_hd_mode == Z8_AF_C2_OFF);
     assert(legacy.bird_af == 0u);
 
-    /* Every c2_hd_mode is covered by the CRC32 */
+    /* Every c2_hd_mode is covered by the CRC32; legacy Z8_AF_C2_RETIRED (2) normalizes to Off on finalize */
     for (uint8_t cm = 0u; cm < Z8_AF_C2_COUNT; ++cm) {
         cfg.c2_hd_mode = cm;
         ext_af_cfg_finalize(&cfg, 10u + cm);
         assert(ext_af_cfg_valid(&cfg) == 1);
-        assert(cfg.c2_hd_mode == cm);
+        assert(cfg.c2_hd_mode == (uint8_t)z8_af_c2_mode(cm));
         cfg.c2_hd_mode ^= 1u;
         assert(ext_af_cfg_valid(&cfg) == 0);
         cfg.c2_hd_mode ^= 1u;
         assert(ext_af_cfg_valid(&cfg) == 1);
     }
 
-    /* A card written with a retired row still reads: the mode runs as Off, the byte of the old bird row as On */
+    /* A card written with a retired row still reads: Z8_AF_C2_RETIRED validates on read, runs as Off,
+     * and normalizes cleanly to Z8_AF_C2_OFF on finalize; legacy bird_af==1 normalizes to 0 (On). */
     assert(z8_af_c2_mode(Z8_AF_C2_RETIRED) == Z8_AF_C2_OFF);
     assert(z8_af_c2_mode(Z8_AF_C2_AUTO) == Z8_AF_C2_AUTO);
+    cfg.c2_hd_mode = Z8_AF_C2_RETIRED;
+    cfg.crc32 = 0u;
+    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    assert(ext_af_cfg_valid(&cfg) == 1);
+    ext_af_cfg_finalize(&cfg, 39u);
+    assert(cfg.c2_hd_mode == Z8_AF_C2_OFF && ext_af_cfg_valid(&cfg) == 1);
     cfg.bird_af = 1u;
     cfg.crc32 = 0u;
     cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));

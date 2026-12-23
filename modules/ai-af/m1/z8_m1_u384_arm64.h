@@ -429,6 +429,7 @@ int z8_m1_u384_active_tick(uint32_t *out_sleep_ms);
 /* Unified Core 2 multi-model & recovery control helpers (also callable by z8_c2_hd.c & tests) */
 uint32_t pb_c2_request_restore(uint32_t reason);
 uint32_t pb_c2_restore_qdata_now(uint32_t reason);
+uint32_t pb_c2_restore_slot29_sync(uint32_t reason, uint32_t *out_dsp_st);
 uint32_t pb_c2_prepare_model(uint32_t target_model, uint32_t subj_mode, uint64_t img_arm_va);
 
 #ifdef __cplusplus

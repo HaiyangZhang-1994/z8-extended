@@ -1368,14 +1368,20 @@ SECTIONS {
         core2_hd_objs.append(o)
         cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(src_p), '-o', str(o)], o)
 
-    # Birds: floating point and NEON, except in the display task, which calls bird_packet.c.
+    # Birds: ALWAYS retain -mstrict-align across all 4 units (EL1 uncached DRAM safety).
+    # - bird_packet.c & bird_hooks.c (EL1 hooks): pure scalar integer (-mgeneral-regs-only).
+    # - rules/bird_all.c, bird_task.c (CPU1 worker): FP/NEON permitted.
     bird_objs: list[Path] = []
+    bird_common = [f for f in aio_common if f != '-std=c11'] + ['-std=gnu17']
     for name in BIRD_AF_UNITS if plan.get('bird_af_enabled') else ():
         o = obj / f'v71nf_bird_{Path(name).name}.o'
         bird_objs.append(o)
+        if name in ('bird_packet.c', 'bird_hooks.c'):
+            bird_uflags = ['-Oz', '-mgeneral-regs-only']
+        else:
+            bird_uflags = ['-Oz', '-ffp-contract=off', '-fno-math-errno']
         cc_pool.add([
-            live_clang, '-Oz', *(['-mgeneral-regs-only'] if name == 'bird_packet.c' else ['-ffp-contract=off', '-fno-math-errno']),
-            *[f for f in aio_common if f not in ('-std=c11', '-mstrict-align')], '-std=gnu17',
+            live_clang, *bird_uflags, *bird_common,
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
@@ -1466,7 +1472,6 @@ SECTIONS {
         m1_rom_fw_clean=0x40D2B8B8, m1_rom_civac=0x40D2B9C8,
         m1_rom_alloc=0x40D2C408, m1_rom_free=0x40D2C448, m1_rom_arm2dsp=0x40CB6B50,
         z8_faceprio_commit_resume=0x40FF8174, z8_enroll_s2_full_req_stock=0x40FB875C,
-        z8_bird_memory=0x4099C000, z8_bird_pictures=0x40B20000,
     )
     excl = (
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
@@ -1490,12 +1495,22 @@ SECTIONS {
     if len(reserve) != 9:
         raise ValueError(f'Expected 9 reserve_* banks in plan, got {len(reserve)}')
     guard_lo, guard_hi = 0x40B0E000, 0x40B10000
+    nfp_reserved_guards = (
+        ('NFP ap_state',            0x4097F000, 0x40980000),
+        ('NFP pixelshift',          0x40990000, 0x409B0000),
+        ('NFP Log workspace',       guard_lo,   guard_hi),
+        ('NFP Log icon table',      0x40B20000, 0x40B45000),
+    )
     for bank in plan['banks']:
-        if int(bank['lo'], 16) < guard_hi and int(bank['hi'], 16) > guard_lo:
-            raise ValueError(f"Bank {bank['name']} overlaps NFP Log recording workspace ({guard_lo:#x}..{guard_hi:#x})")
+        blo, bhi = int(bank['lo'], 16), int(bank['hi'], 16)
+        for glabel, glo, ghi in nfp_reserved_guards:
+            if blo < ghi and bhi > glo:
+                raise ValueError(f"Bank {bank['name']} overlaps {glabel} ({glo:#x}..{ghi:#x})")
     for name, (lo, hi) in reserve.items():
         if any(stage0_bytes[lo - BASE:hi - BASE]):
             raise ValueError(f'{name} is occupied before linking')
+    if plan.get('bird_af_enabled') and any(stage0_bytes[0x40ADD000 - BASE:0x40AE6000 - BASE]):
+        raise ValueError('bird_af bank 0x40ADD000..0x40AE6000 is occupied before linking')
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
 SECTIONS {{
@@ -1506,10 +1521,10 @@ SECTIONS {{
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
     *live_codec_mp_pack.c.o(.af_r113.r116.mp)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o) .text*)
+    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .text*)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.rodata*)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o) .rodata*)
+    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 
@@ -1520,6 +1535,7 @@ SECTIONS {{
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault.migrate*)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_find_same_template_dual .text.z8_face_gallery_v2_upsert_dual_gated .text.z8_face_gallery_v2_upsert_adaptive_gated .text.z8_face_gallery_v2_stamp_bundle .text.z8_face_gallery_v2_audit_bundle .text.z8_face_crop_sharpness_y .text.z8_face_gallery_v2_find_dup .text.z8_face_gallery_v2_reset_adaptive .text.z8_face_gallery_v2_add_template)
     *v71nf_p0ux_p0_enroll_plan.c.o(.text* .face_ux* .rodata*)
+    *v71nf_bird_bird_all.c.o(.text.bird_read .text.weigh_cell .text.learn)
     *(.reserve_font_a .reserve_font_a.*)
   }}
   ASSERT(SIZEOF(.reserve_font_a) <= 0x6000, "reserve_font_a overflow")
@@ -1537,6 +1553,7 @@ SECTIONS {{
     *v71nf_aiext_z8_allinone_probe.c.o(.text.aio_try_start_next_queued)
     *v71nf_aiext_z8_subject_policy_v2.c.o(.text.pol_apply_part_stabilization)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_parse_diag_req .text.z8_m1_u384_active_* .text.m1_active_* .text.m1_ho_* .text.m1_micro_settle .text.m1_handoff_wait_step .text.m1_get_asy .text.m1_get_ahd1 .text.m1_check_req_reload_and_safe .text.m1_arm_disarm_or_restore .text.m1_sync_summary_word .text.m1_delta_u32 .text.m1_read_menu_c2_word .text.m1_is_photo_mode_now .text.m1_str_eq .text.m1_alloc .text.OUTLINED_*)
+    *v71nf_bird_bird_all.c.o(.text.bird_answer .text.match)
     *(.reserve_lang_b .reserve_lang_b.*)
   }}
   ASSERT(SIZEOF(.reserve_lang_b) <= 0x3c00, "reserve_lang_b overflow")
@@ -1560,6 +1577,7 @@ SECTIONS {{
 
   .reserve_slot_b 0x40b5b000 : {{
     *(.menu_aux.c2vid .menu_aux.c2vid.*)
+    *v71nf_bird_bird_all.c.o(.text.bird_parts)
     *live_codec_mp_pack.c.o(.rodata*)
     *(.reserve_slot_b .reserve_slot_b.*)
   }}
@@ -1647,6 +1665,7 @@ SECTIONS {{
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.fhb_ensure_body_model)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_from_v1 .text.z8_face_gallery_v2_to_v1)
     *v71nf_bnp_z8_bodynp_runtime.c.o(.bodynp_v1.text.z8_bodynp_infer_neon .bodynp_v1.text.bnp_mbconv_res_neon .bodynp_v1.text.z8_bodynp_tpl_update_ema)
+    *v71nf_bird_bird_all.c.o(.text.bird_follow .text.vote .text.bird_window)
     *(.ext_menu .ext_menu.*)
     *(.filmsim.pw)
     . = ALIGN(16);
@@ -1806,13 +1825,6 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40a40000, "AF r113 bank exhausted")
 
-  .bird_af 0x40990000 : {{
-    *v71nf_bird_bird_all.c.o(.text*)
-    . = ALIGN(16);
-    *v71nf_bird_bird_all.c.o(.rodata*)
-  }}
-  ASSERT(. <= 0x4099c000, "bird_af bank exhausted")
-
   .birdnp_v2 0x40a42000 : {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_c2hd_z8_c2_hd.c.o(.r463_ext.bhaf)
@@ -1829,6 +1841,17 @@ SECTIONS {{
     *(.rodata.pbf462*)
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
+
+  /* Relocated bird_af bank (0x40ADD000..0x40AE6000, 36 KiB inside share_tables SPANS[1]):
+   * 0 stock bytes, 0 physical-alias hits, 0 overlap with NFP v0.5.2 pixelshift/log. */
+  .bird_af 0x40add000 : {{
+    *v71nf_bird_bird_all.c.o(.text*)
+    *v71nf_bird_bird_hooks.c.o(.text*)
+    . = ALIGN(16);
+    *v71nf_bird_bird_all.c.o(.rodata*)
+    *v71nf_bird_bird_hooks.c.o(.rodata*)
+  }}
+  ASSERT(. <= 0x40ae6000, "bird_af bank 0x40ADD000..0x40AE6000 exhausted")
 
   .core2_hd_ext 0x40af3000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
@@ -2484,9 +2507,8 @@ SECTIONS {
             raise ValueError(f'{name} modified after linking')
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
-    for name in ('bird_memory', 'bird_pictures'):
-        if name in bounds and any(main_bytes[bounds[name][0] - BASE:bounds[name][1] - BASE]):
-            raise ValueError(f'{name} must be zero in final MAIN')
+    if 'bird_af' in bounds and main_bytes[bounds['bird_af'][0] - BASE:bounds['bird_af'][1] - BASE] != s1_img[bounds['bird_af'][0] - BASE:bounds['bird_af'][1] - BASE]:
+        raise ValueError('bird_af bank modified after linking')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

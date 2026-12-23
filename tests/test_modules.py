@@ -17,6 +17,7 @@ class ModuleRegistryTests(unittest.TestCase):
         reg = load_registry()
         self.assertIn('full', reg['profiles'])
         self.assertIn('core-no-lut', reg['profiles'])
+        self.assertIn('bird-only', reg['profiles'])
 
         for prof in reg['profiles']:
             for with_nfp in (False, True):
@@ -61,14 +62,24 @@ class ModuleRegistryTests(unittest.TestCase):
             'reserve_slot_a', 'reserve_slot_b', 'reserve_slot_c', 'reserve_slot_d',
         ):
             self.assertIn(req_bank, names)
-        # Guard NFP Log workspace (0x40B0E000..0x40B10000) has zero overlapping banks.
+        # Guard NFP v0.5.2 upstream reserved code/data/RAM regions have zero overlapping banks.
+        nfp_upstream_guards = (
+            ('NFP ap_state',            0x4097F000, 0x40980000),
+            ('NFP pixelshift',          0x40990000, 0x409B0000),
+            ('NFP Log workspace',       0x40B0E000, 0x40B10000),
+            ('NFP Log icon table',      0x40B20000, 0x40B45000),
+        )
         for s in spans:
-            self.assertFalse(
-                s.lo < 0x40B10000 and s.hi > 0x40B0E000,
-                f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps NFP Log workspace',
-            )
-        # Guard relocated auto_hd_aux (0x401E1000..0x401E2000) and shrunk ext_menu/cjk ceilings.
+            for gname, glo, ghi in nfp_upstream_guards:
+                self.assertFalse(
+                    s.lo < ghi and s.hi > glo,
+                    f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})',
+                )
+        # Guard relocated bird_af (0x40ADD000..0x40AE6000) and removal of static bird_memory/bird_pictures ROM banks.
+        self.assertNotIn('bird_memory', names)
+        self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
+        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x40ADD000, 0x40AE6000))
         self.assertEqual((by_name['ext_menu'].lo, by_name['ext_menu'].hi), (0x401B0000, 0x401E1000))
         self.assertEqual((by_name['auto_hd_aux'].lo, by_name['auto_hd_aux'].hi), (0x401E1000, 0x401E2000))
         self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4094B000))
@@ -94,21 +105,43 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertEqual(check_paths_for_plan(p_full), [])
         self.assertEqual(check_paths_for_plan(p_diag), [])
 
-    def test_bird_af_optional_default_on(self):
-        banks = {'bird_af', 'bird_memory', 'bird_pictures'}
-        for profile in ('full', 'core-no-lut'):
+    def test_bird_af_optional_default_on_and_nfp_clean(self):
+        banks = {'bird_af'}
+        for profile in ('full', 'core-no-lut', 'bird-only'):
             on, off = build_plan(profile=profile), build_plan(profile=profile, disable=['bird-af'])
             self.assertTrue(on['bird_af_enabled'])
             self.assertFalse(off['bird_af_enabled'])
-            self.assertEqual({b['name'] for b in on['banks'] if b['owner'] == 'module:bird-af'}, banks)
+            bird_banks = [b for b in on['banks'] if b['owner'] == 'module:bird-af']
+            self.assertEqual({b['name'] for b in bird_banks}, banks)
+            self.assertEqual((int(bird_banks[0]['lo'], 16), int(bird_banks[0]['hi'], 16)), (0x40ADD000, 0x40AE6000))
             self.assertFalse(banks & {b['name'] for b in off['banks']})
             self.assertEqual(check_paths_for_plan(on), [])
             self.assertEqual(check_paths_for_plan(off), [])
+
+        # Verify builder.py does not reintroduce static z8_bird_memory/z8_bird_pictures ROM symbols
+        # and preserves -mstrict-align for all bird-af compilation units.
+        builder_src = (REPO_ROOT / 'core/pipeline/builder.py').read_text(encoding='utf-8')
+        self.assertNotIn('z8_bird_memory', builder_src)
+        self.assertNotIn('z8_bird_pictures', builder_src)
+        self.assertNotIn("'-mstrict-align')", builder_src)
+
+    def test_bird_only_profile_resolution(self):
+        plan = build_plan(profile='bird-only')
+        plan_nfp = build_plan(profile='bird-only', with_nfp=True)
+        self.assertTrue(plan['bird_af_enabled'])
+        self.assertFalse(plan['lut_3d_enabled'])
+        self.assertFalse(plan['usb_diag_enabled'])
+        self.assertIn('bird-af', plan['enabled_modules'])
+        self.assertIn('lut-3d', plan['disabled_modules'])
+        self.assertIn('usb-diag', plan['disabled_modules'])
+        self.assertEqual(check_paths_for_plan(plan), [])
+        self.assertEqual(check_paths_for_plan(plan_nfp), [])
 
     def test_cli_plan_and_check_paths(self):
         for extra in (
             ['--profile', 'full'],
             ['--profile', 'core-no-lut'],
+            ['--profile', 'bird-only'],
             ['--profile', 'full', '--disable', 'lut-3d'],
             ['--profile', 'full', '--disable', 'bird-af'],
             ['--profile', 'full', '--enable', 'usb-diag'],

@@ -39,21 +39,33 @@ static inline double ln(double x)
 
 static inline double log_2(double x) { return ln(x) / 0.6931471805599453; }
 
-/* e to the power of x; 0 below -700. */
+/* e to the power of x; 0 below -700, clamped above 700 (never overflows IEEE-754 exponent). */
 static inline double ex(double x)
 {
     union { unsigned long u; double d; } v;
     double r, s = 1;
     long k;
 
-    if (x < -700)
-        return 0;
+    if (!(x >= -700.0))
+        return 0.0;
+    if (x > 700.0)
+        return 0x1p1020;
     k = (long)(x / 0.6931471805599453 + (x < 0 ? -0.5 : 0.5));
     r = x - (double)k * 0.6931471805599453;
     for (int i = 13; i > 0; i--)
         s = 1 + s * r * PART[i];
     v.u = (unsigned long)(k + 1023) << 52;
     return s * v.d;
+}
+
+/* Logistic sigmoid 1 / (1 + e^-x); 0 at or below -700, 1 at or above +700. */
+static inline double share(double x)
+{
+    if (!(x > -700.0))
+        return 0.0;
+    if (x >= 700.0)
+        return 1.0;
+    return 1.0 / (1.0 + ex(-x));
 }
 
 /* Boxes are fractions of the picture, 3:2; lengths are fractions of its width. */

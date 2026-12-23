@@ -158,7 +158,7 @@ static double lean(const struct bird_focus *f, double u, double v) { return clip
 static double refine(struct bird_focus *f, const struct bird_map *m, struct bird_box b, struct bird_box aim, double best)
 {
     struct bird_cell *on = f->cell, *around = on + CELLS, x;          /* on: `d` without the lean, `out` the weight by its place */
-    double n = f->noise * 1.25, reach = REACH * clip(f->noise / REACH_NOISE, 1, REACH_MOST), size = max2(b.x1 - b.x0, b.y1 - b.y0), old = best, now = best, ground = 0, total = 0, square = 0, most = 1e-6;
+    double n = f->noise * 1.25, reach = REACH * clip(f->noise / REACH_NOISE, 1, REACH_MOST), size = max2(max2(b.x1 - b.x0, b.y1 - b.y0), 1.0), old = best, now = best, ground = 0, total = 0, square = 0, most = 1e-6;
     double sum[4][4] = { { 0 } }, unit, a, c, e, det;          /* over the cells: weight, place along both sides, distance, each times each */
     int non = 0, naround = 0;
 
@@ -353,6 +353,8 @@ static void sway(struct bird_focus *f, double ms, double d)
         return;
     a = ms - r[SWAYS / 2][0];
     b = r[SWAYS / 2][0] - r[SWAYS - 1][0];
+    if (!(a > 0 && b > 0))
+        return;
     q = a / b;
     e = d - r[SWAYS / 2][1] - q * (r[SWAYS / 2][1] - r[SWAYS - 1][1]);
     q = 1 + (1 + q) * (1 + q) + q * q;
@@ -364,7 +366,7 @@ static void sway(struct bird_focus *f, double ms, double d)
    sent: where the last order leads the lens by now, um x 256.  out: place for the lens, its speed per ms, both um x 256; hands back for how many ms a jump has been held in doubt, or -1. */
 int bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *out)
 {
-    double noise, n, band, h = (ms - f->t) / 1000, change = min2(h * CHANGE, .1), d = dist / 256., x, v, y, most = 0, w[2];
+    double noise, n, band, h = max2((ms - f->t) / 1000, 0.0), change = min2(h * CHANGE, .1), d = dist / 256., x, v, y, most = 0, w[2];
     struct bird_filter *q = f->filter, old[2] = { q[0], q[1] };
     int ok = dist != BIRD_INVALID, held = -1;
 
@@ -445,8 +447,12 @@ int bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *
         f->doubt[k][0] = ms;
         f->doubt[k++][1] = d;
         f->doubts = k;
-        fly = k > 1 ? (d - f->doubt[0][1]) / (ms - f->doubt[0][0]) : 0;          /* um per ms */
-        line = k >= LINE && mag(d - f->doubt[0][1]) > wide;
+        {
+            double dt = ms - f->doubt[0][0];
+
+            fly = k > 1 && dt > 0 ? (d - f->doubt[0][1]) / dt : 0;          /* um per ms */
+            line = k >= LINE && dt > 0 && mag(d - f->doubt[0][1]) > wide;
+        }
         for (int i = 0; i < k; i++) {
             line &= mag(f->doubt[i][1] + fly * (ms - f->doubt[i][0]) - d) <= wide;
             if (mag(f->doubt[i][1] - d) <= wide) {

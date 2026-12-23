@@ -157,6 +157,20 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     for a, b in audit_bank_overlaps(all_spans):
         violations.append(f'Bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
 
+    # Guard upstream NFP v0.5.2 unrelocated code/data/RAM regions against all registered banks
+    nfp_upstream_guards = (
+        ('nfp_ap_state',      0x4097F000, 0x40980000),
+        ('nfp_pixelshift',    0x40990000, 0x409B0000),
+        ('nfp_log_workspace', 0x40B0E000, 0x40B10000),
+        ('nfp_log_icons',     0x40B20000, 0x40B45000),
+    )
+    for s in all_spans:
+        for gname, glo, ghi in nfp_upstream_guards:
+            if s.lo < ghi and glo < s.hi:
+                violations.append(
+                    f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})'
+                )
+
     return {
         'passed': len(violations) == 0,
         'files_audited': file_count,

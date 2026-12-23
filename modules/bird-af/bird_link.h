@@ -85,11 +85,13 @@ struct bird_work {                      /* the worker's own */
     struct bird_net net;
 };
 
-/* 0x4099C000: the rules, the focus and the messages; 0x40B20000: the pictures. */
+/* The worker's shared state and pictures live in one 64B-aligned cached heap
+ * block allocated on CPU 1 via z8_fp_bird_get_picture_room().  A 16-byte fixed
+ * DRAM anchor at 0x0A1171D380 (strictly between C2V1 @ D340..D37F and CVT1 @
+ * D800) holds the menu off-flag and the published cached pointer. */
 struct bird_seen { uint32_t number, picture; };          /* a picture by the count of the recognition and by that of the live view */
 enum { BIRD_SEEN = 16 };
 struct bird_memory {
-    uint32_t off;                       /* set by the menu */
     struct bird_looks looks;
     struct bird_asked asked;
     struct bird_wanted wanted;
@@ -104,13 +106,47 @@ struct bird_memory {
 };
 struct bird_pictures { struct bird_sight sight; struct bird_patch patch; struct bird_cut part, whole; };          /* the last two: of the part by which the bird is followed, and of its body */
 
-/* The memory lies in free pages of the firmware image.  They are used through their cached address alone. */
-extern char z8_bird_memory[], z8_bird_pictures[];
-#define BIRD_CACHED UINT64_C(0xDCF600000)
-#define BIRD ((struct bird_memory *)((uintptr_t)z8_bird_memory + BIRD_CACHED))
-#define BIRD_PICTURES ((struct bird_pictures *)((uintptr_t)z8_bird_pictures + BIRD_CACHED))
-_Static_assert(sizeof(struct bird_memory) <= 0x14000, "bird memory 0x4099C000..0x409B0000");
-_Static_assert(sizeof(struct bird_pictures) <= 0x23000, "bird pictures 0x40B20000..0x40B43000");
+#define BIRD_ANCHOR_VA     UINT64_C(0x0A1171D380)  /* 16 B (0xD380..0xD38F), boot-zeroed DRAM */
+#define BIRD_ANCHOR_MAGIC  UINT32_C(0x31464142)    /* 'BAF1' */
+
+struct bird_anchor {
+    uint32_t magic;      /* +0x00: BIRD_ANCHOR_MAGIC once mem_ptr is published */
+    uint32_t off_flag;   /* +0x04: 0 = enabled (boot default), 1 = disabled by menu */
+    uint64_t mem_ptr;    /* +0x08: 64B-aligned cached VA of struct bird_memory (0 until init) */
+};
+_Static_assert(sizeof(struct bird_anchor) == 16u, "bird_anchor must be 16 B");
+_Static_assert(BIRD_ANCHOR_VA >= Z8_NF_C2_VIDEO_STATE_VA + 64u, "bird_anchor overlaps C2V1");
+_Static_assert(BIRD_ANCHOR_VA + sizeof(struct bird_anchor) <= Z8_NF_CV_THRESH_STATE_VA, "bird_anchor overlaps CVT1");
+
+/* Single combined 64B-aligned cached heap layout:
+ *   [0]                 : OWN_W * OWN_H luma picture plane (221,184 B, 64B-aligned)
+ *   [BIRD_HEAP_MEM_OFF] : struct bird_memory               (64B-aligned)
+ *   [BIRD_HEAP_PIC_OFF] : struct bird_pictures             (64B-aligned) */
+enum { BIRD_OWN_W = 576, BIRD_OWN_H = 384 };
+#define BIRD_ALIGN64(n)       (((size_t)(n) + 63u) & ~(size_t)63u)
+#define BIRD_HEAP_PLANE_OFF   ((size_t)0u)
+#define BIRD_HEAP_PLANE_SIZE  BIRD_ALIGN64((size_t)BIRD_OWN_W * (size_t)BIRD_OWN_H)
+#define BIRD_HEAP_MEM_OFF     (BIRD_HEAP_PLANE_OFF + BIRD_HEAP_PLANE_SIZE)
+#define BIRD_HEAP_MEM_SIZE    BIRD_ALIGN64(sizeof(struct bird_memory))
+#define BIRD_HEAP_PIC_OFF     (BIRD_HEAP_MEM_OFF + BIRD_HEAP_MEM_SIZE)
+#define BIRD_HEAP_PIC_SIZE    BIRD_ALIGN64(sizeof(struct bird_pictures))
+#define BIRD_HEAP_TOTAL_BYTES ((uint32_t)(BIRD_HEAP_PIC_OFF + BIRD_HEAP_PIC_SIZE))
+
+_Static_assert(sizeof(struct bird_looks) % 4u == 0u, "bird_looks size");
+_Static_assert(sizeof(struct bird_asked) % 4u == 0u, "bird_asked size");
+_Static_assert(sizeof(struct bird_wanted) % 4u == 0u, "bird_wanted size");
+_Static_assert(sizeof(struct bird_target) % 4u == 0u, "bird_target size");
+
+#ifdef Z8_BIRD_AF_HOST_TEST
+extern struct bird_anchor z8_bird_host_anchor;
+extern struct bird_memory z8_bird_host_memory;
+extern struct bird_pictures z8_bird_host_pictures;
+extern uint32_t z8_bird_host_ms;
+
+static inline volatile struct bird_anchor *bird_anchor(void) { return &z8_bird_host_anchor; }
+static inline uint32_t bird_ms(void) { return z8_bird_host_ms; }
+#else
+static inline volatile struct bird_anchor *bird_anchor(void) { return (volatile struct bird_anchor *)(uintptr_t)BIRD_ANCHOR_VA; }
 
 static inline uint32_t bird_ms(void)
 {
@@ -119,6 +155,28 @@ static inline uint32_t bird_ms(void)
     __asm__ volatile("mrs %0, cntvct_el0\n\tmrs %1, cntfrq_el0" : "=r"(c), "=r"(f));
     return (uint32_t)(c / ((f ? f : 24000000u) / 1000u));
 }
+#endif
+
+static inline struct bird_memory *bird_mem(void)
+{
+    const volatile struct bird_anchor *a = bird_anchor();
+
+    if (__atomic_load_n(&a->magic, __ATOMIC_ACQUIRE) != BIRD_ANCHOR_MAGIC)
+        return (struct bird_memory *)0;
+    return (struct bird_memory *)(uintptr_t)__atomic_load_n(&a->mem_ptr, __ATOMIC_ACQUIRE);
+}
+
+static inline struct bird_pictures *bird_pics(struct bird_memory *m)
+{
+#ifdef Z8_BIRD_AF_HOST_TEST
+    return m ? &z8_bird_host_pictures : (struct bird_pictures *)0;
+#else
+    return m ? (struct bird_pictures *)((uint8_t *)m + BIRD_HEAP_MEM_SIZE) : (struct bird_pictures *)0;
+#endif
+}
+
+/* Focus-task lens order helper (FP/double math runs in bird_task.c so bird_hooks.c stays 100% scalar). */
+void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me);
 
 /* Words after the first one, which counts: odd while they are written. */
 static inline void bird_put(void *to, const void *from, unsigned bytes)
@@ -171,11 +229,18 @@ static inline int bird_now(const struct bird_target *t, int at, int32_t v, uint3
 }
 
 /* The worker is at it.  Its beat may be younger than the time read here. */
-static inline int bird_runs(void)
+static inline int bird_runs_m(const struct bird_memory *m)
 {
-    const volatile struct bird_target *t = &BIRD->target;
+    if (!m)
+        return 0;
+    const volatile struct bird_target *t = &m->target;
 
     return t->run && z8_bird_af_on() && (int32_t)(bird_ms() - t->beat) < (int32_t)BIRD_NONE_MS;
+}
+
+static inline int bird_runs(void)
+{
+    return bird_runs_m(bird_mem());
 }
 
 #endif

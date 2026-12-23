@@ -73,7 +73,7 @@ static inline __attribute__((always_inline)) int16x8x4_t apart_by(int16x8x4_t su
 /* How far each block of the last picture is from the one before at this step; step < 0: from nothing, its texture. */
 static void match(const struct bird_sight *g, int step, unsigned short *out)
 {
-    const short *b = g->pic[g->now] + SIGHT_REACH, *a = g->pic[g->now ^ 1] + step % SIGHT_SIDE;
+    const short *b = g->pic[g->now] + SIGHT_REACH, *a = step < 0 ? 0 : g->pic[g->now ^ 1] + step % SIGHT_SIDE;
     unsigned short cell[2][CELLS_W + 8];          /* sums over 4 x 4 px, this row of them and the one above */
     short none[SIGHT_W];
     int down = step / SIGHT_SIDE - SIGHT_REACH;
@@ -421,17 +421,20 @@ enum { BITS = 22 };
 /* The weights of one sample, a triangle as wide as a sample is large; hands back the first pixel.  Their number is a multiple of `by`. */
 static int taps(double from, double pitch, int i, int size, int by, int *weight, int *n)
 {
-    double wide = max2(pitch, 1), at = from + (i + .5) * pitch, sum = 0;
+    double wide = max2(pitch, 1), at = clip(from + (i + .5) * pitch, 0.0, (double)size - 1e-6), sum = 0;
     int low = imax((int)(at - wide + .5), 0);
+    int raw = imin(imin((int)(at + wide + .5), size) - low, TAPS);
 
-    *n = (imin(imin((int)(at + wide + .5), size) - low, TAPS) + by - 1) / by * by;
-    low = imin(low, size - *n);
+    *n = imax((imax(raw, 1) + by - 1) / by * by, by);
+    if (*n > size)
+        *n = size / by * by;
+    low = iclip(low, 0, size - *n);
     for (int pass = 0; pass < 2; pass++)
         for (int k = 0; k < *n; k++) {
             double w = max2(1 - mag((k + low - at + .5) / wide), 0);
 
             if (pass)
-                weight[k] = (int)(w / sum * (1 << BITS) + .5);
+                weight[k] = sum > 0 ? (int)(w / sum * (1 << BITS) + .5) : (k == 0 ? (1 << BITS) : 0);
             else
                 sum += w;
         }
@@ -522,11 +525,10 @@ PIXELS double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, 
         for (int x = 0; x < AREA; x++)
             one[x] = two[x] = 0;
         for (int y = -PATCH; y <= AREA - PATCH; y++) {
-            const unsigned char *in = p->area + y * AREA;
             long s = 0, q = 0;
 
             for (int x = 0; x < AREA; x++) {
-                int a = y + PATCH - 1 >= 0 && y > -PATCH ? in[(PATCH - 1) * AREA + x] : 0, b = y > 0 ? in[x - AREA] : 0;
+                int a = y + PATCH - 1 >= 0 && y > -PATCH ? p->area[(y + PATCH - 1) * AREA + x] : 0, b = y > 0 ? p->area[(y - 1) * AREA + x] : 0;
 
                 one[x] += a - b;
                 two[x] += a * a - b * b;
@@ -536,6 +538,7 @@ PIXELS double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, 
                 q += two[x];
             }
             for (int x = 0; y >= 0 && x <= AREA - PATCH; x++) {
+                const unsigned char *in = p->area + y * AREA;
                 uint32x4_t sum = vdupq_n_u32(0);
                 double r;
                 long c, d;

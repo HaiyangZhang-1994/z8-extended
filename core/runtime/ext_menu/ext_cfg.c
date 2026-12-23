@@ -1449,7 +1449,8 @@ static void af_load_card(ExtCfgCtx *ctx, char drv) {
 }
 
 static void af_update(ExtCfgCtx *ctx) {
-    z8_bird_af_set(ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF);
+    int bird_cfg_on = (ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF);
+    z8_bird_af_set(bird_cfg_on);
     uint64_t req = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
     if (!req) return;
     uint32_t mode = af_mode();
@@ -1458,7 +1459,9 @@ static void af_update(ExtCfgCtx *ctx) {
                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
         req = (uint32_t)req;
     }
-    uint32_t v = af_resolve(req, mode) | (mode == 5u ? AF_REST : 0u);
+    int is_photo = (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA == 0u);
+    int bird_rest = (is_photo && mode == 5u && bird_cfg_on && z8_bird_af_on());
+    uint32_t v = af_resolve(req, mode) | (bird_rest ? AF_REST : 0u);
     if (v == ctx->af_applied) return;
     if (af_scene(v) == Z8_AF_PRESET_CUSTOM && z8_ai_ui_state()->af_cfg_override_active) {
         volatile Z8AfB1State *b = (volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
@@ -2467,8 +2470,10 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     }
 
     ExtCfgCtx *af = cfg_ctx_get(0);
-    out->af_birds = af_mode() == 5u;
-    out->af_bird_on = !af || af->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
+    int is_photo = (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA == 0u);
+    int bird_cfg_on = !af || af->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
+    out->af_bird_on = bird_cfg_on ? 1u : 0u;
+    out->af_birds = (is_photo && af_mode() == 5u && bird_cfg_on && z8_bird_af_on()) ? 1u : 0u;
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
         uint32_t v = af_resolve(request, af_mode());
@@ -2806,6 +2811,7 @@ void ext_cfg_bird_af(uint32_t on) {
     ExtCfgCtx *ctx = cfg_ctx_get(0);
     if (!ctx) return;
     ctx->af_cfg.bird_af = on ? 0u : EXT_AFOPT_BIRD_OFF;
+    z8_bird_af_set(on != 0u);
     ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 

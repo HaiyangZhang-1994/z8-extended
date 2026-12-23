@@ -691,4 +691,13 @@ echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm
   -o "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 
+echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed anchor (test_bird_af_host.c)"
+"$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/modules/bird-af" \
+  "$ROOT/tests/test_bird_af_host.c" \
+  -lm \
+  -o "$TMPDIR_TESTS/test_bird_af_host"
+"$TMPDIR_TESTS/test_bird_af_host"
+
 echo "ALL HOST C11 ASAN+UBSAN+TSAN TESTS PASSED!"

@@ -11,20 +11,24 @@ int z8_bird_af_on(void)
 
     return c->magic == Z8_NF_CTRL_MAGIC && !c->safe_bypass && !*(const volatile uint32_t *)Z8_NF_STANDBY_QUIESCE_VA
         && !*(const volatile uint32_t *)Z8_DRAM_PHOTO_VIDEO_SW_VA && (*(const volatile uint32_t *)Z8_DRAM_PHOTO_SUBJ_DETECT_VA & 15u) == BIRD_SUBJECT
-        && !((const volatile struct bird_memory *)BIRD)->off;
+        && !__atomic_load_n(&bird_anchor()->off_flag, __ATOMIC_ACQUIRE);
 }
 
-void z8_bird_af_set(int on) { ((volatile struct bird_memory *)BIRD)->off = !on; }
+void z8_bird_af_set(int on)
+{
+    __atomic_store_n(&bird_anchor()->off_flag, on ? 0u : 1u, __ATOMIC_RELEASE);
+}
 
 /* The stock firmware makes its own subject out of the parts that bird_hits hands it, some looks late.  Here it gets the places of now. */
 int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
 {
     static const uint8_t at[BIRD_PARTS] = { offsetof(z8_af_subject_entry_t, head), offsetof(z8_af_subject_entry_t, face), offsetof(z8_af_subject_entry_t, eye_right), offsetof(z8_af_subject_entry_t, eye_left) };          /* an animal has its body where people have the head */
+    struct bird_memory *m = bird_mem();
     const uint32_t now = bird_ms();
     struct bird_target t;
     z8_af_subject_entry_t *e = pkt->entries;
 
-    if (!bird_runs() || !bird_get(&t, &BIRD->target, sizeof t) || !t.area)
+    if (!m || !bird_runs_m(m) || !bird_get(&t, &m->target, sizeof t) || !t.area)
         return 0;
     pkt->entry_count = t.shown != 0;
     if (!t.shown)

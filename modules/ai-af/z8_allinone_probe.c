@@ -1004,10 +1004,13 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     }
 #endif
 
-    /* The finder comes only with its examiner, which is read from slot A; a new card gets a new try. */
+    /* The finder comes only with its examiner (check active drive first, then A/B dual-card fallback); a new card gets a new try. */
     volatile uint32_t *bird = &hub->slots[Z8_AI_SLOT_BIRD744].state;
     if (*bird == Z8_AI_SLOT_EMPTY || *bird == Z8_AI_SLOT_ROLLED_BACK || *bird == Z8_AI_SLOT_ERROR) {
-        *bird = aio_file_exists('A', "BIRDEXAM.BIN") ? Z8_AI_SLOT_EMPTY : Z8_AI_SLOT_ERROR;
+        char alt_drv = (drive_letter == 'B' || drive_letter == 'b') ? 'A' : 'B';
+        int has_exam = aio_file_exists(drive_letter, "BIRDEXAM.BIN") ||
+                       aio_file_exists(alt_drv, "BIRDEXAM.BIN");
+        *bird = has_exam ? Z8_AI_SLOT_EMPTY : Z8_AI_SLOT_ERROR;
     }
 
     uint32_t present_mask = 0u;

@@ -117,6 +117,7 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(data['schema'], 'z8-extended.packager-catalog/v1')
         self.assertIn('full', data['profiles'])
         self.assertIn('core-no-lut', data['profiles'])
+        self.assertIn('bird-only', data['profiles'])
         self.assertIsNone(data['upstream_nfp'])
 
         # Must dynamically match compat/nfp/manifest.json (never hardcoded)
@@ -172,6 +173,15 @@ class PackagerCliTests(unittest.TestCase):
         self.assertFalse(d_core['plan']['usb_diag_enabled'])
         self.assertFalse(d_core['plan']['font_cjk_enabled'])
         self.assertIn('--skip-fontzh', d_core['build_command'])
+
+        # 2b. bird-only profile (bird-af ON, lut-3d OFF, usb-diag OFF)
+        r_bird = self._run_py(PACKAGER_PY, '--patch', '--profile', 'bird-only', '--dry-run')
+        self.assertEqual(r_bird.returncode, 0, r_bird.stderr)
+        d_bird = json.loads(r_bird.stdout)
+        self.assertTrue(d_bird['ok'])
+        self.assertTrue(d_bird['plan']['bird_af_enabled'])
+        self.assertFalse(d_bird['plan']['lut_3d_enabled'])
+        self.assertFalse(d_bird['plan']['usb_diag_enabled'])
 
         # 3. full + --disable lut-3d + --enable usb-diag
         r_opt = self._run_py(

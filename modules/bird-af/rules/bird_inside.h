@@ -25,7 +25,11 @@ static inline double between(double share, int n, int *k)
 static inline double mix(double a, double b, double t) { return t >= .5 ? b - (b - a) * (1 - t) : a + (b - a) * t; }
 
 /* The work on pixels lies in the bank birdnp_v2: that of the rules is full. */
+#ifdef Z8_BIRD_AF_HOST_TEST
+#define PIXELS __attribute__((noinline))
+#else
 #define PIXELS __attribute__((noinline, section(".bird_pixels")))
+#endif
 
 enum { SIGHT_NONE, SIGHT_STEP, SIGHT_FAST };
 

@@ -56,6 +56,12 @@ struct bird_lens_state {
     struct bird_target target;
 };
 
+/* Where the lens is.  It counts in steps of its own, more of them towards the camera; the rules count um along the light, more of them away from it. */
+struct bird_lens_place {
+    int32_t steps, focal, ours, blind;  /* last place and focal length as the firmware has them; 1: it goes by our order; ms: since when there is no distance, or 0 */
+    double um;                          /* the same place, um x 256 */
+};
+
 struct bird_cut { int32_t k; double half; unsigned char t[PATCH * PATCH]; };          /* a patch, and the picture that it comes from */
 
 struct bird_work {                      /* the worker's own */
@@ -78,6 +84,7 @@ struct bird_memory {
     struct bird_work work;
     struct bird rules;
     struct bird_focus focus;
+    struct bird_lens_place place;
 };
 struct bird_pictures { struct bird_sight sight; struct bird_patch patch; };
 

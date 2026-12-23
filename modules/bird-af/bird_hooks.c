@@ -135,6 +135,8 @@ uint64_t z8_bird_window(uintptr_t in, uintptr_t out, REST)
 enum { STATES = 0x19F0, ORDER = 0xB00, SPEED = 0xB08, PLACE = 0x1900, NEW_PRESS = 200 };
 #define STATE_AT 0xA037DBF50u
 #define IN_FOCUS (75 * 256)
+#define BLIND 500                       /* ms without a distance after which the stock firmware goes on */
+#define ZOOMED 50                       /* the focal length has changed by a part of so many: what was measured before says nothing any more */
 #define FORGIVE 3000                    /* ms that the focus waits where it was when the bird is lost, and no longer than it was right */
 
 /* The box as it lies on the 29 x 17 cells of the full sensor: the rules know those, and a smaller part of the sensor has its own. */
@@ -149,8 +151,31 @@ static struct bird_box on_cells(struct bird_box b)
     return (struct bird_box){ .5 + (b.x0 - x) / w * W, .5 + (b.y0 - y) / h * H, .5 + (b.x1 - x) / w * W, .5 + (b.y1 - y) / h * H };
 }
 
-/* The distance that counts now, um x 256 on the scale of the lens. */
-static int distance(struct bird_lens_state *s, const struct bird_target *t, int32_t v, int32_t lens, double forecast)
+/* The camera state that the order is made from. */
+enum { FOCAL = 0x58, LOWEST = 0x70, HIGHEST = 0x78, FACTORS = 0x19C, ONE_TO_ONE = 256000, LEAST = 1000, TRIM = 0x11F8 };          /* focal length; range of the lens now, steps; steps per um by lens, zoom and place, 1/256000, and what cannot be one; the owner's fine tuning, um x 256 */
+
+static double um_of(uintptr_t camera, double steps) { return steps * 256 * ONE_TO_ONE / word(camera + FACTORS + 8); }
+
+/* Steps x 256 for a way in um x 256, as the stock firmware reckons them. */
+static double steps_of(uintptr_t camera, double um)
+{
+    int32_t mm = (int32_t)(um / 1000), out = 0;
+
+    if (mm && (int)STOCK(0x40DB76B0)(camera + FACTORS, (uint32_t)mm, (uintptr_t)&out, 0, 0, 0, 0, 0) == 1)
+        return out * (um / 1000 / mm);
+    return um * word(camera + FACTORS + 8) / ONE_TO_ONE;
+}
+
+/* What the stock firmware adds to every distance: the shift of best focus with the aperture and the fine tuning, um x 256. */
+static int32_t shift(uintptr_t camera, uintptr_t me)
+{
+    uintptr_t table = (uintptr_t)STOCK(0x40DB2A1C)(0, 0, 0, 0, 0, 0, 0, 0);
+
+    return (in_dram(table) ? half(table + 0x20) * word(me + 0x10) / 256 : 0) + word(camera + TRIM);
+}
+
+/* The distance that counts now, um x 256 on the scale of the rules; `zero`: where a distance of 0 lies on it. */
+static int distance(struct bird_lens_state *s, const struct bird_target *t, int32_t v, int32_t zero, double forecast)
 {
     const volatile int32_t *d = (const volatile int32_t *)(uintptr_t)wide(0xA037D9710);
     const volatile uint8_t *q = (const volatile uint8_t *)(uintptr_t)wide(0xA037D9718);
@@ -163,7 +188,7 @@ static int distance(struct bird_lens_state *s, const struct bird_target *t, int3
     if (!in_dram((uintptr_t)d) || !in_dram((uintptr_t)q))
         return v;
     for (int i = 0; i < CELLS; i++) {
-        cell[i] = d[i] == BIRD_INVALID ? BIRD_INVALID : d[i] + lens;
+        cell[i] = d[i] == BIRD_INVALID ? BIRD_INVALID : d[i] + zero;
         rank[i] = q[i];
     }
     body = on_cells(body);
@@ -176,15 +201,26 @@ static void order(uintptr_t in, uintptr_t me)
     struct bird_lens_state *s = &BIRD->lens;
     struct bird_target *t = &s->target;
     struct bird_focus *q = &BIRD->focus;
-    uintptr_t at = STATE_AT + (word(in + 0x18) & 0xFF) * (uintptr_t)STATES;
-    int32_t now = word(me + 0x24), lens = -word(me + 0x20) * 256, v = word(me + 0x18), d, tried, still;
-    double to[2], forecast;
+    struct bird_lens_place *p = &BIRD->place;
+    uintptr_t at = STATE_AT + (word(in + 0x18) & 0xFF) * (uintptr_t)STATES, camera = (uintptr_t)wide(in);
+    int32_t now = word(me + 0x24), steps = word(me + 0x20), v = word(me + 0x18), lens, zero, d, tried, still, anew, goal, low, high;
+    double to[2], forecast, speed, way;
 
     bird_get(t, &BIRD->target, sizeof *t);          /* else that of the last reading */
-    if (!t->area)
+    if (!t->area || !in_dram(camera) || word(camera + FACTORS + 8) < LEAST)
         return;
-    v = word(me + 0x14) || v == BIRD_INVALID ? BIRD_INVALID : v + lens;
-    if (s->run != t->run || (uint32_t)(now - s->t) > NEW_PRESS) {          /* AF-ON has just been pressed */
+    anew = s->run != t->run || (uint32_t)(now - s->t) > NEW_PRESS || mag(word(camera + FOCAL) - p->focal) * ZOOMED > p->focal;          /* AF-ON has just been pressed, or the lens zooms */
+    if (anew) {
+        p->focal = word(camera + FOCAL);
+        p->um = -um_of(camera, steps);
+        p->ours = p->blind = 0;
+    } else
+        p->um -= um_of(camera, steps - p->steps);
+    p->steps = steps;
+    lens = (int32_t)p->um;
+    zero = lens + shift(camera, me);
+    v = word(me + 0x14) || v == BIRD_INVALID ? BIRD_INVALID : v + zero;
+    if (anew) {
         bird_focus_start(q);
         s->run = t->run;
         s->fresh = s->lost = 1;
@@ -197,7 +233,7 @@ static void order(uintptr_t in, uintptr_t me)
     tried = t->kind == BIRD_TRIED ? t->id : 0;
     s->fresh |= tried && tried != s->tried;          /* another place: its distance counts at once */
     s->tried = tried;
-    d = distance(s, t, v, lens, forecast);
+    d = distance(s, t, v, zero, forecast);
     if (s->fresh && d == BIRD_INVALID) {
         s->z = forecast;
         s->v *= .9;
@@ -219,11 +255,31 @@ static void order(uintptr_t in, uintptr_t me)
     }
     *(volatile uint32_t *)&s->rest = t->kind != BIRD_HELD && !s->lost && now - s->had < imin(FORGIVE, s->good);
 
+    /* No distance where it counts, and none that was right a moment ago: far out of focus.  The stock firmware goes on, which can search, and the next distance counts at once. */
+    p->blind = d != BIRD_INVALID || (!s->lost && now - s->had < FORGIVE) ? 0 : p->blind ? p->blind : now | 1;
+    if (p->blind && (!p->ours || now - p->blind >= BLIND)) {
+        p->ours = 0;
+        s->fresh = 1;
+        s->z = lens;
+        s->v = 0;
+    } else
+        p->ours = 1;
+    speed = -steps_of(camera, s->v);
+    way = -steps_of(camera, s->z - lens) / 256;
+    goal = steps + (int32_t)(way + (way > 0 ? .5 : -.5));
+    low = word(camera + LOWEST);
+    high = word(camera + HIGHEST);
+    if (low < high && (goal < low || goal > high)) {
+        goal = iclip(goal, low, high);
+        speed = 0;
+    }
+    if (!p->ours)
+        return;
     *(volatile uint8_t *)(at + ORDER) = 1;
-    *(volatile int32_t *)(at + SPEED) = (int32_t)-s->v;
+    *(volatile int32_t *)(at + SPEED) = (int32_t)speed;
     ((volatile int32_t *)(at + PLACE))[0] = 0;
-    ((volatile int32_t *)(at + PLACE))[1] = (int32_t)-s->v;
-    ((volatile int32_t *)(at + PLACE))[2] = (int32_t)(-s->z / 256 + (s->z > 0 ? -.5 : .5));
+    ((volatile int32_t *)(at + PLACE))[1] = (int32_t)speed;
+    ((volatile int32_t *)(at + PLACE))[2] = goal;
     ((volatile int32_t *)(at + PLACE))[3] = now;
     *(volatile uint8_t *)(in + 0x20) = !still;
 }

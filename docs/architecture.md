@@ -119,7 +119,7 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 | Recognition, `0x40FE9E8C` | `bird_hooks.c` | takes the hits of the finder and hands the track manager the one bird that the rules hold |
 | Recognition, `0x4103C954` | `bird_hooks.c` | sets the window of the finder's next look |
 | Worker on CPU 1 | `bird_task.c` | runs the rules and the examiner, 30 turns per second, a look of the finder every other turn |
-| Focus, `0x40E11440` | `bird_hooks.c` | reads the distance from the phase cells layer by layer and orders the lens |
+| Focus, `0x40E11440` | `bird_hooks.c` | reads the distance from the phase cells layer by layer and orders the lens in its own steps, inside its range; without any distance the stock focus goes on |
 | Display, `0x410EDCDC` (Hook B1) | `bird_packet.c` | puts the AF frame on the bird |
 
 The tasks tell each other what they know through small records with a count before and after (`bird_link.h`); nobody waits and nobody locks. `rules/` is plain C without a call to the firmware.

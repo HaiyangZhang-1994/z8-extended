@@ -161,6 +161,17 @@ assert not missing, f'usb_diag_stub.c missing symbols: {missing}'
 print(f'PASS: usb_diag_stub.o resolves all {len(req)} default-off PTP symbols ({sorted(req)})')
 PY
 
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -c -I"$ROOT/core/include" \
+  "$ROOT/modules/bird-af/stub/bird_af_stub.c" -o "$TMPDIR_TESTS/bird_af_stub.o"
+python3 - "$TMPDIR_TESTS/bird_af_stub.o" <<'PY'
+import subprocess, sys
+stub_def = {line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '--defined-only', sys.argv[1]], text=True).splitlines() if line.strip()}
+req = {'z8_bird_af_on', 'z8_bird_af_packet', 'z8_bird_af_set', 'z8_bird_af_turn'}
+missing = sorted(req - stub_def)
+assert not missing, f'bird_af_stub.c missing symbols: {missing}'
+print(f'PASS: bird_af_stub.o resolves all {len(req)} bird symbols ({sorted(req)})')
+PY
+
 echo "[3/9] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \

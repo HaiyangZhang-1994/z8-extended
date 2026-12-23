@@ -32,6 +32,7 @@
 #include "z8_nf_shared.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_p0_ux_bridge.h"
+#include "z8_bird_af.h"
 #endif
 
 /* ============================================================================
@@ -663,6 +664,35 @@ static uint32_t aio_try_start_next_queued(
     return qmask;
 }
 
+#if !defined(Z8_AI_HUB_HOST_TEST) && !defined(Z8_CONC_HOST_TEST) && !defined(V71R7_HOST_TEST)
+/* After sleep the camera copies its own networks back into the memory of the image processor. */
+static int aio_slot_is_stock(const volatile Z8AiSlotDesc *sd) {
+    const volatile uint32_t *live = (const volatile uint32_t *)(uintptr_t)(sd->target_va + sd->target_offset);
+    const uint32_t *rom = (const uint32_t *)(uintptr_t)(sd->rom_backup_va + sd->target_offset);
+    uint32_t i = 0u, n = sd->payload_bytes / 4u;
+    while (i < n && live[i] == rom[i]) ++i;
+    return i == n;
+}
+
+/* Slot 0 holds the finder of modules/bird-af while birds are its business, and the stock network at all other times. */
+static void aio_follow_bird(volatile Z8AiHubState *hub) {
+    volatile Z8AiSlotDesc *sd = &hub->slots[Z8_AI_SLOT_BIRD744];
+    if (hub->loader_state != Z8_AI_LDR_IDLE || hub->safe_rollback_latched != 0u) return;
+    if (!z8_bird_af_on()) {
+        hub->snap_reserved[AIO_SRES_QUEUE_MASK] &= ~(1u << Z8_AI_SLOT_BIRD744);
+        if (sd->state == Z8_AI_SLOT_COMMITTED) (void)z8_ai_loader_rollback_slot(hub, Z8_AI_SLOT_BIRD744);
+        return;
+    }
+    (void)z8_faceprio_worker_start_once();
+    if (sd->state == Z8_AI_SLOT_COMMITTED && aio_slot_is_stock(sd)) sd->state = Z8_AI_SLOT_EMPTY;
+    if (sd->state == Z8_AI_SLOT_EMPTY || sd->state == Z8_AI_SLOT_ROLLED_BACK) {
+        hub->snap_reserved[AIO_SRES_QUEUE_MASK] |= 1u << Z8_AI_SLOT_BIRD744;
+    }
+}
+#else
+static void aio_follow_bird(volatile Z8AiHubState *hub) { (void)hub; }
+#endif
+
 static void aio_clear_wave2_mbox(volatile Z8AfB1State *afb1) {
     if (!afb1) return;
     volatile uint32_t *w = (volatile uint32_t *)&afb1->wave2_mbox;
@@ -974,6 +1004,12 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     }
 #endif
 
+    /* The finder comes only with its examiner, which is read from slot A; a new card gets a new try. */
+    volatile uint32_t *bird = &hub->slots[Z8_AI_SLOT_BIRD744].state;
+    if (*bird == Z8_AI_SLOT_EMPTY || *bird == Z8_AI_SLOT_ROLLED_BACK || *bird == Z8_AI_SLOT_ERROR) {
+        *bird = aio_file_exists('A', "BIRDEXAM.BIN") ? Z8_AI_SLOT_EMPTY : Z8_AI_SLOT_ERROR;
+    }
+
     uint32_t present_mask = 0u;
     if (has_facenp) present_mask |= (1u << Z8_AI_SLOT_FACENP);
     if (has_a1a)   present_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
@@ -1103,6 +1139,7 @@ void z8_allinone_worker_step(void) {
     }
 
     /* 1b. Advance queued opt-in slots once previous finishes */
+    aio_follow_bird(hub);
     if (hub->loader_state == Z8_AI_LDR_IDLE &&
         hub->safe_rollback_latched == 0u &&
         hub->snap_reserved[AIO_SRES_QUEUE_MASK] != 0u) {

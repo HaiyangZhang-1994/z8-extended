@@ -39,6 +39,7 @@
 #include "z8_xm6_c2_probe.h"
 #include "z8_ai_ui_abi.h"
 #include "z8_nf_shared.h"
+#include "z8_bird_af.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_voice_prompt.h"
 #ifndef Z8_VOICE_CLIP_ADD_SIDE
@@ -2687,6 +2688,12 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
             }
             /* Post-4/4 Bug #3a fix: on Z8_ENROLL_SUCCESS fall through immediately so
              * Case B VIP recognition runs on Frame 1 during the 1.8s completion toast! */
+        }
+
+        uint32_t bird_ms = z8_bird_af_turn();
+        if (bird_ms != 0u) {
+            w_dly_tsk(bird_ms);
+            continue;
         }
 
         uint32_t mode = st->mode;

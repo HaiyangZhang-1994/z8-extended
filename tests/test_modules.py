@@ -94,11 +94,23 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertEqual(check_paths_for_plan(p_full), [])
         self.assertEqual(check_paths_for_plan(p_diag), [])
 
+    def test_bird_af_optional_default_on(self):
+        banks = {'bird_af', 'bird_memory', 'bird_pictures'}
+        for profile in ('full', 'core-no-lut'):
+            on, off = build_plan(profile=profile), build_plan(profile=profile, disable=['bird-af'])
+            self.assertTrue(on['bird_af_enabled'])
+            self.assertFalse(off['bird_af_enabled'])
+            self.assertEqual({b['name'] for b in on['banks'] if b['owner'] == 'module:bird-af'}, banks)
+            self.assertFalse(banks & {b['name'] for b in off['banks']})
+            self.assertEqual(check_paths_for_plan(on), [])
+            self.assertEqual(check_paths_for_plan(off), [])
+
     def test_cli_plan_and_check_paths(self):
         for extra in (
             ['--profile', 'full'],
             ['--profile', 'core-no-lut'],
             ['--profile', 'full', '--disable', 'lut-3d'],
+            ['--profile', 'full', '--disable', 'bird-af'],
             ['--profile', 'full', '--enable', 'usb-diag'],
         ):
             res = subprocess.run(

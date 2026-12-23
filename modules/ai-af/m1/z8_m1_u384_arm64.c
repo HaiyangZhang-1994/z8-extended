@@ -868,6 +868,7 @@ static uint32_t m1_select_model_for_mode(uint32_t cfg_sel, uint32_t dflags, uint
 
 static const char *m1_model_path(uint32_t model_id) {
     return (model_id == Z8_C2_MODEL_FACE_C2) ? "A:\\FWEXT\\FACE_C2.BIN"
+         : (model_id == Z8_C2_MODEL_BIRD)    ? "A:\\FWEXT\\BIRDEXAM.BIN"
                                              : "A:\\FWEXT\\M1U384.BIN";
 }
 
@@ -1665,12 +1666,15 @@ static uint32_t m1_stream_bundle(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *ex
             if (model_id == Z8_C2_MODEL_FACE_C2) {
                 magic_ok = ((bmagic == Z8_C2_BUNDLE_MAGIC || bmagic == Z8_M1_BUNDLE_MAGIC) &&
                             bver >= 1u && bver <= 6u);
+            } else if (model_id == Z8_C2_MODEL_BIRD) {
+                magic_ok = (bmagic == Z8_C2_BUNDLE_MAGIC && bver == 6u);
             } else {
                 magic_ok = (bmagic == Z8_M1_BUNDLE_MAGIC && (bver == 1u || bver == 5u));
             }
             if (!magic_ok || h[2] != Z8_M1_HDR_BYTES ||
                 tot <= Z8_M1_HDR_BYTES || tot > Z8_M1_QDATA_BUDGET_BYTES ||
-                h[6] != Z8_M1_NUM_REGS) {
+                (model_id == Z8_C2_MODEL_BIRD ? (h[6] == 0u || h[6] > Z8_C2_BIRD_NUM_REGS)
+                                              : h[6] != Z8_M1_NUM_REGS)) {
                 err = Z8_M1_LERR_BAD_HDR;
                 break;
             }
@@ -3287,7 +3291,7 @@ uint32_t pb_c2_prepare_model(uint32_t target_model, uint32_t subj_mode, uint64_t
         return Z8_M1_LERR_OK;
     }
     if (target_model != Z8_C2_MODEL_M1U384 &&
-        target_model != Z8_C2_MODEL_FACE_C2) {
+        target_model != Z8_C2_MODEL_BIRD && target_model != Z8_C2_MODEL_FACE_C2) {
         return Z8_M1_LERR_BAD_REQ;
     }
     if (st->active && ext->active_model == target_model) {

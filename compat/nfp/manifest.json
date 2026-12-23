@@ -180,6 +180,7 @@
     { "name": "face_ux",           "lo": "0x40958000", "hi": "0x40960000" },
     { "name": "ai_ext",            "lo": "0x40976000", "hi": "0x4097F000" },
     { "name": "lut_menu",          "lo": "0x40981000", "hi": "0x40990000" },
+    { "name": "bird_af",           "lo": "0x40990000", "hi": "0x409B0000" },
     { "name": "filmsim_rx",        "lo": "0x409B0000", "hi": "0x409D8000" },
     { "name": "lut_core",          "lo": "0x409DB000", "hi": "0x409EC000" },
     { "name": "legacy_movie_hook", "lo": "0x40A02000", "hi": "0x40A06000" },
@@ -191,6 +192,7 @@
     { "name": "face_ux_grid",      "lo": "0x40AFA000", "hi": "0x40B00000" },
     { "name": "face_reid_p0",      "lo": "0x40B01000", "hi": "0x40B08000" },
     { "name": "face_ux_font",      "lo": "0x40B1B000", "hi": "0x40B20000" },
+    { "name": "bird_pictures",     "lo": "0x40B20000", "hi": "0x40B43000" },
     { "name": "face_ux_p0",        "lo": "0x40B49000", "hi": "0x40B50000" },
     { "name": "c64_fpf2_and_cjk2", "lo": "0x40B50000", "hi": "0x40C00000" }
   ]

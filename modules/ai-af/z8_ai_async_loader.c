@@ -144,6 +144,10 @@ static void ai_make_slot_path_ex(char out[64], char drv, const char *fname) {
 }
 
 static void ai_make_slot_path(char out[64], char drv, z8_ai_slot_id_t slot_id) {
+    if (slot_id == Z8_AI_SLOT_BIRD744) {
+        ai_make_slot_path_ex(out, drv, "BIRDFIND.BIN"); /* finder of modules/bird-af */
+        return;
+    }
     const z8_ipu_pcnnp_spec_t *sp = ai_find_ipu_spec(slot_id);
     if (sp) {
         char buf[16];
@@ -1440,6 +1444,24 @@ int z8_ai_loader_request_rollback(
     /* A cancelled first commit can already hold the loader gate. */
     ldr_ipu_excl_release(hub);
     ldr_release_quiesce_to_idle(hub, 0);
+    return 0;
+}
+
+/* One of slots 0..3 gets its stock network back; the others stay. */
+int z8_ai_loader_rollback_slot(volatile Z8AiHubState *hub, z8_ai_slot_id_t slot_id) {
+    if (!hub || hub->magic != Z8_AI_HUB_MAGIC || (uint32_t)slot_id >= (uint32_t)Z8_AI_SLOT_LEGACY_COUNT) {
+        return -(int)Z8_AI_ERR_BAD_ARG;
+    }
+    volatile Z8AiSlotDesc *sd = &hub->slots[slot_id];
+    if (hub->loader_state != Z8_AI_LDR_IDLE || sd->state != Z8_AI_SLOT_COMMITTED) {
+        return -(int)Z8_AI_ERR_BUSY;
+    }
+    sd->rollback_pending = 1u;
+    sd->state            = Z8_AI_SLOT_ROLLING_BACK;
+    hub->quiesce_streak  = 0u;
+    ldr_assert_quiesce_gate(hub);
+    (void)z8_ai_rg_bump_epoch(hub);
+    __atomic_store_n(&hub->loader_state, Z8_AI_LDR_WAIT_QUIESCE_ROLLBACK, __ATOMIC_SEQ_CST);
     return 0;
 }
 

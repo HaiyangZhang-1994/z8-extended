@@ -20,6 +20,7 @@
 #include "z8_af_b1_abi.h"
 #include "z8_subject_policy_v2_abi.h"
 #include "z8_ai_res_guard.h"
+#include "z8_bird_af.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_AF_B1_HOST_TEST)
 #define B1_R117_AUX_SECTION  __attribute__((section(".hil_ctrl.r117"), noinline))
@@ -3692,6 +3693,7 @@ static B1_L5_EYE_SECTION int b1_l5_eye_rescue(
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     Z8AfB1State *st = b1_state();
     if (!st || !pkt) return;
+    if (z8_bird_af_packet(pkt)) return;
     if (st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) b1_lazy_init(st);
 
     st->hook_calls++;

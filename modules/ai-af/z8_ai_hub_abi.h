@@ -213,7 +213,7 @@ extern "C" {
  * ============================================================================ */
 
 typedef enum z8_ai_slot_id {
-    Z8_AI_SLOT_BIRD744      = 0u, /* PCNNP744.BIN (Bird,     IPU idx 6) */
+    Z8_AI_SLOT_BIRD744      = 0u, /* BIRDFIND.BIN (Bird,     IPU idx 6) */
     Z8_AI_SLOT_FACENP       = 1u, /* FACENP.BIN   (NeuPro-XL Face Re-ID)*/
     Z8_AI_SLOT_FACE_A1A     = 2u, /* FACEMDL_A1A.BIN / FACEA1A.BIN      */
     Z8_AI_SLOT_FACE_LAND5   = 3u, /* LAND5MDL.BIN (5-pt Aligner)        */

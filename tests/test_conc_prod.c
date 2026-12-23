@@ -469,7 +469,7 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
     /* Case B: Exact r140 IPU busy-after-quiesce on commit (probe #2) AND on rollback (BEFORE_RB_SLOT_WRITE) */
     conc_env_reset();
     memset(g_conc.ipu_target, 0xDD, 65536u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", ipum, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", ipum, lsz, 0u);
     g_conc.ldr_flip_ipu_busy_on_probe = 2u; /* Flip IPU busy right AFTER quiesce probe #2! */
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
@@ -515,7 +515,7 @@ static void test_t2_3_l744_mid_chunk_busy(void) {
     const uint32_t l744_pay_sz = CONC_BIRDS_SLOT_CAP + 65536u; /* 1,638,400 B (> 1.5 MiB triggers L744!) */
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0x91u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 0u);
     memset(g_conc.ipu_target, 0xEE, l744_pay_sz);
 
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
@@ -1098,7 +1098,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0xF1u);
     /* Inject card read failure mid-stream (after 128 KiB staged) */
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 131072u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 131072u);
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
     z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
@@ -1115,8 +1115,17 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     /* Recover with clean file and then exercise explicit rollback */
     uint32_t nsz = 0u;
     uint8_t *norm = conc_make_z8m1_l744(&nsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0xF2u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", norm, nsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", norm, nsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
+
+    /* Slot 0 alone goes back to stock and can be filled again; nothing is latched for the others */
+    assert(z8_ai_loader_rollback_slot(&g_conc.hub, Z8_AI_SLOT_BIRD744) == 0);
+    assert(z8_ai_loader_rollback_slot(&g_conc.hub, Z8_AI_SLOT_BIRD744) < 0);
+    assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);
+    assert(g_conc.ipu_target[0] == 0x5Au);
+    assert(g_conc.hub.safe_rollback_latched == 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
+
     uint32_t ep1 = z8_ai_rg_read_epoch(&g_conc.hub);
     assert(z8_ai_loader_request_rollback(&g_conc.hub, &g_conc.ldr_ops) >= 1);
     assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);

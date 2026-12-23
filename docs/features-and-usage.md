@@ -69,6 +69,8 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── M1U480.BIN                # [Optional] Core 2 Slot 36 Auto-mode 480p 30 Hz full-frame HD detector (Photo-only)
 │   ├── FACE_C2.BIN               # [Optional] Core 2 Slot 36 People distant/small-face/RC1/crossing HD zoom (Photo & Video)
 │   ├── BODYNP.BIN                # [Optional] Body Re-ID for People tracking & occlusion recovery (Photo & Video)
+│   ├── BIRDFIND.BIN              # [Optional] Finder of bird-af, main path (Photo Birds; goes with BIRDEXAM.BIN)
+│   ├── BIRDEXAM.BIN              # [Optional] Examiner of bird-af, Core 2 Slot 35 (Photo Birds; goes with BIRDFIND.BIN)
 │   ├── FACENP.BIN                # [Optional] VIP Face Priority 96x96 Re-ID (copy FACENP_V3_PCS16.BIN; Photo & Video)
 │   ├── FACEA1A.BIN               # [Optional] ARM64 INT8 cross-verifier & CPU Re-ID fallback (also accepts FACEMDL_A1A.BIN)
 │   ├── LAND5.BIN                 # [Optional] 5-point facial landmark aligner (also accepts LAND5MDL.BIN)
@@ -280,7 +282,7 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | 7 | `Core 2 HD Sub-NPU` | `副路高清加速` | `On (Auto)` / `People Only` / `Auto HD 480` / `Off` | **`On (Auto)`** | Enables Core 2 Slot 36 HD Sub-NPU (`On (Auto)`: Photo Auto/People + Video People; `People Only`: Photo & Video `FACE_C2` + `BODYNP`; `Auto HD 480`: Photo `M1U480`; `Off`: stock only, Video `Slot 35` VIP unaffected). |
 | 8 | `Advanced AF >` | `高级设置 >` | Subview | — | Opens the 5-row Advanced AF view below. |
 
-People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes use Motorsport & Air. Auto and Off retain your manual scene. Birds keep the stock AF logic. AF Style remains independent. Highlight any row and press **`?`** (or tap top-right **`?`**) for full scrollable multi-line help.
+People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes use Motorsport & Air. Auto and Off retain your manual scene. Birds go by `bird-af`, or without it by the stock AF logic. AF Style remains independent. Highlight any row and press **`?`** (or tap top-right **`?`**) for full scrollable multi-line help.
 
 **Advanced View (`AF Strategy → Advanced AF >`, 5 Rows)**:
 

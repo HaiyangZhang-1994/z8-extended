@@ -95,7 +95,7 @@ class CompatNfpTests(unittest.TestCase):
         self.assertTrue(man['upstream'].get('about_nfp_omitted', False))
         self.assertEqual(len(man['relocations']), 17)
         self.assertEqual(len(man['special_sites']), 6)
-        self.assertEqual(len(man['forbidden_banks']), 19)
+        self.assertEqual(len(man['forbidden_banks']), 21)
 
         reg = load_registry()
         self.assertEqual(reg['compat_adapters']['nfp']['upstream_tag'], 'v0.5.2')

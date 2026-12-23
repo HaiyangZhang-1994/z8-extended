@@ -215,6 +215,7 @@ When reporting the completed build back to the user, include:
      - **`FWEXT/M1U480.BIN`** — Core 2 `Auto HD 480` full-frame detector (Photo mode, 30 Hz full-frame HD)
      - **`FWEXT/FACE_C2.BIN`** — Core 2 distant/small-face/RC1/crossing HD zoom (Photo & Video People; 24 Hz cadence in Video with automatic `16:9` letterbox vs Open Gate `3:2` alignment)
      - **`FWEXT/BODYNP.BIN`** — Body ReID continuity (Photo & Video People)
+     - **`FWEXT/BIRDFIND.BIN`** + **`FWEXT/BIRDEXAM.BIN`** — Finder and examiner of `modules/bird-af` (Photo Birds); both or neither
      - **`FWEXT/FACENP.BIN`** (`FACENP_V3_PCS16`), **`FWEXT/FACEA1A.BIN`** (`FACEMDL_A1A`), **`FWEXT/LAND5.BIN`** (`LAND5MDL`) — VIP Face Priority (3-tier dual-model VIP verification, `Z8FaceVault` zero-reenroll automatic feature migration, and fixed album photo face registration; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full details)
    - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FWEXT/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FWEXT/ZF_GRAIN.BIN`.
    - **Safe Bypass**: Booting without `FWEXT/` or placing an empty `SAFE.FLAG` in the card root or `FWEXT/` enters 0-byte Safe Bypass (stock behavior).

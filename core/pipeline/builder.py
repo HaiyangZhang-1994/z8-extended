@@ -233,6 +233,9 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]]) ->
     }
 
 
+BIRD_AF_UNITS = ('rules/bird_all.c', 'bird_task.c', 'bird_hooks.c', 'bird_packet.c')
+
+
 def required_paths_for_plan(plan: dict) -> list[Path]:
     """Return every repository-local source path required by the given build plan."""
     r = REPO_ROOT
@@ -425,6 +428,14 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
     else:
         req += [
             r / 'modules/usb-diag/stub/usb_diag_stub.c',
+        ]
+    if plan.get('bird_af_enabled'):
+        req += [r / 'modules/bird-af' / name for name in (*BIRD_AF_UNITS, 'bird_link.h')]
+        req += [r / 'modules/bird-af/rules' / name for name in (
+            'bird.h', 'bird_math.h', 'bird_tune.h', 'bird_inside.h', 'bird_rules.c', 'bird_motion.c', 'bird_focus.c')]
+    else:
+        req += [
+            r / 'modules/bird-af/stub/bird_af_stub.c',
         ]
     if plan['compat_nfp_enabled']:
         req += [
@@ -1204,6 +1215,7 @@ SECTIONS {
         sq_src_dir / 'sq_native_ui.c',
         sq_tables,
         fp_src / 'integration/z8_xm6_c2_probe.c',
+        *([] if plan.get('bird_af_enabled') else [REPO_ROOT / 'modules/bird-af/stub/bird_af_stub.c']),
     ]
     for src_p in ext_c_srcs:
         o = obj / f'v71nf_ext_{src_p.name}.o'
@@ -1344,6 +1356,17 @@ SECTIONS {
         core2_hd_objs.append(o)
         cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(src_p), '-o', str(o)], o)
 
+    # Birds: floating point and NEON, except in the display task, which calls bird_packet.c.
+    bird_objs: list[Path] = []
+    for name in BIRD_AF_UNITS if plan.get('bird_af_enabled') else ():
+        o = obj / f'v71nf_bird_{Path(name).name}.o'
+        bird_objs.append(o)
+        cc_pool.add([
+            live_clang, '-Oz', *(['-mgeneral-regs-only'] if name == 'bird_packet.c' else ['-ffp-contract=off', '-fno-math-errno']),
+            *[f for f in aio_common if f not in ('-std=c11', '-mstrict-align')], '-std=gnu17',
+            '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
+        ], o)
+
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
     for src_p, flags_u in [
@@ -1430,12 +1453,13 @@ SECTIONS {
         m1_rom_fw_clean=0x40D2B8B8, m1_rom_civac=0x40D2B9C8,
         m1_rom_alloc=0x40D2C408, m1_rom_free=0x40D2C448, m1_rom_arm2dsp=0x40CB6B50,
         z8_faceprio_commit_resume=0x40FF8174, z8_enroll_s2_full_req_stock=0x40FB875C,
+        z8_bird_memory=0x4099C000, z8_bird_pictures=0x40B20000,
     )
     excl = (
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_fc2z_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1467,8 +1491,10 @@ SECTIONS {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.core2_hd .core2_hd.*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_restore_* .text.m1_arm_to_dsp32 .text.m1_crc32_update)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
+    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o) .text*)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.rodata*)
+    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o) .rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 
@@ -1763,6 +1789,13 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40a40000, "AF r113 bank exhausted")
 
+  .bird_af 0x40990000 : {{
+    *v71nf_bird_bird_all.c.o(.text*)
+    . = ALIGN(16);
+    *v71nf_bird_bird_all.c.o(.rodata*)
+  }}
+  ASSERT(. <= 0x4099c000, "bird_af bank exhausted")
+
   .birdnp_v2 0x40a42000 : {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.r463_ext)
     *v71nf_c2hd_z8_c2_hd.c.o(.r463_ext.bhaf)
@@ -1900,7 +1933,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -1963,6 +1996,8 @@ SECTIONS {{
         exports_s1.update({'v71r7_photo_parent_desc', 'v71r7_lut_child_vector', 'v71r7_lut_child_desc'})
     if plan.get('usb_diag_enabled'):
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
+    if plan.get('bird_af_enabled'):
+        exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
@@ -2038,6 +2073,8 @@ SECTIONS {{
         'face_ux_p0':   (0x40B49000, 0x40B50000),
         'r463_ext':     (0x40B5F000, 0x40B62000),
     }
+    if plan.get('bird_af_enabled'):
+        bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2296,6 +2333,14 @@ SECTIONS {
         (0x40D51974, '7a9b0994', 'z8_enroll_s2_hook_entry',    True),
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
+        *(
+            [
+                (0x40FE9E8C, 'da130094', 'z8_bird_hits',   True),
+                (0x4103C954, '5ee10194', 'z8_bird_window', True),
+                (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
+            ]
+            if plan.get('bird_af_enabled') else []
+        ),
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
@@ -2410,6 +2455,9 @@ SECTIONS {
             raise ValueError(f'{name} modified after linking')
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
+    for name in ('bird_memory', 'bird_pictures'):
+        if name in bounds and any(main_bytes[bounds[name][0] - BASE:bounds[name][1] - BASE]):
+            raise ValueError(f'{name} must be zero in final MAIN')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

@@ -212,6 +212,7 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
      - **`FWEXT/M1U480.BIN`** — Core 2 `自动 480 高清` 全画面检测模型（拍照模式，30 Hz 全画幅高清）
      - **`FWEXT/FACE_C2.BIN`** — Core 2 远距/小脸/RC1/交错局部高清放大模型（拍照与视频人像；视频模式 24 Hz 自动适配 `16:9` 黑边与 Open Gate `3:2` 对齐）
      - **`FWEXT/BODYNP.BIN`** — 人体 ReID 连续性追踪模型（拍照与视频人像）
+     - **`FWEXT/BIRDFIND.BIN`** + **`FWEXT/BIRDEXAM.BIN`** — `modules/bird-af` 的主路与副路网络（照片鸟类），须成对放置
      - **`FWEXT/FACENP.BIN`**（`FACENP_V3_PCS16`）、**`FWEXT/FACEA1A.BIN`**（`FACEMDL_A1A`）、**`FWEXT/LAND5.BIN`**（`LAND5MDL`） — VIP 人脸优先三层双模型校验（支持 `Z8FaceVault` 零重录自动特征迁移及相册照片选脸修复；完整模型说明见 [完整功能与菜单手册](features-and-usage.zh-CN.md#5-ai-对焦策略75-精简菜单rg45-跨核守卫hook-b1cvt1-与-expeed-7-模型)）
    - *（可选 — 3D LUT / 自定义颗粒覆盖）* 胶片颗粒已由固件内置洁净室算法直接提供、免外置文件开箱即用；按需可将 `.cube` LUT 放入 `FWEXT/LUTS/<分类名>/`，或放入自定义 `27,588` 字节 `ZFG1` 文件 `FWEXT/ZF_GRAIN.BIN` 覆盖默认颗粒。
    - **安全旁路**：无 `FWEXT/` 目录或在卡根 / `FWEXT/` 内放入空文件 `SAFE.FLAG`，开机即进入 0 字节安全旁路（等同原厂）。

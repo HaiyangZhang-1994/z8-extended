@@ -61,6 +61,7 @@ extern "C" {
 #define Z8_C2_REQ_KIND_BC2U       2u                     /* request kind of a 'BC2U' bundle */
 #define Z8_M1_NEUPRO_MAGIC        0x5AA5A55Au
 #define Z8_M1_NUM_REGS            5u
+#define Z8_C2_BIRD_NUM_REGS       6u
 
 /* Factory ROM QDATA & Core 2 ELF#2 state addresses (verified from 0x40C91F3C & 0x41D159A0) */
 #define Z8_C2_ROM_VEH_QDATA_VA    UINT64_C(0x41D10E30)   /* Vehicle Slot 32 QDATA in RO .rodata */
@@ -121,7 +122,7 @@ extern "C" {
 /* Core 2 exclusive model IDs (Slot 36) */
 #define Z8_C2_MODEL_NONE          0u
 #define Z8_C2_MODEL_M1U384        1u /* \FWEXT\M1U384.BIN / M1U480.BIN (Auto / Animal / Vehicle) */
-/* id 2 is reserved */
+#define Z8_C2_MODEL_BIRD          2u /* \FWEXT\BIRDEXAM.BIN (modules/bird-af, started part by part in Slot 35) */
 #define Z8_C2_MODEL_FACE_C2       3u /* \FWEXT\FACE_C2.BIN (People Core2)                        */
 
 /* Model selection policy (from model=m1|auto|face in .REQ) */

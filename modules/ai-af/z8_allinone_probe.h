@@ -19,7 +19,7 @@ typedef int (*z8_aio_read_small_fn)(const char *path, void *dst, uint32_t cap, u
 void z8_allinone_ensure_init(void);
 
 /* Called from ext_cfg.c:load_all_configs() on boot/card-insert when card is ACTIVE.
- * Opt-in loads SUBJPOL.CFG, L2TRACE.REQ, SNAP{744,754,700,740,750}.REQ, and PCNNP744.BIN. */
+ * Opt-in loads SUBJPOL.CFG, L2TRACE.REQ, SNAP{744,754,700,740,750}.REQ, and BIRDFIND.BIN. */
 void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_file_fn);
 
 /* Called from ext_cfg.c:boot_probe_step() on SAFE.FLAG or card-removed Safe Bypass.

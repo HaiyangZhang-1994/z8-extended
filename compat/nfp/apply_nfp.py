@@ -105,6 +105,7 @@ FORBIDDEN_BANKS = (
     ('face_ux',           0x40958000, 0x40960000),
     ('ai_ext',            0x40976000, 0x4097F000),
     ('lut_menu',          0x40981000, 0x40990000),
+    ('bird_af',           0x40990000, 0x409B0000),
     ('filmsim_rx',        0x409B0000, 0x409D8000),
     ('lut_core',          0x409DB000, 0x409EC000),
     ('legacy_movie_hook', 0x40A02000, 0x40A06000),
@@ -116,6 +117,7 @@ FORBIDDEN_BANKS = (
     ('face_ux_grid',      0x40AFA000, 0x40B00000),
     ('face_reid_p0',      0x40B01000, 0x40B08000),
     ('face_ux_font',      0x40B1B000, 0x40B20000),
+    ('bird_pictures',     0x40B20000, 0x40B43000),
     ('face_ux_p0',        0x40B49000, 0x40B50000),
     ('c64_fpf2_and_cjk2', 0x40B50000, 0x40C00000),
 )

@@ -125,9 +125,10 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(data['compat_nfp_adapter']['upstream_commit'], man['upstream']['commit'])
         self.assertTrue(data['compat_nfp_adapter']['about_nfp_omitted'])
 
-        # Verify optional toggles include lut-3d (default ON) and usb-diag (default OFF)
+        # Verify optional toggles include lut-3d and bird-af (default ON) and usb-diag (default OFF)
         opts = {o['id']: o for o in data['optional_toggles']}
         self.assertTrue(opts['lut-3d']['default_enabled'])
+        self.assertTrue(opts['bird-af']['default_enabled'])
         self.assertFalse(opts['usb-diag']['default_enabled'])
 
     def test_catalog_json_with_mock_upstream_nfp(self):

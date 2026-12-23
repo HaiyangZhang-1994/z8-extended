@@ -23,9 +23,6 @@ struct CardModelEntry: Identifiable {
 
 enum CardModelChecklist {
     static let entries: [CardModelEntry] = [
-        CardModelEntry(id: "pcnnp744", filename: "PCNNP744.BIN", role: "Balanced (V4) Bird main detector"),
-        CardModelEntry(id: "pcnnp74r", filename: "PCNNP74R.BIN", role: "Radar (High-Recall) Bird main detector"),
-        CardModelEntry(id: "bird_c2", filename: "BIRD_C2.BIN", role: "Core 2 Bird local-zoom HD verifier (Photo)"),
         CardModelEntry(id: "m1u480", filename: "M1U480.BIN", role: "Core 2 Auto HD 480 full-frame detector (Photo, 30 Hz)"),
         CardModelEntry(id: "face_c2", filename: "FACE_C2.BIN", role: "Core 2 distant/RC1/crossing HD face zoom (Photo & Video People)"),
         CardModelEntry(id: "bodynp", filename: "BODYNP.BIN", role: "Body ReID continuity (Photo & Video People)"),

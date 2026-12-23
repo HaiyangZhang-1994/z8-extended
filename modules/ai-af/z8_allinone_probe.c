@@ -618,11 +618,10 @@ static uint32_t aio_try_start_next_queued(
     uint32_t               qmask,
     char                   drive_letter
 ) {
-    static const uint8_t k_load_order[Z8_AI_SLOT_MAX_ID] = {
+    static const uint8_t k_load_order[Z8_AI_SLOT_COUNT] = {
         (uint8_t)Z8_AI_SLOT_FACE_LAND5,
         (uint8_t)Z8_AI_SLOT_FACE_A1A,
         (uint8_t)Z8_AI_SLOT_FACENP,
-        (uint8_t)Z8_AI_SLOT_BIRDNP,
         (uint8_t)Z8_AI_SLOT_BIRD744,
         (uint8_t)Z8_AI_SLOT_PEOPLE700,
         (uint8_t)Z8_AI_SLOT_AIRPLANE754,
@@ -630,22 +629,15 @@ static uint32_t aio_try_start_next_queued(
         (uint8_t)Z8_AI_SLOT_VEHICLE750
     };
     const z8_ai_loader_ops_t *ops = aio_loader_ops();
-    for (uint32_t i = 0u; i < (uint32_t)Z8_AI_SLOT_MAX_ID; ++i) {
+    for (uint32_t i = 0u; i < (uint32_t)Z8_AI_SLOT_COUNT; ++i) {
         uint32_t sid = (uint32_t)k_load_order[i];
         if ((qmask & (1u << sid)) == 0u) {
             continue;
         }
         if (sid == (uint32_t)Z8_AI_SLOT_FACENP) {
-            /* Already loaded as live FACENP ('Z8NP'): skip; reload if BIRDNP or wiped (0) by Video->Photo! */
+            /* Already loaded as live FACENP ('Z8NP'): skip; reload if wiped (0) by Video->Photo! */
             if (z8_ai_slot_get_state(hub, ops, Z8_AI_SLOT_FACENP) == Z8_AI_SLOT_COMMITTED &&
                 z8_ai_slot3_active_magic(hub) == Z8_AI_MAGIC_FACENP) {
-                qmask &= ~(1u << sid);
-                continue;
-            }
-        } else if (sid == (uint32_t)Z8_AI_SLOT_BIRDNP) {
-            /* Already loaded as live BIRDNP ('Z8BN'): skip; reload if FACENP or wiped (0)! */
-            if (z8_ai_slot_get_state(hub, ops, Z8_AI_SLOT_BIRDNP) == Z8_AI_SLOT_COMMITTED &&
-                z8_ai_slot3_active_magic(hub) == Z8_AI_MAGIC_BIRDNP) {
                 qmask &= ~(1u << sid);
                 continue;
             }
@@ -653,13 +645,9 @@ static uint32_t aio_try_start_next_queued(
             qmask &= ~(1u << sid);
             continue;
         }
-        uint32_t start_flags = 0u;
-        if (sid == (uint32_t)Z8_AI_SLOT_BIRD744 && aio_file_exists(drive_letter, "LARGE744.REQ")) {
-            start_flags = Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_REBOOT_IPU_ON_COMMIT;
-        }
         int rc = z8_ai_loader_start_slot(
             hub, ops,
-            (z8_ai_slot_id_t)sid, drive_letter, 0u, start_flags
+            (z8_ai_slot_id_t)sid, drive_letter, 0u, 0u
         );
         if (rc == 0) {
             qmask &= ~(1u << sid);
@@ -746,7 +734,7 @@ void z8_allinone_on_safe_or_eject(void) {
 
     volatile z8_faceprio_state_t *fp = aio_fp();
     if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-        fp->flags &= ~(Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP);
+        fp->flags &= ~Z8_FP_FLAG_FACENP_V2_TAP;
     }
 
     volatile Z8AiHubState *hub = aio_hub();
@@ -831,17 +819,13 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     z8_allinone_ensure_init();
 
     volatile Z8AfB1State *afb1 = aio_afb1();
-    uint32_t prev_s3_magic = 0u, prev_s3_swaps = 0u, prev_bn_bytes = 0u;
+    uint32_t prev_s3_magic = 0u;
     if (afb1 && afb1->magic == Z8_AF_B1_MAGIC) {
         prev_s3_magic = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_MAGIC];
-        prev_s3_swaps = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_SWAPS];
-        prev_bn_bytes = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_BYTES];
     }
     if (afb1) {
         z8_af_b1_init_defaults(afb1);
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_MAGIC]  = prev_s3_magic;
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_SWAPS]  = prev_s3_swaps;
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_BYTES] = prev_bn_bytes;
+        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_MAGIC] = prev_s3_magic;
     }
 
     /* 1. Opt-in Subject Policy v2 + Hook B1 (\FENESTRA\SUBJPOL.CFG); default disabled (0) */
@@ -913,24 +897,22 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     }
 
     int has_facenp = aio_file_exists(drive_letter, "FACENP.BIN");
-    int has_birdnp = aio_file_exists(drive_letter, "BIRDNP.BIN");
     int has_a1a    = aio_file_exists(drive_letter, "FACEMDL_A1A.BIN") ||
                      aio_file_exists(drive_letter, "FACEA1A.BIN");
     int has_land5  = aio_file_exists(drive_letter, "LAND5MDL.BIN");
     if (afb1) {
         uint32_t meta = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] &
-                        ~(Z8_B1_SWAP_META_HAS_FACENP | Z8_B1_SWAP_META_HAS_BIRDNP |
+                        ~(Z8_B1_SWAP_META_HAS_FACENP |
                           Z8_B1_SWAP_META_HAS_FACE_A1A | Z8_B1_SWAP_META_HAS_FACE_LAND5);
         if (has_facenp) meta |= Z8_B1_SWAP_META_HAS_FACENP;
-        if (has_birdnp) meta |= Z8_B1_SWAP_META_HAS_BIRDNP;
         if (has_a1a)    meta |= Z8_B1_SWAP_META_HAS_FACE_A1A;
         if (has_land5)  meta |= Z8_B1_SWAP_META_HAS_FACE_LAND5;
         Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] = meta;
     }
 
 #ifndef Z8_AI_HUB_HOST_TEST
-    /* 1c. Skip legacy XM6PROBE/XM6REG1 whenever FACENP.BIN or BIRDNP.BIN is present on card */
-    if (has_facenp || has_birdnp) {
+    /* 1c. Skip legacy XM6PROBE/XM6REG1 whenever FACENP.BIN is present on card */
+    if (has_facenp) {
         z8_xm6_c2_probe_reset_dormant();
     } else if (hub->loader_state == Z8_AI_LDR_IDLE) {
         (void)z8_xm6_c2_probe_load_from_card(drive_letter, read_small_file_fn);
@@ -965,16 +947,14 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
         }
     }
 
-    /* 3. Build multi-slot queue (r10-ultimate: ALL 5 IPU PCNNP + FACENP/BIRDNP + A1A + LAND5):
-     *    If ONLY BIRDNP.BIN (no FACENP.BIN) is present, load BIRDNP.BIN immediately at boot! */
+    /* 3. Build multi-slot queue (r10-ultimate: ALL 5 IPU PCNNP + FACENP + A1A + LAND5) */
     const z8_ai_loader_ops_t *lops = aio_loader_ops();
     uint32_t skip_mask = 0u;
-    for (uint32_t sid = 0u; sid < (uint32_t)Z8_AI_SLOT_MAX_ID; ++sid) {
+    for (uint32_t sid = 0u; sid < (uint32_t)Z8_AI_SLOT_COUNT; ++sid) {
         if (sid == (uint32_t)Z8_AI_SLOT_FACENP) {
             if ((z8_ai_slot_get_state(hub, lops, Z8_AI_SLOT_FACENP) == Z8_AI_SLOT_COMMITTED &&
                  z8_ai_slot3_active_magic(hub) == Z8_AI_MAGIC_FACENP) ||
-                (hub->loader_state != Z8_AI_LDR_IDLE &&
-                 (hub->active_slot == Z8_AI_SLOT_FACENP || hub->active_slot == Z8_AI_SLOT_BIRDNP))) {
+                (hub->loader_state != Z8_AI_LDR_IDLE && hub->active_slot == Z8_AI_SLOT_FACENP)) {
                 skip_mask |= (1u << sid);
             }
         } else if (z8_ai_slot_get_state(hub, lops, (z8_ai_slot_id_t)sid) == Z8_AI_SLOT_COMMITTED ||
@@ -988,29 +968,14 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     {
         volatile Z8AiUiState *ui_chk = z8_ai_ui_state();
         int af_opt_on = (ui_chk && ui_chk->magic == Z8_AI_UI_STATE_MAGIC && ui_chk->af_master_on != 0u) ? 1 : 0;
-        const volatile Z8NfControlState *nfc_chk = z8_nf_ctrl();
-        int radar_on = (nfc_chk && nfc_chk->magic == Z8_NF_CTRL_MAGIC && !nfc_chk->safe_bypass &&
-                        z8_nf_c2_word_bird_mdl(nfc_chk->reserved[Z8_NF_RES_C2_MENU_WORD]) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
         /* r110/k1: Keep Nikon's factory ROM IPU weights 100% untouched unless user explicitly
-         * enabled AI AF Optimization or Bird Radar in menu, requested SNAP*.REQ, or PCNNP_FORCE.REQ! */
-        allow_pcnnp = (af_opt_on || radar_on || want_snap != 0u || aio_file_exists(drive_letter, "PCNNP_FORCE.REQ")) ? 1 : 0;
+         * enabled AI AF Optimization in menu, requested SNAP*.REQ, or PCNNP_FORCE.REQ! */
+        allow_pcnnp = (af_opt_on || want_snap != 0u || aio_file_exists(drive_letter, "PCNNP_FORCE.REQ")) ? 1 : 0;
     }
 #endif
 
     uint32_t present_mask = 0u;
-    if (allow_pcnnp &&
-        (aio_file_exists(drive_letter, "PCNNP744.BIN") || aio_file_exists(drive_letter, "PCNNP74R.BIN"))) {
-        present_mask |= (1u << Z8_AI_SLOT_BIRD744);
-    }
-    if (has_facenp) {
-        /* If BirdNP is not already live in Slot 3, queue FACENP at boot */
-        if (z8_ai_slot3_active_magic(hub) != Z8_AI_MAGIC_BIRDNP) {
-            present_mask |= (1u << Z8_AI_SLOT_FACENP);
-        }
-    } else if (has_birdnp) {
-        /* ONLY BIRDNP.BIN on card: load immediately at boot! */
-        present_mask |= (1u << Z8_AI_SLOT_BIRDNP);
-    }
+    if (has_facenp) present_mask |= (1u << Z8_AI_SLOT_FACENP);
     if (has_a1a)   present_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
     if (has_land5) present_mask |= (1u << Z8_AI_SLOT_FACE_LAND5);
     if (allow_pcnnp && (hub->hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) == 0u) {
@@ -1107,38 +1072,14 @@ void z8_allinone_worker_step(void) {
     /* 1. Step async streaming loader & True Quiesce commit/rollback (runs even under safe_bypass!) */
     z8_ai_step_rc_t rc = z8_ai_loader_step(hub, aio_loader_ops());
 
-    /* 1a. Track active DSP Slot 3 magic ('Z8NP' <-> 'Z8BN') & Wave 2 Layer 0 tap / CPU1 worker */
+    /* 1a. Track active DSP Slot 3 magic ('Z8NP') & Wave 2 Layer 0 tap / CPU1 worker */
     volatile Z8AfB1State *afb1 = aio_afb1();
     uint32_t cur_s3_magic = z8_ai_slot3_active_magic(hub);
     if (afb1 && afb1->magic == Z8_AF_B1_MAGIC) {
         Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_MAGIC] = cur_s3_magic;
-        if (cur_s3_magic == Z8_AI_MAGIC_FACENP || cur_s3_magic == Z8_AI_MAGIC_BIRDNP) {
-            uint32_t sm = Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META];
-            if (cur_s3_magic == Z8_AI_MAGIC_BIRDNP) {
-                if ((sm & Z8_B1_SWAP_META_LAST_FACENP) != 0u) {
-                    Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_SWAPS]++;
-                }
-                sm = (sm & ~Z8_B1_SWAP_META_LAST_FACENP) | Z8_B1_SWAP_META_LAST_BIRDNP;
-                Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_BYTES] = hub->slots[Z8_AI_SLOT_FACENP].payload_bytes;
-            } else {
-                if ((sm & Z8_B1_SWAP_META_LAST_BIRDNP) != 0u) {
-                    Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SLOT3_SWAPS]++;
-                }
-                sm = (sm & ~Z8_B1_SWAP_META_LAST_BIRDNP) | Z8_B1_SWAP_META_LAST_FACENP;
-            }
-            Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] = sm;
-        }
-        /* Synchronize Wave 2 Layer 0 tap flags & CPU1 worker liveness for BIRDNP / FACENP_V2 */
+        /* Synchronize Wave 2 Layer 0 tap flags & CPU1 worker liveness for FACENP_V2 */
         volatile z8_faceprio_state_t *fp = aio_fp();
-        if (cur_s3_magic == Z8_AI_MAGIC_BIRDNP && afb1->enabled != 0u &&
-            (afb1->feature_mask & Z8_B1_FEAT_WAVE2_MBOX) != 0u) {
-#ifndef Z8_AI_HUB_HOST_TEST
-            (void)z8_faceprio_worker_start_once();
-#endif
-            if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-                fp->flags = (fp->flags | Z8_FP_FLAG_BIRDNP_TAP) & ~Z8_FP_FLAG_FACENP_V2_TAP;
-            }
-        } else if (cur_s3_magic == Z8_AI_MAGIC_FACENP && afb1->enabled != 0u &&
+        if (cur_s3_magic == Z8_AI_MAGIC_FACENP && afb1->enabled != 0u &&
                    (afb1->feature_mask & Z8_B1_FEAT_WAVE2_MBOX) != 0u &&
                    hub->slots[Z8_AI_SLOT_FACENP].target_va != 0ULL &&
                    hub->slots[Z8_AI_SLOT_FACENP].payload_bytes >= Z8_FACENP_V2_CANON_TOTAL_BYTES) {
@@ -1151,37 +1092,15 @@ void z8_allinone_worker_step(void) {
                 (void)z8_faceprio_worker_start_once();
 #endif
                 if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-                    fp->flags = (fp->flags | Z8_FP_FLAG_FACENP_V2_TAP) & ~Z8_FP_FLAG_BIRDNP_TAP;
+                    fp->flags |= Z8_FP_FLAG_FACENP_V2_TAP;
                 }
             } else if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-                fp->flags &= ~(Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP);
+                fp->flags &= ~Z8_FP_FLAG_FACENP_V2_TAP;
             }
         } else if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-            fp->flags &= ~(Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP);
+            fp->flags &= ~Z8_FP_FLAG_FACENP_V2_TAP;
         }
     }
-
-    /* 1a. Live Bird744 Balanced <-> Radar menu switch (hot-reload while MENU True Quiesce is active) */
-#ifndef Z8_AI_HUB_HOST_TEST
-    if (hub->loader_state == Z8_AI_LDR_IDLE &&
-        hub->safe_rollback_latched == 0u &&
-        (hub->hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) == 0u) {
-        volatile Z8NfControlState *nfc_r = z8_nf_ctrl();
-        if (nfc_r && __atomic_load_n(&nfc_r->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC &&
-            __atomic_load_n(&nfc_r->safe_bypass, __ATOMIC_ACQUIRE) == 0u) {
-            uint32_t c2w = __atomic_load_n(&nfc_r->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
-            if ((c2w & Z8_NF_C2_BIT_BIRD_RELOAD) != 0u) {
-                __atomic_store_n(&nfc_r->reserved[Z8_NF_RES_C2_MENU_WORD],
-                                 c2w & ~Z8_NF_C2_BIT_BIRD_RELOAD, __ATOMIC_RELEASE);
-                char rdrv = (char)(hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] & 0xFFu);
-                if (rdrv != 'A' && rdrv != 'B') rdrv = 'A';
-                hub->slots[Z8_AI_SLOT_BIRD744].state = Z8_AI_SLOT_EMPTY;
-                hub->snap_reserved[AIO_SRES_QUEUE_MASK] |= (1u << Z8_AI_SLOT_BIRD744);
-                hub->snap_reserved[AIO_SRES_QUEUE_DRIVE] = (uint32_t)(uint8_t)rdrv;
-            }
-        }
-    }
-#endif
 
     /* 1b. Advance queued opt-in slots once previous finishes */
     if (hub->loader_state == Z8_AI_LDR_IDLE &&
@@ -1244,10 +1163,10 @@ void z8_allinone_worker_step(void) {
     }
 #endif
 
-    /* 4. Live Mode-Aware Face Backend Router + Wave 2 FACENP<->BIRDNP Slot 3 Hot-Swap:
+    /* 4. Live Mode-Aware Face Backend Router + Slot 3 FACENP reload:
      *    Real Z8 detector_flags[0..4]:
      *      - Pure People: [1, 1, 0, 0, 0] -> Z8_SUBJ_MODE_PEOPLE (FACENP on Core 2)
-     *      - Pure Bird  : [0, *, 1, 0, 0] -> Z8_SUBJ_MODE_BIRD   (BIRDNP on Core 2!)
+     *      - Pure Bird  : [0, *, 1, 0, 0] -> Z8_SUBJ_MODE_BIRD   (no Core 2 face work)
      *      - Auto/Other : [1, 0, 1, 1, 0] -> Z8_SUBJ_MODE_AUTO   (CPU1 A1a fallback) */
     int32_t cv_w = 384, cv_h = 256;
     aio_get_cv_dims(&cv_w, &cv_h);
@@ -1315,7 +1234,7 @@ void z8_allinone_worker_step(void) {
 
     (void)z8_ai_select_face_backend(hub, aio_loader_ops(), subj_mode, is_video);
 
-    /* Mode-aware Core-2-quiesced DSP Slot 3 (+0x050000) hot-swap with cooldown hysteresis */
+    /* Mode-aware Core-2-quiesced DSP Slot 3 (+0x050000) reload with cooldown hysteresis */
     if (afb1 && afb1->magic == Z8_AF_B1_MAGIC) {
         if (hub->loader_state == Z8_AI_LDR_IDLE &&
             hub->safe_rollback_latched == 0u &&
@@ -1323,18 +1242,9 @@ void z8_allinone_worker_step(void) {
             hub->router_core2_state == 2u &&
             swap_cd == 0u) {
             int has_fnp = ((meta & Z8_B1_SWAP_META_HAS_FACENP) != 0u);
-            int has_bnp = ((meta & Z8_B1_SWAP_META_HAS_BIRDNP) != 0u);
-            if (subj_mode == Z8_SUBJ_MODE_BIRD && has_bnp &&
-                cur_s3_magic != Z8_AI_MAGIC_BIRDNP &&
-                (hub->snap_reserved[AIO_SRES_QUEUE_MASK] & (1u << Z8_AI_SLOT_BIRDNP)) == 0u) {
-                if (cur_s3_magic == 0u && hub->slots[Z8_AI_SLOT_FACENP].state == Z8_AI_SLOT_COMMITTED) {
-                    hub->slots[Z8_AI_SLOT_FACENP].state = Z8_AI_SLOT_EMPTY;
-                }
-                hub->snap_reserved[AIO_SRES_QUEUE_MASK] |= (1u << Z8_AI_SLOT_BIRDNP);
-                swap_cd = 20u;
-            } else if (subj_mode == Z8_SUBJ_MODE_PEOPLE && has_fnp &&
-                       cur_s3_magic != Z8_AI_MAGIC_FACENP &&
-                       (hub->snap_reserved[AIO_SRES_QUEUE_MASK] & (1u << Z8_AI_SLOT_FACENP)) == 0u) {
+            if (subj_mode == Z8_SUBJ_MODE_PEOPLE && has_fnp &&
+                cur_s3_magic != Z8_AI_MAGIC_FACENP &&
+                (hub->snap_reserved[AIO_SRES_QUEUE_MASK] & (1u << Z8_AI_SLOT_FACENP)) == 0u) {
                 if (cur_s3_magic == 0u && hub->slots[Z8_AI_SLOT_FACENP].state == Z8_AI_SLOT_COMMITTED) {
                     hub->slots[Z8_AI_SLOT_FACENP].state = Z8_AI_SLOT_EMPTY;
                 }

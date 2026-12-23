@@ -240,7 +240,7 @@ void z8_xm6_c2_set_host_ops(const Z8Xm6C2HostOps *ops);
 void z8_xm6_c2_host_invoke_done_cb(uint32_t code, void *req_ptr);
 #endif
 
-/* Synchronous Core 2 Slot 36 (M1U384 / M1U480 / BIRD_C2 / FACE_C2) & recovery Slot 29 submitters */
+/* Synchronous Core 2 Slot 36 (M1U384 / M1U480 / FACE_C2) & recovery Slot 29 submitters */
 int z8_xm6_c2_submit_slot36_sync(
     uint32_t  req_dsp_va,
     uint32_t  resp_dsp_va,

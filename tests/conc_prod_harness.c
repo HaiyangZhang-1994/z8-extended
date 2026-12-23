@@ -294,7 +294,7 @@ static int ldr_resolve_slot_mem(
 ) {
     (void)u;
     *out_t = 0ULL; *out_s = 0ULL; *out_b = 0ULL; *out_bsz = 0u;
-    if (sid == Z8_AI_SLOT_FACENP || sid == Z8_AI_SLOT_BIRDNP) {
+    if (sid == Z8_AI_SLOT_FACENP) {
         *out_t = (uint64_t)(uintptr_t)g_conc.slot3_arena;
         *out_s = (uint64_t)(uintptr_t)g_conc.slot3_staging;
         return 1;
@@ -597,72 +597,10 @@ int z8_facenp_infer_e2e_v2(
     return Z8_FACENP_OK;
 }
 
-int z8_birdnp_validate_header_fast(const void *buf, uint32_t bytes) {
-    if (!buf || bytes < (uint32_t)sizeof(Z8BirdNpHeader)) return -1;
-    const Z8BirdNpHeader *h = (const Z8BirdNpHeader *)buf;
-    return (h->magic == Z8_BIRDNP_MAGIC) ? Z8_BIRDNP_OK : -1;
-}
-
-int z8_birdnp_validate_container(const void *buf, uint32_t bytes) {
-    return z8_birdnp_validate_header_fast(buf, bytes);
-}
-
 int z8_facenp_validate_container(const void *buf, uint32_t bytes) {
     if (!buf || bytes < (uint32_t)sizeof(Z8FaceNpHeader)) return -1;
     const Z8FaceNpHeader *h = (const Z8FaceNpHeader *)buf;
     return (h->magic == Z8_FACENP_MAGIC) ? Z8_FACENP_OK : -1;
-}
-
-
-int z8_birdnp_crop_96x64_nv12(
-    const z8_nv12_frame_t *f, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
-    int32_t ex, z8_birdnp_crop_box_t *box, int8_t *out
-) {
-    (void)f; (void)ex;
-    if (box) {
-        box->x0_q8 = x0 << 8; box->y0_q8 = y0 << 8;
-        box->w_q8  = ((x1 > x0) ? (x1 - x0) : 32) << 8;
-        box->h_q8  = ((y1 > y0) ? (y1 - y0) : 32) << 8;
-    }
-    if (out) memset(out, 10, 96u * 64u * 3u);
-    return Z8_BIRDNP_OK;
-}
-
-int z8_birdnp_crop_nv12(
-    const z8_nv12_frame_t *f, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
-    int32_t ex, uint32_t iw, uint32_t ih, z8_birdnp_crop_box_t *box, int8_t *out
-) {
-    (void)iw; (void)ih;
-    return z8_birdnp_crop_96x64_nv12(f, x0, y0, x1, y1, ex, box, out);
-}
-
-int z8_birdnp_infer_e2e(
-    const void *b, uint32_t nb, uint32_t dv, const int8_t *in,
-    int8_t *sc, uint32_t sb, void *ar, uint32_t ad,
-    const z8_facenp_dsp_ops_t *ops, Z8BirdNpResult *res
-) {
-    (void)b; (void)nb; (void)dv; (void)in; (void)sc; (void)sb; (void)ar; (void)ad;
-    conc_ws_enter(Z8_AI_RFLAG_SLOT3);
-    __atomic_add_fetch(&g_conc.bird_infer_calls, 1u, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&g_conc.c2_route_worker_to_real_dispatch, __ATOMIC_ACQUIRE) && ops && ops->run_registry) {
-        int drc = ops->run_registry(ops->user, 1u, dv + 0x1000u, ad + 0x1000u, ad + 0x13000u,
-                                    (const uint8_t *)b, nb, NULL, 0u, NULL, 0u);
-        if (drc != 0) {
-            conc_ws_leave(Z8_AI_RFLAG_SLOT3);
-            return -20;
-        }
-    }
-    if (res) {
-        memset(res, 0, sizeof(*res));
-        res->is_bird = 1;
-        res->bird_logit_q12 = 8192;
-        res->re_visible = 1;
-        res->re_vis_logit_q12 = 6000;
-        res->re_x_q15 = 16384;
-        res->re_y_q15 = 16384;
-    }
-    conc_ws_leave(Z8_AI_RFLAG_SLOT3);
-    return Z8_BIRDNP_OK;
 }
 
 /* ============================================================================
@@ -715,22 +653,6 @@ uint8_t *conc_make_z8m1_facenp(uint32_t *out_sz, uint32_t tag_byte) {
     h->payload_crc32 = z8_ai_crc32_buf(pay + sizeof(Z8FaceNpHeader), pay_sz - (uint32_t)sizeof(Z8FaceNpHeader));
     h->header_crc32  = z8_ai_crc32_buf(pay, (uint32_t)offsetof(Z8FaceNpHeader, header_crc32));
     uint8_t *wrapped = wrap_z8m1(Z8_AI_SLOT_FACENP, Z8_AI_MAGIC_FACENP, pay, pay_sz, out_sz);
-    free(pay);
-    return wrapped;
-}
-
-uint8_t *conc_make_z8m1_birdnp(uint32_t *out_sz, uint32_t tag_byte) {
-    const uint32_t pay_sz = 4096u;
-    uint8_t *pay = (uint8_t *)calloc(1u, pay_sz);
-    assert(pay != NULL);
-    Z8BirdNpHeader *h = (Z8BirdNpHeader *)pay;
-    h->magic = Z8_BIRDNP_MAGIC;
-    h->version = 1u;
-    h->total_bytes = pay_sz;
-    h->in_w = 96u;
-    h->in_h = 64u;
-    pay[256] = (uint8_t)(tag_byte & 0xFFu);
-    uint8_t *wrapped = wrap_z8m1(Z8_AI_SLOT_BIRDNP, Z8_AI_MAGIC_BIRDNP, pay, pay_sz, out_sz);
     free(pay);
     return wrapped;
 }
@@ -958,7 +880,6 @@ void conc_env_reset(void) {
     g_conc.loader_vs_reader_violations = 0u;
     g_conc.c2_inflight_overlap_violations = 0u;
     g_conc.heap_alloc_calls = 0u;
-    g_conc.bird_infer_calls = 0u;
     g_conc.facenp_infer_calls = 0u;
     g_conc.a1a_infer_calls = 0u;
     g_conc.land5_infer_calls = 0u;
@@ -1065,7 +986,7 @@ void conc_env_reset(void) {
     g_conc.fp_state.magic               = Z8_FACEPRIO_STATE_MAGIC;
     g_conc.fp_state.version             = 1u;
     g_conc.fp_state.mode                = Z8_FP_MODE_REID;
-    g_conc.fp_state.flags               = Z8_FP_FLAG_FACENP_V2_TAP | Z8_FP_FLAG_BIRDNP_TAP;
+    g_conc.fp_state.flags               = Z8_FP_FLAG_FACENP_V2_TAP;
     g_conc.fp_state.hyst_active_gid     = -1;
     g_conc.fp_state.reid_out.matched_gid = -1;
     g_conc.fp_state.reid_out.matched_person = -1;
@@ -1188,33 +1109,4 @@ void conc_setup_live_face_scene(int with_vip_gal) {
         z8_conc_host_setup_gal_v2(&gv2);
         g_conc.fp_state.gallery_persons = 1u;
     }
-}
-
-void conc_setup_live_bird_scene(void) {
-    memset(&g_conc.subject_db, 0, sizeof(g_conc.subject_db));
-    g_conc.subject_db.frame_id = 200u;
-    g_conc.subject_db.detector_flags[2] = 1u; /* Animal/Bird */
-    for (uint32_t i = 0u; i < Z8_MAX_GROUPS; ++i) g_conc.subject_db.groups[i].group_id = -1;
-
-    z8_subject_group_t *g = &g_conc.subject_db.groups[0];
-    g->state             = Z8_SUBJ_STATE_ACTIVE;
-    g->group_id          = 7;
-    g->generation_id     = 3u;
-    g->selected_part_cat = Z8_CAT_ANIMAL_HEAD;
-    for (uint32_t c = 0u; c < Z8_NUM_CATEGORIES; ++c) g->part_slot[c] = -1;
-    g->part_slot[Z8_CAT_ANIMAL_HEAD] = 0;
-    g_conc.subject_db.group_count = 1u;
-
-    z8_subject_part_t *p = &g_conc.subject_db.banks[Z8_CAT_ANIMAL_HEAD].parts[0];
-    p->state            = Z8_SUBJ_STATE_ACTIVE;
-    p->confidence_score = 900;
-    p->pos_src_mode     = Z8_COORD_SRC_DETECTED;
-    p->size_src_mode    = Z8_COORD_SRC_DETECTED;
-    p->det_cx = p->trk_cx = 192; p->det_cy = p->trk_cy = 128;
-    p->det_w  = p->trk_w  = 56;  p->det_h  = p->trk_h  = 56;
-    p->det_valid        = 1u;
-    p->group_id         = 7;
-    p->category_id      = Z8_CAT_ANIMAL_HEAD;
-    p->child_slot_a = p->child_slot_b = p->child_slot_c = -1;
-    g_conc.subject_db.banks[Z8_CAT_ANIMAL_HEAD].active_count = 1u;
 }

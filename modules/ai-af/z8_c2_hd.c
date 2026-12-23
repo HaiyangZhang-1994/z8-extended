@@ -118,41 +118,6 @@ int z8_bhaf_parse_req_flags(
     *out_zoom_pct = 0u;
 
     if (bh_contains_tok(buf, len, "stage=4", 7u) &&
-        (bh_contains_tok(buf, len, "model=bird", 10u) ||
-         bh_contains_tok(buf, len, "model=auto", 10u))) {
-        uint32_t cf = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_ALLOW_RESCUE |
-                      Z8_BHAF_CTRL_ALLOW_XED | Z8_BHAF_CTRL_ALLOW_AF_ZONE |
-                      Z8_BHAF_CTRL_ADAPTIVE_ZOOM | Z8_BHAF_CTRL_EYE_VETO_V2 |
-                      Z8_BHAF_CTRL_STRICT_EYE;
-        if (bh_contains_tok(buf, len, "strict_eye=0", 12u)) cf &= ~Z8_BHAF_CTRL_STRICT_EYE;
-        if (bh_contains_tok(buf, len, "subj_veto=1", 11u))  cf |= Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
-        if (bh_contains_tok(buf, len, "subj_veto=0", 11u))  cf &= ~Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
-        if (bh_contains_tok(buf, len, "shadow=1", 8u))  cf |= Z8_BHAF_CTRL_SHADOW_ONLY;
-        if (bh_contains_tok(buf, len, "zoom=fix2", 9u)) cf &= ~(Z8_BHAF_CTRL_ADAPTIVE_ZOOM | Z8_BHAF_CTRL_FULL_1X);
-        if (bh_contains_tok(buf, len, "zoom=adp", 8u))  { cf |= Z8_BHAF_CTRL_ADAPTIVE_ZOOM; cf &= ~Z8_BHAF_CTRL_FULL_1X; }
-        if (bh_contains_tok(buf, len, "zoom=1x", 7u))   { cf &= ~Z8_BHAF_CTRL_ADAPTIVE_ZOOM; cf |= Z8_BHAF_CTRL_FULL_1X; }
-        if (bh_contains_tok(buf, len, "veto=0", 6u))    cf &= ~Z8_BHAF_CTRL_EYE_VETO_V2;
-        if (bh_contains_tok(buf, len, "veto=1", 6u))    cf |= Z8_BHAF_CTRL_EYE_VETO_V2;
-        if (bh_contains_tok(buf, len, "gate830=1", 9u)) { cf |= Z8_BHAF_CTRL_CASE_A_830; cf &= ~Z8_BHAF_CTRL_NO_AUTO_830; }
-        if (bh_contains_tok(buf, len, "gate830=0", 9u)) { cf &= ~Z8_BHAF_CTRL_CASE_A_830; cf |= Z8_BHAF_CTRL_NO_AUTO_830; }
-
-        uint32_t zp = 0u;
-        for (uint32_t zi = 0u; zi + 10u <= len; ++zi) {
-            if (buf[zi+0]=='z' && buf[zi+1]=='o' && buf[zi+2]=='o' && buf[zi+3]=='m' &&
-                buf[zi+4]=='_' && buf[zi+5]=='p' && buf[zi+6]=='c' && buf[zi+7]=='t' && buf[zi+8]=='=') {
-                uint32_t v = 0u;
-                for (uint32_t dk = zi + 9u; dk < len && buf[dk] >= '0' && buf[dk] <= '9'; ++dk) {
-                    v = v * 10u + (uint32_t)(buf[dk] - '0');
-                }
-                if (v >= 20u && v <= 100u) zp = v;
-                break;
-            }
-        }
-        *out_ctrl_flags = cf;
-        *out_zoom_pct   = zp;
-        return 1;
-    }
-    if (bh_contains_tok(buf, len, "stage=4", 7u) &&
         bh_contains_tok(buf, len, "model=face", 10u)) {
         uint32_t cf = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_PEOPLE_BENCH |
                       Z8_BHAF_CTRL_RUN_BODYNP | Z8_BHAF_CTRL_PEOPLE_DEADLINE |
@@ -367,7 +332,7 @@ uint32_t z8_fc2z_b1_apply_with_state(
     if (asy) bh_asy1_inc(&asy->ppl_fc2z_b1_mbox_valid);
 
     /* j4 P0 fix: Nikon CV_GYRO_STATE reads 1 (PAN) during AF-ON focus search even on a tripod.
-     * Mirror z8_bhaf_b1_apply_with_state: tighten max_age under pan_now (2 vs 6) instead of aborting! */
+     * Tighten max_age under pan_now (2 vs 6) instead of aborting! */
     int32_t max_age = pan_now ? 2 : 6;
     int32_t age = (int32_t)(ref_fid - snap.frame_id);
     if (age < -2 || age > max_age) {
@@ -532,7 +497,6 @@ volatile z8_bhaf_state_t *z8_c2_hd_state(void) {
     volatile z8_bhaf_state_t *st = (volatile z8_bhaf_state_t *)(uintptr_t)Z8_BHAF_STATE_VA;
     if (st->magic != Z8_BHAF_MAGIC || st->version != Z8_BHAF_VERSION) {
         bh_zero((void *)(uintptr_t)st, (uint32_t)sizeof(z8_bhaf_state_t));
-        z8_bafsm_init((z8_bafsm_state_t *)(uintptr_t)&st->bafsm);
         st->version = Z8_BHAF_VERSION;
         st->magic   = Z8_BHAF_MAGIC;
     }
@@ -559,46 +523,22 @@ BH_NOINLINE
 #endif
 static void bh_apply_menu_c2_mode(volatile z8_bhaf_state_t *st, uint32_t c2_mode) {
     if (!st) return;
-    const uint32_t bird_flags =
-        Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_RUN_BIRD |
-        Z8_BHAF_CTRL_ALLOW_RESCUE | Z8_BHAF_CTRL_ALLOW_XED | Z8_BHAF_CTRL_ALLOW_AF_ZONE |
-        Z8_BHAF_CTRL_ADAPTIVE_ZOOM | Z8_BHAF_CTRL_EYE_VETO_V2 |
-        Z8_BHAF_CTRL_STRICT_EYE | Z8_BHAF_CTRL_SUBJ_CONFIRM_VETO;
     const uint32_t ppl_flags =
         Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_PEOPLE_BENCH |
         Z8_BHAF_CTRL_RUN_BODYNP | Z8_BHAF_CTRL_PEOPLE_DEADLINE | Z8_BHAF_CTRL_ASYNC_SPLIT;
 
-    uint32_t want_cf = 0u;
-    if (c2_mode == Z8_AF_C2_AUTO) {
-        want_cf = bird_flags | ppl_flags;
-    } else if (c2_mode == Z8_AF_C2_BIRDS) {
-        want_cf = bird_flags;
-    } else if (c2_mode == Z8_AF_C2_PEOPLE) {
-        want_cf = ppl_flags;
-    }
-
-    if (want_cf != 0u) {
+    if (c2_mode == Z8_AF_C2_AUTO || c2_mode == Z8_AF_C2_PEOPLE) {
         st->reserved_tail[Z8_BHAF_RT_ZOOM_PCT_OVERRIDE]  = 0u;
         st->reserved_tail[Z8_BHAF_RT_PEAK_STRIP_HOLD_US] = 0u;
-        st->reserved_tail[Z8_BHAF_RT_EYE_VETO_V2_CNT]    = 0u;
-        st->reserved_tail[Z8_BHAF_RT_CC_EYE_NMS_CNT]     = 0u;
-        st->last_case_a_gates = 0u;
-        st->last_skip_shrinks = 0u;
-        z8_bafsm_init((z8_bafsm_state_t *)(uintptr_t)&st->bafsm);
-        st->ctrl_flags = want_cf;
+        st->ctrl_flags = ppl_flags;
         st->last_err   = 0u;
-        if ((want_cf & Z8_BHAF_CTRL_PEOPLE_BENCH) != 0u) {
-            z8_fhb1_reset_on_arm();
-        } else {
-            z8_fhb1_on_disarm_req();
-        }
+        z8_fhb1_reset_on_arm();
         (void)z8_faceprio_worker_start_once();
     } else {
         if ((st->ctrl_flags & Z8_BHAF_CTRL_ARMED) != 0u) {
             st->ctrl_flags = Z8_BHAF_CTRL_DISARM_REQ;
         }
         st->active     = 0u;
-        st->mbox.flags = 0u;
         z8_fhb1_on_disarm_req();
         if (c2_mode == Z8_AF_C2_AUTO480) {
             (void)z8_faceprio_worker_start_once();
@@ -617,7 +557,6 @@ void z8_bhaf_poll_hil_arm(void) {
         if ((st->ctrl_flags & Z8_BHAF_CTRL_ARMED) != 0u) {
             st->ctrl_flags = Z8_BHAF_CTRL_DISARM_REQ;
             st->active     = 0u;
-            st->mbox.flags = 0u;
             z8_fhb1_on_disarm_req();
         }
         return;
@@ -658,11 +597,6 @@ void z8_bhaf_poll_hil_arm(void) {
                 if (prc > 0) {
                     st->reserved_tail[Z8_BHAF_RT_ZOOM_PCT_OVERRIDE]  = zp;
                     st->reserved_tail[Z8_BHAF_RT_PEAK_STRIP_HOLD_US] = 0u;
-                    st->reserved_tail[Z8_BHAF_RT_EYE_VETO_V2_CNT]    = 0u;
-                    st->reserved_tail[Z8_BHAF_RT_CC_EYE_NMS_CNT]     = 0u;
-                    st->last_case_a_gates = 0u;
-                    st->last_skip_shrinks = 0u;
-                    z8_bafsm_init((z8_bafsm_state_t *)(uintptr_t)&st->bafsm);
 
                     volatile z8_bhaf_bench_ring_t *ring = (volatile z8_bhaf_bench_ring_t *)(uintptr_t)Z8_BHAF_RING_VA;
                     ring->write_idx = 0u;
@@ -672,18 +606,12 @@ void z8_bhaf_poll_hil_arm(void) {
 
                     st->ctrl_flags = cf;
                     st->last_err   = 0u;
-                    if ((cf & Z8_BHAF_CTRL_PEOPLE_BENCH) != 0u) {
-                        z8_fhb1_reset_on_arm();
-                    }
+                    z8_fhb1_reset_on_arm();
                     if (nfc_ready) {
                         uint32_t w = __atomic_load_n(&nfc->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
                         __atomic_store_n(&nfc->reserved[Z8_NF_RES_C2_MENU_WORD], w | Z8_NF_C2_BIT_REQ_OVRD, __ATOMIC_RELEASE);
                     }
                     (void)z8_faceprio_worker_start_once();
-                    volatile z8_faceprio_state_t *fp = (volatile z8_faceprio_state_t *)(uintptr_t)Z8_FACEPRIO_STATE_VA;
-                    if (fp && fp->magic == Z8_FACEPRIO_STATE_MAGIC) {
-                        fp->flags |= Z8_FP_FLAG_BIRDNP_TAP;
-                    }
                     return;
                 } else if (prc < 0) {
                     if (nfc_ready) {
@@ -692,7 +620,6 @@ void z8_bhaf_poll_hil_arm(void) {
                     }
                     st->ctrl_flags = Z8_BHAF_CTRL_DISARM_REQ;
                     st->active     = 0u;
-                    st->mbox.flags = 0u;
                     z8_fhb1_on_disarm_req();
                     return;
                 }
@@ -700,17 +627,15 @@ void z8_bhaf_poll_hil_arm(void) {
         }
     }
 
-    /* Native Page 0x5D5 menu-driven Core 2 HD Sub-NPU sync (when no lab M1DIAG.REQ override).
-     * k6 Fix 8: store (mep, mode) in dedicated last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX]
-     * instead of _pad_fsm[1..2], which Hook B1 overwrites with empty_streak=0 on every bird frame! */
+    /* Native Page 0x5D5 menu-driven Core 2 HD Sub-NPU sync (when no lab M1DIAG.REQ override). */
     if (nfc_ready) {
         uint32_t c2w = __atomic_load_n(&nfc->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
         if ((c2w & Z8_NF_C2_BIT_REQ_OVRD) == 0u) {
             uint8_t mep  = (uint8_t)z8_nf_c2_word_epoch(c2w);
             uint8_t mode = (uint8_t)z8_nf_c2_word_mode(c2w);
             uint32_t want_sync = ((uint32_t)mep & 0xFFu) | (((uint32_t)mode & 0xFFu) << 8) | (1u << 16);
-            if (st->last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX] != want_sync) {
-                st->last_coarse_head_sample[Z8_BHAF_MENU_SYNC_IDX] = want_sync;
+            if (st->menu_sync != want_sync) {
+                st->menu_sync = want_sync;
                 bh_apply_menu_c2_mode(st, (uint32_t)mode);
             }
         }
@@ -807,6 +732,12 @@ void z8_c2_hd_restore_slot29(volatile z8_bhaf_state_t *st) {
     } else {
         st->last_err = (uint32_t)(0xE200u | ((uint32_t)(-rc) & 0xFFu));
     }
+}
+
+BH_F2_SEC
+void z8_c2_hd_finish_disarm(void) {
+    volatile z8_bhaf_state_t *st = z8_c2_hd_state();
+    if (st && (st->ctrl_flags & Z8_BHAF_CTRL_DISARM_REQ) != 0u) z8_c2_hd_restore_slot29(st);
 }
 
 BH_F2_SEC
@@ -1101,7 +1032,7 @@ int z8_bhaf_people_slot36_exec_crop(
     mreq->bundle_dsp_va      = m1->bundle_dsp_va;
     mreq->bundle_bytes       = m1->bundle_bytes;
     mreq->runtime_obj_dsp_va = m1->state_dsp_va + 0x300u;
-    mreq->reserved[0]        = Z8_C2_MODEL_BIRD_C2; /* Identical BC2U 5-reg XM6 ABI */
+    mreq->reserved[0]        = Z8_C2_REQ_KIND_BC2U;
 
     uint32_t req_dsp = m1->state_dsp_va + 0x100u, resp_dsp = m1->state_dsp_va + 0x140u;
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu;

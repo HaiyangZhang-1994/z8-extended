@@ -30,7 +30,6 @@
 #define Z8_AI_RG_IMPL 1
 #include "z8_ai_res_guard.h"
 #include "z8_facenp_runtime.h"
-#include "z8_birdnp_runtime.h"
 #ifdef Z8_AI_HUB_HOST_TEST
 #include <stdlib.h>
 #endif
@@ -144,61 +143,9 @@ static void ai_make_slot_path_ex(char out[64], char drv, const char *fname) {
     out[at] = '\0';
 }
 
-#ifndef Z8_AI_HUB_HOST_TEST
-static int ai_want_bird_radar_model(void) {
-    const volatile Z8NfControlState *c = z8_nf_ctrl();
-    if (!c || __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return 0;
-    if (__atomic_load_n(&c->safe_bypass, __ATOMIC_ACQUIRE) != 0u) return 0;
-    uint32_t w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
-    return (z8_nf_c2_word_bird_mdl(w) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
-}
-static void ai_set_bird_radar_status(int fallback, int live) {
-    volatile Z8NfControlState *c = z8_nf_ctrl();
-    if (!c || __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) != Z8_NF_CTRL_MAGIC) return;
-    uint32_t w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
-    w &= ~(Z8_NF_C2_BIT_RADAR_FB | Z8_NF_C2_BIT_RADAR_LIVE);
-    if (fallback) w |= Z8_NF_C2_BIT_RADAR_FB;
-    if (live)     w |= Z8_NF_C2_BIT_RADAR_LIVE;
-    __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], w, __ATOMIC_RELEASE);
-}
-#else
-static uint32_t g_ai_host_bird_radar_mode = 0u;
-static uint32_t g_ai_host_bird_radar_fb   = 0u;
-static uint32_t g_ai_host_bird_radar_live = 0u;
-void z8_ai_host_set_bird_radar_mode(uint32_t mode) {
-    __atomic_store_n(&g_ai_host_bird_radar_mode, mode, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ai_host_bird_radar_fb, 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ai_host_bird_radar_live, 0u, __ATOMIC_RELEASE);
-}
-uint32_t z8_ai_host_get_bird_radar_fb(void)   { return __atomic_load_n(&g_ai_host_bird_radar_fb, __ATOMIC_ACQUIRE); }
-uint32_t z8_ai_host_get_bird_radar_live(void) { return __atomic_load_n(&g_ai_host_bird_radar_live, __ATOMIC_ACQUIRE); }
-static int ai_want_bird_radar_model(void) {
-    return (__atomic_load_n(&g_ai_host_bird_radar_mode, __ATOMIC_ACQUIRE) == Z8_AF_BIRD_MDL_RADAR) ? 1 : 0;
-}
-static void ai_set_bird_radar_status(int fallback, int live) {
-    __atomic_store_n(&g_ai_host_bird_radar_fb, fallback ? 1u : 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_ai_host_bird_radar_live, live ? 1u : 0u, __ATOMIC_RELEASE);
-}
-#endif
-
-static int ai_path_is_bird_radar(const char *path) {
-    if (!path) return 0;
-    uint32_t n = 0u;
-    while (n < 63u && path[n] != '\0') ++n;
-    if (n < 12u) return 0;
-    const char *t = path + (n - 12u);
-    return (t[0]=='P' && t[1]=='C' && t[2]=='N' && t[3]=='N' && t[4]=='P' &&
-            t[5]=='7' && t[6]=='4' && t[7]=='R' && t[8]=='.' &&
-            t[9]=='B' && t[10]=='I' && t[11]=='N') ? 1 : 0;
-}
-
 static void ai_make_slot_path(char out[64], char drv, z8_ai_slot_id_t slot_id) {
     const z8_ipu_pcnnp_spec_t *sp = ai_find_ipu_spec(slot_id);
     if (sp) {
-        if (slot_id == Z8_AI_SLOT_BIRD744 && ai_want_bird_radar_model()) {
-            ai_make_slot_path_ex(out, drv, "PCNNP74R.BIN");
-            return;
-        }
         char buf[16];
         uint32_t m = (uint32_t)sp->model_id;
         buf[0] = 'P'; buf[1] = 'C'; buf[2] = 'N'; buf[3] = 'N'; buf[4] = 'P';
@@ -210,9 +157,7 @@ static void ai_make_slot_path(char out[64], char drv, z8_ai_slot_id_t slot_id) {
         return;
     }
     const char *fname = "FACENP.BIN";
-    if (slot_id == Z8_AI_SLOT_BIRDNP) {
-        fname = "BIRDNP.BIN";
-    } else if (slot_id == Z8_AI_SLOT_FACE_A1A) {
+    if (slot_id == Z8_AI_SLOT_FACE_A1A) {
         fname = "FACEMDL_A1A.BIN";
     } else if (slot_id == Z8_AI_SLOT_FACE_LAND5) {
         fname = "LAND5MDL.BIN";
@@ -262,8 +207,7 @@ int z8_ai_manifest_verify(const Z8AiManifestHdr *hdr) {
     if (hdr->magic != Z8_AI_MANIFEST_MAGIC || hdr->version != Z8_AI_MANIFEST_VERSION) {
         return 0;
     }
-    if ((hdr->slot_id >= (uint32_t)Z8_AI_SLOT_COUNT &&
-         hdr->slot_id != (uint32_t)Z8_AI_SLOT_BIRDNP) ||
+    if (hdr->slot_id >= (uint32_t)Z8_AI_SLOT_COUNT ||
         hdr->payload_bytes == 0u) {
         return 0;
     }
@@ -377,7 +321,7 @@ static int ai_bm_resolve_slot_mem(
         *out_rom_backup_bytes = sp->total_bytes;
         return 1;
     }
-    if (slot_id == Z8_AI_SLOT_FACENP || slot_id == Z8_AI_SLOT_BIRDNP) {
+    if (slot_id == Z8_AI_SLOT_FACENP) {
         if (!ai_bm_slot13_is_unused()) return 0;
         uint64_t dsp_pool = *(const volatile uint64_t *)(uintptr_t)Z8_DSP_POOL_BASE_PTR_VA;
         if (!ai_bm_in_uncached_ram(dsp_pool, 0x01000000ULL) || (dsp_pool & 0xFFFFULL) != 0ULL) {
@@ -511,7 +455,6 @@ static inline uint32_t ldr_slot_rflags(uint32_t sid, uint32_t sflags) {
     uint32_t rf = 0u;
     if ((sflags & Z8_AI_SFLAG_NEEDS_CORE2_QUIESCE) != 0u ||
         sid == (uint32_t)Z8_AI_SLOT_FACENP ||
-        sid == (uint32_t)Z8_AI_SLOT_BIRDNP ||
         z8_ai_slot_is_ipu((z8_ai_slot_id_t)sid)) {
         rf |= Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CORE2_HW;
     }
@@ -635,15 +578,11 @@ Z8_L744_SEC static int ldr_l744_stg_va_valid(
 }
 
 static inline int ai_slot_is_valid_id(uint32_t sid) {
-    return (sid < (uint32_t)Z8_AI_SLOT_COUNT || sid == (uint32_t)Z8_AI_SLOT_BIRDNP) ? 1 : 0;
+    return (sid < (uint32_t)Z8_AI_SLOT_COUNT) ? 1 : 0;
 }
 
 static inline int ai_slot_uses_legacy_desc(uint32_t sid) {
-    return (sid < (uint32_t)Z8_AI_SLOT_LEGACY_COUNT || sid == (uint32_t)Z8_AI_SLOT_BIRDNP) ? 1 : 0;
-}
-
-static inline uint32_t ai_slot_legacy_idx(uint32_t sid) {
-    return (sid == (uint32_t)Z8_AI_SLOT_BIRDNP) ? (uint32_t)Z8_AI_SLOT_FACENP : sid;
+    return (sid < (uint32_t)Z8_AI_SLOT_LEGACY_COUNT) ? 1 : 0;
 }
 
 uint32_t z8_ai_slot3_active_magic(volatile const Z8AiHubState *hub) {
@@ -670,19 +609,6 @@ uint32_t z8_ai_slot_get_state(
     if (!hub || !ai_slot_is_valid_id(sid)) {
         return Z8_AI_SLOT_EMPTY;
     }
-    if (sid == (uint32_t)Z8_AI_SLOT_BIRDNP) {
-        uint32_t ls = __atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE);
-        if (ls != Z8_AI_LDR_IDLE && __atomic_load_n(&hub->active_slot, __ATOMIC_ACQUIRE) == sid) {
-            return (ls == Z8_AI_LDR_WAIT_QUIESCE_COMMIT)
-                 ? Z8_AI_SLOT_WAITING_QUIESCE : Z8_AI_SLOT_STAGING;
-        }
-        uint32_t st = __atomic_load_n(&hub->slots[Z8_AI_SLOT_FACENP].state, __ATOMIC_ACQUIRE);
-        if (st == Z8_AI_SLOT_COMMITTED) {
-            return (z8_ai_slot3_active_magic(hub) == Z8_AI_MAGIC_BIRDNP)
-                 ? Z8_AI_SLOT_COMMITTED : Z8_AI_SLOT_EMPTY;
-        }
-        return st;
-    }
     if (sid < (uint32_t)Z8_AI_SLOT_LEGACY_COUNT) {
         return __atomic_load_n(&hub->slots[sid].state, __ATOMIC_ACQUIRE);
     }
@@ -701,14 +627,14 @@ uint32_t z8_ai_slot_get_flags(
         return 0u;
     }
     if (ai_slot_uses_legacy_desc(sid)) {
-        return hub->slots[ai_slot_legacy_idx(sid)].flags;
+        return hub->slots[sid].flags;
     }
     volatile Z8AiExtSlotsState *ext = ai_get_ext_slots(ops);
     if (!ext) return 0u;
     return ext->slots[sid - Z8_AI_EXT_SLOT_BASE].flags;
 }
 
-/* Compact read/write view across both inline slots[0..3] (+slot 8 BIRDNP) and extended slots[4..7] */
+/* Compact read/write view across both inline slots[0..3] and extended slots[4..7] */
 static void slot_set_state_err(
     volatile Z8AiHubState    *hub,
     const z8_ai_loader_ops_t *ops,
@@ -718,7 +644,7 @@ static void slot_set_state_err(
     int                       keep_if_committed
 ) {
     if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         __atomic_store_n(&sd->last_err, err, __ATOMIC_RELAXED);
         if (!keep_if_committed || __atomic_load_n(&sd->state, __ATOMIC_ACQUIRE) != Z8_AI_SLOT_COMMITTED) {
             ai_dmb_ishst();
@@ -1046,7 +972,7 @@ static uint32_t ldr_slot_max_payload(z8_ai_slot_id_t slot_id, uint32_t flags) {
     if (sp) {
         return (flags & Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) ? sp->total_bytes : sp->body_bytes;
     }
-    if (slot_id == Z8_AI_SLOT_FACENP || slot_id == Z8_AI_SLOT_BIRDNP) {
+    if (slot_id == Z8_AI_SLOT_FACENP) {
         return Z8_DSP_FACENP_MAX_BYTES;
     }
     if (slot_id == Z8_AI_SLOT_FACE_A1A) {
@@ -1082,9 +1008,6 @@ static void ldr_abort_active(
         }
     }
     uint32_t sid = __atomic_load_n(&hub->active_slot, __ATOMIC_ACQUIRE);
-    if (sid == (uint32_t)Z8_AI_SLOT_BIRD744 && ai_path_is_bird_radar((const char *)hub->cur_path)) {
-        ai_set_bird_radar_status(1, 0);
-    }
     if (ai_slot_is_valid_id(sid)) {
         slot_set_state_err(hub, ops, sid, Z8_AI_SLOT_ERROR, (uint32_t)err, 1);
     }
@@ -1112,7 +1035,7 @@ static int ldr_validate_staged_payload(
         target_offset  = sm->target_offset;
         expected_crc32 = sm->expected_crc32;
     } else if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         staging_va     = sd->staging_va;
         flags          = sd->flags;
         target_offset  = sd->target_offset;
@@ -1186,18 +1109,6 @@ static int ldr_validate_staged_payload(
                 return (int)Z8_AI_ERR_BAD_MAGIC;
             }
         }
-    } else if (sid == (uint32_t)Z8_AI_SLOT_BIRDNP) {
-        if (target_offset < Z8_DSP_FACENP_LOAD_OFFSET ||
-            n < (uint32_t)sizeof(Z8BirdNpHeader) ||
-            n > Z8_DSP_FACENP_MAX_BYTES ||
-            (target_offset + n) > Z8_DSP_QDATA_SLOT3_BYTES) {
-            hub->size_rejects++;
-            return (int)Z8_AI_ERR_SIZE_MISMATCH;
-        }
-        if (ai_rd_u32_le(buf) != Z8_AI_MAGIC_BIRDNP ||
-            z8_birdnp_validate_container(buf, n) != Z8_BIRDNP_OK) {
-            return (int)Z8_AI_ERR_BAD_MAGIC;
-        }
     } else {
         uint32_t other   = ldr_other_heap_slot_bytes(hub, (z8_ai_slot_id_t)sid);
         uint32_t slot_hi = (sid == Z8_AI_SLOT_FACE_A1A)
@@ -1225,7 +1136,7 @@ static int ldr_validate_staged_payload(
     sm->file_bytes     = hub->bytes_read;
     sm->payload_bytes  = n;
     if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         if (__atomic_load_n(&sd->state, __ATOMIC_ACQUIRE) != Z8_AI_SLOT_COMMITTED) {
             sd->computed_crc32 = final_crc;
         }
@@ -1244,7 +1155,7 @@ static int ldr_validate_staged_payload(
     }
 
     if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         if (__atomic_load_n(&sd->state, __ATOMIC_ACQUIRE) != Z8_AI_SLOT_COMMITTED) {
             sd->file_bytes    = hub->bytes_read;
             sd->payload_bytes = n;
@@ -1382,7 +1293,7 @@ int z8_ai_loader_start_slot(
         init_flags |= Z8_AI_SFLAG_HAS_ROM_BACKUP | Z8_AI_SFLAG_NEEDS_IPU_QUIESCE |
                       Z8_AI_SFLAG_NEEDS_CORE2_QUIESCE;
         init_off = (flags & Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) ? 0u : sp->hdr_bytes;
-    } else if (slot_id == Z8_AI_SLOT_FACENP || slot_id == Z8_AI_SLOT_BIRDNP) {
+    } else if (slot_id == Z8_AI_SLOT_FACENP) {
         init_flags &= ~Z8_AI_SFLAG_NEEDS_IPU_QUIESCE;
         init_flags |= Z8_AI_SFLAG_NEEDS_CORE2_QUIESCE;
         init_off = Z8_DSP_FACENP_LOAD_OFFSET;
@@ -1406,7 +1317,7 @@ int z8_ai_loader_start_slot(
     /* Never overwrite a live COMMITTED descriptor before quiesce! Only mirror into
      * inactive descriptors; live slots are published atomically inside ldr_execute_commit. */
     if (ai_slot_uses_legacy_desc((uint32_t)slot_id)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx((uint32_t)slot_id)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[(uint32_t)slot_id];
         if (__atomic_load_n(&sd->state, __ATOMIC_ACQUIRE) != Z8_AI_SLOT_COMMITTED) {
             sd->target_va        = tgt_va;
             sd->staging_va       = stg_va;
@@ -1562,7 +1473,7 @@ static __attribute__((noinline)) z8_ai_step_rc_t ldr_execute_commit(
         len    = sm->payload_bytes;
         flg    = sm->flags;
     } else if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         tgt_va = sd->target_va;
         stg_va = sd->staging_va;
         off    = sd->target_offset;
@@ -1590,8 +1501,7 @@ static __attribute__((noinline)) z8_ai_step_rc_t ldr_execute_commit(
     ai_copy_bytes_fast(dst, src, len);
     if (sid == (uint32_t)Z8_AI_SLOT_FACE_LAND5 ||
         sid == (uint32_t)Z8_AI_SLOT_FACE_A1A   ||
-        sid == (uint32_t)Z8_AI_SLOT_FACENP     ||
-        sid == (uint32_t)Z8_AI_SLOT_BIRDNP) {
+        sid == (uint32_t)Z8_AI_SLOT_FACENP) {
         ai_dsb_sy();
         ldr_dcache_civac_chunked(ops, (void *)ai_to_cached_va((uintptr_t)dst), len);
     } else {
@@ -1601,7 +1511,7 @@ static __attribute__((noinline)) z8_ai_step_rc_t ldr_execute_commit(
 
     /* Publish quiesced descriptor metadata AFTER live DRAM write while 0 readers are active! */
     if (ai_slot_uses_legacy_desc(sid)) {
-        volatile Z8AiSlotDesc *sd = &hub->slots[ai_slot_legacy_idx(sid)];
+        volatile Z8AiSlotDesc *sd = &hub->slots[sid];
         if (use_sm) {
             sd->target_va        = sm->target_va;
             sd->staging_va       = sm->staging_va;
@@ -2162,7 +2072,7 @@ static __attribute__((noinline)) int ldr_parse_first_chunk_hdr(
                      (hdr.flags & (Z8_AI_SFLAG_FULL_PCNNP_CONTAINER |
                                    Z8_AI_SFLAG_REBOOT_IPU_ON_COMMIT));
         new_crc = hdr.payload_crc32;
-        if ((sid == Z8_AI_SLOT_FACENP || sid == Z8_AI_SLOT_BIRDNP) && hdr.target_offset == 0u) {
+        if (sid == Z8_AI_SLOT_FACENP && hdr.target_offset == 0u) {
             new_off = Z8_DSP_FACENP_LOAD_OFFSET;
         } else if (sp && (new_flags & Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0u &&
                    hdr.target_offset == 0u) {
@@ -2268,25 +2178,6 @@ z8_ai_step_rc_t z8_ai_loader_step(
                 }
             }
         }
-        if (hub->active_slot == (uint32_t)Z8_AI_SLOT_BIRD744) {
-            if (ai_path_is_bird_radar(path)) {
-                if (fd < 0) {
-                    /* Safe fallback: PCNNP74R.BIN missing on card -> fall back to PCNNP744.BIN */
-                    ai_set_bird_radar_status(1, 0);
-                    ai_make_slot_path_ex(path, (char)hub->drive_letter, "PCNNP744.BIN");
-                    fd = ldr_card_open(ops, path);
-                    if (fd >= 0) {
-                        for (uint32_t i = 0u; i < 64u; ++i) {
-                            hub->cur_path[i] = path[i];
-                        }
-                    }
-                } else {
-                    ai_set_bird_radar_status(0, 1);
-                }
-            } else {
-                ai_set_bird_radar_status(0, 0);
-            }
-        }
         if (fd < 0) {
             ldr_abort_active(hub, ops, Z8_AI_ERR_OPEN_FAIL);
             return Z8_AI_STEP_REJECTED_ERROR;
@@ -2303,7 +2194,7 @@ z8_ai_step_rc_t z8_ai_loader_step(
             return Z8_AI_STEP_REJECTED_ERROR;
         }
         int use_leg = ai_slot_uses_legacy_desc(sid);
-        uint32_t lidx = ai_slot_legacy_idx(sid);
+        uint32_t lidx = sid;
         volatile Z8AiExtSlotsState *ext = (!use_leg)
                                         ? ai_get_ext_slots(ops)
                                         : (volatile Z8AiExtSlotsState *)0;

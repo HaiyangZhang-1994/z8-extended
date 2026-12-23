@@ -415,8 +415,8 @@ void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq) {
     c->wave2_on   = c->wave2_on ? 1u : 0u;
     c->b1_enabled = c->b1_enabled ? 1u : 0u;
     c->follow_subject = !!c->follow_subject;
-    if (c->c2_hd_mode >= Z8_AF_C2_COUNT) c->c2_hd_mode = Z8_AF_C2_OFF;
-    if (c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) c->bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
+    c->c2_hd_mode = (uint8_t)z8_af_c2_mode(c->c2_hd_mode);
+    c->retired_1e = 0u;
     c->pol_feat_mask &= Z8_POL_V2_FEAT_ALL;
     c->b1_feat_mask  &= Z8_AF_UI_MASK;
     memset(c->reserved, 0, sizeof(c->reserved));
@@ -430,7 +430,7 @@ int ext_af_cfg_valid(const ExtAfOptCfg *c) {
         c->bytes != EXT_AFOPT_CFG_BYTES) return 0;
     if (c->master_on > 1u || c->preset >= Z8_AF_PRESET_COUNT ||
         c->wave2_on > 1u || c->follow_subject > 1u || c->b1_enabled > 1u ||
-        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) return 0;
+        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->retired_1e > 1u) return 0;
     for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
         if (c->reserved[i] != 0u) return 0;
     return c->crc32 == af_cfg_crc(c);

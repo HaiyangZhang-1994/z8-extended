@@ -256,14 +256,7 @@ static void b1_zero_words(void *dst, uint32_t n) {
     while (n--) *d++ = 0u;
 }
 
-#ifndef Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK
-#define Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK (1u << 4)
-#endif
 #ifndef Z8_AF_B1_HOST_TEST
-extern uint32_t z8_bhaf_b1_apply(
-    void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
-    uint32_t ref_fid, int pan_now, uint32_t gyro_state
-);
 extern uint32_t z8_fc2z_b1_apply(
     void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
     uint32_t ref_fid, int pan_now
@@ -4053,9 +4046,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             {
                 const z8_subject_db_t *bh_db = b1_subject_db();
                 uint32_t bh_fid = (bh_db != NULL && bh_db->frame_id != 0u) ? bh_db->frame_id : pkt->frame_id;
-                if (z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now, gyro) != 0u) {
-                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                } else if (z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now) != 0u) {
+                if (z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now) != 0u) {
                     b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
                     pos_src = (uint8_t)Z8_COORD_SRC_DETECTED;
                 }
@@ -4084,7 +4075,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 b1_flags |= Z8_AFT1_FFLAG_PART_TIGHTENED;
             }
 
-            /* (B) Wave 2 Core 2 Seqlock Mailbox (Eye Refinement & Twig Veto) */
+            /* (B) Wave 2 Core 2 Seqlock Mailbox (Eye Refinement) */
             int w2_eye_applied = 0;
             if (feat & Z8_B1_FEAT_WAVE2_MBOX) {
                 const volatile z8_b1_wave2_mbox_t *src = &st->wave2_mbox;
@@ -4120,17 +4111,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 uint32_t ref_fid = (w2_db != NULL && w2_db->frame_id != 0u) ? w2_db->frame_id : pkt->frame_id;
                 int32_t w2_age = ok ? (int32_t)(ref_fid - mb.frame_id) : 1000;
                 if (ok && mb.group_id == e0->group_id && w2_age >= -2 && w2_age <= 12) {
-                    if (mb.flags & Z8_B1_W2_FLAG_TWIG_VETO) {
-                        /* A twig vote may reject a bird head behind branches.
-                         * Never erase the native animal in the user's custom box. */
-                        if (!(custom && e0->subject_type == 2u) &&
-                            pre_slot != 2 && pre_slot != 3 &&
-                            (mb.twig_score_q15 == 0 || mb.twig_score_q15 >= 20000)) {
-                            e0->priority_inv = 2u; b1_clear_all_parts(e0);
-                            st->wave2_twig_vetoes++; b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                            final_slot = -1;
-                        }
-                    } else if ((mb.flags & Z8_B1_W2_FLAG_EYE_VALID) && mb.eye_w > 0 && mb.eye_h > 0 &&
+                    if ((mb.flags & Z8_B1_W2_FLAG_EYE_VALID) && mb.eye_w > 0 && mb.eye_h > 0 &&
                                !pan_now && gyro == Z8_GYRO_STATE_STATIC && w2_age <= ((feat >> 31) ? 2 : 4)) {
                         uint32_t eslot = (mb.flags & Z8_B1_W2_FLAG_RIGHT_EYE) ? 3u : 2u;
                         z8_af_subject_part_t *ep = b1_part(e0, eslot);
@@ -4161,18 +4142,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             {
                 const z8_subject_db_t *bh_db2 = b1_subject_db();
                 uint32_t bh_fid2 = (bh_db2 != NULL && bh_db2->frame_id != 0u) ? bh_db2->frame_id : pkt->frame_id;
-                uint32_t bh_ret = z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now, gyro);
-                if (bh_ret != 0u) {
+                uint32_t fc_ret = z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now);
+                if (fc_ret != 0u) {
                     b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                    if ((bh_ret & Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK) != 0u) {
-                        bh_skip_shrink = 1;
-                    }
-                } else {
-                    uint32_t fc_ret = z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now);
-                    if (fc_ret != 0u) {
-                        b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                        if ((fc_ret & 0x10u) != 0u) bh_skip_shrink = 1;
-                    }
+                    if ((fc_ret & 0x10u) != 0u) bh_skip_shrink = 1;
                 }
             }
 #endif

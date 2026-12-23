@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: Bird-HD-Crop-30Hz)
- * Pure-Scalar EL1 Control Logic for Two-Phase Decoupled L1-NEON Bird HD Crop.
+ * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: HD-Crop-30Hz)
+ * Pure-Scalar EL1 Control Logic for Two-Phase Decoupled L1-NEON HD Crop.
  *
  * Bare-metal Cortex-A53 EL1 build contract:
  *   clang --target=aarch64-none-elf -mcpu=cortex-a53 -Oz -std=c11 \

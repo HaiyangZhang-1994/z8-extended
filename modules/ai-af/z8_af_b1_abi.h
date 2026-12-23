@@ -109,7 +109,7 @@ _Static_assert(offsetof(z8_pdaf_depth_grid_t, cell_h)       == 0x0E82u, "cell_h 
 #define Z8_B1_FEAT_DEPTH_SHRINK           (1u << 1) /* 37x25 PDAF bimodal foreground cluster shrink*/
 #define Z8_B1_FEAT_BIAS_CANCEL            (1u << 2) /* 53/s DET<->TRK Q8 bias + alpha-beta damper  */
 #define Z8_B1_FEAT_COAST_REFRESH          (1u << 3) /* L4 0x40DFF63C P2 coast refresh (<= 1.0 s)   */
-#define Z8_B1_FEAT_WAVE2_MBOX             (1u << 4) /* Core 2 BIRDNP/FACENP_V2 eye/twig consumer   */
+#define Z8_B1_FEAT_WAVE2_MBOX             (1u << 4) /* Core 2 FACENP_V2 eye consumer               */
 #define Z8_B1_FEAT_ALL                    (Z8_B1_FEAT_PART_TIGHTEN | Z8_B1_FEAT_DEPTH_SHRINK | \
                                            Z8_B1_FEAT_BIAS_CANCEL  | Z8_B1_FEAT_COAST_REFRESH | \
                                            Z8_B1_FEAT_WAVE2_MBOX)
@@ -122,10 +122,10 @@ _Static_assert(offsetof(z8_pdaf_depth_grid_t, cell_h)       == 0x0E82u, "cell_h 
 
 /* Wave 2 Core 2 Mailbox flags (z8_b1_wave2_mbox_t.flags) */
 #define Z8_B1_W2_FLAG_EYE_VALID           (1u << 0) /* High-res 96x64 refined eye box present      */
-#define Z8_B1_W2_FLAG_TWIG_VETO           (1u << 1) /* Hard-negative twig/branch veto on PRIMARY   */
+/* bit 1 is reserved */
 #define Z8_B1_W2_FLAG_RIGHT_EYE           (1u << 2) /* Target eye_right slot instead of eye_left   */
 
-/* 32-byte lock-free seqlock mailbox for Wave 2 Core 2 BIRDNP.BIN / FACENP_V2
+/* 32-byte lock-free seqlock mailbox for Wave 2 Core 2 FACENP_V2
  * Writer protocol: seq++ (odd) -> dmb ishst -> write payload -> dmb ishst -> seq++ (even). */
 typedef struct z8_b1_wave2_mbox {
     uint32_t seq;             /* +0x00: seqlock (even = stable snapshot, odd = writing) */
@@ -137,8 +137,8 @@ typedef struct z8_b1_wave2_mbox {
     int16_t  eye_w;           /* +0x14: refined eye width  (CV pixel coords)            */
     int16_t  eye_h;           /* +0x16: refined eye height (CV pixel coords)            */
     int16_t  eye_conf_q15;    /* +0x18: refined eye confidence [0..32767]               */
-    int16_t  twig_score_q15;  /* +0x1A: twig/background false-positive score [0..32767] */
-    uint32_t model_tag;       /* +0x1C: 'BN96' / 'FN96' producer tag                    */
+    int16_t  reserved0;       /* +0x1A                                                  */
+    uint32_t model_tag;       /* +0x1C: 'FN96' producer tag                             */
 } z8_b1_wave2_mbox_t;
 
 _Static_assert(sizeof(z8_b1_wave2_mbox_t) == 32u, "z8_b1_wave2_mbox_t must be 32 B");
@@ -200,7 +200,7 @@ typedef struct z8_af_b1_state {
     /* 0x60..0x7F (32 B): Cached Primary Foreground ROI for L4 500ms Coast */
     z8_b1_coast_cache_t coast_cache;/* +0x60..+0x7F (32 B)                              */
 
-    /* 0x80..0x9F (32 B): Wave 2 Core 2 Seqlock Mailbox (BIRDNP.BIN / FACENP_V2) */
+    /* 0x80..0x9F (32 B): Wave 2 Core 2 Seqlock Mailbox (FACENP_V2) */
     z8_b1_wave2_mbox_t wave2_mbox;  /* +0x80..+0x9F (32 B)                              */
 
     /* 0xA0..0xFF (96 B): Live Telemetry Counters (Inspectable via USB peek) */
@@ -214,7 +214,7 @@ typedef struct z8_af_b1_state {
     uint32_t coast_refresh_hits;    /* +0xBC: L4 500ms coast refreshes injected         */
     uint32_t coast_cap_releases;    /* +0xC0: hard <= 1.0s safety cap releases          */
     uint32_t wave2_eye_hits;        /* +0xC4: Wave 2 refined eye injections             */
-    uint32_t wave2_twig_vetoes;     /* +0xC8: Wave 2 twig false-positive vetoes         */
+    uint32_t reserved_c8;           /* +0xC8                                            */
     uint32_t eye_floor_guards;      /* +0xCC: prevented eye box shrinking below floor   */
     uint32_t trace_frames_written;  /* +0xD0: AFT1 frames written                       */
     int16_t  last_near_bin;         /* +0xD4: last foreground depth bin (0..29, -1=none)*/

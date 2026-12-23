@@ -3430,7 +3430,7 @@ void z8_faceprio_layer0_tap_c(uint32_t route, const void *pkt) {
                 return;
             }
             if (st->mode != Z8_FP_MODE_REID &&
-                (st->flags & (Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP)) == 0u &&
+                (st->flags & Z8_FP_FLAG_FACENP_V2_TAP) == 0u &&
                 st->reserved[Z8_FP_RES_ENROLL_ACTIVE_FLAG] == 0u) {
                 return;
             }

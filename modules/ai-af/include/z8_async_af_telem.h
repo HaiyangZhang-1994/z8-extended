@@ -30,23 +30,7 @@ typedef struct z8_async_af_telem {
     uint32_t ppl_fc2z_b1_mbox_valid;    /* +0x18: Stage 4 - active FC2Z mailbox snapshot ok */
     uint32_t ppl_fc2z_b1_age_ok;        /* +0x1C: Stage 5 - frame age within [-2..max_age] */
 
-    /* +0x20..+0x5F (64 B): Birds Async Hybrid AF Counters */
-    uint32_t bird_stale_drops;          /* +0x20: Hook B1 rejected stale Core 2 mailbox */
-    uint32_t bird_eye_fallbacks;        /* +0x24: Subject-priority Eye -> Head/Body fallback */
-    uint32_t bird_strict_eye_vetoes;    /* +0x28: Isolated/unconfirmed eye vetoed */
-    uint32_t bird_real_nn_frames;       /* +0x2C: Fresh Core 2 / IPU0 NN published frames */
-    uint32_t bird_pred_hold_frames;     /* +0x30: Bounded temporal hold/predicted frames */
-    uint32_t bird_load_shed_skips;      /* +0x34: Auxiliary Core 2 load-shed skips */
-    uint32_t bird_ewma_total_us;        /* +0x38: EWMA crop + C2 + dec duration (us) */
-    uint32_t bird_b1_real_nn_applied;   /* +0x3C: Hook B1 applied fresh NN eye/rescue */
-    uint32_t bird_b1_pred_hold_seen;    /* +0x40: Hook B1 observed hold-only mailbox */
-    uint32_t bird_c2_err_count;         /* +0x44: Exact Birds-only Core 2 error count */
-    uint32_t bird_subj_confirm_vetoes;  /* +0x48: Subject-level unconfirmed twig vetoes (j3) */
-    uint32_t bird_confirmed_streak;     /* +0x4C: Live real-bird confirmation streak 0..16 */
-    uint32_t bird_b1_caseb_entries;     /* +0x50: Hook B1 Bird Case B entries (native + B1) (j7) */
-    uint32_t bird_b1_nonbird_skips;     /* +0x54: Hook B1 Bird Case B non-bird skips (j7) */
-    uint32_t bird_b1_last_meta;         /* +0x58: [7:0]=age,[15:8]=st|aux<<4,[23:16]=slot|cstk<<4,[31:24]=act (j7) */
-    uint32_t bird_b1_last_confs;        /* +0x5C: [15:0]=max_hb_conf, [31:16]=c2_top_score (j7) */
+    uint32_t reserved0[16];             /* +0x20..+0x5F */
 
     /* +0x60..+0xBF (96 B): People Async Split-Frame 3-Engine & GalleryV2 Bundle Guard */
     uint32_t ppl_stale_fc2z_drops;      /* +0x60: Stale FC2Z boxes rejected (age > 2) */

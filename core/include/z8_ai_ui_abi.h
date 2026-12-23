@@ -57,7 +57,7 @@ extern "C" {
  * 2. AI AF Optimization Scene Presets
  * ============================================================================ */
 
-#define Z8_AF_PRESET_BIRD          0u /* Wildlife/Bird: AnimalFirst + full P1-P4 + B1 + Wave2 */
+#define Z8_AF_PRESET_BIRD          0u /* Wildlife: AnimalFirst + full P1-P4 + B1 + Wave2 */
 #define Z8_AF_PRESET_PORTRAIT      1u /* Portrait/Event: PeopleFirst + EyeStab + gentle B1    */
 #define Z8_AF_PRESET_SPORTS        2u /* Sports/Action: Foreground + fast pan/coast + B1      */
 #define Z8_AF_PRESET_VEHICLE       3u /* Motorsport/Air: VehicleFirst + fast pan/coast + B1   */
@@ -66,16 +66,15 @@ extern "C" {
 
 /* Core 2 Slot 36 HD Sub-NPU menu modes (persisted in AFOPT0/1.CFG +0x1D) */
 #define Z8_AF_C2_OFF               0u /* Off (stock Slot 31/32 only; Slot 29 lossless restore) */
-#define Z8_AF_C2_AUTO              1u /* Auto (Photo: Auto480 + BirdC2 + FaceC2; Video: Off)   */
-#define Z8_AF_C2_BIRDS             2u /* Birds only (Photo Birds -> BIRD_C2 + Track 1/2/4)     */
+#define Z8_AF_C2_AUTO              1u /* Auto (Photo: Auto480 + FaceC2; Video: Off)            */
+#define Z8_AF_C2_RETIRED           2u /* Older cards may hold it; read as Off                  */
 #define Z8_AF_C2_PEOPLE            3u /* People only (Photo People -> FACE_C2 + BODYNP)        */
 #define Z8_AF_C2_AUTO480           4u /* Auto HD 480 only (Photo Auto -> M1U480 30 Hz)         */
 #define Z8_AF_C2_COUNT             5u
 
-/* Bird IPU0 main detector menu modes (persisted in AFOPT0/1.CFG +0x1E) */
-#define Z8_AF_BIRD_MDL_BALANCED    0u /* Balanced solo V4 (\FWEXT\PCNNP744.BIN)                */
-#define Z8_AF_BIRD_MDL_RADAR       1u /* High-Recall Radar (\FWEXT\PCNNP74R.BIN, auto BirdsC2) */
-#define Z8_AF_BIRD_MDL_COUNT       2u
+static inline uint32_t z8_af_c2_mode(uint32_t v) {
+    return (v < Z8_AF_C2_COUNT && v != Z8_AF_C2_RETIRED) ? v : Z8_AF_C2_OFF;
+}
 
 /* r137: AFOPT v1 stores strategy in the unused top two B1 mask bits.
  * Legacy low masks select Standard. Keep feature defaults independent. */
@@ -254,7 +253,6 @@ static inline uint8_t z8_ai_enroll_target_flags(uint32_t packed) {
 #define Z8_AI_MDL_A1A              (1u << 1)
 #define Z8_AI_MDL_LAND5            (1u << 2)
 #define Z8_AI_MDL_FACENP_V2        (1u << 3)
-#define Z8_AI_MDL_BIRDNP           (1u << 4)
 
 /* ============================================================================
  * 4. Compact Lock-Free Person Summary (28 B x 8 = 224 B inside Z8AiUiState)
@@ -303,7 +301,7 @@ typedef struct z8_ai_ui_state {
     uint32_t af_preset;              /* +0x044: Z8_AF_PRESET_* (0..4)                 */
     uint32_t af_pol_feat_mask;       /* +0x048: SubjectPolicy v2 feature_mask         */
     uint32_t af_b1_feat_mask;        /* +0x04C: Hook B1 feature_mask                  */
-    uint32_t af_wave2_on;            /* +0x050: 1 = Wave 2 BIRDNP/FACENP_V2 mbox on   */
+    uint32_t af_wave2_on;            /* +0x050: 1 = Wave 2 FACENP_V2 mbox on          */
     uint32_t af_cfg_override_active; /* +0x054: 1 = card SUBJPOL.CFG custom active    */
     uint32_t af_b1_enabled;          /* +0x058: mirror of Z8AfB1State.enabled         */
     uint32_t af_reserved[9];         /* +0x05C..+0x07F                                */
@@ -403,7 +401,7 @@ typedef struct ext_afopt_cfg {
     uint32_t b1_feat_mask;     /* +0x18: Hook B1 feature_mask */
     uint8_t  follow_subject;   /* +0x1C: legacy zero = manual */
     uint8_t  c2_hd_mode;       /* +0x1D: Z8_AF_C2_* (legacy zero = Off) */
-    uint8_t  bird_model_mode;  /* +0x1E: Z8_AF_BIRD_MDL_* (legacy zero = Balanced V4) */
+    uint8_t  retired_1e;       /* +0x1E: 0 or 1 on older cards, not used */
     uint8_t  reserved[33];     /* +0x1F..+0x3F: zero */
 } ExtAfOptCfg;
 

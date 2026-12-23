@@ -22,7 +22,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 
 | VA Range | Size | Owner | Purpose |
 | :--- | ---: | :--- | :--- |
-| `0x4018E000..0x40195000` | 28.0 KiB | `modules/ai-af` (`core2_hd`) | Core 2 Slot 36 HD Sub-NPU dispatcher, Bird C2 hybrid & XM6 probe helpers |
+| `0x4018E000..0x40195000` | 28.0 KiB | `modules/ai-af` (`core2_hd`) | Core 2 Slot 36 HD Sub-NPU dispatcher & XM6 probe helpers |
 | `0x40196000..0x4019F020` | 36.0 KiB | `core` (`pb_fix37`) | Playback/key/lifecycle runtime hooks & P0 direct-confirm bridge |
 | `0x4019F020..0x4019FF40` | 3.8 KiB | `modules/live-photo` | Shutter prepare/fire/dispatch bank |
 | `0x4019FF40..0x401A0000` | 192 B | `modules/portrait-video` | `crop_fix` + NFP-aware `aspect_fix` |
@@ -38,7 +38,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x401FE300..0x401FEF00` | 3.0 KiB | `core` (`cardslot`) | Dual-card A/B active slot router |
 | `0x401FEF00..0x401FFF80` | 4.1 KiB | `core/font-cjk` | Stage 3 CJK font dispatch overlay |
 | `0x408C6000..0x4094B000` | 532.0 KiB | `core/font-cjk` | `cjk_ext_1.hif` (trimmed 24.0 KiB tail padding) |
-| `0x4094B000..0x40951000` | 24.0 KiB | `core` (`reserve_font_a`) | Bird Asymmetric Gate, `Z8FaceVault` auto-migration, dual-gated gallery upsert, P0 enrollment planner |
+| `0x4094B000..0x40951000` | 24.0 KiB | `core` (`reserve_font_a`) | `Z8FaceVault` auto-migration, dual-gated gallery upsert, P0 enrollment planner |
 | `0x40952000..0x40953000` | 4.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `Q3_STASH` (`+0x2000`, RW-alias `0xA0FF52000`) |
 | `0x40955000..0x40957000` | 8.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R1 heif_base` (`sdr-heif` + `photo_shared`) |
 | `0x40958000..0x40960000` | 32.0 KiB | `modules/face-priority` (`face_ux`) | Enrollment guidance HUD card, NV12 crop & backend selector (replaces retired `.enroll_ux`) |
@@ -58,10 +58,10 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40A24000..0x40A2F000` | 44.0 KiB | `modules/ai-af` (`af_aux`) | Route B NeuPro-S hot-loader, All-in-One probe, geometry & auxiliary AF helpers (zero lab/HIL code) |
 | `0x40A2F000..0x40A30000` | 4.0 KiB | `core` (`cardslot_paths`) | Dual-card `FWEXT/` & legacy `FENESTRA/` path table |
 | `0x40A32000..0x40A40000` | 56.0 KiB | `modules/ai-af` (`af_r113`) | Hook B1 AF-ROI optimizer, `37×25` PDAF depth shrink, async loader, CVT1 runtime |
-| `0x40A42000..0x40A50000` | 56.0 KiB | `modules/ai-af` (`birdnp_v2`) | BirdNP v2 runtime, XM6 Core 2 probe & album auto-ROI high-res crop helpers |
+| `0x40A42000..0x40A50000` | 56.0 KiB | `modules/ai-af` (`birdnp_v2`) | XM6 Core 2 probe & album auto-ROI high-res crop helpers |
 | `0x40A78000..0x40A80000` | 32.0 KiB | `modules/ai-af` (`menu_aux`) | Multi-line `?` help index (`Page 0x7`), zh-TW/JA help strings & menu renderers (capped `< 0x40A7F800` clear of playback icons) |
 | `0x40ACFB00..0x40AD2E00` | 12.75 KiB | `core` (`reserve_lang_a`) | P0 Re-ID FSM, body tier classifier & zh-CN `?` help strings (reclaimed via `share_tables.py`) |
-| `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Bird Radar selector & Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
+| `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
 | `0x40AEF900..0x40AF2C00` | 12.75 KiB | `core` (`reserve_lang_c`) | Body Re-ID FSM step & shared Core 2 / XM6 read-only tables (reclaimed via `share_tables.py`) |
 | `0x40AF3000..0x40AF4000` | 4.0 KiB | `modules/ai-af` (`core2_hd_ext`) | Extended Core 2 HD Sub-NPU helpers |
 | `0x40AF4000..0x40AFA000` | 24.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R7/R9` `area_p2_quick`, `area_p2_variants`, `area_hlg_develop` (RW-alias `0xA100F9F80`) |
@@ -75,7 +75,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40B45000..0x40B48000` | 12.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R5 area_icons_wide` |
 | `0x40B49000..0x40B50000` | 28.0 KiB | `modules/face-priority` (`face_ux_p0`) | Full-screen 2×4 Avatar Grid, strict single-face gate, enrollment planner & UX bridge |
 | `0x40B50000..0x40B55000` | 20.0 KiB | `modules/c64-slots` (`c64_moved`) | Moved C64 slot tables & hooks (segment 1) |
-| `0x40B55000..0x40B58000` | 12.0 KiB | `core` (`reserve_slot_a`) | Bird HD crop & NEON NV12→BGR conversion kernels |
+| `0x40B55000..0x40B58000` | 12.0 KiB | `core` (`reserve_slot_a`) | HD crop & NEON NV12→BGR conversion kernels |
 | `0x40B58000..0x40B5B000` | 12.0 KiB | `modules/c64-slots` (`c64_moved_a`) | Moved C64 slot tables & hooks (segment 2) |
 | `0x40B5B000..0x40B5C000` | 4.0 KiB | `core` (`reserve_slot_b`) | Video Core 2 People (`16:9` / Open Gate `3:2`) menu & dispatch helpers |
 | `0x40B5C000..0x40B5E000` | 8.0 KiB | `modules/c64-slots` (`c64_moved_b`) | Moved C64 slot tables & hooks (segment 3) |
@@ -86,7 +86,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40B64000..0x40B6B000` | 28.0 KiB | `modules/c64-slots` (`c64_moved_hi_d`) | Moved C64 slot tables & hooks (upper segment 2) |
 | `0x40B6B000..0x40B70000` | 20.0 KiB | `modules/face-priority` (`fp_f2_menu`) | Native Photo `f2` Custom Controls (Page `0x1D1` Grid + Page `0x221` Picker Row 119; relocated out of NFP `precapture` cave) |
 | `0x40B8A000..0x40BFB000` | 452.0 KiB | `core/font-cjk` | `cjk_ext_2.hif` (trimmed 20.0 KiB tail padding) |
-| `0x40BFB000..0x40C00000` | 20.0 KiB | `core` (`reserve_font_b`) | English `?` help strings (91 items) & Bird C2 hybrid helpers |
+| `0x40BFB000..0x40C00000` | 20.0 KiB | `core` (`reserve_font_b`) | English `?` help strings (91 items) & HD crop helpers |
 
 ## Dual-Mode ROM Physical-Alias Collision Gate (`ALIAS_DELTA = 0x9CF600000`)
 

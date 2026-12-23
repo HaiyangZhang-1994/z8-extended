@@ -289,11 +289,8 @@ typedef struct {
     uint32_t af_b1_hits;
     uint32_t af_w2_hits;
 
-    /* Core 2 HD Sub-NPU & Bird Main Detector Menu State */
+    /* Core 2 HD Sub-NPU Menu State */
     uint32_t af_c2_hd_mode;
-    uint32_t af_bird_model_mode;
-    uint32_t af_bird_radar_fallback;
-    uint32_t af_bird_radar_loaded;
     uint32_t af_c2_submits;
 } ExtSnapshot;
 
@@ -318,7 +315,7 @@ void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
 void ext_cfg_follow_subject(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
-void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode);
+void ext_cfg_apply_af_c2(uint32_t c2_hd_mode);
 void ext_cfg_apply_c64_limit(uint32_t limit);
 void ext_cfg_apply_pref_drive(uint32_t pref_drive);
 void ext_cfg_request_action(uint32_t act_bit);

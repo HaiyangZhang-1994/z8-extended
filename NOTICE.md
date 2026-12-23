@@ -36,5 +36,5 @@ Every source tree in this repository carries `SPDX-License-Identifier: GPL-3.0-o
 ## Companion Repositories (Decoupled Ecosystem)
 
 - **[YCX81/z8-extended](https://github.com/YCX81/z8-extended)** (this repo) — Modular Pure-EL1 firmware extensions (`C 4.71`, `GPL-3.0-only`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager.
-- **[YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)** — EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16`, `BIRDNP_V2`, and `PCNNP*`/`QDATA*` detector sets).
+- **[YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)** — EXPEED 7 NeuPro-S QAT models (`FACENP_V3_PCS16` and `PCNNP*`/`QDATA*` detector sets).
 - **[YCX81/z8-qemu](https://github.com/YCX81/z8-qemu)** — Unified QEMU 11.1.1 Nikon Z8 hardware emulator and interactive lab (`GPL-2.0-or-later`).

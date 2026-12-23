@@ -583,7 +583,6 @@ _Static_assert(sizeof(((z8_faceprio_state_t *)0)->reserved) == 64u, "reserved 16
 #define Z8_FP_FLAG_STANDALONE_NO_NF    (1u << 0) /* Skip Z8NfControlState check (for pure PoC) */
 #define Z8_FP_FLAG_SYNC_SS_CACHE       (1u << 1) /* Mirror primary into 0x0A04842B00 caches    */
 #define Z8_FP_FLAG_RESPECT_MANUAL      (1u << 2) /* Yield immediately on manual L/R override   */
-#define Z8_FP_FLAG_BIRDNP_TAP          (1u << 4) /* r10: Layer 0 tap + CPU1 worker for BIRDNP  */
 #define Z8_FP_FLAG_FACENP_V2_TAP       (1u << 5) /* r10: Layer 0 tap + CPU1 worker for FN96    */
 #define Z8_FP_FLAG_M1_AUTO_HD_TAP      (1u << 6) /* Auto HD M1U480 v5 independent Layer 0 tap  */
 #define Z8_FP_FLAG_DEFAULT_MASK        (Z8_FP_FLAG_SYNC_SS_CACHE | Z8_FP_FLAG_RESPECT_MANUAL)

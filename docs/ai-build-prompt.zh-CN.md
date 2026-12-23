@@ -23,7 +23,7 @@
 ### 方案 C：高帧率 60 fps 精简版（移除 3D LUT：`--profile core-no-lut`）
 
 ```text
-请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p3）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留副路高清加速（Core 2 HD Sub-NPU 拍照与视频人像）、飞鸟雷达、VIP 人脸优先、多行 ? 帮助、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
+请严格按照 https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.zh-CN.md 的步骤，使用我本机的官方固件 /path/to/Z_8_0311.bin，打包 z8-extended C 4.71（04.71.p3）的 --profile core-no-lut 版本（如需也可叠加外部原版 NikonFirmwarePatch v0.5.2），完整保留副路高清加速（Core 2 HD Sub-NPU 拍照与视频人像）、VIP 人脸优先、多行 ? 帮助、三风格光学 HDF、Zf 胶片颗粒、S&Q、实况照片、C64 槽位和 9:16 竖屏视频，仅移除 3D LUT 以保证 EVF/AF-C 稳帧 60 fps。
 ```
 
 > [!TIP]
@@ -208,10 +208,7 @@ shasum -a 256 /tmp/z8-out/Z_8_0471.bin
 3. 实机刷机与存卡 checklist：
    - 将 `Z_8_0471.bin` 拷到机内格式化过的 CFexpress Type B 或 SD 卡**根目录**，电量 ≥ 70% 时进入 **设定菜单 → 固件版本** 完成更新，重启后**立即删除卡根 `Z_8_0471.bin`**。
    - 在卡根目录新建一个**空文件夹 `FWEXT/`** 即可激活全部 Pure-EL1 扩展。
-   - *（可选 — 副路高清加速、飞鸟雷达与 VIP 人脸优先模型）* 副路高清加速在 **设定菜单 → Z8 扩展设置 → AI 对焦优化** 中默认开启为 **`开启 (自动联动)`**（第 7 行 `副路高清加速`：`开启 (自动联动)` / `仅飞鸟` / `仅人像` / `自动 480 高清` / `关闭`；第 8 行 `飞鸟主路模型`：`均衡 (V4)` 与 `雷达 (高召回)`，支持实时 `(RD)`/`(FB)` 状态角标、菜单即时热重载与安全联动）。在全部 91 项扩展菜单中按机身 `?` 键（`Page 0x7`）即可查看 4 语言（`EN/zh-CN/zh-TW/JA`）自动换行帮助说明。从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FWEXT/`：
-     - **`FWEXT/PCNNP744.BIN`** — 均衡（`V4`）飞鸟主路检测模型
-     - **`FWEXT/PCNNP74R.BIN`** — 高召回飞鸟雷达主路检测模型（`飞鸟主路模型 → 雷达 (高召回)`）
-     - **`FWEXT/BIRD_C2.BIN`** — Core 2 飞鸟局部高清裁切复核模型（拍照模式；双 NPU 非对称门控 + Case B 纯整数否决）
+   - *（可选 — 副路高清加速与 VIP 人脸优先模型）* 副路高清加速在 **设定菜单 → Z8 扩展设置 → AI 对焦优化** 中默认开启为 **`开启 (自动联动)`**（第 7 行 `副路高清加速`：`开启 (自动联动)` / `仅人像` / `自动 480 高清` / `关闭`）。在全部 91 项扩展菜单中按机身 `?` 键（`Page 0x7`）即可查看 4 语言（`EN/zh-CN/zh-TW/JA`）自动换行帮助说明。从 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) 下载所需模型并按运行时文件名放入 `FWEXT/`：
      - **`FWEXT/M1U480.BIN`** — Core 2 `自动 480 高清` 全画面检测模型（拍照模式，30 Hz 全画幅高清）
      - **`FWEXT/FACE_C2.BIN`** — Core 2 远距/小脸/RC1/交错局部高清放大模型（拍照与视频人像；视频模式 24 Hz 自动适配 `16:9` 黑边与 Open Gate `3:2` 对齐）
      - **`FWEXT/BODYNP.BIN`** — 人体 ReID 连续性追踪模型（拍照与视频人像）

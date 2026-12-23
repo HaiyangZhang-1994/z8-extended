@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: Bird-HD-Crop-30Hz)
- * Two-Phase Decoupled L1-Staged NEON HD Cropper for Core 2 Bird AF (384x256 / 480x320 / 576x384).
+ * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: HD-Crop-30Hz)
+ * Two-Phase Decoupled L1-Staged NEON HD Cropper for Core 2 AF (384x256 / 480x320 / 576x384).
  *
- * Replaces z8_bird_c2_hybrid.c:2916-2936 (strip_h=4 scalar direct-to-Normal-NC, 0 retries) with:
+ * Two phases:
  *   - Phase A (inside POOL_MUTEX / L0 seqlock): NV12-only strip copy (strip_h=8 or 16) into cached
  *     scratch memory with up to 3 bounded retries on L0 tear or transient odd seqlock; single mutex
  *     hold amortized < 150 us.
@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-/* Supported target Core 2 Bird HD input resolutions */
+/* Supported target Core 2 HD input resolutions */
 #define Z8_BHC_RES_384_W            384u
 #define Z8_BHC_RES_384_H            256u
 #define Z8_BHC_RES_480_W            480u
@@ -243,7 +243,7 @@ int z8_bhc_copy_nv12_strip_from_planes(
     uint8_t       *out_uv
 );
 
-/* Two-phase decoupled L1-NEON Bird HD crop entrypoint.
+/* Two-phase decoupled L1-NEON HD crop entrypoint.
  * Writes planar BGR [3, dst_h, dst_w] to bgr_dst (Mode 0 Slot 3 or Mode 3 Normal-NC Arena).
  * Returns Z8_BHC_OK (0) on a 100% consistent tear-free frame, or negative Z8_BHC_ERR_* code. */
 int z8_hd_crop_frame(

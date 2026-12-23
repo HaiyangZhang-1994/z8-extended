@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: Bird-HD-Crop-30Hz)
+ * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: HD-Crop-30Hz)
  * Host Verification Suite (ASan + UBSan AND TSan):
- *   1. Numerical precision vs verbatim original scalar bh_nv12_strip_to_bgr_planar_hd
- *      (from j8_nfp_hil/src/modules/ai-af/z8_bird_c2_hybrid.c:2574-2615):
+ *   1. Numerical precision vs verbatim original scalar bh_nv12_strip_to_bgr_planar_hd:
  *      - All 3 target resolutions: 384x256, 480x320, 576x384
  *      - Both strip_h=8 and strip_h=16, both FULL_NV12_L1 and COMPACT_A1A_L1 (66,560 B a1a_ws)
  *      - 1.0x..3.33x ROIs including odd/even boundary coordinates, clamping, LCD 1024x682 & EVF 1280x852
@@ -28,7 +27,7 @@
 #include "z8_hd_crop.h"
 
 /* ============================================================================
- * 1. Verbatim Original Scalar Reference (z8_bird_c2_hybrid.c:2574-2615)
+ * 1. Verbatim Original Scalar Reference
  * ============================================================================ */
 
 static inline int32_t ref_clamp32(int32_t v, int32_t lo, int32_t hi) {
@@ -294,7 +293,7 @@ static void run_precision_matrix(precision_stats_t *stats) {
             uint32_t dst_w = targets[ti][0], dst_h = targets[ti][1];
             uint32_t plane = dst_w * dst_h;
             for (uint32_t ri = 0u; ri < 9u; ++ri) {
-                /* Precompute verbatim scalar reference (strip_h=4 matching original z8_bird_c2_hybrid.c) */
+                /* Precompute verbatim scalar reference (strip_h=4 matching the original) */
                 z8_bhc_src_roi_t roi;
                 z8_bhc_compute_src_roi(rois[ri][0], rois[ri][1], rois[ri][2], rois[ri][3],
                                        l0_w, l0_h, &roi);
@@ -885,6 +884,6 @@ int main(void) {
     assert(srep.torn_frames == 0u);
     assert(srep.crop_skip_pct < 0.5);
     assert(srep.l0_flips_observed > 50u);
-    printf("[ALL_PASS] Track 2 Bird-HD-Crop-30Hz host verification PASSED.\n");
+    printf("[ALL_PASS] Track 2 HD-Crop-30Hz host verification PASSED.\n");
     return 0;
 }

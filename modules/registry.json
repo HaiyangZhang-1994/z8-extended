@@ -127,7 +127,7 @@
       "summary": "Optional strictly read-only EL1 USB PTP diagnostic hooks (0x95E0..0x95E3; hard-rejects memory write/card write/MMIO/shell) and cross-platform host probe z8_nf_probe.py. Disabled by default (zero USB ROM hooks); opt in via --enable usb-diag."
     },
     "ai-af": {
-      "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, BirdNP v2, FaceNP v3 & M1 U384",
+      "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",
       "path": "modules/ai-af",
       "license": "GPL-3.0-only",
       "optional": false,
@@ -145,7 +145,7 @@
         { "name": "auto_hd_aux",  "lo": "0x401E1000", "hi": "0x401E2000" },
         { "name": "auto_hd_dec",  "lo": "0x40B19000", "hi": "0x40B1B000" }
       ],
-      "summary": "SubjectPolicy v2 four-style AF optimization, Hook B1 eye-lead + 37x25 depth shrink, CVT1 per-mode CV threshold tuning, Route B NeuPro-S hot-loader, BirdNP v2 & FaceNP v3 (pcs<=16) runtimes, and M1_Unified_384 Mode B Core 2 harness."
+      "summary": "SubjectPolicy v2 four-style AF optimization, Hook B1 eye-lead + 37x25 depth shrink, CVT1 per-mode CV threshold tuning, Route B NeuPro-S hot-loader, FaceNP v3 (pcs<=16) runtime, and M1_Unified_384 Mode B Core 2 harness."
     },
     "face-priority": {
       "name": "VIP Face Priority Re-ID (P0 FSM), 2x4 Avatar Grid, Fast Direct Confirm & Native f2 Fn",
@@ -196,7 +196,7 @@
   },
   "profiles": {
     "full": {
-      "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + AI AF Policy/B1/CVT1/BirdNP/FaceNP + VIP Face Priority Re-ID; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
+      "description": "All native z8-extended photography modules (Live Photo + FilmSim/HDF + 3D LUT + C64 + Portrait + Native S&Q + AI AF Policy/B1/CVT1/FaceNP + VIP Face Priority Re-ID; zero USB diagnostic hooks by default — opt in via --enable usb-diag)",
       "modules": ["live-photo", "filmsim-hdf", "lut-3d", "c64-slots", "portrait-video", "sq-video", "ai-af", "face-priority"]
     },
     "core-no-lut": {

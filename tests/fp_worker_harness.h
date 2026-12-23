@@ -101,7 +101,6 @@ typedef struct mock_hw463 {
     uint32_t a1a_infer_calls;
     uint32_t land5_infer_calls;
     uint32_t facenet_infer_calls;
-    uint32_t bird_infer_calls;
 
     hw463_civac_rec_t civac_log[HW463_MAX_CIVAC_LOG];
     uint32_t          civac_log_cnt;
@@ -619,34 +618,6 @@ z8_face_backend_choice_t z8_ai_select_face_backend(
     return Z8_FACE_BACKEND_CPU1_A1A;
 }
 
-int z8_birdnp_validate_header_fast(const void *buf, uint32_t bytes) {
-    return (buf != NULL && bytes >= 64u) ? Z8_BIRDNP_OK : -1;
-}
-int z8_birdnp_crop_96x64_nv12(
-    const z8_nv12_frame_t *f, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
-    int32_t eq, z8_birdnp_crop_box_t *oc, int8_t *o
-) {
-    (void)f; (void)eq;
-    oc->x0_q8 = x0 << 8; oc->y0_q8 = y0 << 8; oc->w_q8 = (x1 - x0) << 8; oc->h_q8 = (y1 - y0) << 8;
-    memset(o, 1, 96u * 64u * 3u);
-    return Z8_BIRDNP_OK;
-}
-int z8_birdnp_crop_nv12(
-    const z8_nv12_frame_t *f, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
-    int32_t eq, uint32_t ow, uint32_t oh, z8_birdnp_crop_box_t *oc, int8_t *o
-) {
-    (void)ow; (void)oh;
-    return z8_birdnp_crop_96x64_nv12(f, x0, y0, x1, y1, eq, oc, o);
-}
-int z8_birdnp_infer_e2e(
-    const void *b, uint32_t nb, uint32_t dv, const int8_t *in, int8_t *sc, uint32_t sb,
-    void *av, uint32_t adv, const z8_facenp_dsp_ops_t *ops, Z8BirdNpResult *out_res
-) {
-    (void)b; (void)nb; (void)dv; (void)in; (void)sc; (void)sb; (void)av; (void)adv; (void)ops;
-    g_hw.bird_infer_calls++;
-    memset(out_res, 0, sizeof(*out_res));
-    return Z8_BIRDNP_OK;
-}
 int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va) {
     if (out_arena_va) *out_arena_va = g_hw.slot3_arena;
     if (out_arena_dsp_va) *out_arena_dsp_va = 0x50000000u;

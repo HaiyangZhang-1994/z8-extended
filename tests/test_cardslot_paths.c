@@ -59,7 +59,7 @@ int main(void) {
     check("A:\\FWEXT\\LAND5MDL.BIN", "A:\\FENESTRA\\LAND5MDL.BIN");
     check("A:\\FWEXT\\GALLERY.BIN", "A:\\FWEXT\\GALLERY.BIN");
     check("A:\\FWEXT\\FACENP.BIN.tmp", "A:\\FWEXT\\FACENP.BIN.tmp");
-    check("B:\\FWEXT\\BIRDNP.BIN", "B:\\FENESTRA\\BIRDNP.BIN");
+    check("B:\\FWEXT\\FACE_C2.BIN", "B:\\FENESTRA\\FACE_C2.BIN");
     assert(first && first == probes);
     state.paths = 0;
     files[0][0] = 7;

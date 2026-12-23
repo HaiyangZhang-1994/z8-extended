@@ -272,8 +272,12 @@ typedef struct z8_enroll_key_filter {
     uint32_t af_key_since_ms;    /* r107: monotonic ms when S1/AF-ON engaged (0 = released) */
     uint8_t  lr_prev_down;       /* r124: Multi-Selector L/R edge detector (NEVER swallowed!) */
     uint8_t  af_key_edge_seq;    /* 4.63: CPU0 single-writer seq bumped on af_key_held 0<->1 */
-    uint8_t  _pad_kf[6];
+    uint8_t  s2_phys_down;       /* live physical S2 state seen by Hook 20 (full_request) */
+    uint8_t  s2_native_held;     /* 1 while current S2 hold belongs to Nikon's release FSM */
+    uint8_t  _pad_kf[4];
 } Z8EnrollKeyFilter;
+
+_Static_assert(sizeof(Z8EnrollKeyFilter) == 32u, "Z8EnrollKeyFilter ABI size");
 
 /* Output from z8_enroll_ux_step() */
 typedef struct z8_enroll_ux_step_out {

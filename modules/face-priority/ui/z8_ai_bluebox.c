@@ -1425,26 +1425,37 @@ ENROLL_WIRE_SECTION uint32_t z8_enroll_s2_intercept_c(uint32_t full_down) {
     if (__atomic_load_n(&sh->magic, __ATOMIC_ACQUIRE) != Z8_ENROLL_SHARED_MAGIC) return 0u;
 
     uint32_t down = full_down & 1u;
-    /* r5: Swallow S2 cleanly whenever Direct Confirm Dialog is active */
-    if (down && z8_p0_direct_is_active()) {
+    __atomic_store_n(&sh->key_filter.s2_phys_down, (uint8_t)down, __ATOMIC_RELEASE);
+    uint8_t latched     = __atomic_load_n(&sh->key_filter.s2_swallow_latched, __ATOMIC_ACQUIRE);
+    uint8_t native_held = __atomic_load_n(&sh->key_filter.s2_native_held, __ATOMIC_ACQUIRE);
+
+    if (!down) {
+        __atomic_store_n(&sh->key_filter.s2_native_held, 0u, __ATOMIC_RELEASE);
+        if (latched) {
+            __atomic_store_n(&sh->key_filter.s2_swallow_latched, 0u, __ATOMIC_RELEASE);
+            return 1u; /* Swallow matching release ONLY when we swallowed the press */
+        }
+        return 0u; /* Always pass matching release through to Nikon's shutter release FSM */
+    }
+
+    /* If Nikon already owns this physical S2 hold (e.g. burst shooting during
+     * Shoot-Photo face registration), NEVER latch swallow mid-hold — keep passing through
+     * so Nikon's release FSM always receives the matching full_request(0) release! */
+    if (native_held != 0u) {
+        return 0u;
+    }
+
+    /* r5: Swallow fresh S2 press cleanly whenever Direct Confirm Dialog is active */
+    if (z8_p0_direct_is_active()) {
         __atomic_store_n(&sh->key_filter.s2_swallow_latched, 1u, __ATOMIC_RELEASE);
         return 1u;
     }
     /* Observe native shutter without consuming it for photo-capture enroll. No I/O in key hook. */
-    if (down && sh->version == Z8_ENROLL_SHARED_VERSION && sh->photo_capture &&
+    if (sh->version == Z8_ENROLL_SHARED_VERSION && sh->photo_capture &&
         u->enroll_state == Z8_ENROLL_IDLE && ai_in_photo_lv()) {
         uint32_t seq = __atomic_load_n(&sh->pb_req_seq, __ATOMIC_ACQUIRE);
         if (seq && sh->pb_abort_seq != seq)
             __atomic_store_n(&sh->photo_shot_seq, seq, __ATOMIC_RELEASE);
-    }
-    uint8_t latched = __atomic_load_n(&sh->key_filter.s2_swallow_latched, __ATOMIC_ACQUIRE);
-
-    if (!down) {
-        if (latched) {
-            __atomic_store_n(&sh->key_filter.s2_swallow_latched, 0u, __ATOMIC_RELEASE);
-            return 1u; /* Swallow matching release so Nikon's release FSM stays balanced */
-        }
-        return 0u;
     }
 
     uint32_t es = __atomic_load_n(&u->enroll_state, __ATOMIC_ACQUIRE);
@@ -1481,6 +1492,8 @@ ENROLL_WIRE_SECTION uint32_t z8_enroll_s2_intercept_c(uint32_t full_down) {
         }
         return 1u;
     }
+    /* Passing this fresh S2 press through to Nikon -> mark native_held until physical release! */
+    __atomic_store_n(&sh->key_filter.s2_native_held, 1u, __ATOMIC_RELEASE);
     return 0u;
 }
 
@@ -2739,6 +2752,18 @@ PBF_462 void z8_fp_album_tick(void) {
             sh->pb_since_ms = now_ms;
             return;
         }
+        /* While burst shooting is still holding S2 or flushing DCF frames,
+         * keep stage 4 armed so z8_p0_direct_poll() can start after burst quiesce. */
+        {
+            uint64_t now_u = ai_now_us();
+            uint64_t last_act = (PBF_GET(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC)
+                                ? PBF_GET(dc->dcf.last_activity_us) : 0ULL;
+            if (__atomic_load_n(&sh->key_filter.s2_phys_down, __ATOMIC_ACQUIRE) != 0u ||
+                (last_act != 0ULL && now_u >= last_act && (now_u - last_act) < UINT64_C(1000000))) {
+                sh->pb_since_ms = now_ms;
+                return;
+            }
+        }
         if ((p && p->opened_seq == req) || (uint32_t)(now_ms - sh->pb_since_ms) > 5000u) {
             PBF_SET(sh->pb_stage, 0u);
             if (PBF_GET(dc->c0.magic) == Z8_P0_DCF_CAP_MAGIC) PBF_SET(dc->c0.arm_active, 0u);
@@ -2937,7 +2962,8 @@ void z8_fp_on_key_decode(const uint8_t *raw_body, uint32_t *decoded_words) {
             } else if (disp.start_enroll && in_lv) {
                 /* r4: Unified 2-entry dispatch (Shoot-Photo / From-Album only) + unified pre-flight checks! */
 #if defined(__aarch64__) && !defined(V71R7_HOST_TEST)
-                int is_video_sw = (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA03BD062C) != 0u) ? 1 : 0;
+                int is_video_sw = (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xA03BD062C) != 0u ||
+                                   *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A03D7C94C) != 0u) ? 1 : 0;
                 int play_ok = ((uint32_t (*)(void))(uintptr_t)UINT64_C(0x403ac964))() ? 1 : 0;
 #else
                 int is_video_sw = 0;

@@ -1302,9 +1302,24 @@ P0_UX_DIR_SEC int z8_p0_direct_poll(Z8Pbf *p, uint64_t now_us, int paused, char 
         if (job == PBJ_REPLY) { PBF_SET(p->job, PBJ_IDLE); job = PBJ_IDLE; }
         if (job != PBJ_IDLE) return 1;
 
-        /* Wait 50 ms after DCF finalize+close for FAT directory flush certainty */
+        /* Wait for physical S2 release + DCF quiesce before card read / NPU:
+         *  - Single-shot (burst_extra_cnt == 0): 50 ms after DCF finalize+close (unchanged).
+         *  - Burst shot (s2_phys_down == 1 or burst_extra_cnt > 0): stay in IDLE while S2 is
+         *    physically held (with an 8 s + 500 ms DCF-silence safety cap), then wait 250 ms
+         *    after the latest photo DCF activity so all burst frames finish flushing cleanly. */
         uint64_t cus = dc->dcf.closed_us;
-        if (cus != 0u && now_us >= cus && (now_us - cus) < UINT64_C(50000)) return 1;
+        uint64_t aus = P0_LDAR(dc->dcf.last_activity_us);
+        uint64_t quiet_ref = (aus > cus) ? aus : cus;
+        uint32_t burst_n = P0_LDAR(dc->dcf.burst_extra_cnt);
+        uint64_t wait_us = (burst_n != 0u) ? UINT64_C(250000) : UINT64_C(50000);
+        uint8_t  s2_down = __atomic_load_n(&sh->key_filter.s2_phys_down, __ATOMIC_ACQUIRE);
+        if (s2_down != 0u) {
+            int stale_s2 = (cus != 0u && now_us >= cus && (now_us - cus) >= UINT64_C(8000000) &&
+                            quiet_ref != 0u && now_us >= quiet_ref &&
+                            (now_us - quiet_ref) >= UINT64_C(500000)) ? 1 : 0;
+            if (!stale_s2) return 1;
+        }
+        if (quiet_ref != 0u && now_us >= quiet_ref && (now_us - quiet_ref) < wait_us) return 1;
 
         if (out_path) {
             for (uint32_t i = 0u; i < 31u; ++i) {

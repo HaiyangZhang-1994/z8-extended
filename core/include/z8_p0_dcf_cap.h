@@ -42,7 +42,10 @@ typedef struct z8_p0_dcf_cap_dcf {
     uint32_t total_closed;     /* +0x28: monotonic counter of completed captures */
     uint32_t open_flags;       /* +0x2C: bit0=finalized, bit1=event_ok, bit2=closed */
     char     path[32];         /* +0x30..0x4F: e.g. "A:\\DCIM\\100NCZ_8\\DSC_9815.JPG" */
-    uint8_t  _pad[48];         /* +0x50..0x7F -> 128 B (Lines 1 & 2, single writer = DCF task!) */
+    uint64_t last_activity_us; /* +0x50: latest photo DCF open/finalize/event timestamp (burst quiesce) */
+    uint32_t burst_extra_cnt;  /* +0x58: extra distinct-stem photo opens during armed seq */
+    uint32_t _pad_u32;         /* +0x5C */
+    uint8_t  _pad[32];         /* +0x60..0x7F -> 128 B (Lines 1 & 2, single writer = DCF task!) */
 } Z8P0DcfCapDcf;
 
 #define Z8_P0_NPU_LATCH_VALID     (1u << 0)

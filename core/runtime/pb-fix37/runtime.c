@@ -548,6 +548,10 @@ static __attribute__((noinline,minsize)) int pb_direct_shoot_work(PbRuntime *r) 
                 Z8PbfBox extra[8];
                 cpu_n = z8_pbface_detect(&p->view.image, extra, 8u);
                 if (npu_n > 0) {
+                    /* Nikon NPU 700 already ran people_merge() on p->view.boxes[0..npu_n-1].
+                     * Never append overlapping CPU Haar boxes onto p->view.boxes[n++] — doing so
+                     * inflated a single face from n=1 to n=2 and triggered PBF_MULTI_FACE whenever
+                     * npu_latch was not active. Keep the loop strictly for disjoint Haar-FP telemetry. */
                     n = npu_n;
                     uint32_t first_fp_box = 0u;
                     for (int i = 0; i < cpu_n; ++i) {
@@ -560,22 +564,18 @@ static __attribute__((noinline,minsize)) int pb_direct_shoot_work(PbRuntime *r) 
                                 break;
                             }
                         }
-                        if (!hit) {
-                            if (e.w >= 108 && e.h >= 108) {
-                                if (dropped_fp == 0) {
-                                    uint32_t bx = (e.x > 0) ? ((uint32_t)e.x >> 2u) : 0u;
-                                    uint32_t by = (e.y > 0) ? ((uint32_t)e.y >> 2u) : 0u;
-                                    uint32_t bw = (e.w > 0) ? ((uint32_t)e.w >> 2u) : 0u;
-                                    uint32_t bh = (e.h > 0) ? ((uint32_t)e.h >> 2u) : 0u;
-                                    if (bx > 255u) bx = 255u; if (by > 255u) by = 255u;
-                                    if (bw > 255u) bw = 255u; if (bh > 255u) bh = 255u;
-                                    first_fp_box = bx | (by << 8u) | (bw << 16u) | (bh << 24u);
-                                }
-                                dropped_fp++;
+                        if (!hit && e.w >= 108 && e.h >= 108) {
+                            if (dropped_fp == 0) {
+                                uint32_t bx = (e.x > 0) ? ((uint32_t)e.x >> 2u) : 0u;
+                                uint32_t by = (e.y > 0) ? ((uint32_t)e.y >> 2u) : 0u;
+                                uint32_t bw = (e.w > 0) ? ((uint32_t)e.w >> 2u) : 0u;
+                                uint32_t bh = (e.h > 0) ? ((uint32_t)e.h >> 2u) : 0u;
+                                if (bx > 255u) bx = 255u; if (by > 255u) by = 255u;
+                                if (bw > 255u) bw = 255u; if (bh > 255u) bh = 255u;
+                                first_fp_box = bx | (by << 8u) | (bw << 16u) | (bh << 24u);
                             }
-                            continue;
+                            dropped_fp++;
                         }
-                        if (n < 8) p->view.boxes[n++] = e;
                     }
                     if (dropped_fp > 0) {
                         z8_diag_ev(Z8_DIAG_EV_HEAL_HAAR_FP, (uint16_t)(p->request_seq & 0xFFFFu),

@@ -1029,9 +1029,18 @@ static LIVE_EXT_SEC int p0_dcf_is_photo_path(const char *s, uint32_t n) {
  return 0;
 }
 
+static LIVE_EXT_SEC int p0_dcf_same_stem(const volatile char *a, const char *b) {
+ for (uint32_t i = 17u; i < 25u; ++i) {
+  if (a[i] != b[i]) return 0;
+ }
+ return 1;
+}
+
 static LIVE_EXT_SEC void p0_dcf_cap_publish_done(volatile Z8P0DcfCapMbox *dc, uint32_t req) {
  if (LOAD(&dc->dcf.closed_req_seq) == req) return;
- dc->dcf.closed_us = now_us();
+ uint64_t t = now_us();
+ dc->dcf.closed_us = t;
+ STORE(&dc->dcf.last_activity_us, t);
  dc->dcf.total_closed = dc->dcf.total_closed + 1u;
  __atomic_thread_fence(__ATOMIC_RELEASE);
  STORE(&dc->dcf.closed_req_seq, req);
@@ -1041,21 +1050,39 @@ static LIVE_EXT_SEC void p0_dcf_cap_on_open(const void *file) {
  volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
  if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active)) return;
  uint32_t req = LOAD(&dc->c0.arm_seq);
- if (!req || LOAD(&dc->dcf.closed_req_seq) == req || !file) return;
+ if (!req || !file) return;
  const uint8_t *p = (const uint8_t *)file;
  uint32_t fd = *(const uint32_t *)(p + 12u);
  uint32_t id = *(const uint32_t *)(p + 0x28u);
  uint32_t n  = *(const uint32_t *)(p + 0x94u);
  uint32_t disk = fd >> 16u, slot = fd & 0xffffu;
- if (disk > 1u || slot >= 30u || !p0_dcf_is_photo_path((const char *)(p + 0x74u), n)) return;
- /* If an earlier .NEF for this same req is already open/pending, let .JPG overwrite or keep first valid */
- if (dc->dcf.open_req_seq == req && dc->dcf.path[26] == 'J') return;
+ const char *fpath = (const char *)(p + 0x74u);
+ if (disk > 1u || slot >= 30u || !p0_dcf_is_photo_path(fpath, n)) return;
+ STORE(&dc->dcf.last_activity_us, now_us());
+ if (LOAD(&dc->dcf.closed_req_seq) == req) {
+  if (!p0_dcf_same_stem(dc->dcf.path, fpath)) {
+   STORE(&dc->dcf.burst_extra_cnt, dc->dcf.burst_extra_cnt + 1u);
+  }
+  return;
+ }
+ /* Same req already open: keep shot 1 intact on burst shot 2+, allow same-shot .JPG/.HIF over .NEF */
+ if (dc->dcf.open_req_seq == req) {
+  if (!p0_dcf_same_stem(dc->dcf.path, fpath)) {
+   STORE(&dc->dcf.burst_extra_cnt, dc->dcf.burst_extra_cnt + 1u);
+   return;
+  }
+  char old_ext = dc->dcf.path[26];
+  char new_ext = fpath[26];
+  if (old_ext == 'J' || (new_ext != 'J' && !(new_ext == 'H' && old_ext == 'N'))) return;
+ } else {
+  STORE(&dc->dcf.burst_extra_cnt, 0u);
+ }
  dc->dcf.open_fd      = fd;
  dc->dcf.open_file_id = id;
  dc->dcf.open_desc    = UINT64_C(0xa049d55b0) + (uint64_t)disk * 0x3f570u + (uint64_t)slot * 0x21c8u;
  dc->dcf.file_size    = 0u;
  dc->dcf.open_flags   = 0u;
- for (uint32_t i = 0u; i < 30u; ++i) dc->dcf.path[i] = (char)p[0x74u + i];
+ for (uint32_t i = 0u; i < 30u; ++i) dc->dcf.path[i] = fpath[i];
  dc->dcf.path[30] = 0; dc->dcf.path[31] = 0;
  __atomic_thread_fence(__ATOMIC_RELEASE);
  STORE(&dc->dcf.open_req_seq, req);
@@ -1065,9 +1092,14 @@ static LIVE_EXT_SEC void p0_dcf_cap_on_finalize(const void *file, uint64_t size)
  volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
  if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active) || !file) return;
  uint32_t req = LOAD(&dc->c0.arm_seq);
- if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
- uint32_t fd = *(const uint32_t *)((const uint8_t *)file + 12u);
- uint32_t id = *(const uint32_t *)((const uint8_t *)file + 0x28u);
+ if (!req) return;
+ const uint8_t *p = (const uint8_t *)file;
+ if (p0_dcf_is_photo_path((const char *)(p + 0x74u), *(const uint32_t *)(p + 0x94u))) {
+  STORE(&dc->dcf.last_activity_us, now_us());
+ }
+ if (dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
+ uint32_t fd = *(const uint32_t *)(p + 12u);
+ uint32_t id = *(const uint32_t *)(p + 0x28u);
  if (fd == dc->dcf.open_fd && id == dc->dcf.open_file_id) {
   dc->dcf.file_size = size;
   dc->dcf.open_flags |= 1u;
@@ -1079,7 +1111,9 @@ static LIVE_EXT_SEC void p0_dcf_cap_on_event(uint32_t file_id) {
  volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
  if (LOAD(&dc->c0.magic) != Z8_P0_DCF_CAP_MAGIC || !LOAD(&dc->c0.arm_active)) return;
  uint32_t req = LOAD(&dc->c0.arm_seq);
- if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
+ if (!req) return;
+ STORE(&dc->dcf.last_activity_us, now_us());
+ if (dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
  if (file_id == dc->dcf.open_file_id) {
   dc->dcf.open_flags |= 2u;
   if ((dc->dcf.open_flags & 4u) && dc->dcf.file_size >= 4096u) p0_dcf_cap_publish_done(dc, req);
@@ -1092,6 +1126,7 @@ static LIVE_EXT_SEC void p0_dcf_cap_on_close(uintptr_t descriptor) {
  uint32_t req = LOAD(&dc->c0.arm_seq);
  if (!req || dc->dcf.open_req_seq != req || LOAD(&dc->dcf.closed_req_seq) == req) return;
  if (descriptor == (uintptr_t)dc->dcf.open_desc) {
+  STORE(&dc->dcf.last_activity_us, now_us());
   dc->dcf.open_flags |= 4u;
   if (dc->dcf.file_size >= 4096u) p0_dcf_cap_publish_done(dc, req);
  }

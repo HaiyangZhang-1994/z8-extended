@@ -23,8 +23,8 @@ def check(build):
     cpu.mem_write(0x40160000, main)
     ctx, page, action, stop = 0x20000000, 0x20002000, 0x20003000, 0x40000000
     cpu.mem_map(ctx, 0x20000)
-    control, switch, tables = 0xa1171b090, 0xa03bd062c, 0xa032b50c8
-    for addr in (control, switch, tables):
+    control, switch, lever, tables = 0xa1171b090, 0xa03bd062c, 0xa03d7c94c, 0xa032b50c8
+    for addr in (control, switch, lever, tables):
         cpu.mem_map(addr & ~4095, 4096)
 
     def put(addr, fmt, *values):
@@ -106,22 +106,25 @@ def check(build):
     put(ctx+28, 'I', 12)
     put(ctx+76, 'I', 3)
     put(switch, 'I', 1)
+    put(lever, 'I', 0)
     for event in (0x286, 0x28b, 0x29f, 0x2ae):
         calls.clear()
         put(action, 'QII', page, event, 0x68c)
         call(symbols['ext_menu_activate'], action)
         assert [c[0] for c in calls] == ['ext_cfg_snapshot'], calls
-        dialog = call(lookup, 2, read(action+12))
+        target = read(action+12)
+        assert 0 < target < 0x68c, f"FACE_NOTICE_PAGE {target:#x} must be < UI_STAY (0x68c)"
+        assert call(lookup, 5, target) == read(tables+8*5, 8)+96*target
+        dialog = call(lookup, 2, target)
         assert ctx < dialog < page and read(dialog+8, 8) == page
         desc = read(dialog+80, 8)
-        assert read(desc) == 0x80001108 and read(desc+32, 2) == 1
+        assert read(desc) == 0x80000118 and read(desc+32, 2) == 1
         layout, row, events = [read(desc+i, 8) for i in (8, 16, 24)]
-        for i in (0, 2, 3):
-            assert cpu.mem_read(layout+i*68, 68) == cpu.mem_read(0x43a871c8+i*68, 68)
-        for item, label in zip((layout+68, layout+272, row),
-                               ('请切换至照片模式', '进行实时取景人脸注册', '确定')):
-            call(0x4032e130, 8, read(item), action+32, action+40)
-            assert cpu.mem_read(read(action+32, 8), read(action+40)).decode('utf-16le') == label
+        for i in (0, 1, 2, 4):
+            assert cpu.mem_read(layout+i*68, 68) == cpu.mem_read(0x43d6c200+i*68, 68)
+        assert cpu.mem_read(row, 44) == cpu.mem_read(0x43d6c398, 44)
+        call(0x4032e130, 8, read(layout+3*68), action+32, action+40)
+        assert cpu.mem_read(read(action+32, 8), read(action+40)).decode('utf-16le') == '请切换至照片模式\n进行实时取景人脸注册'
         handlers = read(events, 8)
         for i in (4, 5, 6, 9, 10, 11, 13):
             put(action, 'QII', dialog, read(handlers+i*32), 0x68c)
@@ -131,6 +134,13 @@ def check(build):
             call(symbols['ext_menu_entry'], page)
             assert read(ctx+28) == 12 and read(ctx+64) == 8
     put(switch, 'I', 0)
+    put(lever, 'I', 1)
+    calls.clear()
+    put(action, 'QII', page, 0x28b, 0x68c)
+    call(symbols['ext_menu_activate'], action)
+    assert 0 < read(action+12) < 0x68c
+    assert [c[0] for c in calls] == ['ext_cfg_snapshot'], calls
+    put(lever, 'I', 0)
     for selected in (1, 2):
         calls.clear()
         put(page+50, 'H', selected)

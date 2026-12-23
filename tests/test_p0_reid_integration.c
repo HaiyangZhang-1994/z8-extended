@@ -18,6 +18,7 @@
  */
 #include "fp_worker_harness.h"
 #include "z8_af_b1_abi.h"
+#include "z8_p0_dcf_cap.h"
 
 extern void z8_b1_test_set_pre_override_ptrs(const void *, const void *, const void *, const void *);
 extern void z8_faceprio_worker_set_host_rot_mode(uint8_t rot_mode);
@@ -1806,6 +1807,109 @@ static void test_portrait_120p_grayzone_and_cadence(void) {
     hw463_free_all();
 }
 
+extern uint32_t z8_enroll_s2_intercept_c(uint32_t full_down);
+
+static void test_burst_s2_and_quiesce(void) {
+    z8_ai_ui_reset_dormant();
+    z8_ai_ui_ensure_init();
+    Z8EnrollSharedBlock *sh = z8_enroll_shared_ensure_init();
+    assert(sh != NULL);
+    volatile Z8FaceP0GridState *gv = z8_p0_grid_view();
+    volatile Z8P0DcfCapMbox *dc = z8_p0_dcf_cap_mbox();
+    memset((void *)gv, 0, sizeof(*gv));
+    memset((void *)dc, 0, sizeof(*dc));
+    z8_p0_grid_view_ensure_init();
+    z8_p0_ux_mbox_ensure_init();
+
+    sh->photo_capture = 1u;
+    sh->pb_req_seq    = 7u;
+    sh->pb_abort_seq  = 0u;
+
+    assert(z8_enroll_s2_intercept_c(1u) == 0u);
+    assert(sh->key_filter.s2_phys_down == 1u);
+    assert(sh->key_filter.s2_native_held == 1u);
+    assert(sh->key_filter.s2_swallow_latched == 0u);
+
+    gv->dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_EXTRACTING;
+    assert(z8_p0_direct_is_active() == 1);
+    assert(z8_enroll_s2_intercept_c(1u) == 0u);
+    assert(sh->key_filter.s2_swallow_latched == 0u);
+    assert(z8_enroll_s2_intercept_c(0u) == 0u);
+    assert(sh->key_filter.s2_phys_down == 0u);
+    assert(sh->key_filter.s2_native_held == 0u);
+    assert(sh->key_filter.s2_swallow_latched == 0u);
+
+    assert(z8_enroll_s2_intercept_c(1u) == 1u);
+    assert(sh->key_filter.s2_phys_down == 1u);
+    assert(sh->key_filter.s2_native_held == 0u);
+    assert(sh->key_filter.s2_swallow_latched == 1u);
+    assert(z8_enroll_s2_intercept_c(0u) == 1u);
+    assert(sh->key_filter.s2_phys_down == 0u);
+    assert(sh->key_filter.s2_swallow_latched == 0u);
+
+    gv->dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_IDLE;
+    dc->c0.magic = Z8_P0_DCF_CAP_MAGIC;
+    dc->c0.ver = Z8_P0_DCF_CAP_VER;
+    dc->c0.arm_seq = 7u;
+    dc->c0.arm_active = 1u;
+    dc->dcf.open_req_seq = 7u;
+    dc->dcf.closed_req_seq = 7u;
+    dc->dcf.closed_us = UINT64_C(1000000);
+    dc->dcf.last_activity_us = UINT64_C(1000000);
+    dc->dcf.burst_extra_cnt = 0u;
+    memcpy((void *)dc->dcf.path, "A:\\DCIM\\100NCZ_8\\DSC_1674.NEF", 30u);
+
+    uint32_t media_epoch = 1u;
+    Z8Pbf pbf;
+    memset(&pbf, 0, sizeof(pbf));
+    pbf.media = &media_epoch;
+    char out_path[32];
+    memset(out_path, 0, sizeof(out_path));
+
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(1040000), 0, out_path) == 1);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_IDLE);
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(1055000), 0, out_path) == 2);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_EXTRACTING);
+    assert(strcmp(out_path, "A:\\DCIM\\100NCZ_8\\DSC_1674.NEF") == 0);
+
+    gv->dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_IDLE;
+    sh->pb_req_seq = 8u;
+    dc->c0.arm_seq = 8u;
+    dc->dcf.open_req_seq = 8u;
+    dc->dcf.closed_req_seq = 8u;
+    dc->dcf.closed_us = UINT64_C(2000000);
+    dc->dcf.last_activity_us = UINT64_C(2400000);
+    dc->dcf.burst_extra_cnt = 6u;
+    sh->key_filter.s2_phys_down = 1u;
+    pbf.job = PBJ_IDLE;
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(3000000), 0, out_path) == 1);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_IDLE);
+    sh->key_filter.s2_phys_down = 0u;
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(2600000), 0, out_path) == 1);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_IDLE);
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(2660000), 0, out_path) == 2);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_EXTRACTING);
+
+    gv->dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_IDLE;
+    sh->pb_req_seq = 9u;
+    dc->c0.arm_seq = 9u;
+    dc->dcf.open_req_seq = 9u;
+    dc->dcf.closed_req_seq = 9u;
+    dc->dcf.closed_us = UINT64_C(10000000);
+    dc->dcf.last_activity_us = UINT64_C(10300000);
+    dc->dcf.burst_extra_cnt = 3u;
+    sh->key_filter.s2_phys_down = 1u;
+    pbf.job = PBJ_IDLE;
+    assert(z8_p0_direct_poll(&pbf, UINT64_C(18500000), 0, out_path) == 2);
+    assert(gv->dir_c2.direct_phase == (uint32_t)Z8_P0_DIR_EXTRACTING);
+
+    puts("[PASS] burst S2 edge-pairing & DCF quiesce (50ms single / 250ms burst / stale-S2 cap)");
+    gv->dir_c2.direct_phase = (uint32_t)Z8_P0_DIR_IDLE;
+    sh->key_filter.s2_phys_down = 0u;
+    sh->key_filter.s2_native_held = 0u;
+    z8_ai_ui_reset_dormant();
+}
+
 int main(void) {
     test_rescue_rotation();
     test_portrait_fallback_edges();
@@ -1826,6 +1930,7 @@ int main(void) {
     test_p0_abi_and_end_to_end(0);
     test_module_a_conflict_pause_hardening();
     test_loose_cold_acquisition();
+    test_burst_s2_and_quiesce();
     printf("=== ALL PHASE 2A P0 INTEGRATION TESTS PASSED ===\n");
     return 0;
 }

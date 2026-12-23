@@ -729,7 +729,9 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
         uint32_t avg_576_us = (uint32_t)((host_now_us(NULL) - ct0) / 4u);
         uint32_t target_period = avg_576_us * 4u + (avg_576_us >> 1); /* 4.5x = 22.2% duty cycle */
         if (target_period < 1500u) target_period = 1500u;
-        if (target_period > 13689u) target_period = 13689u;
+        /* Do not clamp to 13689us under heavily instrumented TSan on slower CI runners,
+         * otherwise producer flips outpace consumer cropping and distort the 4.5x duty cycle. */
+        if (target_period > 200000u) target_period = 200000u;
         ring.flip_period_us = target_period;
         ring.odd_hold_us    = 35u;
     }

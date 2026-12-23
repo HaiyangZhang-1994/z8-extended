@@ -132,7 +132,12 @@ class CompatNfpTests(unittest.TestCase):
             (b['name'], int(b['lo'], 16), int(b['hi'], 16))
             for b in reg['modules']['bird-af']['banks']
         ]
-        self.assertEqual(bird_spans, [('bird_af', 0x40B70000, 0x40B7C000)])
+        self.assertEqual(bird_spans, [
+            ('bird_af', 0x408C0000, 0x408C6000),
+            ('bird_af_mid', 0x40974000, 0x40976000),
+            ('bird_af_hi', 0x40A20000, 0x40A24000),
+            ('bird_af_aux', 0x40A30000, 0x40A32000),
+        ])
 
         # 0x40B70000..0x40B7C000 is 100% zero in stock ROM, vacated by NFP R1/R2
         # (0x40B70000..0x40B74000 -> 0x40955000 / 0x409FC000), and strictly below z8area (0x40B7C000)

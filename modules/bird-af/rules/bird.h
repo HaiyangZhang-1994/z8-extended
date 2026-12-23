@@ -160,13 +160,17 @@ struct bird_focus {
     double noise, spread, last, way;        /* scatter of one cell and of the reading; distance of the bird, and how far it has flown since that was read; um */
     double slope[3], turn[2], tilt[2];      /* how much farther the bird reads along its length */
     double t, doubt[DOUBTS][2];
+    double tremor, recent[2][2];            /* scatter of whole readings, um squared; ms and um of the last two */
+    int readings, spare;
     struct bird_filter filter[2];
     struct bird_map map[POOLED];
     struct bird_cell cell[POOLED * CELLS + 1];          /* work */
 };
 
 void bird_start(struct bird *s, const struct bird_net *net, int area, int every);
-void bird_again(struct bird *s);                                            /* AF-ON was let go or pressed once more: nothing of the bird before counts */
+void bird_again(struct bird *s);                                            /* AF-ON was let go or pressed once more: nothing of the bird before counts ... */
+int bird_stays(const struct bird *s);                                       /* ... but for one that is proven, was seen in the last look and lies where the AF area asks for it: then nothing starts anew */
+int bird_proven(const struct bird *s);                                      /* a bird is held and the examiner has seen it often enough */
 void bird_window(struct bird *s);                                           /* out: middle and zoom of the next look of the finder */
 void bird_step(struct bird *s, struct bird_sight *g, struct bird_view win, struct bird_hit *d, int n, const struct bird_box *track);          /* g: the motion of this look, or 0; track: the box of the image tracker, or 0 */
 int bird_ask(struct bird *s, int k);                                        /* 1: follow the mark; out: picture, place, size, way */
@@ -175,7 +179,7 @@ int bird_aim(struct bird *s, int k);                                        /* 1
 int bird_between(struct bird *s, int k);                                    /* the same on a picture between two looks of the finder */
 void bird_answer(struct bird *s, struct bird_hit *d, int n, int k);          /* k: the picture of now, that of the look or a later one */
 int bird_ask_glide(struct bird *s, int k);
-void bird_glide(struct bird *s, int k, struct bird_point to, double fit);
+int bird_glide(struct bird *s, int k, struct bird_point to, double fit);          /* 1: the parts have gone along */
 int bird_trial(struct bird *s, int k, double fps, int rest);                /* 1: a candidate for the focus while nothing is held; out: its number, box and score */
 int bird_in_area(const struct bird *s, struct bird_box b);                  /* the box touches the wide area, or there is none */
 int bird_sighted(struct bird *s, int k);                                    /* bit 0: no network saw the bird in its last look; bit 1: one saw it in the last picture */
@@ -190,6 +194,6 @@ double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, struct 
 void bird_focus_start(struct bird_focus *f);
 int bird_read(struct bird_focus *f, int of, const struct bird_box *b, const struct bird_box *aim, const int *d, const unsigned char *rank, int v, int pred, int fresh, int sighted, int k);
 void bird_follow_start(struct bird_focus *f);                                /* the next reading starts anew */
-int bird_follow(struct bird_focus *f, double ms, double lens, int d, double *out);
+int bird_follow(struct bird_focus *f, double ms, double sent, int d, double *out);
 
 #endif

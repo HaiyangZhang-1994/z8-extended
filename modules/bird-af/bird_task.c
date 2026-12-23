@@ -23,6 +23,7 @@ enum { AREA_WIDE_S = 3, AREA_WIDE_L = 4, AREA_3D = 5, AREA_AUTO = 6, AREA_TRACKI
 extern int z8_fp_bird_snapshot_l0(uint32_t *seq, uint32_t *w, uint32_t *h, uint32_t *cv_fid, int32_t *cv_w, int32_t *cv_h);
 extern int z8_fp_bird_copy_strip_nv12_hd(uint32_t seq, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t dst_w, uint32_t dst_h, int32_t strip_y, int32_t strip_h, uint8_t *out_y, uint8_t *out_uv, uint32_t *hold_us);
 extern uint8_t *z8_fp_bird_get_strip_scratch(void);
+extern uint8_t *z8_fp_bird_get_picture_room(uint32_t bytes);
 extern int m1_rom_civac(void *addr, uint32_t bytes);
 
 static inline volatile Z8AiSlotDesc *finder(void) { return ((volatile Z8AiHubState *)(uintptr_t)Z8_AI_HUB_STATE_VA)->slots; }
@@ -31,67 +32,69 @@ static inline int second_runs(void) { return *(const volatile uint32_t *)(uintpt
 
 /* ---- the pictures ---- */
 
-struct view { uint32_t seq, w, h; };          /* the picture on the display */
+struct view { uint32_t seq, w, h, ms; const uint8_t *y; };          /* the picture on the display: its count, its size, when it was taken, and our copy of its grey, 0: there is none */
+enum { OWN_W = 576, OWN_H = 384, STRIP = 48 };          /* px of the copy, and rows that are copied at once */
 
-/* `n` rows of a piece of the picture, scaled to w x h; the colour lands behind them. */
-static int rows(const struct view *v, const int *piece, int w, int h, int at, int n, uint8_t *to, uint8_t *colour)
+/* The newest picture. */
+static int look_up(struct view *v)
 {
+    v->y = 0;
+    v->ms = bird_ms();
+    return z8_fp_bird_snapshot_l0(&v->seq, &v->w, &v->h, 0, 0, 0);
+}
+
+/* Takes it along.  A turn lasts longer than the camera leaves a picture alone, and all that a turn does has to see the same one.  A newer picture ends a copy; the next copy then has all the time until the one after it. */
+static void keep_picture(struct view *v)
+{
+    uint8_t *room = z8_fp_bird_get_picture_room(0), *colour = z8_fp_bird_get_strip_scratch();
     uint32_t hold;
 
-    return z8_fp_bird_copy_strip_nv12_hd(v->seq, piece[0], piece[1], piece[2], piece[3], (uint32_t)w, (uint32_t)h, at, n, to, colour, &hold);
+    for (int i = 0; room && colour && i < 3; i++) {
+        int at = 0;
+
+        if (i && !look_up(v))
+            continue;
+        while (at < OWN_H && z8_fp_bird_copy_strip_nv12_hd(v->seq, 0, 0, (int)v->w, (int)v->h, OWN_W, OWN_H, at, STRIP, room + at * OWN_W, colour, &hold))
+            at += STRIP;
+        if (at >= OWN_H) {
+            v->y = room;
+            return;
+        }
+    }
 }
 
-/* The whole picture for the motion: 576 x 384, then the mean of each 3 x 3 in eighths of a grey. */
-static int grey(const struct view *v, struct bird_sight *g)
+/* The picture for the motion: the mean of each 3 x 3 in eighths of a grey. */
+static void grey(const struct view *v, struct bird_sight *g)
 {
-    const int all[4] = { 0, 0, (int)v->w, (int)v->h };
-    uint8_t *y = z8_fp_bird_get_strip_scratch();
     unsigned short *to = bird_grey(g);
 
-    for (int at = 0; at < 384; at += 48) {
-        if (!y || !rows(v, all, 576, 384, at, 48, y, y + 576 * 48))
-            return 0;
-        for (int i = 0; i < 16; i++)
-            for (int j = 0; j < 192; j++) {
-                const uint8_t *p = y + i * 3 * 576 + j * 3;
-                int sum = 0;
+    for (int i = 0; i < OWN_H / 3; i++)
+        for (int j = 0; j < OWN_W / 3; j++) {
+            const uint8_t *p = v->y + i * 3 * OWN_W + j * 3;
+            int sum = 0;
 
-                for (int r = 0; r < 3; r++, p += 576)
-                    sum += p[0] + p[1] + p[2];
-                *to++ = (unsigned short)((sum * 8 + 4) / 9);
-            }
-    }
-    return 1;
+            for (int r = 0; r < 3; r++, p += OWN_W)
+                sum += p[0] + p[1] + p[2];
+            *to++ = (unsigned short)((sum * 8 + 4) / 9);
+        }
 }
 
-enum { PIECE = 208 };          /* px of the piece of the picture in which a patch is cut or found */
-#define SAME .5                         /* how well the body has to fit */
-
-/* The piece around two places that a patch of this half width needs, both of them within the picture. */
-static int piece(const struct view *v, struct bird_point a, struct bird_point b, double half, struct bird_plane *p)
+static struct bird_plane plane(const struct view *v)
 {
-    const double rx = 3 * half / 384 * v->w, ry = 3 * half / 256 * v->h;
-    const int x0 = iclip((int)(min2(a.x, b.x) * v->w - rx), 0, (int)v->w - 32), y0 = iclip((int)(min2(a.y, b.y) * v->h - ry), 0, (int)v->h - 32);
-    const int x1 = iclip((int)(max2(a.x, b.x) * v->w + rx) + 1, x0 + 32, (int)v->w), y1 = iclip((int)(max2(a.y, b.y) * v->h + ry) + 1, y0 + 32, (int)v->h);
-    const int from[4] = { x0, y0, x1 - x0, y1 - y0 };
-    uint8_t *y = z8_fp_bird_get_strip_scratch();
-
-    for (int at = 0; at < PIECE; at += PIECE / 4)
-        if (!y || !rows(v, from, PIECE, PIECE, at, PIECE / 4, y + at * PIECE, y + PIECE * PIECE))
-            return 0;
-    *p = (struct bird_plane){ .y = y, .w = PIECE, .h = PIECE, .stride = PIECE, .sx = (double)PIECE * v->w / from[2], .sy = (double)PIECE * v->h / from[3] };
-    p->x0 = -p->sx * x0 / v->w;
-    p->y0 = -p->sy * y0 / v->h;
-    return 1;
+    return (struct bird_plane){ .y = v->y, .w = OWN_W, .h = OWN_H, .stride = OWN_W, .sx = OWN_W, .sy = OWN_H };
 }
+
+#define PAST .4                         /* what a picture counts against the one after it when the speed is told */
+#define SAME .5                         /* how well the body has to fit ... */
+#define ASTRAY .8                       /* ... and more for each of its lengths off the place where it should be */
 
 /* Keeps the patch around a place of this picture. */
 static void cut_out(struct bird_cut *c, const struct view *v, struct bird_point at, double size, int k)
 {
     struct bird_patch *patch = &BIRD_PICTURES->patch;
-    struct bird_plane p;
+    struct bird_plane p = plane(v);
 
-    if (!v->w || !piece(v, at, at, clip(size * 192, 3, 60), &p))
+    if (!v->y)
         return;
     bird_patch_cut(patch, &p, at, size);
     for (int i = 0; i < PATCH * PATCH; i++)
@@ -104,10 +107,10 @@ static void cut_out(struct bird_cut *c, const struct view *v, struct bird_point 
 static double find(const struct bird_cut *c, const struct view *v, int k, struct bird_point at, struct bird_point way, struct bird_point *to)
 {
     struct bird_patch *patch = &BIRD_PICTURES->patch;
-    struct bird_plane p;
+    struct bird_plane p = plane(v);
 
     *to = at;
-    if (!v->w || c->k != k || !piece(v, at, (struct bird_point){ at.x + way.x, at.y + way.y }, c->half, &p))
+    if (!v->y || c->k != k)
         return 0;
     for (int i = 0; i < PATCH * PATCH; i++)
         patch->t[i] = c->t[i];
@@ -115,21 +118,26 @@ static double find(const struct bird_cut *c, const struct view *v, int k, struct
     return bird_patch_find(patch, &p, at, way, to);
 }
 
-/* The same for what the rules ask for. */
-static double find_asked(const struct bird_cut *c, const struct view *v, const double *asked, struct bird_point *to)
+/* The same for what the rules ask for.  `way`: how far the bird has gone since the last turn, where that is known better than by the rules; or 0. */
+static double find_asked(const struct bird_cut *c, const struct view *v, const double *asked, const struct bird_point *way, struct bird_point *to)
 {
-    return find(c, v, (int)asked[0], (struct bird_point){ asked[1], asked[2] }, (struct bird_point){ asked[4], asked[5] }, to);
+    return find(c, v, (int)asked[0], (struct bird_point){ asked[1], asked[2] }, way ? *way : (struct bird_point){ asked[4], asked[5] }, to);
 }
 
-/* The box of the held bird, carried from the last look into this one; 0: lost sight of. */
-static int follow(const struct bird *s, const struct bird_work *t, const struct view *v, struct bird_box *b)
+/* How far the body of the held bird has gone since the last look; `way`: how far it should have.  0: lost sight of.  The ground around a bird fits as well as the bird: the farther off, the better it has to fit. */
+static int follow(const struct bird *s, const struct bird_work *t, const struct view *v, struct bird_point *way)
 {
-    const struct bird_part *p = s->part + BIRD_BODY;
-    struct bird_point way = { p->x / 384 - t->body.x, p->y / 256 - t->body.y }, to;
+    struct bird_point to;
+    double fit;
 
-    if (!s->held || s->obj < 0 || find(&t->whole, v, t->k - EVERY, t->body, way, &to) < SAME)
+    if (!s->held || s->obj < 0 || BIRD_PICTURES->whole.k != t->k - EVERY)
         return 0;
-    *b = shifted(s->pool[s->obj].b, to.x - t->body.x, to.y - t->body.y);
+    fit = find(&BIRD_PICTURES->whole, v, t->k - EVERY, t->body, *way, &to);
+    to.x -= t->body.x;
+    to.y -= t->body.y;
+    if (fit < SAME + ASTRAY * far(to, *way) / ext(s->pool[s->obj].b))
+        return 0;
+    *way = to;
     return 1;
 }
 
@@ -137,13 +145,89 @@ static int follow(const struct bird *s, const struct bird_work *t, const struct 
 static void keep_patches(struct bird *s, struct bird_work *t, const struct view *v, int k)
 {
     if (((s->held && bird_ask_glide(s, k + 1)) || bird_ask(s, k + EVERY - k % EVERY)) && (int)s->out[0] == k)
-        cut_out(&t->part, v, (struct bird_point){ s->out[1], s->out[2] }, s->out[3], k);
+        cut_out(&BIRD_PICTURES->part, v, (struct bird_point){ s->out[1], s->out[2] }, s->out[3], k);
     if (k % EVERY == 0 && s->obj >= 0) {
         struct bird_box b = s->pool[s->obj].b;
 
         t->body = mid(b);
-        cut_out(&t->whole, v, t->body, ext(b), k);
+        t->gone = t->path.now;
+        cut_out(&BIRD_PICTURES->whole, v, t->body, ext(b), k);
     }
+}
+
+/* ---- the way of the bird ---- */
+
+/* How far the bird had gone when an earlier picture was taken; `to`: how far it has gone in picture `now`. */
+static struct bird_point gone_by(const struct bird_path *q, uint32_t seq, uint32_t now, struct bird_point to)
+{
+    for (int i = q->n - 1; i >= 0; now = q->seq[i], to = q->at[i], i--)
+        if ((int32_t)(seq - q->seq[i]) >= 0) {
+            const double part = now != q->seq[i] ? min2((double)(seq - q->seq[i]) / (now - q->seq[i]), 1) : 1;
+
+            return (struct bird_point){ q->at[i].x + part * (to.x - q->at[i].x), q->at[i].y + part * (to.y - q->at[i].y) };
+        }
+    return to;
+}
+
+/* Its speed, shares of the picture per ms, mostly from the last three pictures: a hand that holds a long lens turns round several times a second.  0: too little to go by. */
+static struct bird_point speed_of(const struct bird_path *q)
+{
+    double w = 0, t = 0, x = 0, y = 0, tt = 0, tx = 0, ty = 0, u = 1;
+
+    for (int i = q->n - 1; i >= 0 && q->ms[q->n - 1] - q->ms[i] <= 250; i--, u *= PAST) {
+        const double ms = -(double)(q->ms[q->n - 1] - q->ms[i]), a = q->at[i].x - q->now.x, b = q->at[i].y - q->now.y;
+
+        w += u;
+        t += u * ms;
+        x += u * a;
+        y += u * b;
+        tt += u * ms * ms;
+        tx += u * ms * a;
+        ty += u * ms * b;
+    }
+    tt = w * tt - t * t;
+    if (q->n < 3 || tt < 100 * w * w)          /* 10 ms of scatter in time at least */
+        return (struct bird_point){ 0, 0 };
+    return (struct bird_point){ (w * tx - t * x) / tt, (w * ty - t * y) / tt };
+}
+
+/* The place of the bird in this picture is known.  `way`: how the image tracker saw it go, or 0. */
+static void went(struct bird_path *q, const struct bird *s, const struct view *v, const struct bird_point *way)
+{
+    const struct bird_part *p = s->part + BIRD_BODY;
+    const struct bird_point m = { p->x / 384, p->y / 256 };
+
+    if (!s->main || s->main != q->of) {
+        q->of = s->main;
+        q->n = 0;
+        q->now = q->step = (struct bird_point){ 0, 0 };
+    } else {
+        q->step = way ? *way : (struct bird_point){ m.x - q->body.x, m.y - q->body.y };
+        q->now = (struct bird_point){ q->now.x + q->step.x, q->now.y + q->step.y };
+    }
+    q->body = m;
+    if (!s->main || !v->w || (q->n && q->seq[q->n - 1] == v->seq))
+        return;
+    if (q->n == BIRD_PATH)
+        for (q->n = 0; q->n < BIRD_PATH - 1; q->n++) {
+            q->seq[q->n] = q->seq[q->n + 1];
+            q->ms[q->n] = q->ms[q->n + 1];
+            q->at[q->n] = q->at[q->n + 1];
+        }
+    q->seq[q->n] = v->seq;
+    q->ms[q->n] = v->ms;
+    q->at[q->n++] = q->now;
+}
+
+/* What was seen of the bird in another picture goes to where it is in this one; `by`: its way in between. */
+static void bring(const struct bird *s, struct bird_hit *hit, int n, struct bird_point by)
+{
+    const struct bird_part *p = s->part + BIRD_BODY;
+    const struct bird_box then = { (p->x - .8 * p->w) / 384 - by.x, (p->y - .8 * p->h) / 256 - by.y, (p->x + .8 * p->w) / 384 - by.x, (p->y + .8 * p->h) / 256 - by.y };
+
+    for (int i = 0; i < n && s->main; i++)
+        if (has(then, mid(hit[i].b), 0))
+            hit[i].b = shifted(hit[i].b, by.x, by.y);
 }
 
 /* ---- the examiner ---- */
@@ -341,8 +425,8 @@ static struct bird_point way_of(const struct bird_net *net, uintptr_t mem, const
     return sum[2] > 0 && l > 0 ? (struct bird_point){ sum[0] / l, sum[1] / l } : (struct bird_point){ 0, 0 };
 }
 
-/* One look of the examiner: middle and width in shares of the picture.  Below 0: no answer. */
-static int examine(struct bird_work *t, const double *asked, struct bird_hit *hit)
+/* One look of the examiner: middle and width in shares of the picture; `seq`: the picture that it saw, a newer one than ours perhaps.  Below 0: no answer. */
+static int examine(struct bird_work *t, const double *asked, struct bird_hit *hit, uint32_t *seq)
 {
     const struct bird_net *net = &t->net;
     const uint32_t bytes = 3u * net->w * net->h;
@@ -363,6 +447,7 @@ static int examine(struct bird_work *t, const double *asked, struct bird_hit *hi
     }
     if (!z8_c2_hd_crop(st, x, y, w, h, net->w, net->h, (uint8_t *)(uintptr_t)(mem + bytes), &crop))
         return -1;
+    *seq = crop.tap_seq;
     widen(mem, bytes);
     flush(mem, 2u * bytes);
     if (!run(net, mem))
@@ -419,6 +504,7 @@ static int ready(struct bird_work *t)
     t->tried = bird_ms() | 1u;
     if (z8_c2_hd_open(st, Z8_C2_MODEL_BIRD, BIRD_SUBJECT, &mem) < 0)
         return 0;
+    (void)z8_fp_bird_get_picture_room(OWN_W * OWN_H);
     from = (const uint32_t *)(uintptr_t)(examiner()->bundle_arm_va + 0x200u);
     for (unsigned i = 0; i < sizeof t->net / 4u; i++)
         ((uint32_t *)&t->net)[i] = from[i];
@@ -436,40 +522,85 @@ static void give_back(void)
 
 /* ---- a turn ---- */
 
-static struct bird_box box_of(const struct bird_part *p)
+static struct bird_box box_of(const struct bird_shown *p)
 {
     return hit_of(0, 0, p->x / 384, p->y / 256, p->w / 384, p->h / 256).b;
 }
 
-/* What the focus and the display go by until the next turn. */
-static void tell(struct bird_memory *m, int k)
+#define FORESEE .5                      /* share of the speed by which the frame runs ahead: with all of it, it overshoots whenever the hand turns round */
+enum { KEEP = 10, LINGER = 12 };          /* turns for which a part stays that no look shows, and the frame of a proven bird that was just lost */
+
+/* What the display and the focus get.  Every part goes along with the bird; where two looks disagree a little about it, it moves over by and by, and where they disagree a lot, at once.  So neither the two networks nor a wing that beats make the frame twitch. */
+static void steady(struct bird_work *t, const struct bird *s, int k)
 {
-    const struct bird_work *t = &m->work;
+    const struct bird_part *p = s->part;
+    struct bird_shown *q = t->shown;
+
+    for (int i = 0; i < BIRD_PARTS; i++, p++, q++) {
+        if (s->main != t->shown_of)
+            q->on = 0;
+        q->x += t->path.step.x * 384;
+        q->y += t->path.step.y * 256;
+        if (p->on) {
+            const double x = p->x - q->x, y = p->y - q->y, way = q->on ? clip(hyp(x, y) / (.3 * max2(max2(q->w, q->h), 1)), .3, 1) : 1;
+            const double size = q->on && mag(ln(max2(p->w * p->h, 1) / max2(q->w * q->h, 1))) < 1 ? .3 : 1;
+
+            q->x += way * x;
+            q->y += way * y;
+            q->w += size * (p->w - q->w);
+            q->h += size * (p->h - q->h);
+            q->on = 1;
+            q->score = (int)p->score;
+            q->k = k;
+        } else if (i == BIRD_BODY || k - q->k > KEEP || mag(q->x - t->shown->x) > .6 * t->shown->w || mag(q->y - t->shown->y) > .6 * t->shown->h)
+            q->on = 0;
+    }
+    if (s->part[BIRD_EYE_L].on != s->part[BIRD_EYE_R].on)
+        t->shown[s->part[BIRD_EYE_L].on ? BIRD_EYE_R : BIRD_EYE_L].on = 0;
+    t->shown_of = s->main;
+}
+
+/* What the focus and the display go by until the next turn. */
+static void tell(struct bird_memory *m, int k, const struct view *v)
+{
+    struct bird_work *t = &m->work;
+    const struct bird_shown *p = t->shown;
     const volatile struct bird_lens_state *lens = &m->lens;
     struct bird *s = &m->rules;
-    const struct bird_part *p = s->part;
-    struct bird_target q = { .run = t->run, .beat = bird_ms(), .area = t->area, .k = k + 1 };
+    struct bird_target q = { .run = t->run, .beat = bird_ms(), .area = t->area, .k = k + 1, .ms = v->ms };
+    const struct bird_point way = speed_of(&t->path);
 
+    if (s->main) {
+        steady(t, s, k);
+        if (bird_proven(s))
+            t->sure = k;
+        if (hyp(way.x * 384, way.y * 256) * 100 > .05 * max2(p->w, p->h)) {          /* else it stands still */
+            q.vx = (int)(FORESEE * way.x * 384 * 65536);
+            q.vy = (int)(FORESEE * way.y * 256 * 65536);
+        }
+    }
     if (s->main && bird_in_area(s, box_of(p + (p[BIRD_HEAD].on && !bird_in_area(s, box_of(p + BIRD_BODY)) ? BIRD_HEAD : BIRD_BODY)))) {
         int eye = p[BIRD_EYE_L].on && (!p[BIRD_EYE_R].on || p[BIRD_EYE_L].score > p[BIRD_EYE_R].score) ? BIRD_EYE_L : BIRD_EYE_R;
 
         q.kind = BIRD_HELD;
-        q.id = s->main;
+        q.id = q.shown = s->main;
         q.sighted = bird_sighted(s, k + 1);
         q.body = box_of(p + BIRD_BODY);
         q.aim = box_of(p + (p[eye].on ? eye : p[BIRD_HEAD].on ? BIRD_HEAD : BIRD_BODY));
-        for (int i = 0; i < BIRD_PARTS; i++) {
-            q.part[i].on = p[i].on;
-            q.part[i].score = (int)p[i].score;
-            q.part[i].x = (int16_t)(p[i].x + .5);
-            q.part[i].y = (int16_t)(p[i].y + .5);
-            q.part[i].w = (int16_t)max2(p[i].w + .5, 1);
-            q.part[i].h = (int16_t)max2(p[i].h + .5, 1);
-        }
     } else if (!s->main && s->held && t->area == AREA_AUTO && bird_trial(s, k + 1, FPS, lens->run == t->run && lens->rest)) {
         q.kind = BIRD_TRIED;
         q.id = (int)s->out[0];
         q.body = q.aim = (struct bird_box){ s->out[1], s->out[2], s->out[3], s->out[4] };
+    }
+    if (!s->main && s->held && t->shown_of && t->sure >= 0 && k - t->sure <= LINGER)          /* a proven bird is mostly found again at once */
+        q.shown = t->shown_of;
+    for (int i = 0; i < BIRD_PARTS && q.shown; i++) {
+        q.part[i].on = p[i].on;
+        q.part[i].score = p[i].score;
+        q.part[i].x = (int16_t)(p[i].x + .5);
+        q.part[i].y = (int16_t)(p[i].y + .5);
+        q.part[i].w = (int16_t)max2(p[i].w + .5, 1);
+        q.part[i].h = (int16_t)max2(p[i].h + .5, 1);
     }
     bird_put(&m->target, &q, sizeof q);
 }
@@ -496,7 +627,8 @@ static void start(struct bird_memory *m, uint32_t area)
     t->number = m->looks.number;
     t->used = t->seq = 0;
     t->k = 0;
-    t->part.k = t->whole.k = -1;
+    BIRD_PICTURES->part.k = BIRD_PICTURES->whole.k = t->sure = -1;
+    t->path.of = t->path.n = t->shown_of = 0;
     bird_start(&m->rules, &t->net, area == AREA_AUTO ? BIRD_AUTO : area == AREA_WIDE_S || area == AREA_WIDE_L ? BIRD_WIDE : BIRD_3D, EVERY);
     bird_sight_start(&BIRD_PICTURES->sight);
 }
@@ -516,48 +648,89 @@ static int hits_of(const struct bird_looks *l, struct bird_hit *hit)
 }
 
 /* A turn with the look `l` of the finder, or, without one, a turn between two looks. */
-static void turn(struct bird_memory *m, const struct bird_looks *l, const struct view *v)
+static void turn(struct bird_memory *m, const struct bird_looks *l, struct view *v)
 {
     struct bird_work *t = &m->work;
     struct bird *s = &m->rules;
     struct bird_sight *g = &BIRD_PICTURES->sight;
     struct bird_hit hit[BIRD_HITS];
-    struct bird_point to = { 0, 0 };
+    struct bird_point to = { 0, 0 }, way = { 0, 0 }, now;
     const int k = t->k;
+    const uint32_t before = t->path.n ? t->path.ms[t->path.n - 1] : 0;
+    uint32_t seq;
     double fit;
-    int n, ask;
+    int n, ask, went_on = 0;
 
-    if (l && l->held != (uint32_t)s->held) {          /* AF-ON: what was found before the first press counts, nothing else does */
-        if (s->held || t->used) {
+    if (l && l->held != (uint32_t)s->held) {          /* AF-ON: a proven bird that is seen stays, whoever lets go or presses again.  Else what was found before the first press counts, nothing more */
+        if (!bird_stays(s) && (s->held || t->used)) {
             bird_again(s);
             t->run++;
-            t->part.k = t->whole.k = -1;
+            BIRD_PICTURES->part.k = BIRD_PICTURES->whole.k = t->sure = -1;
         }
         t->used = 1;
         s->held = (int)l->held;
     }
+    if (v->w && (l || s->obj >= 0))
+        keep_picture(v);
     if (s->held && s->main && bird_ask_glide(s, k)) {
-        fit = find_asked(&t->part, v, s->out, &to);
-        bird_glide(s, k, to, fit);
+        const struct bird_point at = { s->out[1], s->out[2] };
+
+        fit = find_asked(&BIRD_PICTURES->part, v, s->out, 0, &to);
+        went_on = bird_glide(s, k, to, fit);
+        way = (struct bird_point){ to.x - at.x, to.y - at.y };
     }
+    if (!went_on && t->path.of == s->main) {          /* it goes on as before */
+        const double ms = min2(v->ms - before, 120);
+
+        now = speed_of(&t->path);
+        way = (struct bird_point){ now.x * ms, now.y * ms };
+    }
+    now = (struct bird_point){ t->path.now.x + way.x, t->path.now.y + way.y };
     if (l) {
         const struct bird_view win = { l->x / 393216., l->y / 262144., l->scale / 1024. };
+        struct bird_point then, since = { now.x - t->gone.x, now.y - t->gone.y };
         struct bird_box track;
-        int moved = v->w && v->seq != t->seq && grey(v, g) && bird_picture(g);
+        int moved = v->y && v->seq != t->seq, tracked = went_on && s->obj >= 0, jerk = 0;
 
+        if (!tracked && t->path.of == s->main && follow(s, t, v, &since)) {          /* a jerk of the hand: too far for the part, not for the body.  Then the part is where the body has gone */
+            now = (struct bird_point){ t->gone.x + since.x, t->gone.y + since.y };
+            way = (struct bird_point){ now.x - t->path.now.x, now.y - t->path.now.y };
+            tracked = went_on = jerk = 1;
+            if (s->main && bird_ask_glide(s, k) && (int)s->out[0] == k - 1) {
+                fit = find_asked(&BIRD_PICTURES->part, v, s->out, &way, &to);
+                bird_glide(s, k, to, fit);
+            }
+        }
+        if (tracked)
+            track = shifted(s->pool[s->obj].b, since.x, since.y);
+        then = gone_by(&t->path, l->picture, v->seq, now);
+        if (moved) {
+            grey(v, g);
+            moved = bird_picture(g);
+        }
         n = hits_of(l, hit);
-        bird_step(s, moved ? g : 0, win, hit, n, follow(s, t, v, &track) ? &track : 0);
-        fit = bird_ask(s, k) ? find_asked(&t->part, v, s->out, &to) : 0;
+        if (t->path.of == s->main && (int32_t)(l->picture - v->seq) < 0)
+            bring(s, hit, n, (struct bird_point){ now.x - then.x, now.y - then.y });
+        bird_step(s, moved ? g : 0, win, hit, n, tracked ? &track : 0);
+        fit = bird_ask(s, k) ? find_asked(&BIRD_PICTURES->part, v, s->out, jerk && (int)s->out[0] == k - 1 ? &way : 0, &to) : 0;
         bird_parts(s, k, to, fit);
         ask = bird_aim(s, k);
     } else
         ask = bird_between(s, k);
-    if (ask && (n = examine(t, s->out, hit)) >= 0)
+    seq = v->seq;
+    if (ask && (n = examine(t, s->out, hit, &seq)) >= 0) {
+        if (seq != v->seq && t->path.of == s->main && t->path.n && v->seq != t->path.seq[t->path.n - 1]) {
+            const double part = -(double)(seq - v->seq) / (v->seq - t->path.seq[t->path.n - 1]);
+
+            bring(s, hit, n, (struct bird_point){ part * way.x, part * way.y });
+        }
         bird_answer(s, hit, n, k);
+    }
     if (l)
         ask_finder(m);
+    went(&t->path, s, v, went_on ? &way : 0);
     keep_patches(s, t, v, k);
-    tell(m, k);
+    tell(m, k, v);
     t->k = k + 1;
 }
 
@@ -568,7 +741,7 @@ uint32_t z8_bird_af_turn(void)
     const uint32_t now = bird_ms(), epoch = *(const volatile uint32_t *)Z8_NF_STANDBY_EPOCH_VA;
     struct bird_asked a = { .area = 0 };
     struct bird_looks l;
-    struct view v = { 0, 0, 0 };
+    struct view v = { 0, 0, 0, now, 0 };
     uint32_t took;
     int look, ours;
 
@@ -594,7 +767,8 @@ uint32_t z8_bird_af_turn(void)
         else
             t->area = 0;
         m->rules.main = 0;
-        tell(m, 0);
+        t->sure = -1;
+        tell(m, 0, &v);
         if (!ours)
             return REST;
         ask_finder(m);
@@ -606,7 +780,7 @@ uint32_t z8_bird_af_turn(void)
     look = t->k % EVERY == 0;
     if (look && (!bird_get(&l, &m->looks, sizeof l) || l.number == t->number))
         return WAIT;
-    if (!z8_fp_bird_snapshot_l0(&v.seq, &v.w, &v.h, 0, 0, 0))
+    if (!look_up(&v))
         v.w = 0;
     if (!look && v.seq == t->seq && now - t->done < 2 * TURN)
         return WAIT;          /* the same picture as in the last turn */

@@ -342,6 +342,7 @@ static int has_left(const struct bird *s, const struct bird_thing *q, const stru
 static int may_lock(struct bird *s, const struct bird_thing *q)
 {
     const struct bird_thing *o = held(s);
+    int left;
 
     if (sum(s, q, 0) + at_home(s, q) < YES)
         return 0;
@@ -349,7 +350,10 @@ static int may_lock(struct bird *s, const struct bird_thing *q)
         return 1;
     if (q - s->pool == s->old)
         return 0;          /* it comes back by its looks alone */
-    if (q->rates >= VIE_LOOKS && q->rate > (o->rates ? o->rate : 9) + (has_left(s, q, o) ? 0 : VIE_AHEAD))
+    left = has_left(s, q, o);
+    if (!left && o->yes >= SURE_LOOKS && o->miss < VIE_MISSES && q->rates < VIE_PROVEN)
+        return 0;
+    if (q->rates >= VIE_LOOKS && q->rate > (o->rates ? o->rate : 9) + (left ? 0 : VIE_AHEAD))
         return 1;
     return o->miss >= SWAP || sum(s, q, 1) > sum(s, o, 1) + EDGE;
 }
@@ -886,7 +890,7 @@ static void hold(struct bird *s, struct bird_hit *d, int n, struct bird_sight *g
     o = held(s);
     if (!o)
         return;
-    if (o->miss >= QUIET && o->dark >= 2) {          /* neither network has a word for it */
+    if (o->miss >= (proven && track ? QUIET_SEEN : QUIET) && o->dark >= 2) {          /* neither network has a word for it, and the image tracker has lost it too or has gone on alone for too long */
         if (o->yes >= SURE_LOOKS)
             lost_at(s, o->b);
         let_go(s, o);
@@ -1332,7 +1336,7 @@ int bird_ask_glide(struct bird *s, int k)
     return s->main && asked(s, s->j, middle_of(s->part + i), max2(p->w / 384, p->h / 256 / 1.5), s->v1, k - s->j);
 }
 
-void bird_glide(struct bird *s, int k, struct bird_point to, double fit)
+int bird_glide(struct bird *s, int k, struct bird_point to, double fit)
 {
     int i = first_part(s);
     struct bird_point p = middle_of(s->part + i);
@@ -1340,7 +1344,7 @@ void bird_glide(struct bird *s, int k, struct bird_point to, double fit)
     double x = to.x - p.x, y = to.y - p.y;
 
     if (fit < FIT)
-        return;
+        return 0;
     s->v1 = (struct bird_point){ x / (k - s->j), y / (k - s->j) };
     s->j = k;
     for (int j = 0; j < BIRD_PARTS; j++) {
@@ -1354,6 +1358,7 @@ void bird_glide(struct bird *s, int k, struct bird_point to, double fit)
         m->j = k;
         m->fit = fit;
     }
+    return 1;
 }
 
 /* ---- where the examiner looks ---- */
@@ -1876,6 +1881,15 @@ int bird_sighted(struct bird *s, int k)
     if (!o)
         return 0;
     return (o->miss && o->dark) | (k && ((k - 1) % s->every ? s->seen_of == o->serial && s->seen_k == k - 1 : !o->miss)) << 1;
+}
+
+int bird_proven(const struct bird *s) { return s->obj >= 0 && s->pool[s->obj].yes >= SURE_LOOKS; }
+
+int bird_stays(const struct bird *s)
+{
+    const struct bird_thing *o = s->pool + s->obj;
+
+    return bird_proven(s) && o->miss <= 1 && o->dark <= 1 && o->rate >= VIE_LOW && bird_in_area(s, o->b) && (s->area != BIRD_3D || has(o->b, s->point, .2));
 }
 
 /* ---- the start ---- */

@@ -74,7 +74,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40B11000..0x40B19000` | 32.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R6 area_af_tables` |
 | `0x40B19000..0x40B1B000` | 8.0 KiB | `modules/ai-af` (`auto_hd_dec`) | Auto HD 480 (`M1U480.BIN`) output decoder |
 | `0x40B1B000..0x40B20000` | 20.0 KiB | `modules/face-priority` (`face_ux_font`) | 20 px enrollment & grid glyph tables |
-| `0x40B20000..0x40B43000` | 140.0 KiB | `modules/bird-af` *(optional)* | Pictures of `bird-af` (motion, patch): zero in the image, asserted after linking |
+| `0x40B20000..0x40B43000` | 140.0 KiB | `modules/bird-af` *(optional)* | Pictures of `bird-af` (motion, patches): zero in the image, asserted after linking. Its copy of the live view (216 KiB) comes from the heap once |
 | `0x40B45000..0x40B48000` | 12.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R5 area_icons_wide` |
 | `0x40B49000..0x40B50000` | 28.0 KiB | `modules/face-priority` (`face_ux_p0`) | Full-screen 2×4 Avatar Grid, strict single-face gate, enrollment planner & UX bridge |
 | `0x40B50000..0x40B55000` | 20.0 KiB | `modules/c64-slots` (`c64_moved`) | Moved C64 slot tables & hooks (segment 1) |

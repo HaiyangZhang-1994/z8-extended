@@ -465,6 +465,7 @@ typedef struct z8_fp_worker_ctx {
     fp_p0_arb_bridge_t p0_br;
     uint64_t preview_next_xl_us;
     uint8_t was_video;
+    uint8_t *bird_picture;
 } z8_fp_worker_ctx_t;
 _Static_assert(offsetof(z8_fp_worker_ctx_t, model) == 64u, "fixed worker prefix");
 
@@ -8302,6 +8303,18 @@ __attribute__((section(".core2_hd"), noinline))
 uint8_t *z8_fp_bird_get_strip_scratch(void) {
     z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
     return ctx ? (uint8_t *)ctx->a1a_ws : (uint8_t *)0;
+}
+
+/* Room for a picture that a bird turn keeps for itself, from the heap: taken once, with `bytes` above 0, and then the same; 0: there is none. */
+__attribute__((section(".core2_hd"), noinline))
+uint8_t *z8_fp_bird_get_picture_room(uint32_t bytes) {
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
+    if (!ctx) return (uint8_t *)0;
+    if (!ctx->bird_picture && bytes) {
+        void *raw = w_heap_alloc(bytes + 64u);
+        if (raw) ctx->bird_picture = (uint8_t *)fp_to_cached_va(((uintptr_t)raw + 63u) & ~(uintptr_t)63u);
+    }
+    return ctx->bird_picture;
 }
 
 __attribute__((section(".core2_hd"), noinline))

@@ -12,6 +12,7 @@
  */
 #include "bird_link.h"
 #include "rules/bird_math.h"
+#include "z8_faceprio_abi.h"
 
 typedef uint64_t (*stock_call)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 #define STOCK(at) ((stock_call)(uintptr_t)(at))
@@ -24,15 +25,35 @@ static inline int in_dram(uintptr_t at) { return (at >= 0xA00000000u && at < 0xA
 
 /* ---- the hits of the finder ---- */
 
-enum { HITS_AT = 0x48, SLOT = 0x148, NUMBER = 0x140, HIT = 0x20, AF_ON = 0xFC, WINDOW = 0x2F0, OF_HITS = 0x310, SCORE = 990 };
+enum { PICTURE = 0x10, HITS_AT = 0x48, SLOT = 0x148, NUMBER = 0x140, HIT = 0x20, AF_ON = 0xFC, RESULT = 0x2D0, WINDOW = 0x2F0, OF_HITS = 0x310, SCORE = 990 };
+#define TAPPED (*(const volatile uint32_t *)(uintptr_t)(Z8_FACEPRIO_STATE_VA + offsetof(z8_faceprio_state_t, l0_tap)) & ~1u)          /* count of the live view: goes up by two with each picture */
 static const struct { uint8_t slot, name, cls; } NAMES[6] = { { 7, 6, 0 }, { 6, 7, 1 }, { 11, 8, 2 }, { 10, 9, 3 }, { 7, 10, 4 }, { 14, 11, 5 } };          /* where the firmware keeps the six classes of the network */
 static const uint8_t OF_PART[BIRD_PARTS] = { 0, 1, 3, 2 };          /* line of NAMES for body, head, right and left eye */
 
-/* Takes the hits of this look for the rules. */
+/* Which picture of the live view had this number. */
+static uint32_t picture_of(uint32_t number)
+{
+    const struct bird_seen *best = 0;
+
+    for (int i = 0; i < BIRD_SEEN; i++) {
+        const struct bird_seen *q = BIRD->seen + i;
+
+        if (q->picture && (int32_t)(number - q->number) >= 0 && number - q->number < 256u && (!best || (int32_t)(q->number - best->number) > 0))
+            best = q;
+    }
+    return best ? best->picture : TAPPED;
+}
+
+/* Takes the hits of this look for the rules.  The stock firmware comes by with every picture, twice for one look while AF runs: what lies there the second time is what `hand_on` has left. */
 static void take(uintptr_t in, uintptr_t hits)
 {
+    const uint32_t result = (uint32_t)word(in + RESULT);
     struct bird_looks l;
 
+    if (result && result == BIRD->looks.result)
+        return;
+    l.result = result;
+    l.picture = picture_of(result);
     l.number = BIRD->looks.number + 1u;
     l.held = *(const volatile uint8_t *)(in + AF_ON) != 0;
     l.x = wide(in + WINDOW);
@@ -54,11 +75,13 @@ static void take(uintptr_t in, uintptr_t hits)
 /* The track manager gets the one bird that the rules hold, and nothing else. */
 static void hand_on(uintptr_t hits, const struct bird_target *t)
 {
+    const uint32_t now = bird_ms();
+
     for (int i = 0; i < 6; i++)
         *(volatile int32_t *)(hits + NAMES[i].slot * SLOT + NUMBER) = 0;
-    for (int i = 0; i < BIRD_PARTS && t->kind == BIRD_HELD; i++) {
+    for (int i = 0; i < BIRD_PARTS && t->shown; i++) {
         uintptr_t s = hits + NAMES[OF_PART[i]].slot * SLOT;
-        const int32_t v[8] = { t->part[i].x, t->part[i].y, t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
+        const int32_t v[8] = { bird_now(t, t->part[i].x, t->vx, now, 384), bird_now(t, t->part[i].y, t->vy, now, 256), t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
 
         if (!t->part[i].on)
             continue;
@@ -73,6 +96,8 @@ uint64_t z8_bird_hits(uintptr_t in, uintptr_t b, REST)
     uintptr_t hits = (uintptr_t)wide(in + HITS_AT);
     struct bird_target t;
 
+    if (z8_bird_af_on())
+        BIRD->seen[BIRD->nseen++ % BIRD_SEEN] = (struct bird_seen){ (uint32_t)word(in + PICTURE), TAPPED };
     if (bird_runs() && in_dram(hits)) {
         if ((uintptr_t)wide(in + OF_HITS) == hits)
             take(in, hits);
@@ -135,6 +160,7 @@ uint64_t z8_bird_window(uintptr_t in, uintptr_t out, REST)
 enum { STATES = 0x19F0, ORDER = 0xB00, SPEED = 0xB08, PLACE = 0x1900, NEW_PRESS = 200 };
 #define STATE_AT 0xA037DBF50u
 #define IN_FOCUS (75 * 256)
+#define STILL (8 * 256)                 /* a step of the lens: it has arrived */
 #define BLIND 500                       /* ms without a distance after which the stock firmware goes on */
 #define ZOOMED 50                       /* the focal length has changed by a part of so many: what was measured before says nothing any more */
 #define FORGIVE 3000                    /* ms that the focus waits where it was when the bird is lost, and no longer than it was right */
@@ -174,12 +200,13 @@ static int32_t shift(uintptr_t camera, uintptr_t me)
     return (in_dram(table) ? half(table + 0x20) * word(me + 0x10) / 256 : 0) + word(camera + TRIM);
 }
 
-/* The distance that counts now, um x 256 on the scale of the rules; `zero`: where a distance of 0 lies on it. */
-static int distance(struct bird_lens_state *s, const struct bird_target *t, int32_t v, int32_t zero, double forecast)
+/* The distance that counts now, um x 256 on the scale of the rules; `zero`: where a distance of 0 lies on it; `now`: when the cells were read. */
+static int distance(struct bird_lens_state *s, const struct bird_target *t, int32_t v, int32_t zero, double forecast, uint32_t now)
 {
     const volatile int32_t *d = (const volatile int32_t *)(uintptr_t)wide(0xA037D9710);
     const volatile uint8_t *q = (const volatile uint8_t *)(uintptr_t)wide(0xA037D9718);
-    struct bird_box body = t->body, aim = t->aim;
+    const double x = bird_gone(t, t->vx, now) / 384., y = bird_gone(t, t->vy, now) / 256.;
+    struct bird_box body = shifted(t->body, x, y), aim = shifted(t->aim, x, y);
     unsigned char rank[CELLS];
     int cell[CELLS];
 
@@ -233,7 +260,7 @@ static void order(uintptr_t in, uintptr_t me)
     tried = t->kind == BIRD_TRIED ? t->id : 0;
     s->fresh |= tried && tried != s->tried;          /* another place: its distance counts at once */
     s->tried = tried;
-    d = distance(s, t, v, zero, forecast);
+    d = distance(s, t, v, zero, forecast, (uint32_t)now);
     if (s->fresh && d == BIRD_INVALID) {
         s->z = forecast;
         s->v *= .9;
@@ -242,10 +269,10 @@ static void order(uintptr_t in, uintptr_t me)
         if (s->fresh)
             bird_follow_start(q);
         s->fresh = 0;
-        bird_follow(q, now, lens, d, to);
+        bird_follow(q, now, forecast, d, to);          /* against the last order, not the lens: that is still on its way there, and to stop it where it was measured would turn it back */
         s->z = to[0];
         s->v = to[1];
-        still = to[0] == lens && to[1] == 0;
+        still = to[1] == 0 && mag(to[0] - lens) <= STILL;
     }
     s->t = now;
     if (t->kind == BIRD_HELD && d != BIRD_INVALID && mag((double)d - lens) <= IN_FOCUS) {

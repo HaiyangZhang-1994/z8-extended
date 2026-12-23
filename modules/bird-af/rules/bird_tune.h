@@ -43,6 +43,8 @@ static const double SMALLEST[6] = { 8, 8, 1, 1, 8, 8 };                      /* 
 #define VIE_LOW 1.5                     /* mean of the looks under which the held bird shares its looks */
 #define VIE_AHEAD .6                    /* mean by which a candidate has to be ahead */
 #define VIE_LOOKS 1
+#define VIE_PROVEN 3                    /* looks that it takes against a proven bird ... */
+#define VIE_MISSES 3                    /* ... that the finder has seen in one of its last looks: a small bird without detail rates low for a while, and a twig rates high for one look */
 #define HOME 1.5                        /* what a candidate gets where a proven bird was lost, for so many seconds */
 #define HOME_S 3
 #define BAN_S .5                        /* s for which a place that was turned down stays out */
@@ -51,6 +53,7 @@ static const double SMALLEST[6] = { 8, 8, 1, 1, 8, 8 };                      /* 
 #define SURE_SCORE 700.0
 #define LIVE 450.0                      /* score at which a look has seen something */
 #define QUIET 4                         /* misses after which a bird that the examiner does not see either is let go */
+#define QUIET_SEEN 10                   /* ... and the same for a proven one while the image tracker still sees it */
 #define BLIND_LOOKS 2
 
 /* The looks of the examiner */
@@ -172,6 +175,13 @@ static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its
 #define COAST .85                       /* ... and what each of the first COASTS leaves while the bird flies */
 #define COASTS 3
 #define FILTER_NOISE 16.0
-#define DEADBAND 8.0
+#define DEADBAND 8.0                    /* the lens stays where it is for less than this ... */
+#define DEADBAND_SHARE .4               /* ... or this share of the scatter ... */
+#define DEADBAND_MOST 30.0              /* ... up to this one */
+#define TREMOR_FIRST 20.0               /* scatter that whole readings share, which no number of cells takes away: on the camera 40 to 60 */
+#define TREMOR_MOST 100.0
+#define TREMOR_PACE .08
+#define TREMOR_MS 80.0                  /* readings further apart say nothing about it */
+#define THERE 2.0                       /* scatters within which the first reading leaves the lens alone */
 
 #endif

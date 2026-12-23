@@ -20,17 +20,18 @@ void z8_bird_af_set(int on) { ((volatile struct bird_memory *)BIRD)->off = !on; 
 int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
 {
     static const uint8_t at[BIRD_PARTS] = { offsetof(z8_af_subject_entry_t, head), offsetof(z8_af_subject_entry_t, face), offsetof(z8_af_subject_entry_t, eye_right), offsetof(z8_af_subject_entry_t, eye_left) };          /* an animal has its body where people have the head */
+    const uint32_t now = bird_ms();
     struct bird_target t;
     z8_af_subject_entry_t *e = pkt->entries;
 
     if (!bird_runs() || !bird_get(&t, &BIRD->target, sizeof t) || !t.area)
         return 0;
-    pkt->entry_count = t.kind == BIRD_HELD;
-    if (t.kind != BIRD_HELD)
+    pkt->entry_count = t.shown != 0;
+    if (!t.shown)
         return 1;
     for (unsigned i = 0; i < sizeof *e / 4u; i++)
         ((uint32_t *)e)[i] = 0;
-    e->group_id = t.id;
+    e->group_id = t.shown;
     e->subject_type = 1u;
     e->aux_code = 2u;
     e->eye_left.detect_status = e->eye_right.detect_status = e->face.detect_status = e->head.detect_status = e->body_alt.detect_status = e->body.detect_status = 8u;
@@ -40,8 +41,8 @@ int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
         if (!t.part[i].on)
             continue;
         p->detect_status = 1u;
-        p->cx = t.part[i].x;
-        p->cy = t.part[i].y;
+        p->cx = bird_now(&t, t.part[i].x, t.vx, now, 384);
+        p->cy = bird_now(&t, t.part[i].y, t.vy, now, 256);
         p->w = t.part[i].w;
         p->h = t.part[i].h;
         p->conf = t.part[i].score;

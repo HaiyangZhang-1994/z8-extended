@@ -315,20 +315,47 @@ static void begin(struct bird_focus *f, double d, double v, double noise)
     f->doubts = f->missed = 0;
 }
 
-/* Two filters over place and speed at once, one for a bird that stays and one for a bird that flies, weighed by how well each foretold the last readings.  A reading far from the forecast is held in doubt until enough agree with it, sooner towards the camera than away from it; one that flies on a line counts at once.
-   out: place for the lens, its speed per ms, both um x 256; hands back for how many ms a jump has been held in doubt, or -1. */
-int bird_follow(struct bird_focus *f, double ms, double lens, int dist, double *out)
+/* All cells of a picture err together too, by the light, the motion within the exposure, the shutter.  How much is told by how far a reading lies off the line through the two before it. */
+static void tremble(struct bird_focus *f, double ms, double d)
 {
-    double noise = max2(f->spread, f->noise < 30 ? FILTER_NOISE : 8), n = noise * noise, h = (ms - f->t) / 1000, d = dist / 256., x, v, y, most = 0, w[2];
+    double (*r)[2] = f->recent, a = ms - r[0][0], b = r[0][0] - r[1][0];
+
+    if (f->readings == 2 && a > 0 && b > 0 && a < TREMOR_MS && b < TREMOR_MS) {
+        double q = a / b, e = d - r[0][1] - q * (r[0][1] - r[1][1]);
+
+        e = min2(e * e / (1 + (1 + q) * (1 + q) + q * q), 9 * f->tremor);          /* a jump to another layer is none of it */
+        f->tremor = clip(f->tremor + TREMOR_PACE * (e - f->tremor), 4, TREMOR_MOST * TREMOR_MOST);
+    }
+    f->readings = imin(f->readings + 1, 2);
+    r[1][0] = r[0][0];
+    r[1][1] = r[0][1];
+    r[0][0] = ms;
+    r[0][1] = d;
+}
+
+/* Two filters over place and speed at once, one for a bird that stays and one for a bird that flies, weighed by how well each foretold the last readings.  A reading far from the forecast is held in doubt until enough agree with it, sooner towards the camera than away from it; one that flies on a line counts at once.
+   sent: where the last order leads the lens by now, um x 256.  out: place for the lens, its speed per ms, both um x 256; hands back for how many ms a jump has been held in doubt, or -1. */
+int bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *out)
+{
+    double noise, n, band, h = (ms - f->t) / 1000, d = dist / 256., x, v, y, most = 0, w[2];
     struct bird_filter *q = f->filter, old[2] = { q[0], q[1] };
     int ok = dist != BIRD_INVALID, held = -1;
 
+    if (ok)
+        tremble(f, ms, d);
+    noise = max2(max2(f->spread, f->noise < 30 ? FILTER_NOISE : 8), root(f->tremor));
+    n = noise * noise;
+    band = clip(DEADBAND_SHARE * noise, DEADBAND, DEADBAND_MOST);
     f->t = ms;
-    out[0] = ok ? dist : lens;
+    out[0] = ok ? dist : sent;
     out[1] = 0;
     if (!f->started) {
-        if (ok)
-            begin(f, d, 0, noise);
+        if (ok) {
+            int there = mag(d - sent / 256) < THERE * noise;          /* in focus as far as one reading can tell */
+
+            begin(f, there ? sent / 256 : d, 0, noise);
+            out[0] = there ? sent : dist;
+        }
         return -1;
     }
     for (int j = 0; j < 2; j++) {
@@ -406,8 +433,8 @@ int bird_follow(struct bird_focus *f, double ms, double lens, int dist, double *
         f->missed += !ok;
     }
     f->way += h * (q[0].w * q[0].v + q[1].w * q[1].v);
-    out[0] = lens;
-    if (mag(x + v * h - lens / 256) > DEADBAND) {
+    out[0] = sent;
+    if (mag(x + v * h - sent / 256) > band || mag(v) * .05 > band) {
         out[0] = x * 256;
         out[1] = v * 256 / 1000;
     }
@@ -418,4 +445,5 @@ void bird_focus_start(struct bird_focus *f)
 {
     clear(f, sizeof *f);
     f->noise = f->spread = NOISE_FIRST;
+    f->tremor = TREMOR_FIRST * TREMOR_FIRST;
 }

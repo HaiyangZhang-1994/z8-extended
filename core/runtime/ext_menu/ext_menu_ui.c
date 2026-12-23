@@ -271,13 +271,22 @@ static const ExtLabel4 k_fpd_delcfm  = LABEL4("Tap OK again to Delete!", "再按
 
 /* Keep the existing action IDs independent of display order.
  * Both drawing and activation use this table. Zero is Back. */
-static const uint8_t af_main_rows[] = {0, 1, 11, 2, 8, 4, 5, 12, 10};
+static const uint8_t af_main_rows[] = {0,
+#ifdef Z8_BIRD_AF /* the build has modules/bird-af */
+    13,
+#endif
+    1, 11, 2, 8, 4, 5, 12, 10};
 static const uint8_t af_more_rows[] = {0, 3, 6, 7, 9};
 static uint32_t af_row(uint32_t view, uint32_t row) {
     if (view == VIEW_AF_MORE)
         return row < sizeof(af_more_rows) ? af_more_rows[row] : 0;
     return row < sizeof(af_main_rows) ? af_main_rows[row] : 0;
 }
+/* Shown gray and left alone: the scene follows the subject, or birds go their own way. */
+static int af_gray(const ExtSnapshot *s, uint32_t row) {
+    return (row == 2u && s->af_follow_subject) || (s->af_birds && row >= 2u && row <= 8u);
+}
+static const ExtLabel4 k_af_bird = LABEL4("Enable Bird AF Boost (beta)", "开启鸟类对焦增强（beta）", "開啟鳥類對焦增強（beta）", "鳥 AF 強化を有効化 (beta)");
 static const ExtLabel4 k_af_more = LABEL4("Advanced AF >", "高级设置 >", "進階設定 >", "詳細設定 >");
 static const ExtLabel4 k_af_style = LABEL4("AF Style", "对焦风格", "對焦風格", "AF スタイル");
 /* Strategy and scene preset are orthogonal. */
@@ -1149,6 +1158,7 @@ static void format_row(const ExtUiCtx *u, const ExtSnapshot *s, uint32_t row, ui
         row = af_row(u->view, row);
         if (row == 10u) wb_cat_w(b, pick4(&k_af_more, lang));
         else if (row == 0u) wb_cat_w(b, pick4(&k_back_up, lang));
+        else if (row == 13u) wb_kv_lbl(b, &k_af_bird, s->af_bird_on ? &k_on : &k_off, lang);
         else if (row == 11u) wb_kv_lbl(b, &k_af_follow, s->af_follow_subject ? &k_on : &k_off, lang);
         else if (row == 1u) wb_kv_lbl(b, &k_af_master, s->af_master_on ? &k_on : &k_off, lang);
         else if (row == 2u) {
@@ -1243,7 +1253,7 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
 
     /* Do not dirty the native touch-scroll backing surface on unrelated AF counters.
      * Hash the actual localized rows and header, never struct padding. */
-    uint32_t h = snap.safe_bypass ^ (snap.bypass_reason << 4) ^ (snap.active_drive << 12);
+    uint32_t h = snap.safe_bypass ^ (snap.bypass_reason << 4) ^ (snap.active_drive << 12) ^ (snap.af_birds << 20);
     for (uint32_t i=0; i<cnt; ++i) {
         WBuf row;
         format_row(u,&snap,i,lang,&row);
@@ -1269,7 +1279,7 @@ static void render_view(ExtUiCtx *u, uint8_t *page, int relayout, int restore_ro
             void *node = ROM_FIND_WIDGET(EXT_ROW_BASE_ITEM + i, page + 0x18u);
             bind_wide_slot(node, i, lang, wb.buf);
             ROM_ITEM_GRAY(page, EXT_ROW_BASE_ITEM + i,
-                          u->view == VIEW_AF_OPT && af_row(u->view, i) == 2u && snap.af_follow_subject);
+                          (u->view == VIEW_AF_OPT || u->view == VIEW_AF_MORE) && af_gray(&snap, af_row(u->view, i)));
         }
         /* Focus after binding the actual text, including the native row cursor. */
         if ((u->view == VIEW_FACE_LIST || u->view == VIEW_PHOTO_SOURCE) && relayout && cnt > 1u) {
@@ -1744,6 +1754,7 @@ int ext_menu_activate(void *action_arg) {
     case VIEW_AF_OPT:
     case VIEW_AF_MORE:
         row = af_row(u->view, row);
+        if (af_gray(&s, row)) return 0;
         if (row == 10u) {
             u->view = VIEW_AF_MORE;
             render_view(u, u->page, 1, 0);
@@ -1751,11 +1762,12 @@ int ext_menu_activate(void *action_arg) {
         }
         if (row == 11u) {
             ext_cfg_follow_subject(!s.af_follow_subject);
+        } else if (row == 13u) {
+            ext_cfg_bird_af(!s.af_bird_on);
         } else if (row == 1u) {
             ext_cfg_apply_af_opt(s.af_master_on ? 0u : 1u, s.af_preset,
                                  s.af_pol_feat_mask, s.af_b1_feat_mask, s.af_wave2_on);
         } else if (row == 2u) {
-            if (s.af_follow_subject) return 0;
             uint32_t np = (s.af_preset + 1u) % Z8_AF_PRESET_COUNT;
             uint32_t pfm = s.af_pol_feat_mask, bfm = s.af_b1_feat_mask;
             uint8_t  w2  = (uint8_t)s.af_wave2_on;

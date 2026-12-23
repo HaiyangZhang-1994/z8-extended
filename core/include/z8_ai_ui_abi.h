@@ -386,6 +386,7 @@ _Static_assert(sizeof(ExtFacePrioCfg) == EXT_FACEPRIO_CFG_BYTES, "ExtFacePrioCfg
 #define EXT_AFOPT_CFG_MAGIC        0x3146415Au /* 'ZAF1' */
 #define EXT_AFOPT_CFG_VERSION      1u
 #define EXT_AFOPT_CFG_BYTES        64u
+#define EXT_AFOPT_BIRD_OFF         2u
 
 typedef struct ext_afopt_cfg {
     uint32_t magic;            /* +0x00: 'ZAF1' */
@@ -401,7 +402,7 @@ typedef struct ext_afopt_cfg {
     uint32_t b1_feat_mask;     /* +0x18: Hook B1 feature_mask */
     uint8_t  follow_subject;   /* +0x1C: legacy zero = manual */
     uint8_t  c2_hd_mode;       /* +0x1D: Z8_AF_C2_* (legacy zero = Off) */
-    uint8_t  retired_1e;       /* +0x1E: 0 or 1 on older cards, not used */
+    uint8_t  bird_af;          /* +0x1E: EXT_AFOPT_BIRD_OFF, else on (0; 1 on older cards) */
     uint8_t  reserved[33];     /* +0x1F..+0x3F: zero */
 } ExtAfOptCfg;
 

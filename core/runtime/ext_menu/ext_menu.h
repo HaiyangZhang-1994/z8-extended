@@ -291,6 +291,8 @@ typedef struct {
 
     /* Core 2 HD Sub-NPU Menu State */
     uint32_t af_c2_hd_mode;
+    uint32_t af_birds;            /* the subject is Birds: scene, style and stability do not apply */
+    uint32_t af_bird_on;
     uint32_t af_c2_submits;
 } ExtSnapshot;
 
@@ -313,6 +315,7 @@ void ext_cfg_apply_face_auto_learn(uint32_t auto_learn_on);
 void ext_cfg_apply_face_trigger_mode(uint32_t trigger_mode);
 void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
 void ext_cfg_follow_subject(uint32_t on);
+void ext_cfg_bird_af(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
 void ext_cfg_apply_af_c2(uint32_t c2_hd_mode);

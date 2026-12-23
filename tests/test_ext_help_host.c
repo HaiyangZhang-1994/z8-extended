@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
+#define Z8_BIRD_AF
 #include "ext_menu_ui.c"
 
 int sq_native_lookup_text(int32_t lang, uint32_t id, const uint16_t **text, uint32_t *bytes) {
@@ -26,9 +27,10 @@ int main(void) {
             }
         }
     }
-    assert(help_for_row(VIEW_AF_OPT, 2, 0, 0) == &help_labels[H_follow]);
-    assert(help_for_row(VIEW_AF_OPT, 3, 0, 0) == &help_labels[H_scene]);
-    assert(help_for_row(VIEW_AF_OPT, 4, 0, 0) == &help_labels[H_style]);
+    assert(help_for_row(VIEW_AF_OPT, 1, 0, 0) == &help_labels[H_bird]);
+    assert(help_for_row(VIEW_AF_OPT, 3, 0, 0) == &help_labels[H_follow]);
+    assert(help_for_row(VIEW_AF_OPT, 4, 0, 0) == &help_labels[H_scene]);
+    assert(help_for_row(VIEW_AF_OPT, 5, 0, 0) == &help_labels[H_style]);
     assert(help_for_row(VIEW_AF_MORE, 1, 0, 0) == &help_labels[H_lock]);
     for (unsigned l = 0; l < 4; ++l) {
         for (unsigned id = 0x1f54; id <= 0x1f5a; ++id) {
@@ -41,6 +43,20 @@ int main(void) {
         }
         for (unsigned j = 0; j < H_COUNT; ++j)
             assert(used[j] && *pick4(&help_labels[j], langs[l]));
+    }
+    /* Gray: the scene with linking on; scene, style, stability and the eye row for birds */
+    for (unsigned birds = 0; birds < 2; ++birds) {
+        for (unsigned link = 0; link < 2; ++link) {
+            unsigned main_gray = 0, more_gray = 0;
+            snap.af_birds = birds;
+            snap.af_follow_subject = link;
+            for (unsigned i = 0; i < view_row_count(VIEW_AF_OPT, &snap); ++i)
+                main_gray |= (unsigned)af_gray(&snap, af_row(VIEW_AF_OPT, i)) << i;
+            for (unsigned i = 0; i < view_row_count(VIEW_AF_MORE, &snap); ++i)
+                more_gray |= (unsigned)af_gray(&snap, af_row(VIEW_AF_MORE, i)) << i;
+            assert(main_gray == (birds ? 0xf0u : link ? 0x10u : 0u));
+            assert(more_gray == (birds ? 0xeu : 0u));
+        }
     }
     return 0;
 }

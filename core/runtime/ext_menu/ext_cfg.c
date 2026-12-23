@@ -40,6 +40,7 @@
 #include "z8_face_geom_v2.h"
 #include "z8_allinone_probe.h"
 #include "af_follow.h"
+#include "z8_bird_af.h"
 _Static_assert(Z8_POL_V2_FEAT_ALL == 255u && Z8_B1_FEAT_ALL == 31u, "update AF packing");
 #if defined(__aarch64__)
 #define ENROLL_WIRE_SECTION __attribute__((section(".enroll_ux.wire"), noinline))
@@ -1402,6 +1403,7 @@ static void af_load_card(ExtCfgCtx *ctx, char drv) {
 }
 
 static void af_update(ExtCfgCtx *ctx) {
+    z8_bird_af_set(ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF);
     uint64_t req = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
     if (!req) return;
     uint32_t mode = af_mode();
@@ -2407,6 +2409,8 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     }
 
     ExtCfgCtx *af = cfg_ctx_get(0);
+    out->af_birds = af_mode() == 5u;
+    out->af_bird_on = !af || af->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
         uint32_t v = af_resolve(request, af_mode());
@@ -2724,6 +2728,13 @@ void ext_cfg_follow_subject(uint32_t on) {
     uint32_t manual = (uint32_t)__atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
     if (!manual) return;
     __atomic_store_n(&ctx->af_request, (manual & ~AF_LINK) | (on ? AF_LINK : 0u), __ATOMIC_RELEASE);
+    ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
+}
+
+void ext_cfg_bird_af(uint32_t on) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx) return;
+    ctx->af_cfg.bird_af = on ? 0u : EXT_AFOPT_BIRD_OFF;
     ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 

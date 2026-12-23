@@ -64,9 +64,9 @@ static void test_afopt_cfg_compat_and_crc(void) {
     ext_af_cfg_default(&cfg);
     assert(sizeof(cfg) == 64u);
     assert(offsetof(ExtAfOptCfg, c2_hd_mode) == 0x1Du);
-    assert(offsetof(ExtAfOptCfg, retired_1e) == 0x1Eu);
+    assert(offsetof(ExtAfOptCfg, bird_af) == 0x1Eu);
     assert(cfg.c2_hd_mode == Z8_AF_C2_AUTO);
-    assert(cfg.retired_1e == 0u);
+    assert(cfg.bird_af == 0u);
     assert(ext_af_cfg_valid(&cfg) == 1);
 
     /* Legacy AFOPT0.CFG (all reserved bytes 0) must remain 100% valid */
@@ -77,7 +77,7 @@ static void test_afopt_cfg_compat_and_crc(void) {
     ext_af_cfg_finalize(&legacy, 9u);
     assert(ext_af_cfg_valid(&legacy) == 1);
     assert(legacy.c2_hd_mode == Z8_AF_C2_OFF);
-    assert(legacy.retired_1e == 0u);
+    assert(legacy.bird_af == 0u);
 
     /* Every c2_hd_mode is covered by the CRC32 */
     for (uint8_t cm = 0u; cm < Z8_AF_C2_COUNT; ++cm) {
@@ -91,15 +91,26 @@ static void test_afopt_cfg_compat_and_crc(void) {
         assert(ext_af_cfg_valid(&cfg) == 1);
     }
 
-    /* A card written with a retired row still reads: the mode runs as Off, the byte is cleared on save */
+    /* A card written with a retired row still reads: the mode runs as Off, the byte of the old bird row as On */
     assert(z8_af_c2_mode(Z8_AF_C2_RETIRED) == Z8_AF_C2_OFF);
     assert(z8_af_c2_mode(Z8_AF_C2_AUTO) == Z8_AF_C2_AUTO);
-    cfg.retired_1e = 1u;
+    cfg.bird_af = 1u;
     cfg.crc32 = 0u;
     cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
     assert(ext_af_cfg_valid(&cfg) == 1);
     ext_af_cfg_finalize(&cfg, 40u);
-    assert(cfg.retired_1e == 0u && ext_af_cfg_valid(&cfg) == 1);
+    assert(cfg.bird_af == 0u && ext_af_cfg_valid(&cfg) == 1);
+
+    /* Bird AF switched off is kept; anything above fails */
+    cfg.bird_af = EXT_AFOPT_BIRD_OFF;
+    ext_af_cfg_finalize(&cfg, 41u);
+    assert(cfg.bird_af == EXT_AFOPT_BIRD_OFF && ext_af_cfg_valid(&cfg) == 1);
+    cfg.bird_af = EXT_AFOPT_BIRD_OFF + 1u;
+    cfg.crc32 = 0u;
+    cfg.crc32 = ext_crc32_ieee((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    assert(ext_af_cfg_valid(&cfg) == 0);
+    ext_af_cfg_finalize(&cfg, 42u);
+    assert(cfg.bird_af == 0u && ext_af_cfg_valid(&cfg) == 1);
 
     /* Out-of-range values must fail validation and clamp on finalize */
     cfg.c2_hd_mode = Z8_AF_C2_COUNT;

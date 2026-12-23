@@ -196,6 +196,9 @@ int z8_xm6_c2_probe_run_once_if_armed(void);
  */
 int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va);
 
+/* Right before each Slot 29 request of the stock firmware: Core 2 starts anew. */
+void z8_xm6_c2_on_core2_start(void);
+
 int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t reg_dsp_va,
     uint32_t in_dsp_va,

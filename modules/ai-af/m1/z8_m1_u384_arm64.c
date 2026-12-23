@@ -2579,6 +2579,16 @@ void pb_m1_on_submit(void *req_ptr) {
     m1_sync_summary_word(st, ext);
 }
 
+/* Core 2 is about to start (z8_xm6_c2_on_core2_start): the runtime of Slot 36 has to be initialised again too. */
+void z8_m1_on_core2_start(void) {
+    Z8M1U384ArmState *st = m1_get_state_raw();
+
+    if (st && __atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) == Z8_M1_ARM_MAGIC &&
+        __atomic_load_n(&st->version, __ATOMIC_ACQUIRE) == Z8_M1_ARM_VERSION) {
+        st->rt_inited = 0u;
+    }
+}
+
 uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr) {
     (void)cb_code;
     if (!req_ptr) return 0u;

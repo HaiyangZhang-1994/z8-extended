@@ -24,6 +24,9 @@
 #include "z8_ai_hub_abi.h"
 #include "z8_ai_async_loader.h"
 
+void z8_xm6_c2_on_core2_start(void);          /* z8_xm6_c2_probe.c */
+void z8_m1_on_core2_start(void);              /* z8_m1_u384_arm64.c */
+
 /* ============================================================================
  * 1. Scalar Freestanding Helpers (Zero Libc, Zero LL/SC, Strict-Align Safe)
  * ============================================================================ */
@@ -717,6 +720,8 @@ finish:
 void z8_route_b_pre_slot29_hook(void *slot29_req, uint32_t slot29_req_len) {
 #if defined(__aarch64__) && !defined(Z8_AI_HUB_HOST_TEST)
     volatile Z8RouteBState *rb = (volatile Z8RouteBState *)(uintptr_t)Z8_ROUTEB_STATE_VA;
+    z8_xm6_c2_on_core2_start();
+    z8_m1_on_core2_start();
     z8_route_b_run_with_ops(slot29_req, slot29_req_len, rb, (const z8_route_b_ops_t *)0);
 #else
     (void)slot29_req;

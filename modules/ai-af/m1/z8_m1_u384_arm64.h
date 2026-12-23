@@ -421,6 +421,7 @@ void pb_m1_mirror_sibling(uint32_t is_ani_primary, void *sibling_ctx, uint8_t *d
 
 /* Active 30 Hz progression entry points (called by CPU1 30 Hz worker loop in z8_faceprio_worker.c) */
 uint64_t z8_m1_slot29_arm_va(uint64_t p);
+void z8_m1_on_core2_start(void);
 void z8_m1_slot29_to_arm(uint64_t s29_in);
 int z8_m1_u384_active_is_armed(void);
 int z8_m1_u384_active_tick(uint32_t *out_sleep_ms);

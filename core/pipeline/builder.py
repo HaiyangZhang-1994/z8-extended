@@ -936,7 +936,7 @@ def run_build(
     crop_dir = REPO_ROOT / 'modules/portrait-video/crop-fix'
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
-        crop_payload = assemble_flat(live_clang, crop_dir / 'crop_fix.S', 0x4019FF40, [], tdp)
+        crop_payload = assemble_flat(live_clang, crop_dir / 'crop_fix.S', 0x4019FF40, ['--defsym=fw_crop_resume=0x40cf7d0c'], tdp)
         assert len(crop_payload) <= 128 and not any(img[0x4019FF40 - BASE:0x4019FFC0 - BASE])
         assert img[0x40CF7D08 - BASE:0x40CF7D0C - BASE] == bytes.fromhex('692a0079')
         img[0x4019FF40 - BASE:0x4019FF40 - BASE + len(crop_payload)] = crop_payload

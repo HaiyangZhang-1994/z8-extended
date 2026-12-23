@@ -691,6 +691,15 @@ echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm
   -o "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 
+echo "Host ASan+UBSan: Display Layer 0 WYSIWYG Preview 26-suite provider (layer0_provider.c)"
+"$CC" "${ASAN_FLAGS[@]}" -O2 -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/layer0" \
+  "$ROOT/core/layer0/test_layer0_host.c" \
+  "$ROOT/core/layer0/layer0_provider.c" \
+  "$ROOT/core/layer0/photo_workspace.c" \
+  -o "$TMPDIR_TESTS/test_layer0_host"
+"$TMPDIR_TESTS/test_layer0_host"
+
 echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed anchor (test_bird_af_host.c)"
 "$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
   -I"$ROOT/core/include" \
@@ -700,4 +709,4 @@ echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed 
   -o "$TMPDIR_TESTS/test_bird_af_host"
 "$TMPDIR_TESTS/test_bird_af_host"
 
-echo "ALL HOST C11 ASAN+UBSAN+TSAN TESTS PASSED!"
+echo "ALL 23 HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME) PASSED!"

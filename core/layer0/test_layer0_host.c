@@ -181,8 +181,10 @@ typedef struct {
     uint32_t live_push_last_lut_gen;
     uint8_t  live_push_last_hdf_level;
 
-    /* Mid-copy corruption test */
+    /* Mid-copy corruption & row-432 pool_unlock boundary test hooks */
     uint8_t *corrupt_after_copy_ptr;
+    uint32_t pool_unlock_calls;
+    void   (*on_pool_unlock)(uint32_t unlock_idx);
 
     /* V71.7-r17 Power-off sync orchestration & heartbeat idle telemetry */
     uint32_t hb_idle_mask;
@@ -986,6 +988,10 @@ void v71r7_host_pool_unlock(void)
 {
     assert(g_env.pool_lock_depth > 0U);
     --g_env.pool_lock_depth;
+    ++g_env.pool_unlock_calls;
+    if (g_env.on_pool_unlock) {
+        g_env.on_pool_unlock(g_env.pool_unlock_calls);
+    }
 }
 
 int v71r7_host_pool_owns_source(uintptr_t y, uintptr_t *rec_io,
@@ -7273,6 +7279,298 @@ static void test_suite25_r28_photo_active_evf_yield_and_lut_keep(void)
     printf("  PASS (25a EVF photo_active=1 -> 30fps sync+yield+SMP=0, evf_pace_30=0, instant 60fps recovery; 25b 400ms blackout disp_stock_pass=0)\n");
 }
 
+extern void v71r7_host_test_get_lcd_120_state(uint8_t *lcd_src_120hz_out, uint8_t *lcd_120_on_60_out);
+
+/* ============================================================================
+ * Suite 26: V71.7-r29 Full-Frame Cross-Chunk DMA Tear / Ring-Wrap Guard (lag=1)
+ *           & Rear LCD 120 Hz ISP -> 60 Hz VSync Cadence Lock
+ *   26a: Default source_lag=1 cross-chunk row-432 split & active ISP DMA sweep:
+ *        (i)   Silent ISP overwrite at row=432 l0_pool_unlock() (Chunk 0 = Y=60,
+ *              Chunk 1 = Y=180 where raw==dst==180 previously passed spot check!)
+ *              -> 100% caught & dropped (0 split upper/lower frames, 0 LBUF push);
+ *        (ii)  Top-down ISP DMA mid-sweep overwriting rows 0..240 AFTER Chunk 0
+ *              copied them -> caught by final-chunk 16-Y + 8-UV post_raw==pre_raw;
+ *        (iii) 3-buffer Pool 0 active-DMA wrap (head - gen == 2 at row=432 unlock
+ *              before source->y is re-enqueued) AND 4-buffer forward ring wrap ->
+ *              aborted cleanly via lag0_recycled_skips, followed by clean recovery!
+ *   26b: Rear LCD (1024x682, grain=3 + LUT) under 120 Hz ISP (8.33 ms) on 60 Hz
+ *        LCD VSync (16.67 ms): locks to 1 grade/VSync, hold_60hz prevents < 13 ms
+ *        mid-VSync double-substitutions, prefer_latest drops stale 2-bank backlog,
+ *        and returning to 60 Hz ISP clears lcd_src_120hz back to 0 cleanly!
+ * ============================================================================ */
+static uint8_t *g_s26_buf[4];
+static int      g_s26_mode = 0;
+static uint64_t g_s26_stamp = 26000U;
+
+static void s26_enqueue_lcd(uint8_t *buf)
+{
+    _Alignas(8) uint8_t pkt[0x40];
+    uint64_t rect = 0U;
+    build_enqueue_packet(pkt, &rect, 1024U, 682U, 0U,
+                         (uintptr_t)buf, (uintptr_t)(buf + 0x12C000U));
+    assert(v71r7_layer0_enqueue_hook(0U, pkt, &rect, &g_s26_stamp,
+                                     (void *)v71r7_host_stock_complete_cb()) == 1U);
+    ++g_s26_stamp;
+}
+
+static void s26_on_pool_unlock(uint32_t unlock_idx)
+{
+    if (unlock_idx != 1U) {
+        return; /* Act right at the row=432 unlock between Chunk 0 (0..431) and Chunk 1 (432..681)! */
+    }
+    if (g_s26_mode == 1) {
+        /* (i) Silent full-buffer ISP overwrite between Chunk 0 and Chunk 1:
+         *     Chunk 1 will copy Y=180 so raw[432..681]==dst[432..681]==180, while dst[0..431]==60! */
+        fill_source_frame(g_s26_buf[0], 1024U, 682U, 180U, 200U);
+    } else if (g_s26_mode == 2) {
+        /* (ii) Top-down ISP DMA mid-sweep overwriting rows 0..240 AFTER Chunk 0 already copied them,
+         *      while rows 432..681 and UV remain untouched at Y=70 / UV=110! */
+        memset(g_s26_buf[1], 210U, 1024U * 240U);
+    } else if (g_s26_mode == 3) {
+        /* (iii-a) 3-buffer Pool 0 [buf0, buf1, buf2]: worker is copying buf0 (gen = head - 1);
+         *         buf2 completes mid-copy (head - gen becomes 2 == period - 1), meaning ISP
+         *         hardware DMA has rotated back onto buf0 even before any pixel row changes! */
+        s26_enqueue_lcd(g_s26_buf[2]);
+    } else if (g_s26_mode == 4) {
+        /* (iii-b) 4-buffer Pool 0 forward wrap: buf2, buf3, AND buf0 all enqueue mid-copy! */
+        s26_enqueue_lcd(g_s26_buf[2]);
+        s26_enqueue_lcd(g_s26_buf[3]);
+        fill_source_frame(g_s26_buf[0], 1024U, 682U, 222U, 190U);
+        s26_enqueue_lcd(g_s26_buf[0]);
+    }
+}
+
+static void test_suite26_r29_fullframe_tear_guard_and_lcd_120hz_lock(void)
+{
+    printf("[Suite 26] V71.7-r29 Full-frame row-432 tear/DMA guard (lag=1) & LCD 120Hz->60Hz lock...\n");
+    env_reset();
+    env_set_route_lcd();
+    assert(v71r7_layer0_init() == 0);
+    const Layer0Metrics *m = v71r7_layer0_metrics_ptr();
+    assert(atomic_load(&m->source_lag) == 1U); /* Default source_lag == 1! */
+
+    uint8_t *tee_y = alloc_aligned_512(1024U * 682U);
+    uint8_t *tee_uv = alloc_aligned_512(1024U * 341U);
+    g_env.live_push_enable = 1;
+    g_env.live_push_dst_y = tee_y;
+    g_env.live_push_dst_uv = tee_uv;
+
+    /* Match real-camera diagnostic profile: Zf Grain=3 (+ HDF=1 so Live tee is active too) */
+    MockFilmSim fs;
+    memset(&fs, 0, sizeof(fs));
+    fs.state = (V71r7WysiwygState){
+        .active = 1U, .hdf_level = 1U, .zf_intensity = 3U, .xm6_mode = 1U, .cfg_version = 1U
+    };
+    V71r7WysiwygOps wops = {
+        .ctx = &fs,
+        .query_state = mock_fs_query_state,
+        .is_still_capturing = mock_fs_is_still_capturing,
+        .apply_hdf_nv12 = mock_fs_apply_hdf,
+        .apply_grain_nv12 = mock_fs_apply_grain,
+        .apply_grain_and_tee_nv12 = mock_fs_apply_grain_and_tee,
+    };
+    assert(v71r7_layer0_set_wysiwyg_ops(&wops) == 0);
+    assert(step_bounded(1U) == V71R7_L0_OK);
+
+    for (int i = 0; i < 4; ++i) {
+        g_s26_buf[i] = alloc_aligned_512(0x1C2000U);
+    }
+    _Alignas(8) uint8_t lcd_desc[0x140];
+    build_display_desc(lcd_desc, 1024U, 682U, 0, 0xA05000000ULL, 0xA0512C000ULL);
+
+    /* Present clean baseline Frame A (buf3, Y=40 -> HDF: 35 -> Grain ^3: 32) */
+    fill_source_frame(g_s26_buf[3], 1024U, 682U, 40U, 100U);
+    fill_source_frame(g_s26_buf[0], 1024U, 682U, 60U, 110U);
+    env_advance_ms(17U);
+    v71r7_layer0_vsync_hook(0U);
+    s26_enqueue_lcd(g_s26_buf[3]);
+    env_advance_ms(17U);
+    v71r7_layer0_vsync_hook(0U);
+    s26_enqueue_lcd(g_s26_buf[0]); /* head=2, lag=1 -> grades gen=1 (buf3, Y=40) */
+    assert(step_bounded(1U) == V71R7_L0_OK);
+    assert(atomic_load(&m->grades) == 1U);
+    assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+    uint64_t clean_bank_raw = g_env.stock_display_seen_y;
+    const uint8_t *clean_y = (const uint8_t *)v71r7_host_ws_to_cpu((uintptr_t)clean_bank_raw);
+    assert(clean_y[0] == clean_y[681U * 1024U]); /* Top & bottom rows 100% uniform! */
+
+    /* 26a(i): Mid-copy row=432 split under default source_lag=1!
+     *         Enqueue buf1 so worker copies gen=2 (buf0, Y=60). At row=432 unlock, ISP overwrites
+     *         buf0 with Y=180! MUST reject torn frame (0 grades, 0 Live push, holds clean Frame A)! */
+    fill_source_frame(g_s26_buf[1], 1024U, 682U, 70U, 110U);
+    env_advance_ms(17U);
+    v71r7_layer0_vsync_hook(0U);
+    s26_enqueue_lcd(g_s26_buf[1]); /* head=3, lag=1 -> tries gen=2 (buf0) */
+    uint32_t grd0 = atomic_load(&m->grades);
+    uint32_t lp0 = g_env.live_push_commit_ok;
+    uint32_t td0 = 0U, rs0 = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, &td0, &rs0, NULL, NULL);
+    g_env.pool_unlock_calls = 0U;
+    g_s26_mode = 1;
+    g_env.on_pool_unlock = s26_on_pool_unlock;
+    assert(step_bounded(1U) == V71R7_L0_OK);
+    g_env.on_pool_unlock = NULL;
+    g_s26_mode = 0;
+
+    uint32_t td1 = 0U, rs1 = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, &td1, &rs1, NULL, NULL);
+    assert(atomic_load(&m->grades) == grd0);           /* Torn upper/lower frame NEVER published! */
+    assert(g_env.live_push_commit_ok == lp0);          /* Torn frame NEVER committed to Live LBUF! */
+    assert(td1 == td0 + 1U);                           /* Recorded in lag0_tear_drops! */
+    assert(atomic_load(&m->mismatch_y) >= 1U);
+    assert(atomic_load(&m->source_lag) == 1U);         /* Preserved source_lag == 1! */
+    assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+    assert(g_env.stock_display_seen_y == clean_bank_raw); /* Smoothly held previous clean frame! */
+
+    /* 26a(ii): Top-down ISP DMA mid-sweep overwriting rows 0..240 of buf1 AFTER Chunk 0 copied it */
+    fill_source_frame(g_s26_buf[2], 1024U, 682U, 80U, 115U);
+    env_advance_ms(17U);
+    v71r7_layer0_vsync_hook(0U);
+    s26_enqueue_lcd(g_s26_buf[2]); /* head=4, lag=1 -> tries gen=3 (buf1, Y=70) */
+    g_env.pool_unlock_calls = 0U;
+    g_s26_mode = 2;
+    g_env.on_pool_unlock = s26_on_pool_unlock;
+    assert(step_bounded(1U) == V71R7_L0_OK);
+    g_env.on_pool_unlock = NULL;
+    g_s26_mode = 0;
+
+    uint32_t td2 = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, &td2, NULL, NULL, NULL);
+    assert(atomic_load(&m->grades) == grd0);           /* DMA-swept jelly frame NEVER published! */
+    assert(td2 == td1 + 1U);
+
+    /* 26a(iii): Establish 3-buffer Pool 0 history [buf0, buf1, buf2, buf0, buf1], then trigger
+     *           active-DMA ring-period wrap (buf2 arrives at row=432 unlock -> head - gen == 2 == 3 - 1)
+     *           BEFORE buf0 pixels are even touched! Worker aborts buf0 (recycled_skips++) and
+     *           on next step cleanly grades fresh buf1 (Y=90) with 100% top-to-bottom uniformity! */
+    fill_source_frame(g_s26_buf[0], 1024U, 682U, 84U, 120U);
+    fill_source_frame(g_s26_buf[1], 1024U, 682U, 90U, 120U);
+    fill_source_frame(g_s26_buf[2], 1024U, 682U, 96U, 120U);
+    env_advance_ms(17U);
+    s26_enqueue_lcd(g_s26_buf[0]); /* gen=5: buf0 (prior buf0 was gen=2 -> period d = 3!) */
+    env_advance_ms(17U);
+    s26_enqueue_lcd(g_s26_buf[1]); /* gen=6: buf1 -> worker picks gen=5 (buf0, period=3) */
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, &rs0, NULL, NULL);
+    g_env.pool_unlock_calls = 0U;
+    g_s26_mode = 3; /* Enqueues buf2 (gen=7) at row=432 unlock -> head-gen=2 >= 3-1! */
+    g_env.on_pool_unlock = s26_on_pool_unlock;
+    assert(step_bounded(1U) == V71R7_L0_OK); /* Aborts gen=5 on active DMA wrap + sleeps 1 ms */
+    g_env.on_pool_unlock = NULL;
+    g_s26_mode = 0;
+
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, &rs1, NULL, NULL);
+    assert(rs1 >= rs0 + 1U);                 /* Active-DMA 3-buffer wrap caught before pixel tear! */
+    assert(atomic_load(&m->grades) == grd0); /* Wrapped buf0 not published! */
+
+    /* Next step immediately grades fresh clean gen=6 (buf1, Y=90) and presents uniform top/bottom! */
+    assert(step_bounded(1U) == V71R7_L0_OK);
+    assert(atomic_load(&m->grades) == grd0 + 1U);
+    v71r7_layer0_vsync_hook(0U);
+    assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+    const uint8_t *rec_y = (const uint8_t *)v71r7_host_ws_to_cpu((uintptr_t)g_env.stock_display_seen_y);
+    assert(rec_y[0] == rec_y[300U * 1024U] && rec_y[0] == rec_y[681U * 1024U]);
+
+    /* Also verify 4-buffer forward ring wrap (mode 4) increments recycled_skips and drops cleanly */
+    env_advance_ms(17U);
+    s26_enqueue_lcd(g_s26_buf[0]);
+    env_advance_ms(17U);
+    s26_enqueue_lcd(g_s26_buf[1]); /* Worker picks buf0; mode 4 wraps buf2->buf3->buf0 at row=432! */
+    uint32_t grd_pre4 = atomic_load(&m->grades);
+    uint32_t rs_pre4 = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, &rs_pre4, NULL, NULL);
+    g_env.pool_unlock_calls = 0U;
+    g_s26_mode = 4;
+    g_env.on_pool_unlock = s26_on_pool_unlock;
+    assert(step_bounded(1U) == V71R7_L0_OK);
+    g_env.on_pool_unlock = NULL;
+    g_s26_mode = 0;
+    uint32_t rs_post4 = 0U;
+    v71r7_host_test_get_r11_state(NULL, NULL, NULL, NULL, NULL, &rs_post4, NULL, NULL);
+    assert(rs_post4 >= rs_pre4 + 1U);
+    assert(atomic_load(&m->grades) == grd_pre4);
+
+    /* 26b: Rear LCD (1024x682) 120 Hz ISP (8.33 ms) -> 60 Hz LCD VSync (16.67 ms) cadence lock! */
+    g_env.live_push_enable = 0;
+    for (int i = 0; i < 6; ++i) {
+        env_advance_us(16667U);
+        v71r7_layer0_vsync_hook(0U);
+        fill_source_frame(g_s26_buf[i & 3], 1024U, 682U, (uint8_t)(40 + i), 128U);
+        s26_enqueue_lcd(g_s26_buf[i & 3]);
+        assert(step_bounded(1U) == V71R7_L0_OK);
+        assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+    }
+    uint8_t lcd120 = 99U, lcd_lock = 99U;
+    v71r7_host_test_get_lcd_120_state(&lcd120, &lcd_lock);
+    assert(lcd120 == 0U && lcd_lock == 0U);
+
+    /* Boost Rear LCD ISP + display_hook to 120 Hz (8.333 ms) across 60 60Hz LCD VSyncs (1.0 s):
+     *   - 120 ISP enqueues + 120 display_hook(0U) calls;
+     *   - Worker must pace to ~1 grade per 60 Hz VSync (~60..63 grades, NOT 120!);
+     *   - hold_60hz must prevent ANY mid-VSync 8.33 ms double-substitution (min interframe >= 16 ms)! */
+    uint32_t lcd_grd0 = atomic_load(&m->grades);
+    uint32_t lcd_sub0 = atomic_load(&m->lcd_substituted);
+    uint32_t lcd_kept0 = atomic_load(&m->disp_kept_current);
+    uint32_t min_lcd_if_ms = 999U;
+
+    for (int v = 0; v < 60; ++v) {
+        /* Start of 60 Hz LCD VSync: VSync ticks + 120 Hz ISP frame 2v */
+        env_advance_us(8333U);
+        v71r7_layer0_vsync_hook(0U);
+        fill_source_frame(g_s26_buf[(2 * v) & 3], 1024U, 682U, (uint8_t)(50 + (v & 63)), 128U);
+        s26_enqueue_lcd(g_s26_buf[(2 * v) & 3]);
+        assert(step_bounded(1U) == V71R7_L0_OK);
+        uint32_t s_pre = atomic_load(&m->lcd_substituted);
+        assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+        if (v >= 3 && atomic_load(&m->lcd_substituted) > s_pre) {
+            uint32_t if_ms = atomic_load(&m->last_interframe_ms);
+            if (if_ms > 0U && if_ms < min_lcd_if_ms) {
+                min_lcd_if_ms = if_ms;
+            }
+        }
+
+        /* Mid-VSync (+8.334 ms, SAME 60 Hz LCD vsync_seq!): 120 Hz ISP frame 2v+1 */
+        env_advance_us(8334U);
+        fill_source_frame(g_s26_buf[(2 * v + 1) & 3], 1024U, 682U, (uint8_t)(51 + (v & 63)), 128U);
+        s26_enqueue_lcd(g_s26_buf[(2 * v + 1) & 3]);
+        assert(step_bounded(2U) == V71R7_L0_OK);
+        s_pre = atomic_load(&m->lcd_substituted);
+        assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+        if (v >= 3) {
+            assert(atomic_load(&m->lcd_substituted) == s_pre); /* ZERO 8.33 ms mid-VSync swaps! */
+        }
+    }
+
+    uint32_t d_lcd_grd = atomic_load(&m->grades) - lcd_grd0;
+    uint32_t d_lcd_sub = atomic_load(&m->lcd_substituted) - lcd_sub0;
+    uint32_t d_lcd_kept = atomic_load(&m->disp_kept_current) - lcd_kept0;
+    v71r7_host_test_get_lcd_120_state(&lcd120, &lcd_lock);
+    assert(lcd120 == 1U && lcd_lock == 1U);
+    assert(d_lcd_grd >= 58U && d_lcd_grd <= 64U); /* Locked ~60 fps (halved redundant 120fps CPU load!) */
+    assert(d_lcd_sub >= 58U && d_lcd_sub <= 64U);
+    assert(d_lcd_kept >= 56U);                    /* Mid-VSync calls cleanly held current bank! */
+    assert(min_lcd_if_ms >= 16U);                 /* Strictly >= 16 ms VSync-locked cadence! */
+
+    /* Return to calm 60 Hz LCD ISP (4+ slow frames) -> clears lcd_src_120hz back to 0! */
+    for (int i = 0; i < 5; ++i) {
+        env_advance_us(16667U);
+        v71r7_layer0_vsync_hook(0U);
+        s26_enqueue_lcd(g_s26_buf[i & 3]);
+        assert(step_bounded(1U) == V71R7_L0_OK);
+        assert(v71r7_layer0_display_hook(0U, lcd_desc) == 1U);
+    }
+    v71r7_host_test_get_lcd_120_state(&lcd120, &lcd_lock);
+    assert(lcd120 == 0U && lcd_lock == 0U);
+
+    for (int i = 0; i < 4; ++i) {
+        free(g_s26_buf[i]);
+        g_s26_buf[i] = NULL;
+    }
+    free(tee_y);
+    free(tee_uv);
+    printf("  PASS (26a lag=1 row-432 tear+DMA sweep+3/4-buf wrap 0 torn/0 LBUF leak; 26b LCD 120Hz->60Hz d_grd=%u d_sub=%u min_if=%ums)\n",
+           d_lcd_grd, d_lcd_sub, min_lcd_if_ms);
+}
+
 int main(void)
 {
     test_suite1_dormant_and_early_boot();
@@ -7300,8 +7598,9 @@ int main(void)
     test_suite23_r24_evf_120hz_isp_on_60hz_vsync();
     test_suite24_r25_evf_halfpress_af_3dlut_overlap_and_60hz_lock();
     test_suite25_r28_photo_active_evf_yield_and_lut_keep();
+    test_suite26_r29_fullframe_tear_guard_and_lcd_120hz_lock();
 
     env_reset(); /* Final clean teardown for LeakSanitizer */
-    printf("\nALL 25 V71.7-r28 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
+    printf("\nALL 26 V71.7-r29 LAYER 0 HOST SUITES PASSED (0 errors, 0 leaks)!\n");
     return 0;
 }

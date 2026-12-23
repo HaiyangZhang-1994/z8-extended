@@ -68,6 +68,8 @@ typedef struct {
     uint32_t c64_photo_val;
     uint8_t  af_in_focus_val;
     uint32_t keymgr_w0;
+    uint32_t stby_words[8];
+    int      dcf_burst_active_val;
 
     int      fail_photo_alloc;
     uint32_t alloc_calls;
@@ -138,6 +140,12 @@ static void mock_keymgr(void *ctx, uint32_t w[11]) {
     P2Env *e = (P2Env *)ctx;
     memset(w, 0, 44u);
     w[0] = __atomic_load_n(&e->keymgr_w0, __ATOMIC_ACQUIRE);
+}
+
+static int mock_dcf_burst_active(void *ctx, uint64_t now_us, uint32_t quiet_ms) {
+    P2Env *e = (P2Env *)ctx;
+    (void)now_us; (void)quiet_ms;
+    return __atomic_load_n(&e->dcf_burst_active_val, __ATOMIC_ACQUIRE);
 }
 
 static uint32_t mock_mkdir(void *ctx, const char *path) { (void)ctx; (void)path; return 0u; }
@@ -279,7 +287,9 @@ static void p2_init(P2Env *e) {
     e->ops.card_remove       = mock_remove;
     e->ops.card_rename       = mock_rename;
     e->ops.read_keymgr       = mock_keymgr;
+    e->ops.dcf_burst_active  = mock_dcf_burst_active;
     e->ops.anchor            = &e->anchor;
+    e->ops.stby_words        = e->stby_words;
     e->ops.nf_ctrl           = &e->nf_ctrl;
     e->ops.hub               = &e->hub;
     e->ops.afb1              = &e->afb1;
@@ -691,7 +701,7 @@ static void test_multiformat_dualcard_and_burst_pairing(void) {
     assert(e->anchor.e1_unpaired_opens == 0u);
     assert(e->anchor.mrk_shots_total == 10u);
 
-    /* Verify quiet-window gate blocks flush while S1/S2 held, HDA1 busy, or <300 ms */
+    /* Verify quiet-window gate blocks flush while S1/S2 held, HDA1 busy, or <1500 ms */
     e->keymgr_w0 = UINT32_C(0x80000000); /* S1 held */
     assert(z8_diag_photo_flush_now('A', UINT64_C(5000000)) == 0u);
     e->keymgr_w0 = UINT32_C(0x40000000); /* S2 held */
@@ -701,11 +711,16 @@ static void test_multiformat_dualcard_and_burst_pairing(void) {
     assert(z8_diag_photo_flush_now('A', UINT64_C(5000000)) == 0u);
     *(uint32_t *)(void *)(e->hda1 + 0x28u) = 0u;
     assert(z8_diag_photo_flush_now('A', UINT64_C(3500000)) == 0u); /* only 140 ms since last open */
+    assert(z8_diag_photo_flush_now('A', UINT64_C(4360000)) == 0u); /* 1000 ms < 1500 ms SD-stall quiet window */
 
-    /* Quiet window satisfied at t=5.0 s -> flush all 10 shots in two ticks (max 8/tick) */
-    uint32_t fl1 = z8_diag_photo_flush_now('A', UINT64_C(5000000));
-    uint32_t fl2 = z8_diag_photo_flush_now('A', UINT64_C(5050000));
-    assert(fl1 + fl2 == 10u);
+    /* Quiet window satisfied at t=5.0 s -> flush all 10 shots (max 2/tick -> 5 ticks) */
+    uint32_t fl_tot = 0u;
+    for (uint32_t k = 0u; k < 5u; ++k) {
+        uint32_t fl = z8_diag_photo_flush_now('A', UINT64_C(5000000) + (uint64_t)k * 50000ULL);
+        assert(fl == 2u);
+        fl_tot += fl;
+    }
+    assert(fl_tot == 10u);
     assert(e->anchor.mrk_flushed_total == 10u);
 
     /* Validate SHOT_IDX.CSV exact 40-column header & every row */
@@ -838,7 +853,8 @@ static void test_rotation_and_overflow_loss(void) {
         z8_diag_on_photo_file_open_ex(2000u + rot, pbuf, (uint32_t)strlen(pbuf), ts + 10000ULL);
         /* Fast-forward shots_file_off near 1 MiB after first shot so each shot triggers rotation! */
         if (rot > 0u) e->anchor.shots_file_off = Z8_DIAG_SHOTS_FILE_MAX_BYTES - 128u;
-        assert(z8_diag_photo_flush_now('A', ts + 1000000ULL) == 1u);
+        assert(z8_diag_photo_flush_now('A', ts + 1600000ULL) == 1u);
+        ts += 2000000ULL;
         assert(e->anchor.shots_active_slot == (rot & 3u));
         assert(e->anchor.shots_file_gen == rot + 1u);
 
@@ -966,10 +982,10 @@ static void test_concurrent_tsan_stress(void) {
     pthread_join(t_l4, NULL);
     pthread_join(t_sh, NULL);
 
-    /* Final drain in quiet window */
+    /* Final drain in quiet window (max 2 shots/tick -> 20+ ticks for 40 shots) */
     uint64_t end_ts = UINT64_C(20000000);
     __atomic_store_n(&e->now_us, end_ts, __ATOMIC_RELEASE);
-    for (uint32_t k = 0u; k < 10u; ++k) z8_diag_worker_tick('A', end_ts + (uint64_t)k * 250000ULL);
+    for (uint32_t k = 0u; k < 25u; ++k) z8_diag_worker_tick('A', end_ts + (uint64_t)k * 250000ULL);
 
     assert(e->anchor.trk_merged_total >= 1u);
     assert(e->anchor.mrk_shots_total == 40u);
@@ -1033,8 +1049,9 @@ static void test_d4_silicon_regressions(void) {
     assert(e->anchor.e1_unpaired_opens == 0u);
     assert(e->anchor.e1_paired_files == 6u);
 
-    uint32_t fl = z8_diag_photo_flush_now('A', UINT64_C(4000000));
-    assert(fl == 3u);
+    uint32_t fl1 = z8_diag_photo_flush_now('A', UINT64_C(4500000));
+    uint32_t fl2 = z8_diag_photo_flush_now('A', UINT64_C(4550000));
+    assert(fl1 == 2u && fl2 == 1u);
     assert(e->anchor.mrk_flushed_total == 3u);
 
     VfsFile *csv = vfs_find(e, "A:\\FWEXT\\DIAG\\SHOT_IDX.CSV");
@@ -1068,6 +1085,76 @@ static void test_d4_silicon_regressions(void) {
     printf("[PASS] test_d4_silicon_regressions (BUG-D3-1 Slot-B bit-29 + reverse split + BUG-D3-2 fs_active==0 zeroing)\n");
 }
 
+/* ============================================================================
+ * Test 8: 20 fps Dual-Card NEF Burst DCF Quiesce & 60s Warn Auto-Flush Gate
+ * ============================================================================ */
+static void test_burst_dcf_quiesce_and_warn_gate(void) {
+    P2Env *e = calloc(1, sizeof(P2Env));
+    assert(e != NULL);
+    p2_init(e);
+    e->c64_photo_val = 5u;
+    z8_diag_on_boot_card_ready('A', e->now_us);
+
+    for (uint32_t i = 1u; i <= 10u; ++i) {
+        uint64_t ts = UINT64_C(2000000) + (uint64_t)i * 33333ULL;
+        push_aft1(e, i, ts, 192, 128, -1, -1, 0u, 1u, 1u);
+    }
+    z8_diag_photo_merge_now(UINT64_C(2400000));
+
+    /* Simulate 3 dual-card NEF shots opening at t=2.50..2.60 s */
+    for (uint32_t s = 0u; s < 3u; ++s) {
+        uint64_t t0 = UINT64_C(2500000) + (uint64_t)s * 50000ULL;
+        e->now_us = t0;
+        z8_diag_on_photo_press();
+        z8_diag_on_photo_resize(0u, 0u, NULL, 0, 0);
+        char pA[48], pB[48];
+        snprintf(pA, sizeof(pA), "A:\\DCIM\\100NCZ_8\\CR7_%04u.NEF", 5200u + s);
+        snprintf(pB, sizeof(pB), "B:\\DCIM\\100NCZ_8\\CR7_%04u.NEF", 5200u + s);
+        z8_diag_on_photo_file_open_ex(0x03708100u + s * 2u, pA, (uint32_t)strlen(pA), t0 + 5000ULL);
+        z8_diag_on_photo_file_open_ex(0x23708100u + s * 2u, pB, (uint32_t)strlen(pB), t0 + 10000ULL);
+    }
+
+    /* Trigger a WARN so warn_dirty=1 at t=2.61 s (would auto-flush at t>=62.61 s) */
+    e->now_us = UINT64_C(2610000);
+    z8_diag_warn(Z8_DIAG_EV_WARN, 1u, 0x22u, 0u, 0u);
+    assert(e->anchor.warn_dirty == 1u);
+
+    /* 1) Mid-burst 800 ms SD-card stall gap (real DIAG_(3) showed 536-767 ms gaps) -> MUST stay blocked */
+    assert(z8_diag_photo_flush_now('A', UINT64_C(3410000)) == 0u);
+
+    /* 2) Finalize/close activity at t=3.80 s resets the 1500 ms quiet timer -> blocked at t=4.90 s */
+    e->now_us = UINT64_C(3800000);
+    z8_diag_on_photo_dcf_activity();
+    assert(z8_diag_photo_flush_now('A', UINT64_C(4900000)) == 0u);
+
+    /* 3) Standby quiesce flag blocks flush even past 1500 ms */
+    e->stby_words[0] = 1u;
+    assert(z8_diag_photo_flush_now('A', UINT64_C(6000000)) == 0u);
+    e->stby_words[0] = 0u;
+
+    /* 4) Active DCF burst descriptor open at t=70 s (>60 s after warn) MUST block BOTH PHRP and warn_dirty ERR_0.BIN! */
+    e->dcf_burst_active_val = 1;
+    e->now_us = UINT64_C(70000000);
+    z8_diag_worker_tick('A', UINT64_C(70000000));
+    assert(e->anchor.warn_dirty == 1u);
+    assert(e->anchor.mrk_flushed_total == 0u);
+    assert(vfs_find(e, "A:\\FWEXT\\DIAG\\ERR_0.BIN") == NULL);
+    assert(vfs_find(e, "A:\\FWEXT\\DIAG\\SHOTS_00.BIN") == NULL);
+
+    /* 5) Burst finishes & card settles -> warn_dirty flushes ERR_0.BIN and PHRP drains <=2 shots/tick */
+    e->dcf_burst_active_val = 0;
+    z8_diag_worker_tick('A', UINT64_C(70500000));
+    assert(e->anchor.warn_dirty == 0u);
+    assert(vfs_find(e, "A:\\FWEXT\\DIAG\\ERR_0.BIN") != NULL);
+    assert(e->anchor.mrk_flushed_total == 2u); /* capped at 2 shots/tick */
+    z8_diag_worker_tick('A', UINT64_C(70750000));
+    assert(e->anchor.mrk_flushed_total == 3u);
+
+    p2_free(e);
+    free(e);
+    printf("[PASS] test_burst_dcf_quiesce_and_warn_gate (1500ms quiet + DCF activity + standby + 60s warn gate + 2/tick)\n");
+}
+
 int main(void) {
     test_heap_toggle_and_snap_coexistence();
     test_95min_wrap_and_saturation();
@@ -1076,6 +1163,7 @@ int main(void) {
     test_rotation_and_overflow_loss();
     test_concurrent_tsan_stress();
     test_d4_silicon_regressions();
+    test_burst_dcf_quiesce_and_warn_gate();
     printf("ALL 04.71.d4 PHASE 2 PHOTO-AF REPLAY HOST TESTS PASSED!\n");
     return 0;
 }

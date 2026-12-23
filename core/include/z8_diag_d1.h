@@ -1397,6 +1397,7 @@ static inline void     z8_diag_on_photo_file_open_ex(uint32_t file_id, const cha
                                                      uint32_t path_len, uint64_t now_us) {
     (void)file_id; (void)path; (void)path_len; (void)now_us;
 }
+static inline void     z8_diag_on_photo_dcf_activity(void) {}
 static inline void     z8_diag_on_photo_mp02_attached(uint32_t file_id, const char *path) {
     (void)file_id; (void)path;
 }
@@ -1522,6 +1523,7 @@ void     z8_diag_on_photo_mp02_attached(uint32_t file_id, const char *path);
 void     z8_diag_on_photo_file_open(const void *file);
 void     z8_diag_on_photo_file_open_ex(uint32_t file_id, const char *path,
                                        uint32_t path_len, uint64_t now_us);
+void     z8_diag_on_photo_dcf_activity(void);
 uint32_t z8_diag_photo_merge_now(uint64_t now_us);
 uint32_t z8_diag_photo_flush_now(char active_drv, uint64_t now_us);
 
@@ -1621,6 +1623,8 @@ typedef struct z8_diag_host_ops {
     void     *b1l4_telem;        /* z8_b1_l4_sync_telem_t* (16 B)        */
     void     *osb1;              /* z8_osd_bias_state_t* (64 B 'OSB1')   */
     void     *pln1;              /* z8_b1_plane_stab_t* (64 B 'PLN1')    */
+    /* Optional Phase 2 host-test DCF burst-active hook (mirrors bare-metal live_dcf_burst_active) */
+    int      (*dcf_burst_active)(void *ctx, uint64_t now_us, uint32_t quiet_ms);
 } Z8DiagHostOps;
 
 void z8_diag_set_host_ops(const Z8DiagHostOps *ops);

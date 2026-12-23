@@ -1401,7 +1401,8 @@ static void test_post_save_heal_and_1hz_poll_stalls(void) {
     z8_diag_worker_tick('A', 15100000ULL);
     assert(e->anchor.err_dumps_total == dumps_before_stall + 1u);
 
-    /* 10 s idle warning dump triggers at t=25s (15s + 10s), NOT at t=24s */
+    /* 10 s idle warning dump triggers at t=25s (15s + 10s), NOT at t=24s,
+     * and stays deferred while LivePhoto writer_active == 1! */
     z8_diag_warn(Z8_DIAG_EV_WARN, 1u, 11u, 22u, 33u);
     assert(e->anchor.warn_dirty == 1u);
     uint32_t dumps_before = e->anchor.err_dumps_total;
@@ -1409,6 +1410,10 @@ static void test_post_save_heal_and_1hz_poll_stalls(void) {
     z8_diag_worker_tick('A', 24900000ULL);
     assert(e->anchor.err_dumps_total == dumps_before);
     e->now_us = 25200000ULL;
+    z8_diag_worker_tick('A', 25200000ULL);
+    assert(e->anchor.err_dumps_total == dumps_before); /* deferred while writer_active == 1 */
+    uint32_t zero = 0u;
+    memcpy(e->live_rt + 1784u, &zero, 4u); /* writer_active = 0 (card idle) */
     z8_diag_worker_tick('A', 25200000ULL);
     assert(e->anchor.err_dumps_total == dumps_before + 1u);
 

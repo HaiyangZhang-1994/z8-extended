@@ -2608,10 +2608,10 @@ static FP_P0_REID_HOOK_SEC uint64_t fp_call_ss_cb_sanitized(
                     masked[n_masked].cat  = ecats[k];
                     masked[n_masked].slot = esls[k];
                     n_masked++;
+                    /* ONLY transiently unlink during 0x04160009 (AF + OSD) and restore immediately!
+                     * NEVER mutate ep->expired_flag or ep->last_hit_ts (corrupts native KLT tracker!). */
+                    grp->part_slot[ecats[k]] = -1;
                 }
-                /* ONLY transiently unlink during 0x04160009 (AF + OSD) and restore immediately!
-                 * NEVER mutate ep->expired_flag or ep->last_hit_ts (corrupts native KLT tracker!). */
-                grp->part_slot[ecats[k]] = -1;
             }
         }
         if (any_rejected) {
@@ -3443,6 +3443,9 @@ void z8_faceprio_layer0_tap_c(uint32_t route, const void *pkt) {
     }
 
     /* Read Layer 0 enqueue pkt fields strictly aligned (layer0_provider.c:1161-1168) */
+    if (((uintptr_t)pkt & 7u) != 0u) {
+        return;
+    }
     const uint8_t  *b = (const uint8_t *)pkt;
     uint8_t fmt = b[0];
     if (fmt != 1u) { /* 1 = NV12 */
@@ -3510,7 +3513,7 @@ void z8_faceprio_layer0_tap_sync_c(uint32_t route, const void *pkt,
 
     uint32_t cv_fid = st->last_frame_id;
     uintptr_t db_va = *(const volatile uintptr_t *)(uintptr_t)Z8_DRAM_SUBJECT_DB_PTR;
-    const z8_subject_db_t *db = (db_va >= 0x0A00000000ULL && (db_va & 7ULL) == 0ULL)
+    const z8_subject_db_t *db = (db_va >= 0x0A00000000ULL && db_va < 0x0A40000000ULL && (db_va & 7ULL) == 0ULL)
         ? (const z8_subject_db_t *)db_va : (const z8_subject_db_t *)0;
     int has_cv = 0;
     if (db) {

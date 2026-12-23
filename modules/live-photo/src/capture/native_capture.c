@@ -185,7 +185,7 @@ void la_native_observe_flip(struct la_capture *c,struct live_stream *s,uint64_t 
  struct live_runtime *r=(struct live_runtime *)((uint8_t *)c-offsetof(struct live_runtime,capture));
  struct live_flip_obs *obs=&r->flip_obs;
  /* Consume completed Pool 0 NV12 frames directly from 0x40E9A540's lock-free V71r7Pool0Tap
-  * ('P0TP' @ 0xA11640080): ZERO calls to 0x40C269CC, ZERO *(u32*)0x1543101C = 1 MMIO pokes
+  * ('P0TP' @ 0xA11640300): ZERO calls to 0x40C269CC, ZERO *(u32*)0x1543101C = 1 MMIO pokes
   * into live C0 DMA hardware, and ZERO 1000 us pending-flip MMIO polling storms! */
  const V71r7Pool0Tap *tap=v71r7_pool0_tap();
  if(__atomic_load_n(&tap->magic,__ATOMIC_ACQUIRE)!=V71R7_POOL0_TAP_MAGIC)return;

@@ -229,6 +229,7 @@ static const Z8_DIAG_RODATA DiagStrPool k_sp = {
 
 #ifndef Z8_DIAG_HOST_TEST
 extern void     *live_ui_engine_get(void);
+extern int       live_dcf_burst_active(uint64_t now_us_in, uint32_t quiet_ms);
 extern void      live_ui_diag_read_usb_stby(uint32_t *usb_out, uint32_t *stby_out);
 extern void      ext_cfg_diag_fill_ecfg(Z8DiagTlvEcfg *out);
 extern void      z8_allinone_ensure_face_models_queued(char drive_letter);
@@ -438,6 +439,7 @@ static inline uint32_t diag_seq64_to_32(uint64_t seq) {
 /* Forward declarations of Phase 2 helpers (defined in z8_diag_d2_photo.inc) */
 static Z8_DIAG_SEC_P2_M Z8_DIAG_NOINLINE void diag_p2_disarm_owned(volatile Z8DiagAnchor *anc);
 static Z8_DIAG_SEC_P2_H Z8_DIAG_NOINLINE void diag_p2_sync_rings(volatile Z8DiagAnchor *anc);
+static Z8_DIAG_SEC_P2_Q Z8_DIAG_NOINLINE int  diag_p2_is_quiet(const volatile Z8DiagAnchor *anc, uint64_t now_us);
 static Z8_DIAG_SEC_P2_G void                  diag_p2_worker_step(volatile Z8DiagAnchor *anc, char active_drv, uint64_t now_us);
 
 Z8_DIAG_SEC_HOT void z8_diag_init_early(void) {
@@ -1754,7 +1756,9 @@ Z8_DIAG_SEC_POLL void z8_diag_worker_tick(char active_drv, uint64_t now_us) {
 
     if (!hok || !en) return;
 
-    if (RD_A32(&anc->warn_dirty) && diag_elapsed(now_us, RD_A64(&anc->last_warn_ts_us), Z8_DIAG_WARN_IDLE_FLUSH_US)) {
+    if (RD_A32(&anc->warn_dirty) &&
+        diag_elapsed(now_us, RD_A64(&anc->last_warn_ts_us), Z8_DIAG_WARN_IDLE_FLUSH_US) &&
+        diag_p2_is_quiet(anc, now_us)) {
         WR32(&anc->warn_dirty, 0u);
         (void)diag_flush_err_pkg_to_card(anc, active_drv, Z8_DIAG_TRIG_WARN, now_us);
     }

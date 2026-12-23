@@ -34,7 +34,8 @@
 #define OFF_HDA_DEFER_DEPTH       0x0E0u
 
 #define DIAG_P2_MERGE_INTERVAL_US UINT64_C(200000)
-#define DIAG_P2_QUIET_MS_US       UINT64_C(300000)
+#define DIAG_P2_QUIET_MS_US       UINT64_C(1500000)
+#define DIAG_P2_QUIET_MS          1500u
 #define DIAG_P2_MAX_CHUNK_FRAMES  ((Z8_DIAG_IO_BUF_BYTES - (uint32_t)sizeof(Z8DiagShotChunkHdr)) / (uint32_t)sizeof(Z8DiagTrkFrame))
 
 typedef struct {
@@ -640,6 +641,12 @@ Z8_DIAG_SEC_P2_E void z8_diag_on_photo_file_open_ex(uint32_t file_id, const char
     diag_mrk_unlock(anc);
 }
 
+Z8_DIAG_SEC_P2_L void z8_diag_on_photo_dcf_activity(void) {
+    volatile Z8DiagAnchor *anc = diag_anc_ok();
+    if (!anc || diag_is_bypass(1) || !__atomic_load_n(&anc->diag_enabled, __ATOMIC_ACQUIRE)) return;
+    WR64(&anc->last_shutter_act_us, diag_now_us());
+}
+
 Z8_DIAG_SEC_P2_J void z8_diag_on_photo_file_open(const void *file) {
     if (!file) return;
     const uint8_t *p = (const uint8_t *)file;
@@ -940,11 +947,19 @@ Z8_DIAG_SEC_P2_A Z8_DIAG_NOINLINE uint32_t z8_diag_photo_merge_now(uint64_t now_
  * ============================================================================ */
 
 static Z8_DIAG_SEC_P2_Q Z8_DIAG_NOINLINE int diag_p2_is_quiet(const volatile Z8DiagAnchor *anc, uint64_t now_us) {
+    if (diag_blk_u32(BLK_STBY, 0u) != 0u) return 0; /* Standby/shutdown quiesce active */
     uint32_t kw[11];
     diag_p2_read_keymgr(kw);
     if ((kw[0] & UINT32_C(0xC0000000)) != 0u) return 0; /* S1 or S2 held */
     uint64_t last_act = RD_A64(&anc->last_shutter_act_us);
     if (last_act && !diag_elapsed(now_us, last_act, DIAG_P2_QUIET_MS_US)) return 0;
+
+#ifdef Z8_DIAG_HOST_TEST
+    const Z8DiagHostOps *h = diag_hops();
+    if (h && h->dcf_burst_active && h->dcf_burst_active(h->ctx, now_us, DIAG_P2_QUIET_MS)) return 0;
+#else
+    if (live_dcf_burst_active(now_us, DIAG_P2_QUIET_MS)) return 0;
+#endif
 
     const volatile void *hda = diag_blk_ok(BLK_HDA1);
     if (hda) {
@@ -972,12 +987,14 @@ static Z8_DIAG_SEC_P2_K Z8_DIAG_NOINLINE int diag_p2_append_file(const char *pat
     if (fd < 0) return 0;
     if (off_out) {
         uint64_t pos = 0u;
+        uint32_t ok = 0u;
 #ifdef Z8_DIAG_HOST_TEST
         const Z8DiagHostOps *h = diag_hops();
-        if (h && h->card_seek) (void)h->card_seek(h->ctx, fd, 0, 2u, &pos);
+        if (h && h->card_seek) ok = h->card_seek(h->ctx, fd, 0, 2u, &pos);
 #else
-        (void)ROM_CARD_SEEK(fd, 0, 2u, &pos);
+        ok = ROM_CARD_SEEK(fd, 0, 2u, &pos);
 #endif
+        if (ok == 0u) { (void)io_close(fd); return 0; } /* Nikon 0x402DD8E8 returns non-zero on success */
         *off_out = (uint32_t)pos;
     }
     uint32_t off = 0u, err = 0u;
@@ -1220,7 +1237,9 @@ static Z8_DIAG_SEC_P2_C Z8_DIAG_NOINLINE int diag_p2_append_csv_row(volatile Z8D
     if (!io) return 0;
 
     char path[32];
-    io_mkdir_diag(path, drv);
+    if (!RD_A32(&anc->csv_header_written)) {
+        io_mkdir_diag(path, drv);
+    }
     io_build_path(path, drv, k_p2.csv);
 
     if (!RD_A32(&anc->csv_header_written)) {
@@ -1305,7 +1324,12 @@ Z8_DIAG_SEC_P2_G Z8_DIAG_NOINLINE uint32_t z8_diag_photo_flush_now(char active_d
     uint32_t flushed = 0u;
     int merged_tail = 0;
 
-    for (uint32_t iter = 0u; iter < 8u; ++iter) {
+    for (uint32_t iter = 0u; iter < 2u; ++iter) {
+        if (iter > 0u) {
+            uint64_t t_chk = diag_now_us();
+            if (t_chk < now_us) t_chk = now_us;
+            if (!diag_p2_is_quiet(anc, t_chk)) break;
+        }
         Z8DiagShotMark loc;
         uint32_t cur = 0u;
         int ready = 0;

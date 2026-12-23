@@ -392,13 +392,13 @@ static int m1_ho_claim_stock(Z8Core2LoaderExtTelem *ext) {
 
 static void m1_ho_release_stock(Z8Core2LoaderExtTelem *ext) {
     if (!ext) return;
-    if (!m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK)) return;
+    int locked = m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK);
     uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
     if ((hs & Z8_M1_HO_OWNER_MASK) == Z8_M1_HO_STOCK_ASYNC) {
         __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
                          hs & ~Z8_M1_HO_OWNER_MASK, __ATOMIC_SEQ_CST);
     }
-    m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
+    if (locked) m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
 }
 
 static void m1_ho_force_reset(Z8Core2LoaderExtTelem *ext) {
@@ -457,13 +457,13 @@ static int m1_ho_claim_active(Z8Core2LoaderExtTelem *ext) {
 
 static void m1_ho_release_active(Z8Core2LoaderExtTelem *ext) {
     if (!ext) return;
-    if (!m1_ho_mutex_lock(ext, Z8_M1_HO_PART_ACTIVE)) return;
+    int locked = m1_ho_mutex_lock(ext, Z8_M1_HO_PART_ACTIVE);
     uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
     if ((hs & Z8_M1_HO_OWNER_MASK) == Z8_M1_HO_ACTIVE_WORKER) {
         __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
                          hs & ~Z8_M1_HO_OWNER_MASK, __ATOMIC_SEQ_CST);
     }
-    m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
+    if (locked) m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
 }
 
 static uint32_t m1_rd_u32_le(const uint8_t *p) {

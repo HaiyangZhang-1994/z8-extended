@@ -53,6 +53,32 @@ SECRET_PATTERNS = (
 PERSONAL_PATH_RE = re.compile(r'(?:/Users/ycx|/home/ycx)')
 
 
+def audit_text_file_bytes(rel: str, suffix: str, data: bytes) -> list[str]:
+    """Audit a single text/source file's bytes for hygiene, line endings, secrets, and SPDX."""
+    violations: list[str] = []
+    if b'\0' in data:
+        violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
+        return violations
+    if b'\r\n' in data:
+        violations.append(f'CRLF line endings forbidden (use LF): {rel}')
+    size = len(data)
+    if size > 768 * 1024:
+        violations.append(f'Source file exceeds 768 KiB limit ({size} B): {rel}')
+    text = data.decode('utf-8', errors='replace')
+    for pat in SECRET_PATTERNS:
+        if pat.search(text):
+            violations.append(f'Secret/token pattern detected in: {rel}')
+    if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
+        violations.append(f'Hardcoded personal path in: {rel}')
+    if suffix in SPDX_SOURCE_EXTS and not rel.startswith('LICENSES/'):
+        m_spdx = SPDX_RE.search(text[:500])
+        if not m_spdx:
+            violations.append(f'Missing SPDX-License-Identifier header in: {rel}')
+        elif m_spdx.group(1) != 'GPL-3.0-only':
+            violations.append(f'Non-GPL-3.0-only SPDX ({m_spdx.group(1)}) in: {rel}')
+    return violations
+
+
 def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     """Audit repository for proprietary leaks, NFP fork residue, personal paths, and bank overlaps."""
     violations: list[str] = []
@@ -102,23 +128,7 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
 
             # Text / source checks
             data = p.read_bytes()
-            if b'\0' in data:
-                violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
-                continue
-            if size > 768 * 1024:
-                violations.append(f'Source file exceeds 768 KiB limit ({size} B): {rel}')
-            text = data.decode('utf-8', errors='replace')
-            for pat in SECRET_PATTERNS:
-                if pat.search(text):
-                    violations.append(f'Secret/token pattern detected in: {rel}')
-            if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
-                violations.append(f'Hardcoded personal path in: {rel}')
-            if p.suffix in SPDX_SOURCE_EXTS and not rel.startswith('LICENSES/'):
-                m_spdx = SPDX_RE.search(text[:500])
-                if not m_spdx:
-                    violations.append(f'Missing SPDX-License-Identifier header in: {rel}')
-                elif m_spdx.group(1) != 'GPL-3.0-only':
-                    violations.append(f'Non-GPL-3.0-only SPDX ({m_spdx.group(1)}) in: {rel}')
+            violations.extend(audit_text_file_bytes(rel, p.suffix, data))
 
     # Validate module registry, profiles, path existence, and ROM bank disjointness
     reg = load_registry(root / 'modules/registry.json')

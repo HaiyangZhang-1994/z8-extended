@@ -1,6 +1,6 @@
 # z8-extended — Nikon Z8 模块化纯 EL1 固件扩展套件（`C 4.71`）
 
-[English](README.md) | **简体中文** · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md)
+[English](README.md) | **简体中文** · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md) · [贡献指南](CONTRIBUTING.zh-CN.md)
 
 `z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（**`C 4.71` / `04.71.p3`**），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
 

@@ -325,7 +325,7 @@ struct ContentView: View {
         GroupBox {
             DisclosureGroup("4. Card FWEXT/ AI Models Checklist (Optional · expeed7-models)", isExpanded: $showModelsChecklist) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Core 2 HD Sub-NPU defaults to On (Auto) in AI AF Optimization (Row 7) with Bird Main Model (Row 8). Copy open-weight .BIN models from YCX81/expeed7-models into FWEXT/ on your card:")
+                    Text("Core 2 HD Sub-NPU defaults to On (Auto) in AI AF Optimization (Row 8). Copy open-weight .BIN models from YCX81/expeed7-models into FWEXT/ on your card:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

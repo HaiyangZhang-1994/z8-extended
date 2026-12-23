@@ -10,6 +10,19 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY_PATH = REPO_ROOT / 'modules/registry.json'
 NFP_MANIFEST_PATH = REPO_ROOT / 'compat/nfp/manifest.json'
 
+# Upstream NFP v0.5.2 unrelocated code/data/RAM regions that must remain free
+# whenever --with-nfp is active.
+NFP_V052_UNRELOCATED_BANKS: tuple[tuple[str, int, int], ...] = (
+    ('nfp_prores',        0x408C0000, 0x408C6000),
+    ('nfp_anamorphic_hi', 0x40974000, 0x40976000),
+    ('nfp_ap_state',      0x4097F000, 0x40980000),
+    ('nfp_pixelshift',    0x40990000, 0x409B0000),
+    ('nfp_quality_png',   0x40A20000, 0x40A24000),
+    ('nfp_video_menu',    0x40A30000, 0x40A32000),
+    ('nfp_log_workspace', 0x40B0E000, 0x40B10000),
+    ('nfp_log_icons',     0x40B20000, 0x40B45000),
+)
+
 
 @dataclass(frozen=True)
 class BankSpan:
@@ -79,13 +92,21 @@ def resolve_selection(
     return [m for m in all_modules if m in selected]
 
 
-def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bool = False) -> list[BankSpan]:
+def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bool = False,
+                  include_spaf: bool = False) -> list[BankSpan]:
     """Collect all ROM bank spans for core + enabled modules (+ optional NFP compat)."""
     spans: list[BankSpan] = []
     for b in registry['core']['banks']:
         spans.append(BankSpan('core', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
 
+    # When composing with NFP v0.5.2 without lut-3d, bird-af folds into the freed
+    # core lut_menu / lut_core banks rather than claiming its 4 standalone banks
+    # (which are occupied by NFP v0.5.2 prores / anamorphic / quality / video_menu).
+    fold_bird_into_lut = include_nfp and ('bird-af' in enabled_modules) and ('lut-3d' not in enabled_modules)
+
     for mod_id in enabled_modules:
+        if mod_id == 'bird-af' and fold_bird_into_lut:
+            continue
         mod = registry['modules'][mod_id]
         for b in mod.get('banks', []):
             spans.append(BankSpan(f'module:{mod_id}', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
@@ -94,6 +115,10 @@ def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bo
         nfp = registry['compat_adapters']['nfp']
         for b in nfp.get('relocated_banks', []):
             spans.append(BankSpan('compat:nfp', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
+    if include_spaf:
+        spaf = registry['compat_adapters']['spaf']
+        for b in spaf.get('relocated_banks', []):
+            spans.append(BankSpan('compat:spaf', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
 
     return sorted(spans, key=lambda s: (s.lo, s.hi))
 
@@ -119,6 +144,7 @@ def build_plan(
     enable: list[str] | None = None,
     disable: list[str] | None = None,
     with_nfp: bool = False,
+    with_spaf: bool = False,
     no_xm6: bool = False,
     skip_fontzh: bool = False,
 ) -> dict:
@@ -126,7 +152,18 @@ def build_plan(
     registry = load_registry()
     enabled = resolve_selection(registry, profile=profile, enable=enable, disable=disable)
     disabled = [m for m in registry['modules'] if m not in enabled]
-    spans = collect_banks(registry, enabled, include_nfp=with_nfp)
+    lut_3d_enabled = 'lut-3d' in enabled
+    bird_af_enabled = 'bird-af' in enabled
+    if with_nfp and bird_af_enabled and lut_3d_enabled:
+        raise ValueError(
+            'Compat NFP v0.5.2 occupies bird-af standalone banks '
+            '(0x408C0000, 0x40974000, 0x40A20000, 0x40A30000). '
+            'When using --with-nfp, either pass --disable bird-af (keeps 3D LUT + NFP) '
+            'or pass --disable lut-3d / --profile core-no-lut / --profile bird-only '
+            '(folds bird-af into the freed LUT banks alongside full NFP v0.5.2).'
+        )
+    bird_af_in_lut_banks = with_nfp and bird_af_enabled and not lut_3d_enabled
+    spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_spaf=with_spaf)
     overlaps = audit_bank_overlaps(spans)
     if overlaps:
         a, b = overlaps[0]
@@ -134,14 +171,25 @@ def build_plan(
             f'ROM bank collision between {a.owner}/{a.name} ({a.lo:#x}..{a.hi:#x}) '
             f'and {b.owner}/{b.name} ({b.lo:#x}..{b.hi:#x})'
         )
+    if with_nfp:
+        for s in spans:
+            for gname, glo, ghi in NFP_V052_UNRELOCATED_BANKS:
+                if s.lo < ghi and glo < s.hi:
+                    raise ValueError(
+                        f'ROM bank collision between {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) '
+                        f'and upstream NFP v0.5.2 {gname} ({glo:#x}..{ghi:#x})'
+                    )
     return {
         'schema': 'z8-extended.build-plan/v1',
         'profile': profile,
         'enabled_modules': enabled,
         'disabled_modules': disabled,
-        'lut_3d_enabled': 'lut-3d' in enabled,
+        'lut_3d_enabled': lut_3d_enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
+        'bird_af_enabled': bird_af_enabled,
+        'bird_af_in_lut_banks': bird_af_in_lut_banks,
         'compat_nfp_enabled': with_nfp,
+        'compat_spaf_enabled': with_spaf,
         'xm6_dsp_enabled': not no_xm6,
         'font_cjk_enabled': not skip_fontzh,
         'total_bank_bytes': sum(s.size for s in spans),

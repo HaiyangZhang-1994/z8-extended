@@ -13,7 +13,15 @@ from pathlib import Path
 
 from core.package import PACKAGE_BYTES, STOCK_PACKAGE_SHA256, Z8Package, verify_stock_package
 from core.pipeline.builder import check_paths_for_plan
-from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_nfp_manifest, load_registry
+from core.pipeline.registry import (
+    NFP_V052_UNRELOCATED_BANKS,
+    REPO_ROOT,
+    audit_bank_overlaps,
+    build_plan,
+    collect_banks,
+    load_nfp_manifest,
+    load_registry,
+)
 
 IGNORED_DIRS = {'.git', '__pycache__', '.venv', 'build', 'out', 'objects'}
 
@@ -51,6 +59,32 @@ SECRET_PATTERNS = (
 )
 
 PERSONAL_PATH_RE = re.compile(r'(?:/Users/ycx|/home/ycx)')
+
+
+def audit_text_file_bytes(rel: str, suffix: str, data: bytes) -> list[str]:
+    """Audit a single text/source file's bytes for hygiene, line endings, secrets, and SPDX."""
+    violations: list[str] = []
+    if b'\0' in data:
+        violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
+        return violations
+    if b'\r\n' in data:
+        violations.append(f'CRLF line endings forbidden (use LF): {rel}')
+    size = len(data)
+    if size > 768 * 1024:
+        violations.append(f'Source file exceeds 768 KiB limit ({size} B): {rel}')
+    text = data.decode('utf-8', errors='replace')
+    for pat in SECRET_PATTERNS:
+        if pat.search(text):
+            violations.append(f'Secret/token pattern detected in: {rel}')
+    if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
+        violations.append(f'Hardcoded personal path in: {rel}')
+    if suffix in SPDX_SOURCE_EXTS and not rel.startswith('LICENSES/'):
+        m_spdx = SPDX_RE.search(text[:500])
+        if not m_spdx:
+            violations.append(f'Missing SPDX-License-Identifier header in: {rel}')
+        elif m_spdx.group(1) != 'GPL-3.0-only':
+            violations.append(f'Non-GPL-3.0-only SPDX ({m_spdx.group(1)}) in: {rel}')
+    return violations
 
 
 def audit_source_tree(root: Path = REPO_ROOT) -> dict:
@@ -102,34 +136,39 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
 
             # Text / source checks
             data = p.read_bytes()
-            if b'\0' in data:
-                violations.append(f'Unexpected NUL byte in non-binary file: {rel}')
-                continue
-            if size > 768 * 1024:
-                violations.append(f'Source file exceeds 768 KiB limit ({size} B): {rel}')
-            text = data.decode('utf-8', errors='replace')
-            for pat in SECRET_PATTERNS:
-                if pat.search(text):
-                    violations.append(f'Secret/token pattern detected in: {rel}')
-            if rel != 'verify.py' and PERSONAL_PATH_RE.search(text):
-                violations.append(f'Hardcoded personal path in: {rel}')
-            if p.suffix in SPDX_SOURCE_EXTS and not rel.startswith('LICENSES/'):
-                m_spdx = SPDX_RE.search(text[:500])
-                if not m_spdx:
-                    violations.append(f'Missing SPDX-License-Identifier header in: {rel}')
-                elif m_spdx.group(1) != 'GPL-3.0-only':
-                    violations.append(f'Non-GPL-3.0-only SPDX ({m_spdx.group(1)}) in: {rel}')
+            violations.extend(audit_text_file_bytes(rel, p.suffix, data))
 
     # Validate module registry, profiles, path existence, and ROM bank disjointness
     reg = load_registry(root / 'modules/registry.json')
     nfp_man = load_nfp_manifest(root / 'compat/nfp/manifest.json')
     for profile in reg['profiles']:
         for with_nfp in (False, True):
-            for extra_en in ([], ['usb-diag']):
-                plan = build_plan(profile=profile, enable=extra_en, with_nfp=with_nfp)
-                missing = check_paths_for_plan(plan)
-                for m in missing:
-                    violations.append(f'Missing path for profile={profile} en={extra_en} nfp={with_nfp}: {m}')
+            for with_spaf in (False, True):
+                combos = (
+                    ([], ['usb-diag']), ([], ['usb-diag', 'bird-af']), ([], ['usb-diag', 'lut-3d'])
+                ) if with_spaf else (
+                    ([], []), (['usb-diag'], []), ([], ['usb-diag']), ([], ['bird-af']), ([], ['lut-3d'])
+                )
+                for extra_en, extra_dis in combos:
+                    prof_mods = (set(reg['profiles'][profile]['modules']) | set(extra_en)) - set(extra_dis)
+                    if with_nfp and 'bird-af' in prof_mods and 'lut-3d' in prof_mods:
+                        try:
+                            build_plan(profile=profile, enable=extra_en, disable=extra_dis,
+                                       with_nfp=with_nfp, with_spaf=with_spaf)
+                        except ValueError:
+                            continue
+                        violations.append(
+                            f'Expected NFP+bird-af+lut-3d conflict guard for '
+                            f'profile={profile} en={extra_en} dis={extra_dis}'
+                        )
+                        continue
+                    plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
+                                      with_nfp=with_nfp, with_spaf=with_spaf)
+                    missing = check_paths_for_plan(plan)
+                    for m in missing:
+                        violations.append(
+                            f'Missing path for profile={profile} en={extra_en} dis={extra_dis} '
+                            f'nfp={with_nfp} spaf={with_spaf}: {m}')
 
     # Double-check NFP relocated ranges never overlap declared forbidden banks
     nfp_reloc_spans = []
@@ -142,10 +181,32 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
             if rlo < fhi and flo < rhi:
                 violations.append(f'NFP relocation {rid} ({rlo:#x}..{rhi:#x}) overlaps forbidden bank {fb["name"]}')
 
-    # Full-set bank check
-    all_spans = collect_banks(reg, list(reg['modules']), include_nfp=True)
-    for a, b in audit_bank_overlaps(all_spans):
-        violations.append(f'Bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+    # Full-set bank check (standalone full, NFP+LUT without bird-af, and NFP+bird-af without lut-3d;
+    # SPAF shares 0x40ADD000 with hil_lab so test with usb-diag disabled when include_spaf=True)
+    all_mods = list(reg['modules'])
+    standalone_spans = collect_banks(reg, all_mods, include_nfp=False, include_spaf=False)
+    for a, b in audit_bank_overlaps(standalone_spans):
+        violations.append(f'Standalone bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+    standalone_spaf = collect_banks(reg, [m for m in all_mods if m != 'usb-diag'], include_nfp=False, include_spaf=True)
+    for a, b in audit_bank_overlaps(standalone_spaf):
+        violations.append(f'Standalone SPAF bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+
+    for label, nfp_mods, inc_spaf in (
+        ('nfp_lut',       [m for m in all_mods if m != 'bird-af'], False),
+        ('nfp_bird',      [m for m in all_mods if m != 'lut-3d'],  False),
+        ('nfp_lut_spaf',  [m for m in all_mods if m not in ('bird-af', 'usb-diag')], True),
+        ('nfp_bird_spaf', [m for m in all_mods if m not in ('lut-3d', 'usb-diag')],  True),
+    ):
+        nfp_spans = collect_banks(reg, nfp_mods, include_nfp=True, include_spaf=inc_spaf)
+        for a, b in audit_bank_overlaps(nfp_spans):
+            violations.append(f'{label} bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+        for s in nfp_spans:
+            for gname, glo, ghi in NFP_V052_UNRELOCATED_BANKS:
+                if s.lo < ghi and glo < s.hi:
+                    violations.append(
+                        f'{label} bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) '
+                        f'overlaps {gname} ({glo:#x}..{ghi:#x})'
+                    )
 
     return {
         'passed': len(violations) == 0,

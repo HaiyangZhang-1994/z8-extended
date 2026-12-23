@@ -151,18 +151,8 @@ _Static_assert(sizeof(z8_async_af_telem_t)                      == 256u,  "ASY1 
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_b1_hook_calls)       == 0x0Cu, "ASY1 ppl_b1_hook_calls");
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_entries)     == 0x14u, "ASY1 ppl_fc2z_b1_entries");
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_fc2z_b1_mbox_valid)  == 0x18u, "ASY1 ppl_fc2z_b1_mbox_valid");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_stale_drops)        == 0x20u, "ASY1 bird_stale_drops");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_eye_fallbacks)      == 0x24u, "ASY1 bird_eye_fallbacks");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_strict_eye_vetoes)  == 0x28u, "ASY1 bird_strict_eye_vetoes");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_real_nn_frames)     == 0x2Cu, "ASY1 bird_real_nn_frames");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_pred_hold_frames)   == 0x30u, "ASY1 bird_pred_hold_frames");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_load_shed_skips)    == 0x34u, "ASY1 bird_load_shed_skips");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_ewma_total_us)      == 0x38u, "ASY1 bird_ewma_total_us");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_real_nn_applied) == 0x3Cu, "ASY1 bird_b1_real_nn_applied");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_c2_err_count)       == 0x44u, "ASY1 bird_c2_err_count");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_subj_confirm_vetoes)== 0x48u, "ASY1 bird_subj_confirm_vetoes");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_last_meta)       == 0x58u, "ASY1 bird_b1_last_meta");
-_Static_assert(offsetof(z8_async_af_telem_t, bird_b1_last_confs)      == 0x5Cu, "ASY1 bird_b1_last_confs");
+_Static_assert(offsetof(z8_async_af_telem_t, reserved0[0])            == 0x20u, "ASY1 reserved0[0]");
+_Static_assert(offsetof(z8_async_af_telem_t, reserved0[15])           == 0x5Cu, "ASY1 reserved0[15]");
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_over_33ms_frames)    == 0x70u, "ASY1 ppl_over_33ms_frames");
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_c2_err_count)        == 0x80u, "ASY1 ppl_c2_err_count");
 _Static_assert(offsetof(z8_async_af_telem_t, ppl_bundle_mismatch_flags)== 0x88u,"ASY1 ppl_bundle_mismatch");
@@ -1818,18 +1808,18 @@ static void test_afdm_afst_dual_model_and_strategy_tlvs(void) {
     e->asy1.ppl_b1_hook_calls         = 500u;
     e->asy1.ppl_fc2z_b1_entries       = 420u;
     e->asy1.ppl_fc2z_b1_mbox_valid    = 410u;
-    e->asy1.bird_stale_drops          = 3u;
-    e->asy1.bird_eye_fallbacks        = 7u;
-    e->asy1.bird_strict_eye_vetoes    = 2u;
-    e->asy1.bird_real_nn_frames       = 1234u;
-    e->asy1.bird_pred_hold_frames     = 56u;
-    e->asy1.bird_load_shed_skips      = 4u;
-    e->asy1.bird_ewma_total_us        = 11200u;
-    e->asy1.bird_b1_real_nn_applied   = 999u;
-    e->asy1.bird_c2_err_count         = 1u;
-    e->asy1.bird_subj_confirm_vetoes  = 9u;
-    e->asy1.bird_b1_last_meta         = 0x12345678u;
-    e->asy1.bird_b1_last_confs        = 0x03840320u;
+    e->asy1.reserved0[0]              = 3u;
+    e->asy1.reserved0[1]              = 7u;
+    e->asy1.reserved0[2]              = 2u;
+    e->asy1.reserved0[3]              = 1234u;
+    e->asy1.reserved0[4]              = 56u;
+    e->asy1.reserved0[5]              = 4u;
+    e->asy1.reserved0[6]              = 11200u;
+    e->asy1.reserved0[7]              = 999u;
+    e->asy1.reserved0[9]              = 1u;
+    e->asy1.reserved0[10]             = 9u;
+    e->asy1.reserved0[14]             = 0x12345678u;
+    e->asy1.reserved0[15]             = 0x03840320u;
     e->asy1.ppl_over_33ms_frames      = 5u;
     e->asy1.ppl_c2_err_count          = 2u;
     e->asy1.ppl_bundle_mismatch_flags = 0x0003u;
@@ -1952,7 +1942,7 @@ static void test_afdm_afst_dual_model_and_strategy_tlvs(void) {
     /* 6. Populate CVT1 */
     e->cvt1.magic             = Z8_CVT_MAGIC;
     e->cvt1.enabled           = 1u;
-    e->cvt1.flags             = Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | Z8_CVT_FLAG_FORCE_BIRDS_AFON;
+    e->cvt1.flags             = Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | (1u << 2);
     e->cvt1.s1_calls          = 900u;
     e->cvt1.s1_overrides      = 120u;
     e->cvt1.s1_admits         = 700u;
@@ -2017,7 +2007,7 @@ static void test_afdm_afst_dual_model_and_strategy_tlvs(void) {
     assert(e->anchor.warn_dirty == 0u);
 
     /* Advance dual-model errors on next 1 Hz tick -> emits Z8_DIAG_EV_AF_DUAL_ERR (0x0223) */
-    e->asy1.bird_c2_err_count = 3u;           /* +2 */
+    e->asy1.reserved0[9] = 3u;                /* +2 */
     e->ahd1.l0_fallback_cnt   = 2u;           /* +1 -> total 14 */
     e->now_us = 2100000ULL;
     z8_diag_worker_tick('A', e->now_us);
@@ -2126,7 +2116,7 @@ static void test_afdm_afst_dual_model_and_strategy_tlvs(void) {
     assert(afst.zsp_anat_lock_holds == 17u && afst.zsp_af_area_acqs == 23u);
 
     assert((afst.cvt_ctrl_pack & 1u) == 1u);
-    assert(((afst.cvt_ctrl_pack >> 1u) & 0x7Fu) == (Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | Z8_CVT_FLAG_FORCE_BIRDS_AFON));
+    assert(((afst.cvt_ctrl_pack >> 1u) & 0x7Fu) == (Z8_CVT_FLAG_APPLY_NAMED_TO_S2 | (1u << 2)));
     assert(((afst.cvt_ctrl_pack >> 8u) & 0xFFu) == Z8_CVT_SUBJ_BIRDS);
     assert(((afst.cvt_ctrl_pack >> 16u) & 3u) == 3u); /* afon=1, 176ad=1 */
     assert(((afst.cvt_ctrl_pack >> 18u) & 0x3Fu) == 4u); /* popcnt(0x10B) == 4 */

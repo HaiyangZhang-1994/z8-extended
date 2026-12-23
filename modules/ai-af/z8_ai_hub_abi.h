@@ -204,7 +204,6 @@ extern "C" {
 #define Z8_AI_MAGIC_PCNNP_HI             0x00000050u     /* "P\0\0\0"                      */
 #define Z8_AI_MAGIC_NEUPRO_REG           0x5AA5A55Au     /* NeuPro-S registry magic +0x3C  */
 #define Z8_AI_MAGIC_FACENP               0x504E385Au     /* 'Z8NP' FACENP.BIN container    */
-#define Z8_AI_MAGIC_BIRDNP               0x4E42385Au     /* 'Z8BN' BIRDNP.BIN container    */
 #define Z8_AI_MAGIC_FACE_A1A             0x4146385Au     /* 'Z8FA' FACEMDL_A1A.BIN         */
 #define Z8_AI_MAGIC_FACE_R3              0x4D46385Au     /* 'Z8FM' legacy r3 FACEMDL.BIN   */
 #define Z8_AI_MAGIC_LAND5                0x354C385Au     /* 'Z8L5' LAND5MDL.BIN            */
@@ -214,7 +213,7 @@ extern "C" {
  * ============================================================================ */
 
 typedef enum z8_ai_slot_id {
-    Z8_AI_SLOT_BIRD744      = 0u, /* PCNNP744.BIN (Bird,     IPU idx 6) */
+    Z8_AI_SLOT_BIRD744      = 0u, /* BIRDFIND.BIN (Bird,     IPU idx 6) */
     Z8_AI_SLOT_FACENP       = 1u, /* FACENP.BIN   (NeuPro-XL Face Re-ID)*/
     Z8_AI_SLOT_FACE_A1A     = 2u, /* FACEMDL_A1A.BIN / FACEA1A.BIN      */
     Z8_AI_SLOT_FACE_LAND5   = 3u, /* LAND5MDL.BIN (5-pt Aligner)        */
@@ -223,35 +222,25 @@ typedef enum z8_ai_slot_id {
     Z8_AI_SLOT_PEOPLE700    = 5u, /* PCNNP700.BIN (People,   IPU idx 0) */
     Z8_AI_SLOT_ANIMAL740    = 6u, /* PCNNP740.BIN (Animal,   IPU idx 3) */
     Z8_AI_SLOT_VEHICLE750   = 7u, /* PCNNP750.BIN (Vehicle,  IPU idx 4) */
-    Z8_AI_SLOT_COUNT        = 8u, /* Total canonical AI Hub slots 0..7  */
-    Z8_AI_SLOT_BIRDNP       = 8u, /* Wave 2 BIRDNP.BIN (shares Slot 3!) */
-    Z8_AI_SLOT_MAX_ID       = 9u  /* 0..7 canonical + 8 Wave 2 BIRDNP   */
+    Z8_AI_SLOT_COUNT        = 8u  /* Total canonical AI Hub slots 0..7  */
 } z8_ai_slot_id_t;
 
-/* r135: Dedicated 64 B uncached DRAM block for Wave 2 & Slot 3 Hot-Swap Telemetry
+/* r135: Dedicated 64 B uncached DRAM block for Wave 2 & Slot 3 Telemetry
  * @ 0x0A1171E800..0x0A1171E83F (immediately after M1B1 0x0A1171E400..0x0A1171E7FF).
  * Strictly disjoint from Z8AfB1State.reserved[0..7] which is exclusively owned by
  * z8_hook_b1_af_roi.c (motion-lead / low-SNR damper / depth tracker)! */
 #define Z8_B1_SLOT3_TELEM_VA             0x0A1171E800ULL
-#if defined(__aarch64__) && !defined(Z8_AI_HUB_HOST_TEST) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_BIRDNP_HOST_TEST) && !defined(Z8_FACENP_HOST_TEST)
+#if defined(__aarch64__) && !defined(Z8_AI_HUB_HOST_TEST) && !defined(Z8_FACEPRIO_HOST_TEST) && !defined(Z8_FACENP_HOST_TEST)
 #define Z8_B1_SLOT3_RES(afb1_ptr)        ((volatile uint32_t *)(uintptr_t)Z8_B1_SLOT3_TELEM_VA)
 #else
 #define Z8_B1_SLOT3_RES(afb1_ptr)        ((afb1_ptr)->reserved)
 #endif
 
-#define Z8_B1_RES_SLOT3_MAGIC            0u /* +0x00: 0 / 'Z8NP' / 'Z8BN' active at +0x050000 */
-#define Z8_B1_RES_SLOT3_SWAPS            1u /* +0x04: completed FACENP<->BIRDNP hot-swaps     */
-#define Z8_B1_RES_BIRDNP_INFERS          2u /* +0x08: total BirdNP Core 2 inferences          */
-#define Z8_B1_RES_BIRDNP_LAST_LOGIT      3u /* +0x0C: last bird_logit_q12 (int32 as uint32)   */
+#define Z8_B1_RES_SLOT3_MAGIC            0u /* +0x00: 0 / 'Z8NP' active at +0x050000 */
 #define Z8_B1_RES_FACENP_V2_EYE_PUBS     4u /* +0x10: total FACENP_V2 'FN96' eye publishes    */
-#define Z8_B1_RES_SWAP_META              5u /* +0x14: [15:0]=cd, [16]=has_fnp, [17]=has_bnp, [31:24]=bird_hold */
-#define Z8_B1_RES_BIRDNP_LAST_ERR        6u /* +0x18: last BirdNP worker / swap status code   */
-#define Z8_B1_RES_BIRDNP_BYTES           7u /* +0x1C: committed BIRDNP payload bytes          */
+#define Z8_B1_RES_SWAP_META              5u /* +0x14: [15:0]=cd, [16]=has_fnp, [31:24]=bird_hold */
 
 #define Z8_B1_SWAP_META_HAS_FACENP       (1u << 16)
-#define Z8_B1_SWAP_META_HAS_BIRDNP       (1u << 17)
-#define Z8_B1_SWAP_META_LAST_FACENP      (1u << 18)
-#define Z8_B1_SWAP_META_LAST_BIRDNP      (1u << 19)
 #define Z8_B1_SWAP_META_HAS_FACE_A1A     (1u << 20)
 #define Z8_B1_SWAP_META_HAS_FACE_LAND5   (1u << 21)
 

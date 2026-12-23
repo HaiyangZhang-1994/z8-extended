@@ -988,13 +988,13 @@ static void test_j10_video_c2_hooks(void) {
     assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
     ctrl.reserved[2] = Z8_AF_C2_PEOPLE;
     assert(z8_c2_video_eval_hook1_with_env(&env) == 1);
-    /* Non-People Video subjects (Auto=1, Birds=6) and Photo-only modes (Birds=2, Auto480=4) stay OFF! */
+    /* Non-People Video subjects (Auto=1, Birds=6) and Photo-only modes (retired=2, Auto480=4) stay OFF! */
     env.vid_subj = 1u; /* Auto */
     assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
     env.vid_subj = 6u; /* Birds */
     assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
     env.vid_subj = 2u; /* People */
-    ctrl.reserved[2] = Z8_AF_C2_BIRDS;
+    ctrl.reserved[2] = Z8_AF_C2_RETIRED;
     assert(z8_c2_video_eval_hook1_with_env(&env) == 0);
     ctrl.reserved[2] = Z8_AF_C2_AUTO480;
     assert(z8_c2_video_eval_hook1_with_env(&env) == 0);

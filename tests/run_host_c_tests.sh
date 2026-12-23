@@ -189,6 +189,17 @@ assert not missing, f'usb_diag_stub.c missing symbols: {missing}'
 print(f'PASS: usb_diag_stub.o resolves all {len(req)} --disable usb-diag symbols ({sorted(req)})')
 PY
 
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding -c -I"$ROOT/core/include" \
+  "$ROOT/modules/bird-af/stub/bird_af_stub.c" -o "$TMPDIR_TESTS/bird_af_stub.o"
+python3 - "$TMPDIR_TESTS/bird_af_stub.o" <<'PY'
+import subprocess, sys
+stub_def = {line.split()[-1].lstrip('_') for line in subprocess.check_output(['nm', '-g', '--defined-only', sys.argv[1]], text=True).splitlines() if line.strip()}
+req = {'z8_bird_af_on', 'z8_bird_af_packet', 'z8_bird_af_set', 'z8_bird_af_turn'}
+missing = sorted(req - stub_def)
+assert not missing, f'bird_af_stub.c missing symbols: {missing}'
+print(f'PASS: bird_af_stub.o resolves all {len(req)} bird symbols ({sorted(req)})')
+PY
+
 echo "[3/9] Host ASan+UBSan: modules/lut-3d Photo Menu Row 47 (Page 0x5D6)"
 "$CC" "${ASAN_FLAGS[@]}" -DV71R7_HOST_TEST=1 \
   -I"$ROOT/core/include" \
@@ -411,7 +422,7 @@ CONC_COMMON=(
   -DZ8_CONC_HOST_TEST=1 -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_XM6_C2_HOST_TEST=1
   -DZ8_M1_ARM64_HOST_TEST=1 -DZ8_FACEPRIO_HOST_TEST=1 -DZ8_AF_B1_HOST_TEST=1 -DZ8_SUBJ_POLICY_HOST_TEST=1
   -DZ8_CV_THRESH_HOST_TEST=1 -DZ8_VOICE_HOST_TEST=1 -DZ8_ENROLL_HOST_TEST=1 -DZ8_FACE_VAULT_HOST_TEST=1
-  -DZ8_BIRDNP_HOST_TEST=1 -DZ8_FACENP_HOST_TEST=1 -DZ8_BODYNP_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 -DPB_SETTINGS_DISABLED=1 -DLIVE_HOST_TEST=1
+  -DZ8_FACENP_HOST_TEST=1 -DZ8_BODYNP_HOST_TEST=1 -DZ8_ENROLL_DETAIL=1 -DPB_SETTINGS_DISABLED=1 -DLIVE_HOST_TEST=1
   -I"$ROOT/tests"
   -I"$ROOT/core/include"
   -I"$ROOT/core/display/include"
@@ -518,10 +529,9 @@ echo "Host ASan+UBSan: Phases 1-4 Production AF/HD/Re-ID/Auto suite"
   -I"$ROOT/modules/face-priority/bodynp" \
   "$ROOT/tests/test_prod_phase1_to_4_host.c" \
   "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
-  "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
-  "$ROOT/modules/ai-af/z8_bird_c2_hybrid.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
+  "$ROOT/modules/ai-af/z8_c2_hd.c" \
   "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
   "$ROOT/modules/face-priority/reid_engine/z8_facenp_v3_stem_neon.c" \
   "$ROOT/modules/face-priority/p0_reid_body_fsm.c" \
@@ -531,30 +541,23 @@ echo "Host ASan+UBSan: Phases 1-4 Production AF/HD/Re-ID/Auto suite"
   -o "$TMPDIR_TESTS/test_prod_phase1_to_4_host"
 "$TMPDIR_TESTS/test_prod_phase1_to_4_host"
 
-echo "[Track 1/5] Host ASan+UBSan: Case B Subject-Level Authoritative Veto (0 Backdoor Bypass)"
-"$CC" "${ASAN_FLAGS[@]}" \
-  -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track1_caseb_veto_host.c" \
-  -o "$TMPDIR_TESTS/test_track1_caseb_veto_host"
-"$TMPDIR_TESTS/test_track1_caseb_veto_host"
-
-echo "[Track 2/5] Host ASan+UBSan + TSan: Bird HD 480/576 Decoupled L1-NEON Cropper (30 Hz)"
+echo "[Track 2] Host ASan+UBSan + TSan: HD 480/576 Decoupled L1-NEON Cropper (30 Hz)"
 "$CC" "${ASAN_FLAGS[@]}" -pthread -DZ8_BHC_STANDALONE_NEON=1 \
   -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/tests/test_track2_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
   -o "$TMPDIR_TESTS/test_track2_asan"
 "$TMPDIR_TESTS/test_track2_asan"
 "$CC" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -pthread -fsanitize=thread -DZ8_BHC_STANDALONE_NEON=1 \
   -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/tests/test_track2_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
   -o "$TMPDIR_TESTS/test_track2_tsan"
 "$TMPDIR_TESTS/test_track2_tsan"
 
-echo "[Track 3/5] Host ASan+UBSan + TSan: Auto HD 480 Fake-Tear Fix & 30 Hz Active Scheduler"
+echo "[Track 3] Host ASan+UBSan + TSan: Auto HD 480 Fake-Tear Fix & 30 Hz Active Scheduler"
 "$CC" -std=gnu11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all \
   ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
   -DZ8_CONC_HOST_TEST=1 -DZ8_M1_ARM64_HOST_TEST=1 -DV71R7_HOST_TEST=1 \
@@ -576,15 +579,7 @@ echo "[Track 3/5] Host ASan+UBSan + TSan: Auto HD 480 Fake-Tear Fix & 30 Hz Acti
   -o "$TMPDIR_TESTS/test_track3_tsan"
 "$TMPDIR_TESTS/test_track3_tsan"
 
-echo "[Track 4/5] Host ASan+UBSan: Asymmetric Dual-NPU Bird AF FSM (128B ABI)"
-"$CC" "${ASAN_FLAGS[@]}" \
-  -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track4_bafsm_host.c" \
-  "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
-  -o "$TMPDIR_TESTS/test_track4_bafsm_host"
-"$TMPDIR_TESTS/test_track4_bafsm_host"
-
-echo "[Track 5/5] Host ASan+UBSan + TSan: Z8FaceVault Auto-Migration & VIP 3-Tier Permissions"
+echo "[Track 5] Host ASan+UBSan + TSan: Z8FaceVault Auto-Migration & VIP 3-Tier Permissions"
 for san_mode in asan tsan; do
   if [[ "$san_mode" == "asan" ]]; then
     SFLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -609,7 +604,7 @@ for san_mode in asan tsan; do
   "$TMPDIR_TESTS/test_track5_${san_mode}"
 done
 
-echo "[k1 Menu] Host ASan+UBSan: Page 0x5D5 Core 2 HD Sub-NPU & Bird Radar Menu + Fallback + Video/SAFE Lockout"
+echo "[k1 Menu] Host ASan+UBSan: Page 0x5D5 Core 2 HD Sub-NPU Menu + Video/SAFE Lockout"
 "$CC" "${ASAN_FLAGS[@]}" ${DARWIN_SEC_FLAG[@]+"${DARWIN_SEC_FLAG[@]}"} \
   -DV71R7_HOST_TEST=1 -DZ8_AI_HUB_HOST_TEST=1 -DZ8_M1_ARM64_HOST_TEST=1 \
   -I"$ROOT/core/include" \
@@ -667,10 +662,9 @@ for san_mode in asan tsan; do
     -I"$ROOT/modules/face-priority/bodynp" \
     "$ROOT/tests/test_b1_l4_three_bugs_host.c" \
     "$ROOT/modules/ai-af/z8_hook_b1_af_roi.c" \
-    "$ROOT/modules/ai-af/z8_bird_c2_hybrid.c" \
-    "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
-    "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-    "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+    "$ROOT/modules/ai-af/z8_c2_hd.c" \
+    "$ROOT/modules/ai-af/z8_hd_crop.c" \
+    "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
     -o "$TMPDIR_TESTS/test_b1_l4_three_bugs_${san_mode}"
   "$TMPDIR_TESTS/test_b1_l4_three_bugs_${san_mode}"
 done
@@ -722,6 +716,24 @@ echo "Host ASan+UBSan: CEVA-XM6 Core 2 Slot 36 unified/HD runtime (z8_m1_u384_xm
   "$ROOT/modules/face-priority/xm6_neupro/src/z8_m1_u384_xm6_runtime.c" \
   -o "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
 "$TMPDIR_TESTS/test_xm6_c2_runtime_host"
+
+echo "Host ASan+UBSan: Display Layer 0 WYSIWYG Preview 27-suite provider (layer0_provider.c)"
+"$CC" "${ASAN_FLAGS[@]}" -O2 -DV71R7_HOST_TEST=1 \
+  -I"$ROOT/core/layer0" \
+  "$ROOT/core/layer0/test_layer0_host.c" \
+  "$ROOT/core/layer0/layer0_provider.c" \
+  "$ROOT/core/layer0/photo_workspace.c" \
+  -o "$TMPDIR_TESTS/test_layer0_host"
+"$TMPDIR_TESTS/test_layer0_host"
+
+echo "Host ASan+UBSan: modules/bird-af rules, math, focus, motion & fail-closed anchor (test_bird_af_host.c)"
+"$CC" -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror \
+  -I"$ROOT/core/include" \
+  -I"$ROOT/modules/bird-af" \
+  "$ROOT/tests/test_bird_af_host.c" \
+  -lm \
+  -o "$TMPDIR_TESTS/test_bird_af_host"
+"$TMPDIR_TESTS/test_bird_af_host"
 
 echo "[d1 Diag] Host ASan+UBSan + TSan: Phase 1 Black-Box Diagnostics (04.71.d1)"
 for san_mode in asan tsan; do
@@ -785,4 +797,4 @@ for san_mode in asan tsan; do
   "$TMPDIR_TESTS/test_diag_d2_photo_${san_mode}"
 done
 
-echo "ALL HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + USB-DIAG/HIL + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME + D1/D3 DIAG) PASSED!"
+echo "ALL HOST C11 ASAN+UBSAN+TSAN TESTS (BASE + LAYER0 + BIRD-AF + USB-DIAG/HIL + J10 + SERIES 41 TRACKS 1..5 + K1 MENU + K8 B1/L4 + C64 DEL/HIDE20 + XM6 C2 RUNTIME + D1/D3 DIAG) PASSED!"

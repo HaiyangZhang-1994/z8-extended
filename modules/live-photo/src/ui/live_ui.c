@@ -97,6 +97,7 @@ typedef struct {
     uint32_t aux_active,aux_status;
     uintptr_t aux_backing;
     uint64_t lv_settle_us; /* pure-0x5D7 re-attach settle hysteresis after leaving menu/i-menu */
+    _Atomic uint32_t submit_deferred; /* 1 when live_ui_evf_submit skipped while compositor blit busy */
 } UiState;
 _Static_assert(sizeof(FxSceneImage)==24u,"image ABI");
 _Static_assert(offsetof(UiState,badge_data)%4u==0u,"pixel alignment");
@@ -783,6 +784,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     icon32_compose(u,status,phase);u->display.error=0u;
     atomic_store_explicit(&u->gate,epoch|1u,memory_order_release);
     icon32_unlock(); /* present/attach acquire GUI exclusion themselves. */
+    atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
     {
         r=fx_native_display_present(&u->display,&u->scene);
         /* Only an attached bitmap draw with a graphics error needs a label.
@@ -791,10 +793,17 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
     }
     u->last_present_us=t;
     if(r==FX_OK&&!u->display.error) {
-        u->display_status=status;u->icon_save_error=saved;u->icon_phase=phase;u->icon_pose=pose;
-        u->aux_status=aux_st;
-        u->icon_retry=0u;u->icon_fail_streak=0u;u->presents++;if(refresh)u->refreshes++;
+        if(atomic_exchange_explicit(&u->submit_deferred,0u,memory_order_acq_rel)) {
+            /* Compositor blit was momentarily busy; retry cleanly without advancing
+             * display_status or tripping the stale-attachment heal counter. */
+            u->icon_retry=1u;
+        } else {
+            u->display_status=status;u->icon_save_error=saved;u->icon_phase=phase;u->icon_pose=pose;
+            u->aux_status=aux_st;
+            u->icon_retry=0u;u->icon_fail_streak=0u;u->presents++;if(refresh)u->refreshes++;
+        }
     } else {
+        atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
         u->present_fail++;u->icon_retry=1u;
         if(rt)live_log(&rt->stream,t,EV_ICON,status,u->display.error);
         /* Retry on the existing attachment; a persistent failure starts over. */
@@ -806,7 +815,11 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
 __attribute__((noinline,minsize))
 uint64_t live_ui_evf_submit(void *progress,uint32_t groups,uint32_t outputs) {
     UiState *u=ui();if(u)atomic_fetch_add_explicit(&u->evf_diag.submits,1u,memory_order_relaxed);
-    if(!live_ui_blit_idle())return 0u;
+    if(!live_ui_blit_idle()) {
+        if(u)atomic_store_explicit(&u->submit_deferred,1u,memory_order_release);
+        return 0u;
+    }
+    if(u)atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
     return FN(0x403efed8,uint64_t (*)(void *,uint32_t,uint32_t))(progress,groups,outputs);
 }
 /* Sole UI worker; four bounded reads under the same GUI exclusion as drawing.
@@ -870,6 +883,12 @@ __attribute__((minsize))
 void live_ui_poll(void) {
     UiState *u=ui();if(!u)return;
     if(atomic_load(&u->shutdown)){z8_nf_ptp_quiesce();filmsim_runtime_on_stop();hide(u);return;}
+    if(!u->display.attached&&atomic_load_explicit(&u->submit_deferred,memory_order_acquire)&&live_ui_blit_idle()) {
+        const FxNativeDisplayProfile *p=&fx_native_display_profile;
+        atomic_store_explicit(&u->submit_deferred,0u,memory_order_release);
+        ICON32_VG(p,native_menu_compositor_submit,void (*)(void *,uint32_t,uint32_t))
+            ((void *)(uintptr_t)p->native_menu_progress,3u,7u);
+    }
     z8_nf_ptp_poll();
     /* FilmSim MUST ALWAYS be polled unconditionally, independent of livephoto.wlm! */
     filmsim_runtime_ui_poll();

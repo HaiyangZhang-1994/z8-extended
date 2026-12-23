@@ -80,7 +80,7 @@ static void test_cfg_codecs_and_af_styles(void) {
     assert(!ext_af_cfg_valid(&af));
     ext_af_cfg_finalize(&af, 7u);
     assert(af.follow_subject == 1);
-    const uint8_t expected[] = {4,4,1,0,3,0,3,4};
+    const uint8_t expected[] = {4,4,1,0,3,4,3,4};
     for (uint32_t style = 0; style < 4; ++style) {
         uint32_t mask = (style << Z8_AF_STRATEGY_SHIFT) | Z8_AF_DEPTH_VETO | 7u;
         uint32_t manual = af_pack(1, Z8_AF_PRESET_CUSTOM, 0x95, mask, 0);
@@ -776,7 +776,16 @@ static void test_face_reg_bugfixes_and_batch(void) {
         assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 4000u) == 1);
         assert(p.target == 1u && p.request_gen == 11u && p.request_vgen == 21u && p.batch_active == 1u);
 
-        /* Pressing OK on PBF_ERROR in album mode MUST also dismiss cleanly (-1) */
+        /* Pressing OK on a recoverable quality error (PBF_Q_SMALL) with an overview MUST enter
+         * PBF_MOVE zoom selection instead of dismissing into native playback (where OK toggles 100% zoom). */
+        static uint8_t ov_y[160 * 160];
+        p.view.phase = PBF_ERROR; p.view.error = PBF_Q_SMALL; p.view.detail = 0u;
+        p.view.image.y = ov_y; p.view.image.w = 160u; p.view.image.h = 160u;
+        p.armed = PBF_ERROR; p.event = PBK_OK;
+        assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 4500u) == 1);
+        assert(p.view.phase == PBF_MOVE);
+
+        /* Pressing OK on non-quality PBF_ERROR in album mode MUST still dismiss cleanly (-1) */
         p.view.phase = PBF_ERROR; p.view.error = PBF_MULTI_FACE;
         p.armed = PBF_ERROR; p.event = PBK_OK;
         assert(z8_pbf_advance(&p, 101u, media_ep, 1u, 5000u) == -1);
@@ -1190,7 +1199,7 @@ static void test_f2_physical_edge_long_press_and_grid_sync(void) {
     uint32_t mock_media = 1u;
     mock_pbf.media = &mock_media;
     mock_pbf.available = 0x10001u;
-    Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
+    volatile Z8EnrollSharedBlock *sh = z8_enroll_shared_state();
     sh->magic = Z8_ENROLL_SHARED_MAGIC;
     sh->version = Z8_ENROLL_SHARED_VERSION;
     sh->pbf = (uint64_t)(uintptr_t)&mock_pbf;

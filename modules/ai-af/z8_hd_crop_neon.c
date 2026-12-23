@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: Bird-HD-Crop-30Hz)
- * Dedicated Pure-Integer ARMv8.0-A NEON Kernels for Bird HD Crop.
+ * Nikon Z8 (C 4.71 / Series 41 Rehab Track 2: HD-Crop-30Hz)
+ * Dedicated Pure-Integer ARMv8.0-A NEON Kernels for HD Crop.
  *
  * Bare-metal Cortex-A53 EL1 build contract (matching j8_nfp_hil z8_facenp_v3_stem_neon.c):
  *   clang --target=aarch64-none-elf -mcpu=cortex-a53 -Oz -std=c11 \
@@ -17,7 +17,7 @@
  *   5. ZERO writable .data / .bss sections and ZERO libc dependencies.
  */
 
-#include "z8_bird_hd_crop.h"
+#include "z8_hd_crop.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_BHC_HOST_TEST)
 #define Z8_BHC_NEON_SEC __attribute__((section(".nv12_bgr_neon"), noinline))

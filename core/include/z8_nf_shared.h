@@ -192,33 +192,25 @@ typedef struct {
     uintptr_t ext_cfg_ctx;      /* +0x50: ExtCfgCtx * (heap) */
     uintptr_t ext_ui_ctx;       /* +0x58: ExtUiCtx * (heap) */
     uint32_t  init_dir_err;     /* +0x60: last mkdir error (0=ok) */
-    uint32_t  reserved[3];      /* +0x64..+0x6F: [0]=FacePrio mode (0xA1171B0F4), [1]=AF reset epoch (0xA1171B0F8), [2]=Core2/Bird menu word (0xA1171B0FC) */
+    uint32_t  reserved[3];      /* +0x64..+0x6F: [0]=FacePrio mode (0xA1171B0F4), [1]=AF reset epoch (0xA1171B0F8), [2]=Core2 menu word (0xA1171B0FC) */
 } Z8NfControlState;
 
 #define Z8_NF_RES_FP_MODE_MIRROR   0u
 #define Z8_NF_RES_AF_RESET_EPOCH   1u
 #define Z8_NF_RES_C2_MENU_WORD     2u
 
-/* Packed atomic Core 2 HD Sub-NPU & Bird Radar menu word (VA 0x0A1171B0FC):
- *   [3:0]   c2_hd_mode      (0=Off, 1=Auto[All], 2=Birds, 3=People, 4=Auto480)
- *   [7:4]   bird_model_mode (0=Balanced V4 PCNNP744.BIN, 1=Radar PCNNP74R.BIN)
- *   [8]     radar_fallback  (1=PCNNP74R.BIN missing -> fell back to PCNNP744.BIN)
- *   [9]     radar_loaded    (1=PCNNP74R.BIN active in IPU0 Bird744 slot)
+/* Packed atomic Core 2 HD Sub-NPU menu word (VA 0x0A1171B0FC):
+ *   [3:0]   c2_hd_mode      (0=Off, 1=Auto[All], 3=People, 4=Auto480)
+ *   [9:4]   reserved
  *   [10]    req_override    (1=card M1DIAG.REQ lab override active)
- *   [11]    bird_reload_req (1=pending live hot-reload of Z8_AI_SLOT_BIRD744)
+ *   [11]    reserved
  *   [23:16] menu_epoch      (8-bit monotonic counter bumped on every menu toggle) */
 #define Z8_NF_C2_MODE_MASK         0x0000000Fu
-#define Z8_NF_C2_BIRD_MDL_SHIFT    4u
-#define Z8_NF_C2_BIRD_MDL_MASK     0x000000F0u
-#define Z8_NF_C2_BIT_RADAR_FB      (1u << 8)
-#define Z8_NF_C2_BIT_RADAR_LIVE    (1u << 9)
 #define Z8_NF_C2_BIT_REQ_OVRD      (1u << 10)
-#define Z8_NF_C2_BIT_BIRD_RELOAD   (1u << 11)
 #define Z8_NF_C2_EPOCH_SHIFT       16u
 #define Z8_NF_C2_EPOCH_MASK        0x00FF0000u
 
 static inline uint32_t z8_nf_c2_word_mode(uint32_t w)      { return w & Z8_NF_C2_MODE_MASK; }
-static inline uint32_t z8_nf_c2_word_bird_mdl(uint32_t w)  { return (w & Z8_NF_C2_BIRD_MDL_MASK) >> Z8_NF_C2_BIRD_MDL_SHIFT; }
 static inline uint32_t z8_nf_c2_word_epoch(uint32_t w)     { return (w & Z8_NF_C2_EPOCH_MASK) >> Z8_NF_C2_EPOCH_SHIFT; }
 
 _Static_assert(sizeof(Z8NfControlState) == 112u, "Z8NfControlState must be 112 B");

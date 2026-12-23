@@ -95,6 +95,8 @@ int z8_ai_loader_request_rollback(
     const z8_ai_loader_ops_t *ops
 );
 
+int z8_ai_loader_rollback_slot(volatile Z8AiHubState *hub, z8_ai_slot_id_t slot_id);
+
 z8_ai_step_rc_t z8_ai_loader_step(
     volatile Z8AiHubState    *hub,
     const z8_ai_loader_ops_t *ops

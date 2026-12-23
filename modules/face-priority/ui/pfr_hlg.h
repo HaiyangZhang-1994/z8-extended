@@ -2,9 +2,11 @@
  * Nikon Z8 C3.11 still HEVC screen nail. Never submit a primary grid,
  * an arbitrary file header or a JPEG thumbnail to the still decoder. */
 #if defined(__aarch64__) && !defined(PFR_TEST)
-#define PFR_HLG __attribute__((section(".hil_ctrl.pfr"),noinline,minsize))
+#define PFR_HLG     __attribute__((section(".hil_ctrl.pfr"),noinline,minsize))
+#define PFR_HLG_C24 __attribute__((section(".face_ux_p0"),noinline,minsize))
 #else
 #define PFR_HLG
+#define PFR_HLG_C24
 #endif
 
 typedef struct {
@@ -139,6 +141,76 @@ static PFR_HLG void pfr_dma_sync(uint8_t *p,uint32_t bytes,int after){
     }
     __asm__ volatile("dsb sy":::"memory");
 }
+
+/* Temporary Class 0x24 media-pool allocator for the ~3.9 MiB HEVC decode buffer.
+ * General heap Pool 0 (10 MiB) has < 3 MiB contiguous free during active UI/PB,
+ * so Pool 0 allocation OOMs in ~1 ms on real hardware. Reserve >= 32 MiB headroom
+ * and clean the cached 0xC... alias before releasing back to Class 0x24. */
+static PFR_HLG_C24 int pfr_c24_pool_ok(void){
+    const uintptr_t st=UINT64_C(0xa02f3e2c0)+0x24u*UINT64_C(0x5ec8);
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03f31a68)==0u &&
+           *(const volatile uint8_t  *)(uintptr_t)UINT64_C(0xa03f31b4c)==0u &&
+           (*(const volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f31d08)&1u)==0u &&
+           *(const volatile uint64_t *)(uintptr_t)UINT64_C(0xa03f317e0)!=0u &&
+           *(const volatile uint8_t  *)(st+0x5ec0u)==0u;
+}
+
+static PFR_HLG_C24 uint8_t *pfr_c24_alloc(uint32_t bytes,void **out_handle){
+    if(out_handle)*out_handle=(void *)0;
+    if(!bytes || (bytes&63u) || !pfr_c24_pool_ok())return (uint8_t *)0;
+    const uintptr_t st=UINT64_C(0xa02f3e2c0)+0x24u*UINT64_C(0x5ec8);
+    void *mtx=(void *)(uintptr_t)UINT64_C(0xa03f31648);
+    if(!PFR_ROM(0x40d2c674,int(*)(void *))(mtx))return (uint8_t *)0;
+    void *h=(void *)0;
+    uint64_t dma=0u;
+    int valid=0;
+    if(pfr_c24_pool_ok() &&
+       *(const volatile uint8_t  *)(uintptr_t)UINT64_C(0xa02f3e2b8)==0u &&
+       *(const volatile uint32_t *)(st+0x5e3cu)!=0u){
+        uint64_t owner=*(const volatile uint64_t *)(uintptr_t)UINT64_C(0xa03f317e0);
+        uint32_t cap  =*(const volatile uint32_t *)(st+8u);
+        uint64_t pol  =*(const volatile uint64_t *)(uintptr_t)UINT64_C(0xa03f316b8);
+        uint64_t need =(uint64_t)bytes+(UINT64_C(32)<<20);
+        if(owner==*(const volatile uint64_t *)st &&
+           owner>=UINT64_C(0x840000000) && owner<UINT64_C(0x8fff47400) &&
+           cap>0u && (uint64_t)cap<=UINT64_C(0x8fff47400)-owner && need<=cap &&
+           pol>=UINT64_C(0xa00000000) && pol<=UINT64_C(0xa40000000)-0x94u &&
+           *(const volatile uint8_t *)(uintptr_t)(pol+0x90u)==1u &&
+           *(const volatile uint8_t *)(uintptr_t)(pol+0x92u)==0u &&
+           *(const volatile uint8_t *)(uintptr_t)(pol+0x93u)==0u &&
+           PFR_ROM(0x40cdad30,uint32_t(*)(uint32_t,uint32_t))(0x24u,(uint32_t)need)>=1u){
+            h=PFR_ROM(0x41047478,void*(*)(uint32_t,uint32_t,uint32_t))(0x4653u,0x24u,bytes);
+            uintptr_t ha=(uintptr_t)h;
+            if(h && !(ha&7u) && ha>=UINT64_C(0xa00000000) && ha<=UINT64_C(0xa40000000)-0x20u &&
+               *(const volatile uint32_t *)(ha+0x10u)==0x24u){
+                uintptr_t res=(uintptr_t)(*(const volatile uint64_t *)(ha+8u));
+                if(!(res&7u) && res>=UINT64_C(0xa00000000) && res<=UINT64_C(0xa40000000)-0x10u){
+                    dma=*(const volatile uint64_t *)res;
+                    uint32_t actual=*(const volatile uint32_t *)(res+8u);
+                    if(actual>=bytes && !(dma&63u) &&
+                       dma>=owner && dma-owner<=cap && actual<=cap-(dma-owner))
+                        valid=1;
+                }
+            }
+        }
+    }
+    (void)PFR_ROM(0x40d2c660,int(*)(void *))(mtx);
+    if(valid && pfr_c24_pool_ok() &&
+       dma>=UINT64_C(0x840000000) && dma<=UINT64_C(0x8fff47400)-bytes){
+        uintptr_t cpu=PFR_ROM(0x41186718,uintptr_t(*)(uintptr_t))(dma);
+        if((cpu==dma || cpu-dma==UINT64_C(0x400000000)) && !(cpu&63u)){
+            if(out_handle)*out_handle=h;
+            return (uint8_t *)cpu;
+        }
+    }
+    if(h)PFR_ROM(0x4104d600,void(*)(void *))(h);
+    return (uint8_t *)0;
+}
+
+static PFR_HLG_C24 void pfr_c24_free(void *h,uint8_t *cpu,uint32_t bytes){
+    if(cpu && bytes)pfr_dma_sync(cpu,bytes,0);
+    if(h)PFR_ROM(0x4104d600,void(*)(void *))(h);
+}
 #endif
 
 static PFR_HLG int pfr_native_hevc(uint8_t *mem,uint32_t ring,uint32_t bytes){
@@ -208,7 +280,7 @@ static PFR_HLG int pfr_nail_crop(PfrFile *f,const uint8_t *src,uint32_t o,
     return 1;
 }
 
-static PFR_HLG int pfr_hlg_preview(PfrFile *f,int type,uint8_t *dst,uint32_t cap,
+static PFR_HLG_C24 int pfr_hlg_preview(PfrFile *f,int type,uint8_t *dst,uint32_t cap,
         Z8PbfImage *view,uint8_t *tier,uint8_t *orient){
     PfrNail s={0};
     int found=type==3?pfr_hif(f,&s):pfr_hlg_nef(f,&s);
@@ -219,9 +291,17 @@ static PFR_HLG int pfr_hlg_preview(PfrFile *f,int type,uint8_t *dst,uint32_t cap
     /* 0x40c97798 rounds the supplied length plus 4096 up to a power of two. */
     unsigned ring=4096;
     while(ring<bytes+4096)ring*=2;
-    void *raw=pfr_alloc(ring+PFR_OUTPUT+63,0);
-    if(!raw)return 0;
-    uint8_t *mem=(uint8_t *)(((uintptr_t)raw+63)&~(uintptr_t)63);
+    void *raw=(void *)0;
+    void *c24=(void *)0;
+    uint8_t *mem=(uint8_t *)0;
+#ifndef PFR_TEST
+    mem=pfr_c24_alloc(ring+PFR_OUTPUT,&c24);
+#endif
+    if(!mem){
+        raw=pfr_alloc(ring+PFR_OUTPUT+63,0);
+        if(!raw)return 0;
+        mem=(uint8_t *)(((uintptr_t)raw+63)&~(uintptr_t)63);
+    }
     int ok=0;
     if(prefix)memcpy(mem,s.headers,prefix);
     for(unsigned at=0;at<s.bytes;){
@@ -259,7 +339,12 @@ static PFR_HLG int pfr_hlg_preview(PfrFile *f,int type,uint8_t *dst,uint32_t cap
         if(orient)*orient=(uint8_t)s.orient;
     }
 done:
-    pfr_free(raw);
+#ifndef PFR_TEST
+    if(c24)pfr_c24_free(c24,mem,ring+PFR_OUTPUT);
+    else
+#endif
+    if(raw)pfr_free(raw);
     return ok;
 }
 #undef PFR_HLG
+#undef PFR_HLG_C24

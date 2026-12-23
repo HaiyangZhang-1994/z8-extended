@@ -117,6 +117,7 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(data['schema'], 'z8-extended.packager-catalog/v1')
         self.assertIn('full', data['profiles'])
         self.assertIn('core-no-lut', data['profiles'])
+        self.assertIn('bird-only', data['profiles'])
         self.assertIsNone(data['upstream_nfp'])
 
         # Must dynamically match compat/nfp/manifest.json (never hardcoded)
@@ -125,9 +126,10 @@ class PackagerCliTests(unittest.TestCase):
         self.assertEqual(data['compat_nfp_adapter']['upstream_commit'], man['upstream']['commit'])
         self.assertTrue(data['compat_nfp_adapter']['about_nfp_omitted'])
 
-        # Verify optional toggles include lut-3d (default ON) and usb-diag (default ON on diag branch)
+        # Verify optional toggles include lut-3d, bird-af, and usb-diag (all default ON on diag branch)
         opts = {o['id']: o for o in data['optional_toggles']}
         self.assertTrue(opts['lut-3d']['default_enabled'])
+        self.assertTrue(opts['bird-af']['default_enabled'])
         self.assertTrue(opts['usb-diag']['default_enabled'])
 
     def test_catalog_json_with_mock_upstream_nfp(self):
@@ -172,6 +174,15 @@ class PackagerCliTests(unittest.TestCase):
         self.assertFalse(d_core['plan']['font_cjk_enabled'])
         self.assertIn('--skip-fontzh', d_core['build_command'])
 
+        # 2b. bird-only profile (bird-af ON, lut-3d OFF, usb-diag ON on diag branch)
+        r_bird = self._run_py(PACKAGER_PY, '--patch', '--profile', 'bird-only', '--dry-run')
+        self.assertEqual(r_bird.returncode, 0, r_bird.stderr)
+        d_bird = json.loads(r_bird.stdout)
+        self.assertTrue(d_bird['ok'])
+        self.assertTrue(d_bird['plan']['bird_af_enabled'])
+        self.assertFalse(d_bird['plan']['lut_3d_enabled'])
+        self.assertTrue(d_bird['plan']['usb_diag_enabled'])
+
         # 3. full + --disable lut-3d + --disable usb-diag
         r_opt = self._run_py(
             PACKAGER_PY, '--patch', '--profile', 'full',
@@ -190,21 +201,41 @@ class PackagerCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             mock_nfp = _create_mock_upstream_nfp(Path(td) / 'mock-nfp')
 
-            # All 4 groups default
-            r_all = self._run_py(
+            # full (lut-3d + bird-af) + --with-nfp fails fast with actionable message
+            r_conflict = self._run_py(
                 PACKAGER_PY, '--patch', '--profile', 'full',
+                '--with-nfp', str(mock_nfp), '--dry-run',
+            )
+            self.assertNotEqual(r_conflict.returncode, 0)
+            self.assertIn('--disable bird-af', r_conflict.stderr)
+
+            # All 4 groups default (with --disable bird-af to keep 3D LUT + NFP)
+            r_all = self._run_py(
+                PACKAGER_PY, '--patch', '--profile', 'full', '--disable', 'bird-af',
                 '--with-nfp', str(mock_nfp), '--dry-run',
             )
             self.assertEqual(r_all.returncode, 0, r_all.stderr)
             d_all = json.loads(r_all.stdout)
             self.assertTrue(d_all['plan']['compat_nfp_enabled'])
+            self.assertFalse(d_all['plan']['bird_af_enabled'])
             self.assertFalse(d_all['nfp']['subset_requested'])
             self.assertEqual(d_all['nfp']['groups_requested'], list(packager.NFP_CANONICAL_GROUPS))
             self.assertTrue(d_all['nfp']['about_nfp_omitted'])
 
+            # bird-only + --with-nfp folds bird-af into freed LUT banks
+            r_bird_nfp = self._run_py(
+                PACKAGER_PY, '--patch', '--profile', 'bird-only',
+                '--with-nfp', str(mock_nfp), '--dry-run',
+            )
+            self.assertEqual(r_bird_nfp.returncode, 0, r_bird_nfp.stderr)
+            d_bird_nfp = json.loads(r_bird_nfp.stdout)
+            self.assertTrue(d_bird_nfp['plan']['compat_nfp_enabled'])
+            self.assertTrue(d_bird_nfp['plan']['bird_af_enabled'])
+            self.assertTrue(d_bird_nfp['plan']['bird_af_in_lut_banks'])
+
             # Partial subset clearly flagged with subset_note
             r_sub = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'full',
+                PACKAGER_PY, '--patch', '--profile', 'core-no-lut',
                 '--with-nfp', str(mock_nfp),
                 '--groups', 'video-recording,log-colour',
                 '--dry-run',
@@ -216,7 +247,7 @@ class PackagerCliTests(unittest.TestCase):
 
             # Invalid group rejected cleanly
             r_bad = self._run_py(
-                PACKAGER_PY, '--patch', '--with-nfp', str(mock_nfp),
+                PACKAGER_PY, '--patch', '--profile', 'core-no-lut', '--with-nfp', str(mock_nfp),
                 '--groups', 'not-a-real-group', '--dry-run',
             )
             self.assertNotEqual(r_bad.returncode, 0)

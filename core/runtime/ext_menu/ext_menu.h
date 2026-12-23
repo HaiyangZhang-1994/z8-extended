@@ -206,12 +206,12 @@ typedef struct {
     uint8_t  live_pb_key;
     uint8_t  live_phase;
     uint8_t  live_storage;
-    uint8_t  live_pad[3];
+    uint8_t  live_format; /* 0 = Apple Live Photo, 1 = Android Motion Photo, 2 = Dual */
+    uint8_t  live_pad[2];
     uint32_t live_tx;
     uint32_t live_tx_err;
     uint32_t live_encoded;
     uint32_t live_pb_frames;
-    uint32_t live_format; /* 0 = Apple Live Photo, 1 = Android Motion Photo, 2 = Dual */
 
     Z8FilmSimConfig fs_cfg;
     Z8FilmSimStatus fs_status;
@@ -291,11 +291,10 @@ typedef struct {
     uint32_t af_b1_hits;
     uint32_t af_w2_hits;
 
-    /* Core 2 HD Sub-NPU & Bird Main Detector Menu State */
+    /* Core 2 HD Sub-NPU Menu State */
     uint32_t af_c2_hd_mode;
-    uint32_t af_bird_model_mode;
-    uint32_t af_bird_radar_fallback;
-    uint32_t af_bird_radar_loaded;
+    uint32_t af_birds;            /* the subject is Birds: scene, style and stability do not apply */
+    uint32_t af_bird_on;
     uint32_t af_c2_submits;
 } ExtSnapshot;
 
@@ -325,9 +324,10 @@ void ext_cfg_apply_face_auto_learn(uint32_t auto_learn_on);
 void ext_cfg_apply_face_trigger_mode(uint32_t trigger_mode);
 void ext_cfg_apply_face_gal_op(uint32_t op, uint32_t slot);
 void ext_cfg_follow_subject(uint32_t on);
+void ext_cfg_bird_af(uint32_t on);
 void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat_mask,
                           uint32_t b1_feat_mask, uint32_t wave2_on);
-void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode);
+void ext_cfg_apply_af_c2(uint32_t c2_hd_mode);
 typedef struct {
     uint8_t  idx;       /* 0..127: 9..63 = Photo C-10..C-64, 73..127 = Video C-10..C-64 */
     uint8_t  bank;      /* 0 = Photo, 1 = Video */

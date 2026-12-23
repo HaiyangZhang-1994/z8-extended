@@ -972,10 +972,21 @@ void sq_on_pb_cfg_fix(uint8_t *play_cfg) {
     if (!play_cfg) return;
     if (z8_nf_ctrl()->safe_bypass) return;
 
-    uint32_t fps_mode = rd_le32(play_cfg + 0x0Cu);
+    /* 1280x720 (res=3) is rejected by Wave5Dec_SetConfig (0x402F3D4C), which only
+     * accepts res in {0=8K, 1=4K, 2=1080p}. Map HEVC 30/25/24p res=3 -> 0 so both
+     * Wave5Dec_SetConfig and .live_plan (0x402F3264) supply the exact 1280x720
+     * FHD-30p plan (identical to 3:2 1280x852); map other codecs/fps res=3 -> 2. */
+    uint32_t res_in   = rd_le32(play_cfg + 0x08u);
+    uint32_t codec_in = rd_le32(play_cfg + 0x04u);
+    uint32_t fps_in   = rd_le32(play_cfg + 0x0Cu);
+    if (res_in == 3u) {
+        wr_le32(play_cfg + 0x08u, (codec_in == 1u && fps_in >= 2u && fps_in <= 4u) ? 0u : 2u);
+    }
+
+    uint32_t fps_mode = fps_in;
     if (fps_mode < 7u || fps_mode > 9u) return;
 
-    uint32_t codec    = rd_le32(play_cfg + 0x04u); /* 0=H264, 1=H265, 2=ProRes422, 3=ProResRAW, 4=N-RAW */
+    uint32_t codec    = codec_in; /* 0=H264, 1=H265, 2=ProRes422, 3=ProResRAW, 4=N-RAW */
     uint32_t res      = rd_le32(play_cfg + 0x08u); /* 0=8K, 1=4K, 2=1080p */
     uint32_t bitdepth = rd_le32(play_cfg + 0x18u); /* 1=8-bit, 2=10-bit, 3..5=12-bit/RAW */
     if (codec == 0u && res == 2u && bitdepth == 1u) {

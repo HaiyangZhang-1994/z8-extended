@@ -44,18 +44,21 @@ def check(build):
 
     # Keep the real dispatch and page construction, stub out camera I/O and list painting.
     calls = []
-    linked = False
+    linked = birds = False
+    own = int('bird_step' in symbols)           # the build has modules/bird-af, and with it one row more at the top
+    setters = 'ext_cfg_apply_af_opt', 'ext_cfg_follow_subject', 'ext_cfg_apply_af_c2', 'ext_cfg_bird_af'
 
     def stub(uc, addr, size, name):
         if name == 'ext_cfg_snapshot':
             snapshot = uc.reg_read(UC_ARM64_REG_X0)
-            uc.mem_write(snapshot, bytes(836))
-            put(snapshot+772, 'I', int(linked))
+            uc.mem_write(snapshot, bytes(840))
+            put(snapshot+776, 'I', int(linked))
+            put(snapshot+824, 'I', int(birds))
         calls.append((name, uc.reg_read(UC_ARM64_REG_X0), uc.reg_read(UC_ARM64_REG_X0+1)))
         uc.reg_write(UC_ARM64_REG_X0, 1)
         uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_LR))
 
-    for name in ('ext_cfg_snapshot', 'ext_cfg_apply_af_opt', 'render_view', 'widgets_lease', 'release_ui',
+    for name in ('ext_cfg_snapshot', *setters, 'render_view', 'widgets_lease', 'release_ui',
                  'z8_fp_photo_session', 'exit_lv', 'exit_playback', 'play_allowed'):
         addr = dict(exit_lv=0x403b1c1c, exit_playback=0x403b1bb0,
                     play_allowed=0x403ac964).get(name, symbols.get(name))
@@ -83,6 +86,7 @@ def check(build):
     put(ctx+76, 'I', 8)
     for index, phrase in ((2, '主体识别'), (3, '追焦场景'), (4, '追焦风格'), (5, '遮挡')):
         put(page+50, 'H', 1)
+        index += own
         put(page+88, 'H', index-1)
         saved = bytes(cpu.mem_read(page, 96))
         row = rows+44*index
@@ -94,7 +98,7 @@ def check(build):
     put(ctx+36, 'I', 2)
     for linked in (True, False):
         for index in (3, 4):
-            put(page+88, 'H', index-1)
+            put(page+88, 'H', own+index-1)
             for event in (0x286, 0x28b, 0x29f, 0x2ae):
                 calls.clear()
                 put(action, 'QII', page, event, 0x68c)
@@ -102,6 +106,18 @@ def check(build):
                 writes = [c for c in calls if c[0] == 'ext_cfg_apply_af_opt']
                 assert len(writes) == int(index == 4 or not linked), (linked, index, event, calls)
     print('Scrolled AF help, locked scene and independent style passed')
+    # Birds: the switches and the HD row stay, scene, style and stability do nothing.
+    put(ctx+76, 'I', 9+own)
+    rows = ['ext_cfg_apply_af_opt', 'ext_cfg_follow_subject', 'scene', 'style', 'coast', 'part', 'ext_cfg_apply_af_c2']
+    for birds in (True, False):
+        for index, name in enumerate(['ext_cfg_bird_af']*own + rows, 1):
+            put(page+88, 'H', index-1)
+            calls.clear()
+            put(action, 'QII', page, 0x286, 0x68c)
+            call(symbols['ext_menu_activate'], action)
+            writes = [c[0] for c in calls if c[0] in setters]
+            assert writes == ([name] if name in setters else [] if birds else ['ext_cfg_apply_af_opt']), (birds, name, calls)
+    print('Rows of birds passed')
     put(page+88, 'H', 0)
     put(ctx+28, 'I', 12)
     put(ctx+76, 'I', 3)

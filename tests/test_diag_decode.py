@@ -625,7 +625,7 @@ int main(int argc, char **argv) {
     env_init(&e, out_base, "H5");
     e.c2_state = 2u;
     e.hub.router_last_reason = Z8_ROUTE_FALLBACK_NO_MODEL;
-    e.slot3_telem[0] = Z8_AI_MAGIC_BIRDNP;
+    e.slot3_telem[0] = 0x4E42385Au; /* legacy Z8BN */
     e.slot3_telem[7] = 720000u;
     e.now_us += 200000ULL;
     emit_enr_fail(&e, 106u, PBF_MODEL, 11u | (5u << 8), 0u, 0u, 1);
@@ -686,7 +686,7 @@ int main(int argc, char **argv) {
     e.hub.router_last_reason = Z8_ROUTE_FALLBACK_VIDEO;
     e.hub.router_breaker_tripped = 1u;
     e.rg45.c2_quarantine_active = 1u;
-    e.slot3_telem[0] = Z8_AI_MAGIC_BIRDNP;
+    e.slot3_telem[0] = 0x4E42385Au; /* legacy Z8BN */
     e.now_us += 200000ULL;
     emit_enr_fail(&e, 112u, PBF_MODEL, 11u | (2u << 8), 0u, 0u, 1);
     env_free(&e);

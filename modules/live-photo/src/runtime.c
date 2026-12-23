@@ -12,6 +12,7 @@
 #include "filmsim_runtime.h"
 #include "z8_p0_dcf_cap.h"
 #include "z8_diag_d1.h"
+#include "z8_nf_shared.h"
 #if defined(__aarch64__) && !defined(__APPLE__) && !defined(LIVE_HOST_TEST)
 #define LIVE_EXT_SEC __attribute__((section(".ext_menu"),noinline,minsize))
 #else
@@ -293,6 +294,17 @@ uint32_t live_card_epoch_now(void) {
 /* Stock Wave5 bring-up hook (0x402f2d58), caller task: give Wave5 back to movie/playback.
  * crumb_pad is a pinned spare word: 0=running, 1=stock hold, 2=handoff pending,
  * 3=worker released its stream block. The worker alone owns capture.descriptor. */
+extern uint32_t live_pb_dec_res_stock(uint32_t width, uint32_t height);
+LIVE_EXT_SEC
+uint32_t live_pb_dec_res_wrap(uint32_t width, uint32_t height) {
+ uint32_t r = live_pb_dec_res_stock(width, height);
+#if !defined(LIVE_HOST_TEST)
+ if (r == 3u && !z8_nf_is_safe_bypass()) return 2u;
+#else
+ if (r == 3u) return 2u;
+#endif
+ return r;
+}
 __attribute__((section(".live_extra"),noinline,minsize))
 void live_w5_bringup_notify(uint32_t client) {
  struct live_runtime *r=state();if(!r)return;

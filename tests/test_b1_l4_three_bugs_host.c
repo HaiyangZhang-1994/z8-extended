@@ -18,7 +18,8 @@
 #include <string.h>
 
 #include "z8_af_b1_abi.h"
-#include "z8_bird_c2_hybrid.h"
+#include "z8_c2_hd.h"
+#include "z8_face_c2_zoom.h"
 #include "z8_subject_policy_v2_abi.h"
 
 extern void z8_b1_test_set_pre_override_ptrs(
@@ -158,19 +159,18 @@ static void test_bug1_native_rom_subject_abi(void) {
     assert(pkt.entries[0].eye_left.w >= 14 && pkt.entries[0].eye_left.h >= 14 &&
            "Rescued Bird eye MUST NOT shrink below 14x14!");
 
-    /* 1B. Custom Wide C1 (mode=12) MUST protect Native Bird (1,2) from Wave 2 twig veto */
+    /* 1B. Custom Wide C1 (mode=12) MUST keep Native Bird (1,2) primary intact with >= 14x14 eye floor */
     area_mode = 12u;
-    st.wave2_mbox.seq = 2u;
-    st.wave2_mbox.frame_id = 6u;
-    st.wave2_mbox.group_id = 5;
-    st.wave2_mbox.flags = Z8_B1_W2_FLAG_TWIG_VETO;
-    st.wave2_mbox.twig_score_q15 = 28000;
     pkt.frame_id = 6u;
     pkt.entries[0].face.detect_status = 1u;
-    pkt.entries[0].eye_left.detect_status = 8u;
-    uint32_t vetoes_before = st.wave2_twig_vetoes;
+    pkt.entries[0].eye_left.detect_status = 1u;
+    pkt.entries[0].eye_left.cx = 196;
+    pkt.entries[0].eye_left.cy = 128;
+    pkt.entries[0].eye_left.w  = 7;
+    pkt.entries[0].eye_left.h  = 7;
     z8_hook_b1_on_af_packet(&pkt);
-    assert(st.wave2_twig_vetoes == vetoes_before && pkt.entries[0].priority_inv == 0u);
+    assert(pkt.entries[0].priority_inv == 0u && pkt.entries[0].group_id == 5);
+    assert(pkt.entries[0].eye_left.w >= 14 && pkt.entries[0].eye_left.h >= 14);
 
     /* 1C. Native Human (subject_type=0, aux_code=0) with Policy v2 PEOPLE hint:
      *   Previously suppress_lead = (subject_type == 0 && pol_fam_e == PEOPLE) killed 100% of lead!
@@ -219,25 +219,29 @@ static void test_bug1_native_rom_subject_abi(void) {
     assert((st.reserved[7] & 2u) != 0u && "Native Human (0,0) MUST update reserved[7] prev-ref anchor!");
     assert(last_out_cx > last_raw_cx && "Native Human (0,0) moving pan MUST NOT have lead suppressed!");
 
-    /* 1D. BHAF Case A rescue emits stock ROM Bird (subject_type=1, aux_code=2) */
-    z8_bhaf_state_t bh;
-    memset(&bh, 0, sizeof(bh));
-    bh.magic = Z8_BHAF_MAGIC; bh.version = Z8_BHAF_VERSION; bh.active = 1u;
-    bh.ctrl_flags = Z8_BHAF_CTRL_ARMED | Z8_BHAF_CTRL_ALLOW_RESCUE;
-    bh.mbox.seq = 2u; bh.mbox.frame_id = 50u;
-    bh.mbox.flags = Z8_BHAF_FLAG_HAS_PRIMARY | Z8_BHAF_FLAG_HAS_HEAD |
-                    Z8_BHAF_FLAG_HAS_EYE | Z8_BHAF_FLAG_C2_RESCUE | Z8_BHAF_FLAG_SKIP_DOWNSTREAM_SHRINK;
-    bh.mbox.body_cx = 200; bh.mbox.body_cy = 130; bh.mbox.body_w = 46; bh.mbox.body_h = 38; bh.mbox.body_score = 860u;
-    bh.mbox.head_cx = 196; bh.mbox.head_cy = 122; bh.mbox.head_w = 22; bh.mbox.head_h = 20; bh.mbox.head_score = 880u;
-    bh.mbox.eye_cx  = 194; bh.mbox.eye_cy  = 120; bh.mbox.eye_w  = 7;  bh.mbox.eye_h  = 7;  bh.mbox.eye_score  = 890u;
+    /* 1D. FACE_C2 People RC1 rescue emits stock ROM Human (subject_type=0, aux_code=0) with 14x14 eye floor */
+    z8_fc2z_state_t fc;
+    memset(&fc, 0, sizeof(fc));
+    fc.magic = Z8_FC2Z_MAGIC; fc.version = Z8_FC2Z_VERSION;
+    fc.enabled = 1u; fc.active = 1u;
+    fc.mbox.seq = 2u; fc.mbox.frame_id = 50u; fc.mbox.active = 1u; fc.mbox.person_count = 1u;
+    fc.mbox.persons[0].matched_gid = -1;
+    fc.mbox.persons[0].flags = Z8_FC2Z_PFL_HAS_FACE | Z8_FC2Z_PFL_HAS_LEYE;
+    fc.mbox.persons[0].face_score = 340u; fc.mbox.persons[0].eye_score = 240u;
+    fc.mbox.persons[0].face_cv_cx = 196; fc.mbox.persons[0].face_cv_cy = 122;
+    fc.mbox.persons[0].face_cv_w  = 34;  fc.mbox.persons[0].face_cv_h  = 42;
+    fc.mbox.persons[0].leye_cv_cx = 190; fc.mbox.persons[0].leye_cv_cy = 116;
+    fc.mbox.persons[0].leye_cv_w  = 7;   fc.mbox.persons[0].leye_cv_h  = 7;
     memset(&pkt, 0, sizeof(pkt));
-    int32_t bslot = -1;
-    uint32_t brc = z8_bhaf_b1_apply_with_state(&bh, &pkt, &bslot, 384, 256, 51u, 0, 1u);
-    assert((brc & Z8_BHAF_B1_RET_MUTATED) != 0u && bslot == 2);
-    assert(pkt.entries[0].subject_type == 1u && pkt.entries[0].aux_code == 2u);
+    int32_t fslot = -1;
+    uint32_t frc = z8_fc2z_b1_apply_with_state(&fc, &pkt, &fslot, 384, 256, 51u, 0);
+    assert((frc & (Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED | Z8_FC2Z_B1_RET_EYE_REFINED)) ==
+           (Z8_FC2Z_B1_RET_MUTATED | Z8_FC2Z_B1_RET_RC1_RESCUED | Z8_FC2Z_B1_RET_EYE_REFINED));
+    assert(fslot == 2);
+    assert(pkt.entries[0].subject_type == 0u && pkt.entries[0].aux_code == 0u);
     assert(pkt.entries[0].eye_left.w == 14 && pkt.entries[0].eye_left.h == 14);
 
-    printf("  [PASS] Bug 1: Native ROM (st,aux) ABI alignment + Bird twig rescue + Human lead unblock\n");
+    printf("  [PASS] Bug 1: Native ROM (st,aux) ABI alignment + Bird twig rescue + Human lead unblock + FC2Z (0,0)\n");
 }
 
 /* ============================================================================
@@ -389,17 +393,13 @@ static void test_bug2_b1_to_l4_sync_bridge(void) {
            "Distractor secondary bird MUST remain untouched!");
     assert(telem.l4_sync_hits == 1u && telem.l4_eye_floor_hits == 1u);
 
-    /* 2B. Veto propagation: Wave 2 twig veto on frame 1701 clears L4 primary_valid,
+    /* 2B. Veto propagation: 'B1L4' veto mailbox on frame 1701 clears L4 primary_valid,
      *     while mismatched frame 1705 is ignored! */
-    st.wave2_mbox.seq = 2u;
-    st.wave2_mbox.frame_id = 1701u;
-    st.wave2_mbox.group_id = 4;
-    st.wave2_mbox.flags = Z8_B1_W2_FLAG_TWIG_VETO;
-    st.wave2_mbox.twig_score_q15 = 26000;
-    pkt.frame_id = 1701u;
-    pkt.entries[0].eye_left.detect_status = 8u; /* pre_slot = 0 (Head) -> eligible for twig veto */
-    z8_hook_b1_on_af_packet(&pkt);
-    assert(pkt.entries[0].priority_inv == 2u);
+    mbox.seq       += 2u;
+    mbox.magic      = Z8_B1_L4_SYNC_MAGIC;
+    mbox.frame_id   = 1701u;
+    mbox.flags      = (uint8_t)(Z8_B1_L4_FL_VALID | Z8_B1_L4_FL_MUTATED | Z8_B1_L4_FL_VETOED);
+    mbox.final_slot = -1;
 
     /* Mismatched frame 1705 MUST NOT be vetoed by frame 1701's mailbox! */
     *(uint32_t *)(l4_buf + 0x04u) = 1705u;

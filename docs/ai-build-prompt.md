@@ -23,7 +23,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 ### Option C: High-Framerate `60 fps` Build Without 3D LUT (`--profile core-no-lut`)
 
 ```text
-Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and verify a z8-extended C 4.71 (04.71.p3) --profile core-no-lut Z_8_0471.bin (optionally with external upstream NikonFirmwarePatch v0.5.2), keeping Core 2 HD Sub-NPU (Photo & Video People), Bird Radar, VIP Face Priority, multi-line ? Help, 3-Style Optical HDF, Zf Film Grain, S&Q, Live Photo, C64, and 9:16 Portrait Video while omitting 3D LUT for maximum 60 fps EVF/AF-C stability.
+Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md using my official stock firmware at /path/to/Z_8_0311.bin to build and verify a z8-extended C 4.71 (04.71.p3) --profile core-no-lut Z_8_0471.bin (optionally with external upstream NikonFirmwarePatch v0.5.2), keeping Core 2 HD Sub-NPU (Photo & Video People), VIP Face Priority, multi-line ? Help, 3-Style Optical HDF, Zf Film Grain, S&Q, Live Photo, C64, and 9:16 Portrait Video while omitting 3D LUT for maximum 60 fps EVF/AF-C stability.
 ```
 
 > [!TIP]
@@ -211,13 +211,11 @@ When reporting the completed build back to the user, include:
 3. Memory card steps:
    - Copy `Z_8_0471.bin` to the **root** of a camera-formatted CFexpress Type B or SD card, update via **Setup Menu -> Firmware version** (battery >= 70%), then **delete `Z_8_0471.bin`** from the card after reboot.
    - Create an **empty `FWEXT/` folder** at the card root to activate Pure-EL1 extensions.
-   - *(Optional — Core 2 HD Sub-NPU, Bird Radar & VIP Face Priority models)* Core 2 HD Sub-NPU defaults to **`On (Auto)`** under **Setup Menu -> Z8 Extended Settings -> AI AF Optimization** (Row 7 `Core 2 HD Sub-NPU`: `On (Auto)` / `Birds Only` / `People Only` / `Auto HD 480` / `Off`; Row 8 `Bird Main Model`: `Balanced (V4)` vs `Radar (High-Recall)` with live `(RD)`/`(FB)` status badges, instant menu hot-reload, and safe auto-pairing). Press the physical `?` key (`Page 0x7`) on any of the 91 extended menu items for wrapped 4-language (`EN/zh-CN/zh-TW/JA`) help. Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the runtime filenames into `FWEXT/`:
-     - **`FWEXT/PCNNP744.BIN`** — Balanced (`V4`) bird main detector
-     - **`FWEXT/PCNNP74R.BIN`** — High-recall Bird Radar main detector (`Bird Main Model -> Radar (High-Recall)`)
-     - **`FWEXT/BIRD_C2.BIN`** — Core 2 bird local-zoom HD verifier (Photo mode; Dual-NPU Asymmetric Gate + Case B pure-integer veto)
+   - *(Optional — Core 2 HD Sub-NPU & VIP Face Priority models)* Core 2 HD Sub-NPU defaults to **`On (Auto)`** under **Setup Menu -> Z8 Extended Settings -> AI AF Optimization** (Row 8 `Core 2 HD Sub-NPU`: `On (Auto)` / `People Only` / `Auto HD 480` / `Off`). Press the physical `?` key (`Page 0x7`) on any of the 91 extended menu items for wrapped 4-language (`EN/zh-CN/zh-TW/JA`) help. Download open-weight EXPEED 7 NeuPro-S `.BIN` models from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models) and copy the runtime filenames into `FWEXT/`:
      - **`FWEXT/M1U480.BIN`** — Core 2 `Auto HD 480` full-frame detector (Photo mode, 30 Hz full-frame HD)
      - **`FWEXT/FACE_C2.BIN`** — Core 2 distant/small-face/RC1/crossing HD zoom (Photo & Video People; 24 Hz cadence in Video with automatic `16:9` letterbox vs Open Gate `3:2` alignment)
      - **`FWEXT/BODYNP.BIN`** — Body ReID continuity (Photo & Video People)
+     - **`FWEXT/BIRDFIND.BIN`** + **`FWEXT/BIRDEXAM.BIN`** — Finder and examiner of `modules/bird-af` (Photo Birds); both or neither
      - **`FWEXT/FACENP.BIN`** (`FACENP_V3_PCS16`), **`FWEXT/FACEA1A.BIN`** (`FACEMDL_A1A`), **`FWEXT/LAND5.BIN`** (`LAND5MDL`) — VIP Face Priority (3-tier dual-model VIP verification, `Z8FaceVault` zero-reenroll automatic feature migration, and fixed album photo face registration; see [Complete Usage Manual](features-and-usage.md#5-ai-af-strategy-af-strategy-75-menu-rg45-guard-hook-b1-cvt1--expeed-7-models) for full details)
    - *(Optional — 3D LUT / Custom Grain Override)* Film Grain already works out of the box via built-in clean-room procedural maps (no external file needed); optionally place `.cube` LUT files in `FWEXT/LUTS/<Category>/`, or a custom `27,588`-byte `ZFG1` override at `FWEXT/ZF_GRAIN.BIN`.
    - **Safe Bypass**: Booting without `FWEXT/` or placing an empty `SAFE.FLAG` in the card root or `FWEXT/` enters 0-byte Safe Bypass (stock behavior).

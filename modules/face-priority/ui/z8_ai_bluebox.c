@@ -416,8 +416,8 @@ void ext_af_cfg_finalize(ExtAfOptCfg *c, uint32_t seq) {
     c->wave2_on   = c->wave2_on ? 1u : 0u;
     c->b1_enabled = c->b1_enabled ? 1u : 0u;
     c->follow_subject = !!c->follow_subject;
-    if (c->c2_hd_mode >= Z8_AF_C2_COUNT) c->c2_hd_mode = Z8_AF_C2_OFF;
-    if (c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) c->bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
+    c->c2_hd_mode = (uint8_t)z8_af_c2_mode(c->c2_hd_mode);
+    if (c->bird_af != EXT_AFOPT_BIRD_OFF) c->bird_af = 0u;
     c->pol_feat_mask &= Z8_POL_V2_FEAT_ALL;
     c->b1_feat_mask  &= Z8_AF_UI_MASK;
     memset(c->reserved, 0, sizeof(c->reserved));
@@ -431,7 +431,7 @@ int ext_af_cfg_valid(const ExtAfOptCfg *c) {
         c->bytes != EXT_AFOPT_CFG_BYTES) return 0;
     if (c->master_on > 1u || c->preset >= Z8_AF_PRESET_COUNT ||
         c->wave2_on > 1u || c->follow_subject > 1u || c->b1_enabled > 1u ||
-        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) return 0;
+        c->c2_hd_mode >= Z8_AF_C2_COUNT || c->bird_af > EXT_AFOPT_BIRD_OFF) return 0;
     for (uint32_t i = 0u; i < sizeof(c->reserved); ++i)
         if (c->reserved[i] != 0u) return 0;
     return c->crc32 == af_cfg_crc(c);
@@ -2126,6 +2126,25 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
         }
         return 1;
     }
+    if (v->phase == PBF_ERROR && PBF_IS_QUALITY_ERR(v->error) &&
+        (event == PBK_OPEN || event == PBK_OK)) {
+        /* The failed sample has not advanced the gallery. Reuse the
+         * still-owned overview, never issue another read without OK.
+         * Accepting OK as well as dial prevents dismissing into native
+         * playback where OK toggles 100% zoom with no enrollment action. */
+        if (v->detail && p->overview.image.y) *v = p->overview;
+        if (v->image.y && v->image.w >= 160u && v->image.h >= 160u) {
+            p->auto_roi = 0u;
+            if (v->rect.w >= 12 && v->rect.w == v->rect.h && v->rect.x >= 0 && v->rect.y >= 0 &&
+                v->rect.x <= (int32_t)v->image.w - v->rect.w &&
+                v->rect.y <= (int32_t)v->image.h - v->rect.h)
+                pbf_page(p, PBF_MOVE, 0u);
+            else pbf_move(p, PBK_OPEN);
+            return 1;
+        }
+        if (event == PBK_OK) { pbf_cancel(p); return -1; }
+        return 1;
+    }
     if (v->phase == PBF_ERROR && event == PBK_OK) {
         pbf_cancel(p);
         return -1;
@@ -2146,18 +2165,6 @@ PBF_UI int z8_pbf_advance(Z8Pbf *p,uint32_t id,uint32_t epoch,uint32_t key,uint6
             if(p->auto_roi==1u){*v=p->overview;p->auto_roi=0u;pbf_page(p,PBF_SELECT,0u);}
             else pbf_page(p,PBF_MOVE,0u);
         } else if(PBF_GET(p->armed)==PBF_READING)return 3;
-    } else if(v->phase==PBF_ERROR && PBF_IS_QUALITY_ERR(v->error) && event==PBK_OPEN){
-        /* The failed sample has not advanced the gallery. Reuse the
-         * still-owned overview, never issue another read without OK. */
-        if(v->detail && p->overview.image.y)*v=p->overview;
-        if(v->image.y && v->image.w>=160u && v->image.h>=160u){
-            p->auto_roi=0u;
-            if(v->rect.w>=12 && v->rect.w==v->rect.h && v->rect.x>=0 && v->rect.y>=0 &&
-               v->rect.x<=(int32_t)v->image.w-v->rect.w &&
-               v->rect.y<=(int32_t)v->image.h-v->rect.h)
-                pbf_page(p,PBF_MOVE,0u);
-            else pbf_move(p,PBK_OPEN);
-        }
     } else if (v->phase==PBF_SELECT && v->count) {
         if(event==PBK_OPEN || event==PBK_BACK){
             p->auto_roi=0u;

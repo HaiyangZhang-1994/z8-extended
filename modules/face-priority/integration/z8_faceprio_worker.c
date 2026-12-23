@@ -36,11 +36,11 @@
 #include "z8_land5_int8.h"
 #include "z8_a1a_reid.h"
 #include "z8_facenp_runtime.h"
-#include "z8_birdnp_runtime.h"
 #include "z8_af_b1_abi.h"
 #include "z8_xm6_c2_probe.h"
 #include "z8_ai_ui_abi.h"
 #include "z8_nf_shared.h"
+#include "z8_bird_af.h"
 #include "z8_enroll_hud_card.h"
 #include "z8_voice_prompt.h"
 #ifndef Z8_VOICE_CLIP_ADD_SIDE
@@ -51,7 +51,7 @@
 #include "z8_pbface.h"
 #include "z8_async_af_telem.h"
 #ifndef Z8_FACEPRIO_HOST_TEST
-#include "z8_bird_c2_hybrid.h"
+#include "z8_c2_hd.h"
 #include "z8_m1_u384_arm64.h"
 #include "z8_people_async_coord.h"
 #include "z8_facenp_v3_stem_neon.h"
@@ -168,7 +168,7 @@ typedef struct z8_fp_rtos_task_rec {
 _Static_assert(sizeof(z8_fp_rtos_task_rec_t) == 56u, "C3.11 task ABI must be 56 B");
 _Static_assert(offsetof(z8_fp_rtos_task_rec_t, processor) == 48u, "processor offset");
 
-/* Snapshot of one candidate face/bird <= 96x96 NV12 ROI copied under POOL_MUTEX */
+/* Snapshot of one candidate face <= 96x96 NV12 ROI copied under POOL_MUTEX */
 typedef struct z8_fp_roi_slot {
     int32_t            group_id;
     uint16_t           roi_w;       /* Even, 4..96 */
@@ -302,7 +302,6 @@ typedef struct z8_fp_worker_ctx {
     uint64_t c0_prev_us;
     uint64_t tap_prev_us;
     uint64_t last_reid_run_us;
-    uint64_t last_bird_run_us;
     uint64_t last_phase_age_us;
     uint64_t lock_hold_sum_us;
     uint64_t lock_hold_count;
@@ -315,7 +314,6 @@ typedef struct z8_fp_worker_ctx {
     uint8_t  reid_miss_streak;
     uint8_t  rr_cand_cursor;
     uint8_t  has_reid_run;
-    uint8_t  has_bird_run;
     uint8_t  last_budget_aborted; /* r109: rotate Slot 0 when 300 us budget starved Slot 1 */
     uint8_t  cadence_pad;
     int32_t  last_matched_gid; /* r105: keep just-matched VIP pinned until Hook A1 locks it */
@@ -468,6 +466,7 @@ typedef struct z8_fp_worker_ctx {
     fp_p0_arb_bridge_t p0_br;
     uint64_t preview_next_xl_us;
     uint8_t was_video;
+    uint8_t *bird_picture;
 } z8_fp_worker_ctx_t;
 _Static_assert(offsetof(z8_fp_worker_ctx_t, model) == 64u, "fixed worker prefix");
 
@@ -1500,7 +1499,7 @@ static inline int fp_lock_budget_expired(uint64_t lock_t0) {
 }
 
 /*
- * Shared cached-alias line-by-line NV12 ROI copy core (used by Face Re-ID, BirdNP,
+ * Shared cached-alias line-by-line NV12 ROI copy core (used by Face Re-ID
  * AND On-Camera Enrollment!).
  *   - Converts uncached 0x0A... pool addresses to verified cacheable 0x0E... (+0x400000000).
  *   - Issues batched `dc ivac` ONLY for exact 64B cache lines covering ROI Y & UV rows + 1 `dsb sy`.
@@ -1544,7 +1543,7 @@ static FP_R116_SECTION int en_copy_planes(
      *       step == 2: 2 taps (0, 1)
      *       step == 3: 3 taps (0, 1, 2)
      *       step >= 4: 4 taps (0, step>>2, step>>1, (3*step)>>2)
-     *   - Vertical taps: 2 rows (sy0, sy0 + (step>>1)) for all face/bird ROIs (span <= 384 B);
+     *   - Vertical taps: 2 rows (sy0, sy0 + (step>>1)) for all face ROIs (span <= 384 B);
      *     1 row for whole-frame scout thumbnails (span > 384 B) to protect 300 us POOL_MUTEX budget!
      *   - UV plane (step >= 2): 2 horizontal chroma-pair average (0, step>>1) with 0 extra rows! */
     int32_t x_tap1 = (step == 2) ? 1 : ((step == 3) ? 1 : (step >> 2));
@@ -2084,104 +2083,7 @@ static int fp_copy_face_roi_nv12_locked(
     );
 }
 
-static int fp_copy_bird_roi_nv12_locked_wh(
-    const z8_l0_tap_slot_t *tap,
-    const z8_rect_i32_t    *bird_lv,
-    int32_t                 expand_q8,
-    int32_t                 target_w,
-    int32_t                 target_h,
-    uint64_t                lock_t0,
-    int                    *budget_aborted_out,
-    z8_fp_roi_slot_t       *out_slot
-) {
-    int32_t fw = (int32_t)tap->width;
-    int32_t fh = (int32_t)tap->height;
-    int32_t bw = bird_lv->x1 - bird_lv->x0;
-    int32_t bh = bird_lv->y1 - bird_lv->y0;
-    if (bw < 2 || bh < 2 || fw < 16 || fh < 16) {
-        return 0;
-    }
-    if (expand_q8 < 256) expand_q8 = 422;
-    if (target_w < 16 || target_w > (int32_t)Z8_FP_ROI_MAX_DIM) target_w = (int32_t)Z8_FP_ROI_MAX_DIM;
-    if (target_h < 16 || target_h > (int32_t)Z8_FP_ROI_MAX_DIM) target_h = (int32_t)Z8_FP_ROI_MAX_DIM;
-
-    int32_t ch_from_h = (bh * expand_q8 + 255) >> 8;
-    int32_t ch_from_w = (int32_t)((((int64_t)bw * (int64_t)expand_q8 * (int64_t)target_h) / (int64_t)target_w + 255LL) >> 8);
-    int32_t crop_h    = (ch_from_h > ch_from_w) ? ch_from_h : ch_from_w;
-    if (crop_h < 16) crop_h = 16;
-    int32_t crop_w    = (int32_t)(((int64_t)crop_h * (int64_t)target_w + (int64_t)(target_h >> 1)) / (int64_t)target_h);
-
-    int32_t cx = (bird_lv->x0 + bird_lv->x1) >> 1;
-    int32_t cy = (bird_lv->y0 + bird_lv->y1) >> 1;
-    int32_t half_w = (crop_w >> 1) + 4;
-    int32_t half_h = (crop_h >> 1) + 4;
-
-    int32_t rx0 = fp_clamp_i32(cx - half_w, 0, fw - 4) & ~1;
-    int32_t ry0 = fp_clamp_i32(cy - half_h, 0, fh - 4) & ~1;
-    int32_t rx1 = (fp_clamp_i32(cx + half_w, rx0 + 4, fw) + 1) & ~1;
-    int32_t ry1 = (fp_clamp_i32(cy + half_h, ry0 + 4, fh) + 1) & ~1;
-    if (rx1 > fw) rx1 = fw & ~1;
-    if (ry1 > fh) ry1 = fh & ~1;
-
-    int32_t raw_w = rx1 - rx0;
-    int32_t raw_h = ry1 - ry0;
-    if (raw_w < 4 || raw_h < 4) {
-        return 0;
-    }
-
-    /* Strictly cap bird ROI copy via r130 unified curve: full native 96x96 for small/distant birds
-     * (max_raw <= 96, fast contiguous copy), bounded strided copy (64..80) for close-up birds so
-     * POOL_MUTEX hold stays well below 300 us (zero lock-budget aborts!). */
-    int32_t max_raw = (raw_w > raw_h) ? raw_w : raw_h;
-    int32_t eff_w = fp_unified_roi_eff_max(max_raw, target_w);
-    int32_t eff_h = fp_unified_roi_eff_max(max_raw, target_h);
-
-    int32_t step = 1;
-    while (((raw_w + step - 1) / step) > eff_w ||
-           ((raw_h + step - 1) / step) > eff_h) {
-        step++;
-    }
-
-    int32_t out_w = (raw_w / step) & ~1;
-    int32_t out_h = (raw_h / step) & ~1;
-    if (out_w > eff_w) out_w = eff_w;
-    if (out_h > eff_h) out_h = eff_h;
-    if (out_w < 4 || out_h < 4) {
-        return 0;
-    }
-
-    if (!fp_copy_nv12_roi_planes_locked(tap, rx0, ry0, out_w, out_h, step,
-                                        lock_t0, budget_aborted_out, out_slot)) {
-        return 0;
-    }
-
-    out_slot->local_req.x0 = fp_clamp_i32((bird_lv->x0 - rx0) / step, 0, out_w - 2);
-    out_slot->local_req.y0 = fp_clamp_i32((bird_lv->y0 - ry0) / step, 0, out_h - 2);
-    out_slot->local_req.x1 = fp_clamp_i32((bird_lv->x1 - rx0 + step - 1) / step,
-                                          out_slot->local_req.x0 + 2, out_w);
-    out_slot->local_req.y1 = fp_clamp_i32((bird_lv->y1 - ry0 + step - 1) / step,
-                                          out_slot->local_req.y0 + 2, out_h);
-    out_slot->local_req.has_eyes = 0;
-    out_slot->local_req.leye_x = out_slot->local_req.leye_y = 0;
-    out_slot->local_req.reye_x = out_slot->local_req.reye_y = 0;
-    return 1;
-}
-
 #ifdef Z8_FACEPRIO_HOST_TEST
-static int fp_copy_bird_roi_nv12_locked(
-    const z8_l0_tap_slot_t *tap,
-    const z8_rect_i32_t    *bird_lv,
-    int32_t                 expand_q8,
-    uint64_t                lock_t0,
-    int                    *budget_aborted_out,
-    z8_fp_roi_slot_t       *out_slot
-) {
-    return fp_copy_bird_roi_nv12_locked_wh(
-        tap, bird_lv, expand_q8,
-        (int32_t)Z8_BIRDNP_IN_W, (int32_t)Z8_BIRDNP_IN_H,
-        lock_t0, budget_aborted_out, out_slot
-    );
-}
 
 int z8_fp_test_copy_face_roi(
     const z8_l0_tap_slot_t   *tap,
@@ -2193,16 +2095,6 @@ int z8_fp_test_copy_face_roi(
     return fp_copy_face_roi_nv12_locked(tap, full_req, lock_t0, budget_aborted_out, out_slot);
 }
 
-int z8_fp_test_copy_bird_roi(
-    const z8_l0_tap_slot_t *tap,
-    const z8_rect_i32_t    *bird_lv,
-    int32_t                 expand_q8,
-    uint64_t                lock_t0,
-    int                    *budget_aborted_out,
-    z8_fp_roi_slot_t       *out_slot
-) {
-    return fp_copy_bird_roi_nv12_locked(tap, bird_lv, expand_q8, lock_t0, budget_aborted_out, out_slot);
-}
 #endif
 
 static void fp_record_lock_hold(
@@ -2670,7 +2562,6 @@ static void fp_publish_wave2_mbox(
     int16_t               eye_w,
     int16_t               eye_h,
     int16_t               eye_conf_q15,
-    int16_t               twig_score_q15,
     uint32_t              model_tag
 ) {
     if (!afb1 || afb1->magic != Z8_AF_B1_MAGIC) {
@@ -2688,7 +2579,7 @@ static void fp_publish_wave2_mbox(
     afb1->wave2_mbox.eye_w          = eye_w;
     afb1->wave2_mbox.eye_h          = eye_h;
     afb1->wave2_mbox.eye_conf_q15   = eye_conf_q15;
-    afb1->wave2_mbox.twig_score_q15 = twig_score_q15;
+    afb1->wave2_mbox.reserved0      = 0;
     afb1->wave2_mbox.model_tag      = model_tag;
 
     w_dmb_ishst();
@@ -2707,7 +2598,6 @@ static FP_463_ENRU int fp_publish_wave2_mbox_epoch(
     int16_t                eye_w,
     int16_t                eye_h,
     int16_t                eye_conf_q15,
-    int16_t                twig_score_q15,
     uint32_t               model_tag
 ) {
     Z8_CONC_INJECT(Z8_CONC_PT_READER_BEFORE_PUBLISH, model_tag, start_epoch);
@@ -2720,7 +2610,7 @@ static FP_463_ENRU int fp_publish_wave2_mbox_epoch(
     __atomic_store_n(&rg->wave2_pub_epoch, start_epoch, __ATOMIC_RELEASE);
     fp_publish_wave2_mbox(afb1, frame_id, group_id, flags,
                           eye_cx, eye_cy, eye_w, eye_h,
-                          eye_conf_q15, twig_score_q15, model_tag);
+                          eye_conf_q15, model_tag);
     return 1;
 }
 
@@ -2802,10 +2692,14 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
              * Case B VIP recognition runs on Frame 1 during the 1.8s completion toast! */
         }
 
-        uint64_t tick_start_us = w_now_us();
+        uint32_t bird_ms = z8_bird_af_turn();
+        if (bird_ms != 0u) {
+            w_dly_tsk(bird_ms);
+            continue;
+        }
+
         uint32_t mode = st->mode;
         int geom_only = (mode == Z8_FP_MODE_LEFTMOST || mode == Z8_FP_MODE_RIGHTMOST);
-        int do_bird = ((st->flags & Z8_FP_FLAG_BIRDNP_TAP) != 0u);
 #ifndef Z8_FACEPRIO_HOST_TEST
         int do_bhaf = z8_bhaf_is_armed();
         /* Track 3 + j10 Coexistence: Active 30 Hz Auto HD 480 runs strictly in Photo mode
@@ -2818,12 +2712,11 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
         int do_face = !geom_only &&
                       ((mode == Z8_FP_MODE_REID) ||
                        ((st->flags & Z8_FP_FLAG_FACENP_V2_TAP) != 0u));
-        if (!do_bird && !do_face && !do_bhaf && !do_m1_active) {
+        if (!do_face && !do_bhaf && !do_m1_active) {
             w_dly_tsk(Z8_FP_TICK_IDLE_MS);
             continue;
         }
         int rc = 0;
-        int bhaf_ran = 0;
         int m1_ran = 0;
         uint32_t m1_sleep_ms = 0u;
         int ppl_ran = 0;
@@ -2836,24 +2729,19 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
         }
 #endif
         if (!ppl_ran) {
-            if (do_bird) {
-                rc = z8_birdnp_worker_tick();
-            }
 #ifndef Z8_FACEPRIO_HOST_TEST
             if (do_bhaf) {
-                int brc = z8_bhaf_worker_tick();
-                if (brc > 0) bhaf_ran = 1;
-                if (brc > rc) rc = brc;
+                z8_c2_hd_finish_disarm();
             }
-            if (!bhaf_ran && do_m1_active) {
+            if (do_m1_active) {
                 int mrc = z8_m1_u384_active_tick(&m1_sleep_ms);
                 if (mrc > 0) m1_ran = 1;
                 if (mrc > rc) rc = mrc;
             }
 #endif
-            if (do_face && ((!do_bird && !do_bhaf && !do_m1_active) || rc <= 0)) {
+            if (do_face && ((!do_bhaf && !do_m1_active) || rc <= 0)) {
                 int frc = z8_faceprio_cpu1_worker_tick();
-                if ((!do_bird && !do_bhaf && !do_m1_active) || frc > rc) {
+                if ((!do_bhaf && !do_m1_active) || frc > rc) {
                     rc = frc;
                 }
             }
@@ -2876,14 +2764,10 @@ static FP_R118_FS_SECTION void z8_faceprio_cpu1_task_entry(void *arg) {
             sleep_ms = Z8_FP_TICK_ACTIVE_MS;
         }
 #ifndef Z8_FACEPRIO_HOST_TEST
-        if (bhaf_ran) {
-            sleep_ms = z8_bhaf_deadline_sleep_ms(tick_start_us, w_now_us(), 33333u, 2u);
-        } else if (m1_ran && m1_sleep_ms > 0u) {
+        if (m1_ran && m1_sleep_ms > 0u) {
             sleep_ms = m1_sleep_ms;
         }
 #else
-        (void)tick_start_us;
-        (void)bhaf_ran;
         (void)m1_ran;
         (void)m1_sleep_ms;
         (void)ppl_ran;
@@ -3062,10 +2946,8 @@ static FP_EXT_SECTION void fp_publish_active_models(volatile Z8AiUiState *ui) {
             hub->slots[Z8_AI_SLOT_FACE_LAND5].target_va)
             mdl_mask |= Z8_AI_MDL_LAND5;
         if (__atomic_load_n(&hub->loader_state, __ATOMIC_ACQUIRE) == Z8_AI_LDR_IDLE ||
-            (hub->active_slot != Z8_AI_SLOT_FACENP && hub->active_slot != Z8_AI_SLOT_BIRDNP)) {
-            uint32_t s3m = z8_ai_slot3_active_magic(hub);
-            if (s3m == Z8_AI_MAGIC_FACENP) mdl_mask |= Z8_AI_MDL_FACENP_V2;
-            else if (s3m == Z8_AI_MAGIC_BIRDNP) mdl_mask |= Z8_AI_MDL_BIRDNP;
+            hub->active_slot != Z8_AI_SLOT_FACENP) {
+            if (z8_ai_slot3_active_magic(hub) == Z8_AI_MAGIC_FACENP) mdl_mask |= Z8_AI_MDL_FACENP_V2;
         }
     }
     if (__atomic_load_n(&ui->active_models_mask, __ATOMIC_RELAXED) != mdl_mask)
@@ -3244,7 +3126,7 @@ static inline const z8_facenp_dsp_ops_t *fp_dsp_ops(void) {
 #endif
 }
 
-static inline int fp_core2_ready_for_birdnp(volatile Z8AiHubState *hub) {
+static inline int fp_core2_ready(volatile Z8AiHubState *hub) {
 #if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
     (void)hub;
     uint32_t c2_st = *(const volatile uint32_t *)(uintptr_t)Z8_DSP_CORE2_STATE_VA;
@@ -3265,7 +3147,7 @@ static inline int fp_core2_ready_for_birdnp(volatile Z8AiHubState *hub) {
 /* j10: Authoritative Video Core 2 liveness check (both bare-metal HW & host test router_core2_state) */
 static inline int fp_video_c2_live(volatile Z8AiHubState *hub) {
 #if defined(__aarch64__) && !defined(Z8_FACEPRIO_HOST_TEST)
-    return fp_core2_ready_for_birdnp(hub);
+    return fp_core2_ready(hub);
 #else
     return (hub && hub->router_core2_state == 2u) ? 1 : 0;
 #endif
@@ -5373,7 +5255,7 @@ static FP_463_PBF void fp_hub_fetch_models(
     uint32_t as = __atomic_load_n(&hub->active_slot, __ATOMIC_ACQUIRE);
     if (ls != Z8_AI_LDR_IDLE || qm != 0u) out->models_loading = 1u;
     int fn_busy = allow_other_ldr
-                ? (ls != Z8_AI_LDR_IDLE && (as == Z8_AI_SLOT_FACENP || as == Z8_AI_SLOT_BIRDNP))
+                ? (ls != Z8_AI_LDR_IDLE && as == Z8_AI_SLOT_FACENP)
                 : (ls != Z8_AI_LDR_IDLE);
     if (allow_slot3 && !fn_busy &&
         __atomic_load_n(&hub->slots[Z8_AI_SLOT_FACENP].state, __ATOMIC_ACQUIRE) == Z8_AI_SLOT_COMMITTED &&
@@ -8112,7 +7994,7 @@ static int fp_cpu1_worker_tick_body(
                     afb1, hub, start_epoch,
                     db_frame_id, c->gid, w2_fl,
                     c->cx, c->cy, c->w, c->h,
-                    28672 /* 0.875 Q15 */, 0,
+                    28672 /* 0.875 Q15 */,
                     0x36394E46u /* 'FN96' */)) {
                 Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_FACENP_V2_EYE_PUBS]++;
                 fn96_published = 1;
@@ -8339,20 +8221,6 @@ static int fp_cpu1_worker_tick_body(
     return fn96_published ? 1 : 0;
 }
 
-/* ============================================================================
- * 6. Wave 2 BirdNP CPU1 Worker Tick (Photo+Bird mode, Core 2 Slot 35 'Z8BN')
- * ============================================================================ */
-
-#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST)
-__attribute__((noinline, section(".face_vault")))
-#endif
-static void fp_invalidate_bn96_mbox(volatile Z8AfB1State *afb1) {
-    if (!afb1) return;
-    if (afb1->wave2_mbox.model_tag == 0x36394E42u && afb1->wave2_mbox.flags != 0u) {
-        fp_publish_wave2_mbox(afb1, 0u, -1, 0u, 0, 0, 0, 0, 0, 0, 0x36394E42u);
-    }
-}
-
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST)
 __attribute__((noinline, section(".face_vault")))
 #endif
@@ -8381,372 +8249,6 @@ static uint32_t fp_read_l0_source_cv_fid(uint32_t tap_seq, uint64_t y_raw, uint3
     (void)tap_seq; (void)y_raw;
 #endif
     return fallback_fid;
-}
-
-static int fp_birdnp_worker_tick_body(volatile z8_faceprio_state_t *st,
-                                      volatile Z8AiHubState *hub,
-                                      volatile Z8AfB1State *afb1,
-                                      z8_fp_worker_ctx_t *ctx,
-                                      uint32_t start_epoch);
-
-#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST)
-__attribute__((section(".enroll_ux.r110"), noinline))
-#endif
-int z8_birdnp_worker_tick(void) {
-    volatile z8_faceprio_state_t *st = w_fp_state();
-    if (!st || st->magic != Z8_FACEPRIO_STATE_MAGIC) {
-        return -2;
-    }
-    if ((st->flags & Z8_FP_FLAG_STANDALONE_NO_NF) == 0u) {
-        volatile z8_nf_ctrl_view_t *ctrl = w_nf_ctrl();
-#if !defined(Z8_FACEPRIO_HOST_TEST) || defined(Z8_SILICON_EXACT_REPLAY)
-        const uint32_t req_bird_mod = Z8_NF_MOD_AF_B1;
-#else
-        const uint32_t req_bird_mod = (Z8_NF_MOD_AF_B1 | Z8_NF_MOD_FACEPRIO);
-#endif
-        if (!ctrl || ctrl->magic != Z8_NF_CTRL_MAGIC || ctrl->safe_bypass != 0u ||
-            (ctrl->enabled_mask & req_bird_mod) == 0u) {
-            return -2;
-        }
-    }
-    volatile Z8AiHubState *hub = fp_ai_hub();
-    volatile Z8AfB1State *afb1 = fp_afb1();
-    if (!hub || !afb1 || afb1->enabled == 0u ||
-        (afb1->feature_mask & Z8_B1_FEAT_WAVE2_MBOX) == 0u) {
-        return -3;
-    }
-    volatile Z8AiResGuardState *rg = z8_ai_rg_state();
-    /* Acquire per-owner reader lease BEFORE reading Slot 3 magic/descriptor!
-     * Never dereference Slot 3 DRAM unguarded while Loader could be committing. */
-    uint32_t start_epoch = 0u;
-    if (!z8_ai_rg_acquire_reader(
-            hub, Z8_AI_OWN_CPU1_BIRD,
-            Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CORE2_HW,
-            &start_epoch)) {
-        if (z8_ai_rg_ws_trylock(rg, Z8_AI_WS_PART_BIRD)) {
-            fp_invalidate_bn96_mbox(afb1);
-            z8_ai_rg_ws_unlock(rg, Z8_AI_WS_PART_BIRD);
-        }
-        return -3;
-    }
-    if (z8_ai_slot3_active_magic(hub) != Z8_AI_MAGIC_BIRDNP) {
-        z8_ai_rg_release_reader(hub, Z8_AI_OWN_CPU1_BIRD);
-        return -3;
-    }
-    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
-    if (!ctx) {
-        z8_ai_rg_release_reader(hub, Z8_AI_OWN_CPU1_BIRD);
-        if (z8_ai_rg_ws_trylock(rg, Z8_AI_WS_PART_BIRD)) {
-            fp_invalidate_bn96_mbox(afb1);
-            z8_ai_rg_ws_unlock(rg, Z8_AI_WS_PART_BIRD);
-        }
-        return -3;
-    }
-    if (!z8_ai_rg_ws_trylock(rg, Z8_AI_WS_PART_BIRD)) {
-        z8_ai_rg_release_reader(hub, Z8_AI_OWN_CPU1_BIRD);
-        return -6;
-    }
-    __atomic_store_n(&ctx->ws_busy, 1u, __ATOMIC_RELEASE);
-    int rc = fp_birdnp_worker_tick_body(st, hub, afb1, ctx, start_epoch);
-    __atomic_store_n(&ctx->ws_busy, 0u, __ATOMIC_RELEASE);
-    if (rc <= 0 && rc != -10) {
-        fp_invalidate_bn96_mbox(afb1);
-    }
-    z8_ai_rg_ws_unlock(rg, Z8_AI_WS_PART_BIRD);
-    z8_ai_rg_release_reader(hub, Z8_AI_OWN_CPU1_BIRD);
-    return rc;
-}
-
-#if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST)
-__attribute__((noinline, section(".face_vault")))
-#endif
-static int fp_birdnp_worker_tick_body(volatile z8_faceprio_state_t *st,
-                                      volatile Z8AiHubState *hub,
-                                      volatile Z8AfB1State *afb1,
-                                      z8_fp_worker_ctx_t *ctx,
-                                      uint32_t start_epoch) {
-    if (!fp_core2_ready_for_birdnp(hub)) {
-        return -3;
-    }
-
-    const void *birdnp_ptr = (const void *)fp_to_cached_va((uintptr_t)(
-        hub->slots[Z8_AI_SLOT_FACENP].target_va +
-        (uint64_t)hub->slots[Z8_AI_SLOT_FACENP].target_offset));
-    uint32_t birdnp_bytes = hub->slots[Z8_AI_SLOT_FACENP].payload_bytes;
-    if (birdnp_ptr == (const void *)0 ||
-        z8_birdnp_validate_header_fast(birdnp_ptr, birdnp_bytes) != Z8_BIRDNP_OK) {
-        return -3;
-    }
-
-    /* The model parser accepts 128x96, the current NV12 slot does not.
-     * Never submit a truncated RGB tensor to the wider stem. */
-    const Z8BirdNpHeader *bhdr = (const Z8BirdNpHeader *)birdnp_ptr;
-    uint32_t bnp_in_w = bhdr->in_w, bnp_in_h = bhdr->in_h;
-    if (bnp_in_w > Z8_FP_ROI_MAX_DIM || bnp_in_h > Z8_FP_ROI_MAX_DIM) {
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_ERR] = (uint32_t)-13;
-        return -13;
-    }
-
-    void *slot3_arena_va = (void *)0;
-    uint32_t slot3_arena_dsp = 0u;
-    if (fp_get_slot3_arena(&slot3_arena_va, &slot3_arena_dsp) != 0 || !slot3_arena_va) {
-        return -3;
-    }
-    uint32_t birdnp_dsp_va = slot3_arena_dsp + hub->slots[Z8_AI_SLOT_FACENP].target_offset;
-
-    /* 1. Snapshot Layer 0 NV12 tap via lock-free seqlock */
-    z8_l0_tap_slot_t tap;
-    if (!fp_snapshot_l0_tap(&st->l0_tap, &tap)) {
-        return -4;
-    }
-    if (tap.width < 16u || tap.height < 16u ||
-        tap.y_stride < tap.width || tap.uv_stride < tap.width ||
-        tap.y_raw == 0u || tap.uv_raw == 0u) {
-        return -4;
-    }
-
-    /* 2. Inspect SubjectDb for primary active Bird/Animal candidate (Photo mode only) */
-    const z8_subject_db_t *db = w_subject_db();
-    if (!db) {
-        return -5;
-    }
-    int32_t cv_w = 0, cv_h = 0;
-    w_get_cv_dims(&cv_w, &cv_h);
-    if (cv_w <= 0 || cv_h <= 0) {
-        cv_w = (int32_t)tap.width;
-        cv_h = (int32_t)tap.height;
-    }
-
-    z8_face_coord_cfg_t coord_cfg;
-    if (!z8_face_coord_init(&coord_cfg, cv_w, cv_h, (int32_t)tap.width, (int32_t)tap.height, 0, 0)) {
-        return -5;
-    }
-    if (w_read_photo_video_mode() != 0u) {
-        return 0; /* Core 2 is OFF in Video (Photo 16:9 crop area still supported!) */
-    }
-
-    int32_t pref_gid = fp_read_ss_selected_gid();
-    if (pref_gid < 0 && afb1->coast_cache.valid != 0u) {
-        pref_gid = afb1->coast_cache.group_id;
-    }
-
-    const z8_subject_part_t *best_part = (const z8_subject_part_t *)0;
-    int32_t best_gid = -1;
-    int32_t best_expand_q8 = 422;
-    int32_t best_score = -1;
-
-    for (uint32_t g = 0u; g < Z8_MAX_GROUPS; ++g) {
-        const z8_subject_group_t *grp = &db->groups[g];
-        if (grp->state != Z8_SUBJ_STATE_ACTIVE || grp->all_parts_expired != 0u || grp->group_id < 0) {
-            continue;
-        }
-        const z8_subject_part_t *cand = (const z8_subject_part_t *)0;
-        int32_t exp_q8 = 422;
-        int32_t is_head = 0;
-
-        int8_t hslot = grp->part_slot[Z8_CAT_ANIMAL_HEAD];
-        if (hslot >= 0 && hslot < (int8_t)Z8_MAX_PARTS_PER_CAT) {
-            const z8_subject_part_t *p = &db->banks[Z8_CAT_ANIMAL_HEAD].parts[(uint32_t)hslot];
-            if (p->state == Z8_SUBJ_STATE_ACTIVE && p->expired_flag == 0u) {
-                z8_rect16_t r = z8_part_get_rect(p);
-                if (r.w > 0 && r.h > 0) {
-                    cand = p;
-                    exp_q8 = 422; /* 1.65x for Bird/Animal Head */
-                    is_head = 1;
-                }
-            }
-        }
-        if (!cand) {
-            int8_t bslot = grp->part_slot[Z8_CAT_ANIMAL_ENTIRE];
-            if (bslot >= 0 && bslot < (int8_t)Z8_MAX_PARTS_PER_CAT) {
-                const z8_subject_part_t *p = &db->banks[Z8_CAT_ANIMAL_ENTIRE].parts[(uint32_t)bslot];
-                if (p->state == Z8_SUBJ_STATE_ACTIVE && p->expired_flag == 0u) {
-                    z8_rect16_t r = z8_part_get_rect(p);
-                    if (r.w > 0 && r.h > 0) {
-                        cand = p;
-                        exp_q8 = 346; /* 1.35x for Bird/Animal Entire */
-                    }
-                }
-            }
-        }
-        if (!cand) {
-            continue;
-        }
-
-        int32_t score = cand->confidence_score;
-        if (score < 0) score = 0;
-        if (is_head) score += 100000;
-        if (pref_gid >= 0 && grp->group_id == pref_gid) score += 1000000;
-        if (score > best_score) {
-            best_score     = score;
-            best_part      = cand;
-            best_gid       = grp->group_id;
-            best_expand_q8 = exp_q8;
-        }
-    }
-
-    if (!best_part || best_gid < 0) {
-        return 0;
-    }
-
-    z8_rect_i32_t bird_lv;
-    z8_face_map_part_rect(best_part, &coord_cfg, &bird_lv);
-    z8_rect16_t best_cv_rect = z8_part_get_rect(best_part);
-
-    /* 2b. Measure C0 cadence (120 Hz half-press throttle) & check post-C0 safe copy window */
-    int have_c0 = 0;
-    uint64_t c0_us = 0u, now = 0u;
-    fp_sample_c0_cadence(st, ctx, &have_c0, &c0_us, &now);
-    if (ctx->is_120hz_halfpress && ctx->has_bird_run != 0u &&
-        now >= ctx->last_bird_run_us && (now - ctx->last_bird_run_us) < Z8_FP_120HZ_CADENCE_US) {
-        return 0;
-    }
-    if (!fp_phase_window_open(st, ctx, have_c0, c0_us, now, 0)) {
-        return -10;
-    }
-
-    uint32_t source_cv_fid = fp_read_l0_source_cv_fid(tap.seq, tap.y_raw, db->frame_id);
-
-    /* 3. Non-blocking try-lock POOL_MUTEX (0 ms), cached-alias <= 96x64 ROI under 300 us budget */
-    if (!w_pool_lock_timed(Z8_FP_POOL_LOCK_WAIT_MS)) {
-        st->reserved[Z8_FP_RES_LOCK_SKIPS]++;
-        return -6;
-    }
-
-    uint64_t lock_t0 = w_now_us();
-    int roi_ok = 0;
-    int budget_aborted = 0;
-    if (w_pool_owns_source((uintptr_t)tap.y_raw)) {
-        ctx->rois[0].group_id = best_gid;
-        roi_ok = fp_copy_bird_roi_nv12_locked_wh(&tap, &bird_lv, best_expand_q8,
-                                                 (int32_t)bnp_in_w, (int32_t)bnp_in_h,
-                                                 lock_t0, &budget_aborted, &ctx->rois[0]);
-    } else {
-        st->tap_drops++;
-    }
-
-    w_pool_unlock();
-    fp_record_lock_hold(st, ctx, lock_t0, w_now_us(), budget_aborted);
-
-    if (!roi_ok) {
-        return -7;
-    }
-    ctx->last_bird_run_us = now;
-    ctx->has_bird_run     = 1u;
-    st->reserved[Z8_FP_RES_ROI_COPIES]++;
-
-    /* 4. OUTSIDE POOL_MUTEX: NV12 -> (96x64 v1 | 96x96 v2) crop + Core 2 Slot 35 BIRDNP infer */
-    const z8_fp_roi_slot_t *slot = &ctx->rois[0];
-    z8_nv12_frame_t roi_frame;
-    roi_frame.y_plane   = slot->y_buf;
-    roi_frame.uv_plane  = slot->uv_buf;
-    roi_frame.width     = slot->roi_w;
-    roi_frame.height    = slot->roi_h;
-    roi_frame.y_stride  = slot->roi_w;
-    roi_frame.uv_stride = slot->roi_w;
-
-    /* r139: Separate worker-local buffers protected by ctx->ws_busy.
-     * 96x96x3 RGB (27,648 B) fits scratch_32k (32,768 B); V2 stem (55,296 B) fits a1a_ws (66,560 B). */
-    _Static_assert(sizeof(ctx->scratch_32k) >= 96u * 96u * 3u, "BirdNP RGB fits scratch_32k");
-    _Static_assert(sizeof(ctx->a1a_ws) >= 96u * 96u * 6u, "BirdNP V2 stem fits a1a_ws");
-    if (bnp_in_w > 96u || bnp_in_h > 96u) {
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_ERR] = (uint32_t)-13;
-        return -13;
-    }
-    int8_t *rgb_buf  = ctx->scratch_32k;
-    int8_t *stem_scr = ctx->a1a_ws;
-    uint32_t scr_bytes = (uint32_t)sizeof(ctx->a1a_ws);
-    z8_birdnp_crop_box_t crop_box;
-
-    int rc = z8_birdnp_crop_nv12(
-        &roi_frame,
-        slot->local_req.x0, slot->local_req.y0,
-        slot->local_req.x1, slot->local_req.y1,
-        best_expand_q8, bnp_in_w, bnp_in_h, &crop_box, rgb_buf
-    );
-    if (rc != Z8_BIRDNP_OK) {
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_ERR] = (uint32_t)rc;
-        return rc;
-    }
-
-    Z8BirdNpResult res;
-    Z8_CONC_INJECT(Z8_CONC_PT_READER_MID_INFER, (uint32_t)Z8_AI_OWN_CPU1_BIRD, start_epoch);
-    rc = z8_birdnp_infer_e2e(
-        birdnp_ptr, birdnp_bytes, birdnp_dsp_va,
-        rgb_buf, stem_scr, scr_bytes,
-        slot3_arena_va, slot3_arena_dsp,
-        fp_dsp_ops(), &res
-    );
-    if (rc != Z8_BIRDNP_OK) {
-        Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_ERR] = (uint32_t)rc;
-        return rc;
-    }
-
-    Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_INFERS]++;
-    Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_LOGIT] = (uint32_t)res.bird_logit_q12;
-    Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_BIRDNP_LAST_ERR]   = 0u;
-
-    /* 5. Publish 'BN96' twig veto, refined eye coords, or an empty result using pre-copy source_cv_fid */
-    uint32_t db_frame_id = (source_cv_fid != 0u) ? source_cv_fid : db->frame_id;
-    if (!res.is_bird) {
-        if (!fp_publish_wave2_mbox_epoch(
-                afb1, hub, start_epoch,
-                db_frame_id, best_gid,
-                Z8_B1_W2_FLAG_TWIG_VETO,
-                0, 0, 0, 0,
-                0, res.twig_score_q15,
-                0x36394E42u /* 'BN96' */)) {
-            return 0;
-        }
-        return 1;
-    }
-
-    int has_eye = (res.re_visible || res.le_visible);
-    if (!has_eye) {
-        /* Supersede stale BN96 eye/veto. Keep the native head and eye slots. */
-        if (!fp_publish_wave2_mbox_epoch(afb1, hub, start_epoch, db_frame_id, best_gid, 0u,
-                                         0, 0, 0, 0, 0, 0, 0x36394E42u)) {
-            return 0;
-        }
-        return 1;
-    }
-    {
-        int pick_right = res.re_visible && (!res.le_visible || res.re_vis_logit_q12 >= res.le_vis_logit_q12);
-        int32_t ex_q15 = pick_right ? res.re_x_q15 : res.le_x_q15;
-        int32_t ey_q15 = pick_right ? res.re_y_q15 : res.le_y_q15;
-
-        int64_t roi_x_q8 = (int64_t)crop_box.x0_q8 +
-                           (((int64_t)ex_q15 * (int64_t)crop_box.w_q8 + 16384LL) >> 15);
-        int64_t roi_y_q8 = (int64_t)crop_box.y0_q8 +
-                           (((int64_t)ey_q15 * (int64_t)crop_box.h_q8 + 16384LL) >> 15);
-        int64_t lv_x_q12 = ((int64_t)slot->roi_rx0 << 12) + (roi_x_q8 << 4) * (int64_t)slot->roi_step;
-        int64_t lv_y_q12 = ((int64_t)slot->roi_ry0 << 12) + (roi_y_q8 << 4) * (int64_t)slot->roi_step;
-
-        int32_t cv_x = 0, cv_y = 0;
-        fp_lv_q12_to_cv(&coord_cfg, lv_x_q12, lv_y_q12, &cv_x, &cv_y);
-
-        int32_t fl_w = (cv_w * 3 + 63) >> 6;
-        int32_t fl_h = (cv_h * 3 + 63) >> 6;
-        if (fl_w < 12) fl_w = 12;
-        if (fl_h < 12) fl_h = 12;
-        int32_t ew = fp_clamp_i32((int32_t)best_cv_rect.w >> 2, fl_w, 48);
-        int32_t eh = fp_clamp_i32((int32_t)best_cv_rect.h >> 2, fl_h, 36);
-        int32_t vis_logit = pick_right ? res.re_vis_logit_q12 : res.le_vis_logit_q12;
-        int16_t eye_conf_q15 = (int16_t)fp_clamp_i32(16384 + (vis_logit * 2), 0, 32767);
-
-        uint32_t w2_fl = Z8_B1_W2_FLAG_EYE_VALID |
-                         (pick_right ? Z8_B1_W2_FLAG_RIGHT_EYE : 0u);
-        if (!fp_publish_wave2_mbox_epoch(
-                afb1, hub, start_epoch,
-                db_frame_id, best_gid, w2_fl,
-                (int16_t)cv_x, (int16_t)cv_y, (int16_t)ew, (int16_t)eh,
-                eye_conf_q15, res.twig_score_q15,
-                0x36394E42u /* 'BN96' */)) {
-            return 0;
-        }
-        return 1;
-    }
-
 }
 
 #ifndef Z8_FACEPRIO_HOST_TEST
@@ -8804,6 +8306,18 @@ __attribute__((section(".core2_hd"), noinline))
 uint8_t *z8_fp_bird_get_strip_scratch(void) {
     z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
     return ctx ? (uint8_t *)ctx->a1a_ws : (uint8_t *)0;
+}
+
+/* Room for a picture that a bird turn keeps for itself, from the heap: taken once, with `bytes` above 0, and then the same; 0: there is none. */
+__attribute__((section(".core2_hd"), noinline))
+uint8_t *z8_fp_bird_get_picture_room(uint32_t bytes) {
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(1, Z8_AI_CTX_PART_BIRD);
+    if (!ctx) return (uint8_t *)0;
+    if (!ctx->bird_picture && bytes) {
+        void *raw = w_heap_alloc(bytes + 64u);
+        if (raw) ctx->bird_picture = (uint8_t *)fp_to_cached_va(((uintptr_t)raw + 63u) & ~(uintptr_t)63u);
+    }
+    return ctx->bird_picture;
 }
 
 __attribute__((section(".core2_hd"), noinline))
@@ -11459,7 +10973,10 @@ static PBF_462 int pbf_infer_body(
     const z8_land5_model_t *land5_mdl    = hm.land5_mdl;
     int models_loading = (int)hm.models_loading;
 
+    ctx->t463.a1a_fp   = a1a_mdl   ? a1a_mdl->model_fingerprint   : 0u;
+    ctx->t463.land5_fp = land5_mdl ? land5_mdl->model_fingerprint : 0u;
     fp_refresh_facenp_audit(&ctx->t463, hub, facenp_ptr, facenp_bytes);
+    fp_audit_gallery_facenp_trust(&ctx->t463, &ctx->gallery_v2, ctx->gal_v2_loaded, 0);
     if (!facenp_ptr || ctx->t463.facenp_pcs_bad != 0u)
         PBF_MODEL_FAIL(7u | (((uint32_t)ctx->t463.facenp_pcs_bad & 0xFFu) << 8u) |
                        ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
@@ -11469,7 +10986,25 @@ static PBF_462 int pbf_infer_body(
         PBF_MODEL_FAIL(9u | ((hub->slots[Z8_AI_SLOT_FACE_LAND5].state & 0xFFu) << 8u));
     if (models_loading)
         PBF_MODEL_FAIL(10u);
-    if (z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0) != Z8_FACE_BACKEND_NEUPRO_XL)
+#ifdef Z8_FACEPRIO_HOST_TEST
+    z8_face_backend_choice_t pbf_bc = (fp_dsp_ops() != (const z8_facenp_dsp_ops_t *)0)
+        ? Z8_FACE_BACKEND_NEUPRO_XL
+        : z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+#else
+    z8_face_backend_choice_t pbf_bc = z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+    for (uint32_t r = 0u;
+         pbf_bc != Z8_FACE_BACKEND_NEUPRO_XL &&
+         hub->router_last_reason == (uint32_t)Z8_ROUTE_FALLBACK_C2_BUSY &&
+         r < 12u && !PBF_GET(p->cancel) &&
+         z8_ai_rg_epoch_fresh(hub, start_epoch) &&
+         !__atomic_load_n(&hub->router_breaker_tripped, __ATOMIC_ACQUIRE) &&
+         !z8_ai_rg_c2_is_quarantined(z8_ai_rg_state());
+         ++r) {
+        w_dly_tsk(15u);
+        pbf_bc = z8_ai_select_face_backend(hub, 0, Z8_SUBJ_MODE_PEOPLE, 0);
+    }
+#endif
+    if (pbf_bc != Z8_FACE_BACKEND_NEUPRO_XL)
         PBF_MODEL_FAIL(11u | ((hub->router_last_reason & 0xFFu) << 8u) |
                        ((hub->slots[Z8_AI_SLOT_FACENP].state & 0xFFu) << 16u));
     void *arena = (void *)0;
@@ -11568,7 +11103,17 @@ static PBF_462 int pbf_infer_body(
 #if defined(Z8_ENROLL_DETAIL)
     ctx->align_index = 0u;
 #endif
-    if (fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta))
+    int fn_rc = fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta);
+    for (uint32_t r = 0u;
+         fn_rc == Z8_FACENP_ERR_DSP_DISPATCH && r < 12u && !PBF_GET(p->cancel) &&
+         z8_ai_rg_epoch_fresh(hub, start_epoch) &&
+         !__atomic_load_n(&hub->router_breaker_tripped, __ATOMIC_ACQUIRE) &&
+         !z8_ai_rg_c2_is_quarantined(z8_ai_rg_state());
+         ++r) {
+        w_dly_tsk(15u);
+        fn_rc = fp_run_facenp_v2_or_v3(ctx, &fe, &im, s, fn, 0, 0, q_out, &xf, &meta);
+    }
+    if (fn_rc)
         PBF_MODEL_FAIL(13u);
     if (!(meta & 1u)) PBF_FAIL(PBF_Q_LM, 8);
     uint32_t dim = (meta & 2u) ? 128u : 64u;
@@ -11674,7 +11219,7 @@ static PBF_462 int pbf_worker(void) {
         return 1;
     }
     /* r7 P0-2 fix: Defer claiming PBJ_QUEUE up to 4.0 s while CPU2 hot-swaps Core 2 Slot 3
-     * ('Z8BN' -> 'Z8NP' in Birds mode) or recovers rolled-back A1A/LAND5 slots. */
+     * or recovers rolled-back A1A/LAND5 slots. */
     if (job == PBJ_QUEUE && !PBF_GET(p->cancel)) {
         volatile Z8AiHubState *hub_w = fp_ai_hub();
         uint64_t now_w = w_now_us();
@@ -13753,6 +13298,18 @@ uint32_t z8_conc_host_get_enroll_pend_mask(void) {
 uint32_t z8_conc_host_get_gal_v2_count(void) {
     z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(0, Z8_AI_CTX_PART_INIT);
     return (ctx && ctx->gal_v2_loaded) ? ctx->gallery_v2.person_count : 0u;
+}
+uint32_t z8_conc_host_get_t463_trust(uint32_t *out_a1a_fp, uint32_t *out_land5_fp) {
+    z8_fp_worker_ctx_t *ctx = fp_worker_ctx_get_ex(0, Z8_AI_CTX_PART_INIT);
+    if (!ctx) {
+        if (out_a1a_fp)   *out_a1a_fp   = 0u;
+        if (out_land5_fp) *out_land5_fp = 0u;
+        return 0u;
+    }
+    if (out_a1a_fp)   *out_a1a_fp   = ctx->t463.a1a_fp;
+    if (out_land5_fp) *out_land5_fp = ctx->t463.land5_fp;
+    return (uint32_t)ctx->t463.person_fn_valid_mask |
+           ((uint32_t)ctx->t463.person_a1a_valid_mask << 8u);
 }
 void z8_conc_host_reset_ctx_state(void) {
     volatile z8_faceprio_state_t *st = w_fp_state();

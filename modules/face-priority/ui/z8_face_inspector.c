@@ -601,7 +601,7 @@ bad:
                 case PBF_BUSY:status="请重试";break;
                 default:status="此照片不可用";break;
             }
-            if(PBF_IS_QUALITY_ERR(err)) foot="拨盘  选区    MENU  关闭";
+            if(PBF_IS_QUALITY_ERR(err)) foot="OK/拨盘  选区    MENU  关闭";
         }
         insp_fill_rect(r,0,45,600,300,34,34,34,255);
         int numbered=v && (phase==PBF_DONE || (phase==PBF_ERROR && err==PBF_DUP))

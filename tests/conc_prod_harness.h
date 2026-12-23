@@ -29,7 +29,6 @@
 #include "z8_faceprio_worker.h"
 #include "z8_face_geom_v2.h"
 #include "z8_facenp_runtime.h"
-#include "z8_birdnp_runtime.h"
 #include "z8_a1a_reid.h"
 #include "z8_land5_int8.h"
 #include "z8_af_b1_abi.h"
@@ -85,6 +84,7 @@ extern void     z8_conc_host_setup_gal_v2(const Z8FaceGalleryV2 *gal_v2);
 extern void     z8_conc_host_seed_enroll_roi(const uint8_t *y96, const uint8_t *uv96);
 extern uint32_t z8_conc_host_get_enroll_pend_mask(void);
 extern uint32_t z8_conc_host_get_gal_v2_count(void);
+extern uint32_t z8_conc_host_get_t463_trust(uint32_t *out_a1a_fp, uint32_t *out_land5_fp);
 extern void     z8_conc_host_reset_ctx_state(void);
 
 extern int z8_faceprio_cpu1_worker_run_owned_frame(
@@ -215,7 +215,6 @@ typedef struct conc_prod_env {
     uint32_t               loader_vs_reader_violations;
     uint32_t               c2_inflight_overlap_violations;
     uint32_t               heap_alloc_calls;
-    uint32_t               bird_infer_calls;
     uint32_t               facenp_infer_calls;
     uint32_t               a1a_infer_calls;
     uint32_t               land5_infer_calls;
@@ -248,7 +247,6 @@ void conc_vfs_clear(void);
 
 /* Synthetic valid model payload builders (caller frees returned buffer) */
 uint8_t *conc_make_z8m1_facenp(uint32_t *out_sz, uint32_t tag_byte);
-uint8_t *conc_make_z8m1_birdnp(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_z8m1_a1a(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_z8m1_land5(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_z8m1_l744(uint32_t *out_sz, uint32_t payload_sz, uint32_t tag_byte);
@@ -256,7 +254,6 @@ uint8_t *conc_make_m1u384_bundle(uint32_t *out_sz);
 
 /* Scene / subject / gallery helpers */
 void conc_setup_live_face_scene(int with_vip_gal);
-void conc_setup_live_bird_scene(void);
 void conc_commit_slot_sync(z8_ai_slot_id_t slot_id, uint32_t flags);
 void conc_set_c2_mailbox_idle(int idle);
 

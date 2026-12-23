@@ -59,17 +59,6 @@ void z8_faceprio_reset_dormant(void);
  */
 int z8_faceprio_cpu1_worker_tick(void);
 
-/*
- * r10-ultimate Wave 2 BirdNP CPU1 worker step (Photo+Bird mode, DSP Slot 3 = 'Z8BN'):
- *   - Snapshots Z8FacePrioState.l0_tap via seqlock.
- *   - Selects primary active Bird/Animal candidate (ANIMAL_HEAD 1.65x preferred, else ANIMAL_ENTIRE 1.35x).
- *   - Acquires POOL_MUTEX (2 ms), copies bounded <= 96x64 NV12 ROI, unlocks IMMEDIATELY.
- *   - Runs z8_birdnp_infer_e2e() on Core 2 Slot 35 Reg 1 (~495 us) OUTSIDE lock and
- *     publishes 'BN96' (Z8_B1_W2_FLAG_EYE_VALID or Z8_B1_W2_FLAG_TWIG_VETO) into AFB1->wave2_mbox.
- * Returns >0 if published to wave2_mbox, 0 if idle/no-op, <0 on skip/error.
- */
-int z8_birdnp_worker_tick(void);
-
 /* Explicitly spawn the CPU1 prio-30 worker once (idempotent CAS). Returns 1 if running. */
 int z8_faceprio_worker_start_once(void);
 

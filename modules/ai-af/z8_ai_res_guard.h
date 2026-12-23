@@ -3,7 +3,7 @@
  *
  * Single source of truth for cross-core / cross-subsystem exclusion across:
  *   - Async AI Hot-Loader (z8_ai_async_loader.c)
- *   - CPU1/CPU2 Face Re-ID, BirdNP, Live Enroll, Album Enroll (z8_faceprio_worker.c)
+ *   - CPU1/CPU2 Face Re-ID, Live Enroll, Album Enroll (z8_faceprio_worker.c)
  *   - XM6 Core 2 Slot 35 Dispatch & Probe (z8_xm6_c2_probe.c)
  *   - XM6 Core 2 Slot 36 M1_Unified_384 & Slot 29 Reset (z8_m1_u384_arm64.c)
  *   - Hook B1 Wave 2 Mailbox Consumer (z8_hook_b1_af_roi.c)
@@ -36,7 +36,7 @@ extern "C" {
 
 /* Fixed per-owner reader lease slots (disjoint writer per slot -> 0/30 lost-busy, 0 LL/SC!) */
 typedef enum z8_ai_res_owner {
-    Z8_AI_OWN_CPU1_BIRD   = 0u, /* z8_birdnp_worker_tick                                */
+    Z8_AI_OWN_CPU1_BIRD   = 0u, /* bird step of the CPU1 worker                         */
     Z8_AI_OWN_CPU1_FACE   = 1u, /* z8_faceprio_cpu1_worker_tick                         */
     Z8_AI_OWN_CPU1_ENROLL = 2u, /* z8_faceprio_enroll_tick                              */
     Z8_AI_OWN_CPU2_ALBUM  = 3u, /* pbf_infer / album playback enrollment                */
@@ -76,7 +76,7 @@ typedef enum z8_ai_ctx_part {
 } z8_ai_ctx_part_t;
 
 /* Resource bitmask guarded per owner */
-#define Z8_AI_RFLAG_SLOT3        (1u << 0) /* DSP Slot 3 (FACENP / BIRDNP / XM6PROBE) */
+#define Z8_AI_RFLAG_SLOT3        (1u << 0) /* DSP Slot 3 (FACENP / XM6PROBE)          */
 #define Z8_AI_RFLAG_CPU_MODELS   (1u << 1) /* Heap FACE_A1A / FACE_LAND5              */
 #define Z8_AI_RFLAG_CORE2_HW     (1u << 2) /* XM6 Core 2 hardware (Slot 35 / Slot 36) */
 #define Z8_AI_RFLAG_ALL          (Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CPU_MODELS | Z8_AI_RFLAG_CORE2_HW)

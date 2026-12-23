@@ -192,6 +192,19 @@
         { "name": "nfp_area_icons",     "lo": "0x40B45000", "hi": "0x40B48000" }
       ],
       "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of upstream XinmiaoZhao/NikonFirmwarePatch v0.5.2, relocates all 16 conflicting code/data units + 4 new RW-alias RAM pages strictly below 0x40B50000 (omitting shadowed About NFP), coordinates superset & chained hooks (0x404CC4C8, 0x404D3128, 0x40EA3638, 0x407138D0, 0x40CF4620, 0x41184D8C), and composes cleanly onto z8-extended."
+    },
+    "spaf": {
+      "name": "Upstream single-point AF subject detection (v36-lite) External Compatibility Layer",
+      "path": "compat/spaf",
+      "upstream_repo": "https://github.com/South-Bridge/z8-single-point-subject-detection",
+      "upstream_tag": "v36-lite",
+      "upstream_license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "relocated_banks": [
+        { "name": "spaf_core", "lo": "0x40ADD000", "hi": "0x40AE0000" }
+      ],
+      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of South-Bridge/z8-single-point-subject-detection v36-lite, relocates its 1,552-byte menu/UI core and 7,600-byte arena into the alias-audited spaf_core bank (0x40ADD000..0x40AE0000), dynamically chains z8-extended's live_ui_menu_text and NFP Q3 hooks, gates the SPAF menu/producer/dual-box entries on safe bypass, and applies cleanly on a completed build."
     }
   },
   "profiles": {

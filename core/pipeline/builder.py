@@ -436,6 +436,11 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
             r / 'compat/nfp/relocate_nfp.py',
             r / 'compat/nfp/apply_nfp.py',
         ]
+    if plan.get('compat_spaf_enabled'):
+        req += [
+            r / 'compat/spaf/relocate_spaf.py',
+            r / 'compat/spaf/NOTICE.md',
+        ]
     return req
 
 
@@ -660,6 +665,7 @@ def run_build(
     font_path: Path | None = None,
     with_nfp_repo: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_spaf_repo: Path | None = None,
     main_only: bool = False,
     jobs: int = 0,
     no_cache: bool = False,
@@ -2415,6 +2421,23 @@ SECTIONS {
         final_main.write_bytes(img_f)
 
     # Legacy runtime & retired card-path signature guard on 81.8 MB MAIN
+    # Optional external South-Bridge single-point AF adapter (compat/spaf).
+    spaf_receipt = None
+    if plan.get('compat_spaf_enabled'):
+        if with_spaf_repo is None:
+            raise ValueError('compat/spaf enabled: pass --with-spaf <z8-single-point-subject-detection checkout>')
+        spaf_mod = load_mod('z8ext_relocate_spaf', REPO_ROOT / 'compat/spaf/relocate_spaf.py')
+        img_s = bytearray(final_main.read_bytes())
+        spaf_receipt = spaf_mod.apply_spaf(img_s, stock, with_spaf_repo)
+        bid_f = stamp_identity(img_s, version, tag)
+        final_main.write_bytes(img_s)
+        alias_audit_spaf = scan_physical_aliases_dual(
+            bytes(img_s), [('spaf_core', 0x40ADD000, 0x40AE0000)])
+        assert alias_audit_spaf['total_hits'] == 0, (
+            f"SPAF physical-alias collision: {alias_audit_spaf['literal_hits'][:5]} "
+            f"{alias_audit_spaf['movz_movk_hits'][:5]}")
+        print(f'  [compat/spaf] Applied single-point AF v36-lite overlay: {spaf_receipt}', flush=True)
+
     main_bytes = final_main.read_bytes()
     for name, (lo, hi) in reserve.items():
         if main_bytes[lo - BASE:hi - BASE] != s1_img[lo - BASE:hi - BASE]:
@@ -2456,6 +2479,8 @@ SECTIONS {
         'main_sha256': sha256_bytes(main_bytes),
         'stock_package_sha256': STOCK_PACKAGE_SHA256,
         'compat_nfp_applied': bool(nfp_receipt),
+        'compat_spaf_applied': bool(spaf_receipt),
+        'compat_spaf': spaf_receipt,
         'xm6_core2': core2_meta,
     }
     (out / 'manifest.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')

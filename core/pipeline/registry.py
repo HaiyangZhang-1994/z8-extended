@@ -79,7 +79,8 @@ def resolve_selection(
     return [m for m in all_modules if m in selected]
 
 
-def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bool = False) -> list[BankSpan]:
+def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bool = False,
+                  include_spaf: bool = False) -> list[BankSpan]:
     """Collect all ROM bank spans for core + enabled modules (+ optional NFP compat)."""
     spans: list[BankSpan] = []
     for b in registry['core']['banks']:
@@ -94,6 +95,10 @@ def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bo
         nfp = registry['compat_adapters']['nfp']
         for b in nfp.get('relocated_banks', []):
             spans.append(BankSpan('compat:nfp', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
+    if include_spaf:
+        spaf = registry['compat_adapters']['spaf']
+        for b in spaf.get('relocated_banks', []):
+            spans.append(BankSpan('compat:spaf', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
 
     return sorted(spans, key=lambda s: (s.lo, s.hi))
 
@@ -119,6 +124,7 @@ def build_plan(
     enable: list[str] | None = None,
     disable: list[str] | None = None,
     with_nfp: bool = False,
+    with_spaf: bool = False,
     no_xm6: bool = False,
     skip_fontzh: bool = False,
 ) -> dict:
@@ -126,7 +132,7 @@ def build_plan(
     registry = load_registry()
     enabled = resolve_selection(registry, profile=profile, enable=enable, disable=disable)
     disabled = [m for m in registry['modules'] if m not in enabled]
-    spans = collect_banks(registry, enabled, include_nfp=with_nfp)
+    spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_spaf=with_spaf)
     overlaps = audit_bank_overlaps(spans)
     if overlaps:
         a, b = overlaps[0]
@@ -142,6 +148,7 @@ def build_plan(
         'lut_3d_enabled': 'lut-3d' in enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
         'compat_nfp_enabled': with_nfp,
+        'compat_spaf_enabled': with_spaf,
         'xm6_dsp_enabled': not no_xm6,
         'font_cjk_enabled': not skip_fontzh,
         'total_bank_bytes': sum(s.size for s in spans),

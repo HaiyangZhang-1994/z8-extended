@@ -17,7 +17,7 @@
  *   5. ZERO writable .data / .bss sections and ZERO libc dependencies.
  */
 
-#include "z8_bird_hd_crop.h"
+#include "z8_hd_crop.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_BHC_HOST_TEST)
 #define Z8_BHC_NEON_SEC __attribute__((section(".nv12_bgr_neon"), noinline))

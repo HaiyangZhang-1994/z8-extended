@@ -13,10 +13,10 @@
  *   - ZERO FP instructions, ZERO SIMD instructions, ZERO writable .data/.bss, ZERO libc calls.
  */
 
-#include "z8_bird_hd_crop.h"
+#include "z8_hd_crop.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_BHC_HOST_TEST)
-#define Z8_BHC_CTRL_SEC __attribute__((section(".core2_hd.text.bird_hd_crop")))
+#define Z8_BHC_CTRL_SEC __attribute__((section(".core2_hd.text.hd_crop")))
 #else
 #define Z8_BHC_CTRL_SEC
 #endif
@@ -31,7 +31,7 @@ static inline uint32_t bhc_align64_u32(uint32_t v) {
     return (v + 63u) & ~63u;
 }
 
-static inline uint64_t bhc_now_us(const z8_bird_hd_crop_ops_t *ops) {
+static inline uint64_t bhc_now_us(const z8_hd_crop_ops_t *ops) {
     if (ops && ops->now_us) {
         return ops->now_us(ops->user);
     }
@@ -211,7 +211,7 @@ int z8_bhc_copy_nv12_strip_from_planes(
  * single-stream 64B NEON bursts into Normal-NC destination planes. Strictly outside POOL_MUTEX. */
 Z8_BHC_CTRL_SEC
 static uint64_t bhc_phase_b_convert_and_burst_strip(
-    const z8_bird_hd_crop_ops_t *ops,
+    const z8_hd_crop_ops_t *ops,
     const uint8_t               *y_strip,
     const uint8_t               *uv_strip,
     uint32_t                     dst_w,
@@ -245,8 +245,8 @@ static uint64_t bhc_phase_b_convert_and_burst_strip(
 }
 
 Z8_BHC_CTRL_SEC
-int z8_bird_hd_crop_frame(
-    const z8_bird_hd_crop_ops_t *ops,
+int z8_hd_crop_frame(
+    const z8_hd_crop_ops_t *ops,
     const z8_bhc_req_t          *req,
     uint8_t                     *cached_scratch,
     uint32_t                     scratch_bytes,

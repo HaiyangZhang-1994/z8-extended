@@ -329,9 +329,11 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         r / 'modules/ai-af/z8_bird_adaptive_fsm.h',
         r / 'modules/ai-af/z8_bird_asym_gate.c',
         r / 'modules/ai-af/z8_bird_caseb_veto.h',
-        r / 'modules/ai-af/z8_bird_hd_crop.h',
-        r / 'modules/ai-af/z8_bird_hd_crop.c',
-        r / 'modules/ai-af/z8_bird_hd_crop_neon.c',
+        r / 'modules/ai-af/z8_hd_crop.h',
+        r / 'modules/ai-af/z8_hd_crop.c',
+        r / 'modules/ai-af/z8_hd_crop_neon.c',
+        r / 'modules/ai-af/z8_c2_hd.h',
+        r / 'modules/ai-af/z8_c2_hd.c',
         r / 'modules/ai-af/z8_bird_c2_hybrid.h',
         r / 'modules/ai-af/z8_bird_c2_hybrid.c',
         r / 'modules/ai-af/m1/z8_auto_hd_decode.h',
@@ -1343,8 +1345,8 @@ SECTIONS {
 
     # Core 2 HD (.core2_hd), BODYNP V1 + FACENP V3 NEON (.bodynp_v1), People Async/Zoom (.face_c2_zoom)
     core2_hd_objs: list[Path] = []
-    for src_p in (aio_m1 / 'z8_m1_u384_arm64.c', aio_m1 / 'z8_auto_hd_decode.c', aio_src / 'z8_bird_c2_hybrid.c',
-                  aio_src / 'z8_bird_asym_gate.c', aio_src / 'z8_bird_hd_crop.c'):
+    for src_p in (aio_m1 / 'z8_m1_u384_arm64.c', aio_m1 / 'z8_auto_hd_decode.c', aio_src / 'z8_c2_hd.c', aio_src / 'z8_bird_c2_hybrid.c',
+                  aio_src / 'z8_bird_asym_gate.c', aio_src / 'z8_hd_crop.c'):
         o = obj / f'v71nf_c2hd_{src_p.name}.o'
         core2_hd_objs.append(o)
         cc_pool.add([live_clang, '-Oz', '-mgeneral-regs-only', *aio_common, '-c', str(src_p), '-o', str(o)], o)
@@ -1355,7 +1357,7 @@ SECTIONS {
         (fp_src / 'bodynp/z8_bodynp_runtime.c', ['-Oz', '-mgeneral-regs-only', '-DZ8_BODYNP_BAREMETAL_NEON_ONLY', *fp_common]),
         (fp_src / 'bodynp/z8_bodynp_neon.c', ['-Oz', '-fno-vectorize', '-fno-slp-vectorize', *fp_neon_common]),
         (fp_src / 'reid_engine/z8_facenp_v3_stem_neon.c', ['-Oz', '-fno-vectorize', '-fno-slp-vectorize', *fp_neon_common]),
-        (aio_src / 'z8_bird_hd_crop_neon.c', ['-Oz', '-fno-vectorize', '-fno-slp-vectorize', *fp_neon_common]),
+        (aio_src / 'z8_hd_crop_neon.c', ['-Oz', '-fno-vectorize', '-fno-slp-vectorize', *fp_neon_common]),
     ]:
         o = obj / f'v71nf_bnp_{src_p.name}.o'
         bodynp_objs.append(o)
@@ -1469,11 +1471,13 @@ ENTRY(live_ui_system_dispatch)
 SECTIONS {{
   .core2_hd 0x4018e000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd.text.bhaf_b1 .core2_hd.text.bhaf_ext .core2_hd.text.bhaf_p3 .core2_hd.text.bhaf_grid .core2_hd.text.bhaf_req .text*)
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_b1 .core2_hd.text.bhaf_ext .core2_hd.text.bhaf_p3 .core2_hd.text.bhaf_grid .core2_hd.text.bhaf_req .text*)
     *v71nf_ext_z8_xm6_c2_probe.c.o(.core2_hd .core2_hd.*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_restore_* .text.m1_arm_to_dsp32 .text.m1_crc32_update)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
     . = ALIGN(16);
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd.rodata*)
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 
@@ -1516,8 +1520,8 @@ SECTIONS {{
   ASSERT(SIZEOF(.reserve_lang_c) <= 0x3300, "reserve_lang_c overflow")
 
   .reserve_slot_a 0x40b55000 : {{
-    *v71nf_c2hd_z8_bird_hd_crop.c.o(.core2_hd.text.bird_hd_crop* .text* .rodata*)
-    *v71nf_bnp_z8_bird_hd_crop_neon.c.o(.nv12_bgr_neon* .text* .rodata*)
+    *v71nf_c2hd_z8_hd_crop.c.o(.core2_hd.text.hd_crop* .text* .rodata*)
+    *v71nf_bnp_z8_hd_crop_neon.c.o(.nv12_bgr_neon* .text* .rodata*)
     *v71nf_ext_z8_nf_ptp.c.o(.text* .r463_* .ai_* .face_* .ext_* .rodata*)
     *v71nf_ext_z8_nf_ptp_trampoline.S.o(.text*)
     *(.reserve_slot_a .reserve_slot_a.*)
@@ -1539,6 +1543,7 @@ SECTIONS {{
 
   .reserve_slot_d 0x40b63000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd_aux.j4)
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd_aux.j4)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
     *(.reserve_slot_d .reserve_slot_d.*)
   }}
@@ -1637,6 +1642,7 @@ SECTIONS {{
   .live_extra 0x401fd218 : {{
     *(EXCLUDE_FILE({excl}) .live_extra)
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.live_extra.bhaf)
+    *v71nf_c2hd_z8_c2_hd.c.o(.live_extra.bhaf)
   }}
   ASSERT(. <= 0x401fe000, "live_extra exhausted")
 
@@ -1742,6 +1748,7 @@ SECTIONS {{
     *v71nf_aiext_z8_route_b_loader.c.o(.text*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_people_slot36_tick)
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd_aux.j4)
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd_aux.j4)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_now_us)
     *(.hil_ctrl .hil_ctrl.*)
     *(.menu_render)
@@ -1792,10 +1799,12 @@ SECTIONS {{
 
   .core2_hd_ext 0x40af3000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
+    *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_publish_p0_body_telem)
     . = ALIGN(16);
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.rodata*)
+    *v71nf_c2hd_z8_c2_hd.c.o(.rodata*)
   }}
   ASSERT(. <= 0x40af4000, "core2_hd_ext bank 0x40AF3000..0x40AF4000 exhausted")
 
@@ -1885,6 +1894,7 @@ SECTIONS {{
 
   .reserve_font_b 0x40bfb000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.reserve_font_b*)
+    *v71nf_c2hd_z8_c2_hd.c.o(.reserve_font_b*)
     *v71nf_ext_ext_menu_ui.c.o(.menu_help.en)
     *(.reserve_font_b .reserve_font_b.*)
   }}

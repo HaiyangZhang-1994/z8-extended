@@ -25,7 +25,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "z8_bird_hd_crop.h"
+#include "z8_hd_crop.h"
 
 /* ============================================================================
  * 1. Verbatim Original Scalar Reference (z8_bird_c2_hybrid.c:2574-2615)
@@ -328,7 +328,7 @@ static void run_precision_matrix(precision_stats_t *stats) {
                         env.tap_seq   = 100u + stats->cases_run * 2u;
                         env.cv_fid    = 500u + stats->cases_run;
 
-                        z8_bird_hd_crop_ops_t ops;
+                        z8_hd_crop_ops_t ops;
                         memset(&ops, 0, sizeof(ops));
                         ops.user            = &env;
                         ops.snapshot_l0     = static_snapshot_l0;
@@ -351,7 +351,7 @@ static void run_precision_matrix(precision_stats_t *stats) {
                         uint32_t off = (stats->cases_run & 1u) ? 17u : 0u;
                         uint32_t cap = scratch_sizes[mi] + ((off > 0u) ? 64u : 0u);
                         z8_bhc_result_t res;
-                        int rc = z8_bird_hd_crop_frame(&ops, &req, scratch_raw + off, cap, bgr_neon, &res);
+                        int rc = z8_hd_crop_frame(&ops, &req, scratch_raw + off, cap, bgr_neon, &res);
                         assert(rc == Z8_BHC_OK);
                         assert(env.civac_calls == 1u && env.civac_bytes == 3u * plane);
                         assert(res.mode_used == (mi == 0u ? Z8_BHC_MODE_FULL_NV12_L1 : Z8_BHC_MODE_COMPACT_A1A_L1));
@@ -439,7 +439,7 @@ static void run_deterministic_retry_tests(void) {
     env.inject_tear_attempts = 2u;
     env.tear_strip_idx = 5u;
 
-    z8_bird_hd_crop_ops_t ops;
+    z8_hd_crop_ops_t ops;
     memset(&ops, 0, sizeof(ops));
     ops.user = &env; ops.snapshot_l0 = static_snapshot_l0;
     ops.copy_strip_nv12 = static_copy_strip; ops.dcache_civac = static_civac; ops.now_us = host_now_us;
@@ -450,7 +450,7 @@ static void run_deterministic_retry_tests(void) {
     req.dst_w = 480u; req.dst_h = 320u; req.strip_h = 8u; req.max_retries = 3u;
 
     z8_bhc_result_t res;
-    int rc = z8_bird_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
+    int rc = z8_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
     assert(rc == Z8_BHC_OK);
     assert(res.attempts_used == 3u && res.retries_used == 2u && res.tear_events == 2u);
     assert(res.tap_seq == 204u && env.civac_calls == 1u);
@@ -460,7 +460,7 @@ static void run_deterministic_retry_tests(void) {
     env.inject_tear_attempts = 3u;
     env.cur_strip_calls = 0u;
     env.civac_calls = 0u;
-    rc = z8_bird_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
+    rc = z8_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
     assert(rc == Z8_BHC_ERR_TEAR_SKIP);
     assert(res.attempts_used == 3u && res.tear_events == 3u && env.civac_calls == 0u);
     for (uint32_t i = 0u; i < 3u * 480u * 320u; ++i) {
@@ -471,14 +471,14 @@ static void run_deterministic_retry_tests(void) {
     env.inject_tear_attempts = 0u;
     env.inject_odd_calls = 5u;
     env.cur_strip_calls = 0u;
-    rc = z8_bird_hd_crop_frame(&ops, &req, ws, Z8_BHC_A1A_WS_BYTES, bgr, &res);
+    rc = z8_hd_crop_frame(&ops, &req, ws, Z8_BHC_A1A_WS_BYTES, bgr, &res);
     assert(rc == Z8_BHC_OK);
     assert(res.mode_used == Z8_BHC_MODE_COMPACT_A1A_L1);
     assert(res.attempts_used == 2u && res.odd_seq_events == 1u);
 
     /* (d) Persistent odd seqlock (> 3 * 4 probes) -> bounded exit Z8_BHC_ERR_NO_L0 */
     env.inject_odd_calls = 20u;
-    rc = z8_bird_hd_crop_frame(&ops, &req, ws, Z8_BHC_A1A_WS_BYTES, bgr, &res);
+    rc = z8_hd_crop_frame(&ops, &req, ws, Z8_BHC_A1A_WS_BYTES, bgr, &res);
     assert(rc == Z8_BHC_ERR_NO_L0);
     assert(res.attempts_used == 3u && res.odd_seq_events == 3u);
 
@@ -486,10 +486,10 @@ static void run_deterministic_retry_tests(void) {
     assert(z8_bhc_required_scratch_bytes(576u, 384u, 16u, 0) <= Z8_BHC_A1A_WS_BYTES);
     assert(z8_bhc_required_scratch_bytes(576u, 384u, 16u, 1) <= Z8_BHC_FULL_WS_MIN_BYTES);
     env.inject_odd_calls = 0u;
-    rc = z8_bird_hd_crop_frame(&ops, &req, ws, 4096u, bgr, &res);
+    rc = z8_hd_crop_frame(&ops, &req, ws, 4096u, bgr, &res);
     assert(rc == Z8_BHC_ERR_SCRATCH_SMALL);
     req.dst_w = 400u;
-    rc = z8_bird_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
+    rc = z8_hd_crop_frame(&ops, &req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &res);
     assert(rc == Z8_BHC_ERR_BAD_ARG);
 
     free(l0_y);
@@ -705,7 +705,7 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
     uint8_t *bgr = (uint8_t *)calloc(3u * 576u * 384u, 1u);
     assert(ws && bgr);
 
-    z8_bird_hd_crop_ops_t ops;
+    z8_hd_crop_ops_t ops;
     memset(&ops, 0, sizeof(ops));
     ops.user            = &ring;
     ops.snapshot_l0     = stress_snapshot_l0;
@@ -724,7 +724,7 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
         z8_bhc_result_t cal_res;
         uint64_t ct0 = host_now_us(NULL);
         for (uint32_t k = 0u; k < 4u; ++k) {
-            assert(z8_bird_hd_crop_frame(&ops, &cal_req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &cal_res) == Z8_BHC_OK);
+            assert(z8_hd_crop_frame(&ops, &cal_req, ws, Z8_BHC_FULL_WS_MIN_BYTES, bgr, &cal_res) == Z8_BHC_OK);
         }
         uint32_t avg_576_us = (uint32_t)((host_now_us(NULL) - ct0) / 4u);
         uint32_t target_period = avg_576_us * 4u + (avg_576_us >> 1); /* 4.5x = 22.2% duty cycle */
@@ -766,7 +766,7 @@ static void run_2000_round_stress_test(stress_report_t *rep) {
         req.max_retries = 3u;
 
         z8_bhc_result_t res;
-        int rc = z8_bird_hd_crop_frame(&ops, &req, ws, ws_cap, bgr, &res);
+        int rc = z8_hd_crop_frame(&ops, &req, ws, ws_cap, bgr, &res);
 
         rep->total_retries        += res.retries_used;
         rep->total_tear_events    += res.tear_events;

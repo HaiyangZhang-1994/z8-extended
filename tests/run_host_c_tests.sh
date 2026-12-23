@@ -483,8 +483,9 @@ echo "Host ASan+UBSan: Phases 1-4 Production AF/HD/Re-ID/Auto suite"
   "$ROOT/tests/test_prod_phase1_to_4_host.c" \
   "$ROOT/modules/ai-af/z8_face_geom_v2.c" \
   "$ROOT/modules/ai-af/z8_bird_asym_gate.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
+  "$ROOT/modules/ai-af/z8_c2_hd.c" \
   "$ROOT/modules/ai-af/z8_bird_c2_hybrid.c" \
   "$ROOT/modules/ai-af/m1/z8_auto_hd_decode.c" \
   "$ROOT/modules/face-priority/reid_engine/z8_facenp_v3_stem_neon.c" \
@@ -505,16 +506,16 @@ echo "[Track 1/5] Host ASan+UBSan: Case B Subject-Level Authoritative Veto (0 Ba
 echo "[Track 2/5] Host ASan+UBSan + TSan: Bird HD 480/576 Decoupled L1-NEON Cropper (30 Hz)"
 "$CC" "${ASAN_FLAGS[@]}" -pthread -DZ8_BHC_STANDALONE_NEON=1 \
   -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/tests/test_track2_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
   -o "$TMPDIR_TESTS/test_track2_asan"
 "$TMPDIR_TESTS/test_track2_asan"
 "$CC" -std=c11 -O1 -g -pthread -fsanitize=thread -DZ8_BHC_STANDALONE_NEON=1 \
   -I"$ROOT/modules/ai-af" \
-  "$ROOT/tests/test_track2_bird_hd_crop_host.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop.c" \
-  "$ROOT/modules/ai-af/z8_bird_hd_crop_neon.c" \
+  "$ROOT/tests/test_track2_hd_crop_host.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop.c" \
+  "$ROOT/modules/ai-af/z8_hd_crop_neon.c" \
   -o "$TMPDIR_TESTS/test_track2_tsan"
 "$TMPDIR_TESTS/test_track2_tsan"
 

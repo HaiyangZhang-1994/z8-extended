@@ -1532,6 +1532,7 @@ SECTIONS {{
     *v71nf_ext_z8_xm6_c2_probe.c.o(.core2_hd .core2_hd.*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.m1_restore_* .text.m1_arm_to_dsp32 .text.m1_crc32_update)
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
+    *v71r7_b1_layer0_provider.c.o(.reserve_font_a.l0 .reserve_slot_a.l0_pvtr .reserve_slot_c.l0_pvtr .reserve_slot_c.l0_cold .reserve_slot_d.l0_pvtr .text.v71r7_layer0_pool_suspend .text.v71r7_layer0_pool_resume .text.v71r7_layer0_notify_wysiwyg_changed .text.v71r7_layer0_cache_invalidate_before_swap)
     . = ALIGN(16);
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd.rodata*)
   }}
@@ -1545,7 +1546,7 @@ SECTIONS {{
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault.migrate*)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_find_same_template_dual .text.z8_face_gallery_v2_upsert_dual_gated .text.z8_face_gallery_v2_upsert_adaptive_gated .text.z8_face_crop_sharpness_y .text.z8_face_gallery_v2_reset_adaptive)
     *v71nf_p0ux_p0_enroll_plan.c.o(.text* .face_ux* .rodata*)
-    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_font_a .reserve_font_a.*)
+    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o *v71r7_b1_layer0_provider.c.o) .reserve_font_a .reserve_font_a.*)
   }}
   ASSERT(SIZEOF(.reserve_font_a) <= 0x6000, "reserve_font_a overflow")
 
@@ -1556,6 +1557,7 @@ SECTIONS {{
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_select_face_backend)
     *v71nf_aicore_z8_nv12_crop.c.o(.text*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.z8_fhb1_people_worker_step .face_c2_zoom.text.fhb_ensure_body_model .face_c2_zoom.text.z8_fhb1_fill_p0_body_obs)
+    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend .text.z8_hdf_async_on_cleanup .text.z8_hdf_async_on_card_change .text.hda_claim_slot_for_capture .text.z8_hdf_async_release_if_dormant)
     *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_lang_a .reserve_lang_a.*)
   }}
   ASSERT(SIZEOF(.reserve_lang_a) <= 0x3300, "reserve_lang_a overflow")
@@ -1582,7 +1584,7 @@ SECTIONS {{
   .reserve_slot_a 0x40b55000 : {{
     *v71nf_c2hd_z8_bird_hd_crop.c.o(.core2_hd.text.bird_hd_crop* .text* .rodata*)
     *v71nf_bnp_z8_bird_hd_crop_neon.c.o(.nv12_bgr_neon* .text* .rodata*)
-    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_slot_a .reserve_slot_a.*)
+    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o *v71r7_b1_layer0_provider.c.o) .reserve_slot_a .reserve_slot_a.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_a) <= 0x3000, "reserve_slot_a overflow")
 
@@ -1595,14 +1597,14 @@ SECTIONS {{
 
   .reserve_slot_c 0x40b5e000 : {{
     *v71nf_aicore_z8_faceprio_worker.c.o(.core2_hd .core2_hd.*)
-    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_slot_c .reserve_slot_c.*)
+    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o *v71r7_b1_layer0_provider.c.o) .reserve_slot_c .reserve_slot_c.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_c) <= 0x1000, "reserve_slot_c overflow")
 
   .reserve_slot_d 0x40b63000 : {{
     *v71nf_c2hd_z8_bird_c2_hybrid.c.o(.core2_hd_aux.j4)
     *filmsim_15-z8_native_filmsim_photo.c.o(.text.z8_nfsp_prepare_generation)
-    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_slot_d .reserve_slot_d.*)
+    *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o *v71r7_b1_layer0_provider.c.o) .reserve_slot_d .reserve_slot_d.*)
   }}
   ASSERT(SIZEOF(.reserve_slot_d) <= 0x1000, "reserve_slot_d overflow")
 
@@ -1661,7 +1663,6 @@ SECTIONS {{
   .ext_menu ALIGN(0x401b0000 + SIZEOF(.shared_helpers), 16) : {{
     *filmsim_17-photo_hooks.c.o(.r463_ext)
     *filmsim_14-filmsim_runtime.c.o(.text.filmsim_live_worker_entry)
-    *filmsim_10-z8_hdf_async.c.o(.text.z8_hdf_async_hard_suspend .text.z8_hdf_async_on_cleanup .text.z8_hdf_async_on_card_change .text.hda_claim_slot_for_capture .text.z8_hdf_async_release_if_dormant)
     *filmsim_14-filmsim_runtime.c.o(.text.filmsim_runtime_playback_enter .text.filmsim_photo_worker_step)
     *v71nf_aicore_z8_sim_align.c.o(.text.z8_nv12_crop_land5_roi_48x48_rgb0 .text.sim_sample_uv_q8)
     *v71nf_ext_*.o(.text*)

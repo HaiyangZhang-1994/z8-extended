@@ -150,18 +150,19 @@ enum { PATCH = 24, AREA = 3 * PATCH, TAPS = 24 };
 struct bird_patch { unsigned char t[PATCH * PATCH], area[AREA * AREA], line[TAPS][AREA]; int weight[AREA][TAPS]; double half; };          /* line, weight: work of the scaling */
 
 /* The focus. */
-enum { CELLS_X = 29, CELLS_Y = 17, CELLS = CELLS_X * CELLS_Y, POOLED = 3, LAYERS = 32, DOUBTS = 64 };
+enum { CELLS_X = 29, CELLS_Y = 17, CELLS = CELLS_X * CELLS_Y, POOLED = 3, LAYERS = 32, DOUBTS = 64, SWAYS = 7 };
 
 struct bird_map { int d[CELLS]; unsigned char rank[CELLS + 3]; struct bird_box b; double move; };          /* the phase cells of one picture, the box of the bird, px of the sensor, and how far the bird has gone since, um */
 struct bird_cell { double d, in, out; };          /* um; weight on the bird and around it */
-struct bird_filter { double x, v, xx, xv, vv, w; };          /* place and speed, um and um/s, their scatter, and the weight of this filter */
+struct bird_filter { double x, v, s, xx, xv, vv, xs, vs, ss, w; };          /* place and speed, um and um/s, the slow error of the readings, um, their scatter, and the weight of this filter */
 struct bird_focus {
     int of, k, maps, known, seen, since, has_last, started, doubts, missed;
     double noise, spread, last, way;        /* scatter of one cell and of the reading; distance of the bird, and how far it has flown since that was read; um */
     double slope[3], turn[2], tilt[2];      /* how much farther the bird reads along its length */
     double t, doubt[DOUBTS][2];
     double tremor, recent[2][2];            /* scatter of whole readings, um squared; ms and um of the last two */
-    int readings, spare;
+    double sway, past[SWAYS][2];            /* the slow part of it, um squared; ms and um of some readings, the newest first */
+    int readings, pasts;
     struct bird_filter filter[2];
     struct bird_map map[POOLED];
     struct bird_cell cell[POOLED * CELLS + 1];          /* work */

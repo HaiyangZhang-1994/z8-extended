@@ -69,9 +69,9 @@ struct bird_cut { int32_t k; double half; unsigned char t[PATCH * PATCH]; };    
 
 /* The last places of one bird, the newest last: count and ms of the picture, and how far it has gone since the first. */
 enum { BIRD_PATH = 8 };
-struct bird_path { int32_t of, n; uint32_t seq[BIRD_PATH], ms[BIRD_PATH]; struct bird_point at[BIRD_PATH], now, body, step; };
+struct bird_path { int32_t of, n; uint32_t seq[BIRD_PATH], ms[BIRD_PATH]; struct bird_point at[BIRD_PATH], now, step; };
 
-struct bird_shown { double x, y, w, h; int32_t on, score, k, spare; };          /* a part on the display, and the turn that last saw it */
+struct bird_shown { double x, y, w, h, ax, ay; int32_t on, score, k, apart; };          /* a part on the display, and the turn that last saw it; 1: a look has seen it so far away from there */
 
 struct bird_work {                      /* the worker's own */
     uint32_t on, epoch, run, area, number, used;          /* networks in place, since which wake; starts so far; AF area; last look of the finder; AF-ON has been pressed */
@@ -81,6 +81,7 @@ struct bird_work {                      /* the worker's own */
     struct bird_path path;
     struct bird_shown shown[BIRD_PARTS];
     int32_t shown_of, sure;             /* the bird on the display; the last turn that held it when it was proven */
+    int32_t side, turned;               /* the eye on the display, and how many looks in a row have called it the other one */
     struct bird_net net;
 };
 

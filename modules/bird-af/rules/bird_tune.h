@@ -162,8 +162,8 @@ static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its
 
 /* The filter over time */
 #define REST_ACC 60.0                   /* um/s2 per root s of a bird at rest and in flight */
-#define FLIGHT_ACC 3000.0
-#define CHANGE .04
+#define FLIGHT_ACC 2000.0
+#define CHANGE .2                       /* from one to the other, share per second */
 #define GATE 4.0
 #define GATE_LEAST 80.0
 #define SOON 30.0                       /* ms that a nearer and a farther jump have to last */
@@ -182,6 +182,13 @@ static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its
 #define TREMOR_MOST 100.0
 #define TREMOR_PACE .08
 #define TREMOR_MS 80.0                  /* readings further apart say nothing about it */
+#define SWAY_FIRST 40.0                 /* the part of it that lasts, which looks like a bird that moves: 70 to 90 on the camera */
+#define SWAY_LEAST 4.0
+#define SWAY_MOST 120.0
+#define SWAY_S .1                       /* how long it lasts */
+#define SWAY_MS 100.0                   /* what it is measured over, twice, and how much of it shows there */
+#define SWAY_SEEN .55
+#define SWAY_PACE .08
 #define THERE 2.0                       /* scatters within which the first reading leaves the lens alone */
 
 #endif

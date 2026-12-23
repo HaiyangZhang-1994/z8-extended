@@ -30,9 +30,11 @@ enum { PICTURE = 0x10, HITS_AT = 0x48, SLOT = 0x148, NUMBER = 0x140, HIT = 0x20,
 static const struct { uint8_t slot, name, cls; } NAMES[6] = { { 7, 6, 0 }, { 6, 7, 1 }, { 11, 8, 2 }, { 10, 9, 3 }, { 7, 10, 4 }, { 14, 11, 5 } };          /* where the firmware keeps the six classes of the network */
 static const uint8_t OF_PART[BIRD_PARTS] = { 0, 1, 3, 2 };          /* line of NAMES for body, head, right and left eye */
 
-/* Which picture of the live view had this number. */
+/* Which picture of the live view had this number.  The recognition has a picture three earlier than the display. */
+enum { EARLIER = 3 * 2 };
 static uint32_t picture_of(uint32_t number)
 {
+    const uint32_t last = TAPPED;
     const struct bird_seen *best = 0;
 
     for (int i = 0; i < BIRD_SEEN; i++) {
@@ -41,7 +43,7 @@ static uint32_t picture_of(uint32_t number)
         if (q->picture && (int32_t)(number - q->number) >= 0 && number - q->number < 256u && (!best || (int32_t)(q->number - best->number) > 0))
             best = q;
     }
-    return best ? best->picture : TAPPED;
+    return best && (int32_t)(last - best->picture) > EARLIER ? best->picture + EARLIER : last;
 }
 
 /* Takes the hits of this look for the rules.  The stock firmware comes by with every picture, twice for one look while AF runs: what lies there the second time is what `hand_on` has left. */

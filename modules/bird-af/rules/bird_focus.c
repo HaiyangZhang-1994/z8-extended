@@ -306,8 +306,10 @@ static void begin(struct bird_focus *f, double d, double v, double noise)
 
         q->x = d;
         q->v = v;
-        q->xv = 0;
-        q->xx = noise * noise;
+        q->s = q->xv = q->vs = 0;
+        q->xx = noise * noise + f->sway;
+        q->ss = f->sway;
+        q->xs = -f->sway;
         q->vv = i ? 1500. * 1500 : 300. * 300;
         q->w = .5;
     }
@@ -333,16 +335,43 @@ static void tremble(struct bird_focus *f, double ms, double d)
     r[0][1] = d;
 }
 
-/* Two filters over place and speed at once, one for a bird that stays and one for a bird that flies, weighed by how well each foretold the last readings.  A reading far from the forecast is held in doubt until enough agree with it, sooner towards the camera than away from it; one that flies on a line counts at once.
+/* A part of that lasts for a tenth of a second and longer: the cells read another place of the bird, the light flickers.  It looks like a bird that moves, but comes back.  How much there is, is told by three readings 0.1 s apart. */
+static void sway(struct bird_focus *f, double ms, double d)
+{
+    double (*r)[2] = f->past, a, b, q, e;
+
+    if (f->pasts && ms - r[0][0] < SWAY_MS / 3 - 4)
+        return;
+    f->pasts = f->pasts && ms - r[0][0] > SWAY_MS ? 1 : imin(f->pasts + 1, SWAYS);
+    for (int i = SWAYS - 1; i > 0; i--) {
+        r[i][0] = r[i - 1][0];
+        r[i][1] = r[i - 1][1];
+    }
+    r[0][0] = ms;
+    r[0][1] = d;
+    if (f->pasts < SWAYS)
+        return;
+    a = ms - r[SWAYS / 2][0];
+    b = r[SWAYS / 2][0] - r[SWAYS - 1][0];
+    q = a / b;
+    e = d - r[SWAYS / 2][1] - q * (r[SWAYS / 2][1] - r[SWAYS - 1][1]);
+    q = 1 + (1 + q) * (1 + q) + q * q;
+    e = (e * e / q - f->tremor) / SWAY_SEEN;
+    f->sway = clip(f->sway + SWAY_PACE * (clip(e, -9 * f->sway, 9 * f->sway) - f->sway), SWAY_LEAST * SWAY_LEAST, SWAY_MOST * SWAY_MOST);
+}
+
+/* Two filters over place, speed and slow error at once, one for a bird that stays and one for a bird that flies, weighed by how well each foretold the last readings.  A reading far from the forecast is held in doubt until enough agree with it, sooner towards the camera than away from it; one that flies on a line counts at once.
    sent: where the last order leads the lens by now, um x 256.  out: place for the lens, its speed per ms, both um x 256; hands back for how many ms a jump has been held in doubt, or -1. */
 int bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *out)
 {
-    double noise, n, band, h = (ms - f->t) / 1000, d = dist / 256., x, v, y, most = 0, w[2];
+    double noise, n, band, h = (ms - f->t) / 1000, change = min2(h * CHANGE, .1), d = dist / 256., x, v, y, most = 0, w[2];
     struct bird_filter *q = f->filter, old[2] = { q[0], q[1] };
     int ok = dist != BIRD_INVALID, held = -1;
 
-    if (ok)
+    if (ok) {
         tremble(f, ms, d);
+        sway(f, ms, d);
+    }
     noise = max2(max2(f->spread, f->noise < 30 ? FILTER_NOISE : 8), root(f->tremor));
     n = noise * noise;
     band = clip(DEADBAND_SHARE * noise, DEADBAND, DEADBAND_MOST);
@@ -359,36 +388,44 @@ int bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *
         return -1;
     }
     for (int j = 0; j < 2; j++) {
-        double a = j ? FLIGHT_ACC * FLIGHT_ACC : REST_ACC * REST_ACC, m[2], xx = 0, xv = 0, vv = 0;
+        double a = j ? FLIGHT_ACC * FLIGHT_ACC : REST_ACC * REST_ACC, m[2], xx = 0, xv = 0, vv = 0, xs = 0, vs = 0, ss = 0, s, k = ex(-h / SWAY_S);
 
-        w[j] = old[j].w * (1 - CHANGE) + old[!j].w * CHANGE;
-        m[j] = (1 - CHANGE) * old[j].w / w[j];
-        m[!j] = CHANGE * old[!j].w / w[j];
+        w[j] = old[j].w * (1 - change) + old[!j].w * change;
+        m[j] = (1 - change) * old[j].w / w[j];
+        m[!j] = change * old[!j].w / w[j];
         x = m[0] * old[0].x + m[1] * old[1].x;
         v = m[0] * old[0].v + m[1] * old[1].v;
+        s = m[0] * old[0].s + m[1] * old[1].s;
         for (int i = 0; i < 2; i++) {
-            double e = old[i].x - x, u = old[i].v - v;
+            double e = old[i].x - x, u = old[i].v - v, g = old[i].s - s;
 
             xx += m[i] * (old[i].xx + e * e);
             xv += m[i] * (old[i].xv + e * u);
             vv += m[i] * (old[i].vv + u * u);
+            xs += m[i] * (old[i].xs + e * g);
+            vs += m[i] * (old[i].vs + u * g);
+            ss += m[i] * (old[i].ss + g * g);
         }
-        q[j] = (struct bird_filter){ x + h * v, v, xx + 2 * h * xv + h * h * vv + h * h * h / 3 * a, xv + h * vv + h * h / 2 * a, vv + h * a, w[j] };
-        most = max2(most, q[j].xx);
+        q[j] = (struct bird_filter){ x + h * v, v, k * s, xx + 2 * h * xv + h * h * vv + h * h * h / 3 * a, xv + h * vv + h * h / 2 * a, vv + h * a, k * (xs + h * vs), k * vs, k * k * ss + (1 - k * k) * f->sway, w[j] };
+        most = max2(most, q[j].xx + 2 * q[j].xs + q[j].ss);
     }
     x = w[0] * q[0].x + w[1] * q[1].x;
     v = w[0] * q[0].v + w[1] * q[1].v;
-    y = d - x;
+    y = d - x - w[0] * q[0].s - w[1] * q[1].s;
     if (ok && mag(y) <= max2(GATE * root(most + n), GATE_LEAST)) {
         for (int j = 0; j < 2; j++) {
-            double e = d - q[j].x, s = q[j].xx + n, a = q[j].xx / s, b = q[j].xv / s;
+            double e = d - q[j].x - q[j].s, a = q[j].xx + q[j].xs, b = q[j].xv + q[j].vs, g = q[j].xs + q[j].ss, s = a + g + n;
 
-            q[j].x += a * e;
-            q[j].v += b * e;
+            q[j].x += a / s * e;
+            q[j].v += b / s * e;
+            q[j].s += g / s * e;
             q[j].w *= ex(-.5 * min2(e * e / s, 50)) / root(s) + 1e-12;
-            q[j].vv -= b * q[j].xv;
-            q[j].xv -= a * q[j].xv;
-            q[j].xx -= a * q[j].xx;
+            q[j].xx -= a * a / s;
+            q[j].xv -= a * b / s;
+            q[j].vv -= b * b / s;
+            q[j].xs -= a * g / s;
+            q[j].vs -= b * g / s;
+            q[j].ss -= g * g / s;
         }
         most = q[0].w + q[1].w;
         q[0].w /= most;
@@ -446,4 +483,5 @@ void bird_focus_start(struct bird_focus *f)
     clear(f, sizeof *f);
     f->noise = f->spread = NOISE_FIRST;
     f->tremor = TREMOR_FIRST * TREMOR_FIRST;
+    f->sway = SWAY_FIRST * SWAY_FIRST;
 }

@@ -96,6 +96,7 @@ typedef struct {
     _Alignas(4) uint8_t aux_badge_data[sizeof(FxSceneImage)+60u*60u*4u];
     uint32_t aux_active,aux_status;
     uintptr_t aux_backing;
+    uint64_t lv_settle_us; /* pure-0x5D7 re-attach settle hysteresis after leaving menu/i-menu */
 } UiState;
 _Static_assert(sizeof(FxSceneImage)==24u,"image ABI");
 _Static_assert(offsetof(UiState,badge_data)%4u==0u,"pixel alignment");
@@ -590,14 +591,22 @@ static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_
     u->aux_scene.count=3u;
 }
 /* Pure LiveView page gate: hide corner badges on i-Menu (0x5D8/0x61F), Info Display
- * (0x665/0x666), Picture Control / WB / ISO / AF shortcut overlays, and menus. */
+ * (0x665/0x666), Picture Control / WB / ISO / AF shortcut overlays, and menus.
+ * Fail-closed when the page pointer is NULL or out of RAM (mid-transition / early boot). */
 static __attribute__((section(".reserve_slot_a"),noinline,minsize)) int live_ui_pure_lv_page(void) {
     uintptr_t pg=(uintptr_t)FN(0x403dbdb4,void *(*)(void))();
-    if(!pg)return 1;
+    if(!pg)return 0;
     int in_a=!(pg&3u)&&pg>=UINT64_C(0xa00000000)&&pg<=UINT64_C(0xa40000000)-0x60u;
     int in_e=!(pg&3u)&&pg>=UINT64_C(0xe00000000)&&pg<=UINT64_C(0xe40000000)-0x60u;
-    if(!in_a&&!in_e)return 1;
+    if(!in_a&&!in_e)return 0;
     return ((*(const volatile uint32_t *)pg)>>16u)==0x5D7u;
+}
+/* Guard CPU2 compositor submit (0x403efed8) against stealing Nikon's unlocked
+ * screen-capture / transition blit descriptors at 0xA032BBE00/40/80 (+0x10 ptr). */
+static inline int live_ui_blit_idle(void) {
+    return !(*(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032bbe10) ||
+             *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032bbe50) ||
+             *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xa032bbe90));
 }
 /* Normal exit: retire just this attachment. No full-backing clear. */
 static __attribute__((section(".reserve_slot_a"),noinline,minsize)) void icon32_hide_display(UiState *u,int reflow) {
@@ -656,7 +665,7 @@ static __attribute__((noinline,minsize)) int overlay_target_off(const UiState *u
 }
 static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t status) {
     uint32_t photo=*(volatile uint32_t *)(uintptr_t)UINT64_C(0xa03bd062c)==0u;
-    if(atomic_load(&u->shutdown)||atomic_load(&u->standby_pause)){hide(u);return;}
+    if(atomic_load(&u->shutdown)||atomic_load(&u->standby_pause)){u->lv_settle_us=0u;hide(u);return;}
     uint32_t is_sq=0u, is_ai=0u, aux_st=0u;
     uint32_t ai_st=z8_ai_hud_status();
     int ai_panel=(ai_st!=0u)&&(((ai_st&UINT32_C(0x30000000))!=0u)||
@@ -668,7 +677,7 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
         is_ai=1u;
     } else {
         /* Corner badges (LIVE / S&Q / 60x60 Face Priority) show ONLY on pure LiveView! */
-        if(!live_ui_pure_lv_page()){hide(u);return;}
+        if(!live_ui_pure_lv_page()){u->lv_settle_us=0u;hide(u);return;}
         if(photo) {
             if(status&LIVE_REQUESTED) {
                 aux_st=ai_st; /* Coexist: LIVE (top-left) + 60x60 Face Priority (top-right). */
@@ -737,6 +746,10 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
      * first attach cannot publish a frame with the preceding viewport. */
     FxResult r=FX_OK;
     if(!u->display.attached) {
+        if(!is_ai_panel) {
+            if(!u->lv_settle_us){u->lv_settle_us=t;return;}
+            if(t>=u->lv_settle_us&&(t-u->lv_settle_us)<UINT64_C(120000))return;
+        }
         if(atomic_load_explicit(&u->display.readers,memory_order_acquire))return;
         if(!u->scene.count) {
             u->commands[0]=(FxSceneCommand){FX_SCENE_CLEAR,FX_SCENE_KEEP,0u,0u,0u,0u};
@@ -790,9 +803,10 @@ static __attribute__((noinline,minsize)) void indicator(UiState *u,uint32_t stat
 }
 /* The shared core profile points here only in the diagnostic candidate.
  * Count the actual native submit call, preserving all arguments and return. */
-__attribute__((section(".live_extra"),noinline))
+__attribute__((noinline,minsize))
 uint64_t live_ui_evf_submit(void *progress,uint32_t groups,uint32_t outputs) {
     UiState *u=ui();if(u)atomic_fetch_add_explicit(&u->evf_diag.submits,1u,memory_order_relaxed);
+    if(!live_ui_blit_idle())return 0u;
     return FN(0x403efed8,uint64_t (*)(void *,uint32_t,uint32_t))(progress,groups,outputs);
 }
 /* Sole UI worker; four bounded reads under the same GUI exclusion as drawing.

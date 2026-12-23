@@ -1660,7 +1660,12 @@ static Z8_DIAG_SEC_POLL void diag_poll_1hz(volatile Z8DiagAnchor *anc, uint64_t 
     if ((p = diag_blk_ok(BLK_ZFP1))) {
         uint32_t fp_mode = RD32(p, 0x08u), enr_st = diag_blk_u32(BLK_ZAU1, 0x80u);
         uint32_t f_stage = RD_A32(&anc->lanes[Z8_DIAG_LANE_FACE_CPU1].stage);
-        diag_check_stall(anc, 0u, (fp_mode | enr_st | f_stage) != 0u, RD32(p, 0xE8u) + RD32(p, 0xB8u),
+        uint32_t ticks   = RD32(p, 0xE8u) + RD32(p, 0xB8u);
+        /* Only monitor fp_mode stall when CPU1 face worker actually started (models present)
+         * or has produced ticks; avoids false STALL_FACE every 5s when AI models are absent. */
+        int worker_up = ((RD32(p, 0xC8u) & 4u) != 0u) || ((RD32(p, 0xCCu) & 0xFFFFu) != 0u) || (ticks != 0u);
+        int fp_active = (fp_mode != 0u && worker_up) || ((enr_st | f_stage) != 0u);
+        diag_check_stall(anc, 0u, fp_active, ticks,
                          now_us, Z8_DIAG_STALL_TIMEOUT_US, (fp_mode & 0xFFFFu) | ((enr_st | (f_stage << 8u)) << 16u));
     }
     if ((p = diag_blk_ok(BLK_AIH1))) {

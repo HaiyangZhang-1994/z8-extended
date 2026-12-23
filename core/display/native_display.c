@@ -46,6 +46,20 @@
 
 #define Z8_CALL(field, fn_t) ((fn_t)(uintptr_t)fx_native_display_profile.field)
 
+#ifndef Z8_VG_RPC_LOCK
+#if defined(__aarch64__) && defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 0) && !defined(V71R7_HOST_TEST)
+/* Serialize direct OpenVG calls with Nikon's "GRAPHIC" worker thread (0xA02E8C658)
+ * and drain the 2D GPU FIFO via lock-free vgFinish (0x40251268). */
+#define Z8_VG_RPC_LOCK()   ((void (*)(void))(uintptr_t)UINT64_C(0x402e5550))()
+#define Z8_VG_RPC_UNLOCK() ((void (*)(void))(uintptr_t)UINT64_C(0x402e5564))()
+#define Z8_VG_FINISH()     ((void (*)(void))(uintptr_t)UINT64_C(0x40251268))()
+#else
+#define Z8_VG_RPC_LOCK()   ((void)0)
+#define Z8_VG_RPC_UNLOCK() ((void)0)
+#define Z8_VG_FINISH()     ((void)0)
+#endif
+#endif
+
 extern FxResult pb_output_initialize_global(void *surface);
 extern uint32_t pb_output_valid(const void *surface);
 
@@ -397,6 +411,7 @@ static uint32_t draw_rgba_image(FxNativeDisplay *disp, const FxSceneCommand *cmd
         Z8_CALL(vgGetMatrix, void (*)(void *))(saved_mtx);
         Z8_CALL(vgLoadMatrix, void (*)(const void *))(xform);
         Z8_CALL(vgDrawImage, void (*)(uint32_t))(handle);
+        Z8_VG_FINISH();
         err = Z8_CALL(vgGetError, uint32_t (*)(void))();
         Z8_CALL(vgLoadMatrix, void (*)(const void *))(saved_mtx);
         Z8_CALL(vgSeti, void (*)(uint32_t, int32_t))(Z8_VG_MATRIX_MODE, Z8_VG_MATRIX_PATH);
@@ -446,6 +461,7 @@ static uint32_t render_scene_body(void *obj, void *progress)
     }
 
     Z8_CALL(native_graphics_acquire, void (*)(void))();
+    Z8_VG_RPC_LOCK();
     (void)Z8_CALL(vgGetError, uint32_t (*)(void))();
 
     const uint32_t keys[5] = {
@@ -512,6 +528,7 @@ static uint32_t render_scene_body(void *obj, void *progress)
         }
     }
 
+    Z8_VG_FINISH();
     Z8_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(Z8_VG_CLEAR_COLOR, 4, saved_clear);
     Z8_CALL(vgLoadMatrix, void (*)(const void *))(saved_path_mtx);
     for (uint32_t i = 0u; i < 5u; ++i) {
@@ -519,6 +536,7 @@ static uint32_t render_scene_body(void *obj, void *progress)
     }
     Z8_CALL(vgSeti, void (*)(uint32_t, int32_t))(Z8_VG_MATRIX_MODE, (int32_t)saved_mmode);
     Z8_CALL(vgSeti, void (*)(uint32_t, int32_t))(Z8_VG_SCISSORING, (int32_t)saved_scissor);
+    Z8_VG_RPC_UNLOCK();
     Z8_CALL(native_graphics_release, void (*)(void))();
 
     if (disp->error) {
@@ -944,6 +962,7 @@ void fx_native_display_detach(FxNativeDisplay *disp)
         if (disp->global_overlay && owned) {
             fill_native_rect(disp, 0u, 0u, disp->scene->width, disp->scene->height, 0u);
             Z8_CALL(native_graphics_acquire, void (*)(void))();
+            Z8_VG_RPC_LOCK();
             uint32_t saved_scissor = Z8_CALL(vgGeti, uint32_t (*)(uint32_t))(Z8_VG_SCISSORING);
             uint32_t saved_clear[4];
             const uint32_t zero_rgba[4] = { 0u, 0u, 0u, 0u };
@@ -952,11 +971,13 @@ void fx_native_display_detach(FxNativeDisplay *disp)
             Z8_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(Z8_VG_CLEAR_COLOR, 4, zero_rgba);
             Z8_CALL(vgClear, void (*)(int32_t, int32_t, int32_t, int32_t))(
                 0, 0, (int32_t)disp->width, (int32_t)disp->height);
+            Z8_VG_FINISH();
             Z8_CALL(vgSetfv, void (*)(uint32_t, int32_t, const void *))(Z8_VG_CLEAR_COLOR, 4, saved_clear);
             Z8_CALL(vgSeti, void (*)(uint32_t, int32_t))(Z8_VG_SCISSORING, (int32_t)saved_scissor);
             if (Z8_CALL(vgGetError, uint32_t (*)(void))()) {
                 disp->error = 4u;
             }
+            Z8_VG_RPC_UNLOCK();
             Z8_CALL(native_graphics_release, void (*)(void))();
         } else if (!disp->global_overlay) {
             Z8_CALL(native_transparent_clear_rectangle,

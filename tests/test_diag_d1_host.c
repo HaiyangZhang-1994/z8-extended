@@ -1381,8 +1381,21 @@ static void test_post_save_heal_and_1hz_poll_stalls(void) {
     assert(has_eva_id(e, Z8_DIAG_EV_MOD_HDA1_ERR, NULL));
     assert(has_eva_id(e, Z8_DIAG_EV_MOD_SQ_CHG, NULL));
 
+    /* Verify fp_mode=3 with NO AI models (worker never started: asset_flags=0, task_id=0, ticks=0)
+     * does NOT false-trigger STALL_FACE even after >5s! */
+    e->fp_state.mode = 3u;
+    e->fp_state.reserved[Z8_FP_RES_ASSET_FLAGS] = 0u;
+    e->fp_state.reserved[Z8_FP_RES_TASK_ID] = 0u;
+    e->fp_state.reserved[Z8_FP_RES_TICK_COUNT] = 0u;
+    e->now_us = 3500000ULL;
+    z8_diag_worker_tick('A', 3500000ULL);
+    e->now_us = 9000000ULL;
+    z8_diag_worker_tick('A', 9000000ULL);
+    assert((e->anchor.flush_req_mask & Z8_DIAG_FREQ_STALL) == 0u);
+
     /* Freeze all 3 workers non-idle at t=10s -> stalls trigger IMMEDIATELY at t=15s (EVB + Z8_DIAG_FREQ_STALL) */
     e->fp_state.mode = 1u;
+    e->fp_state.reserved[Z8_FP_RES_ASSET_FLAGS] = 4u;
     e->fp_state.reserved[Z8_FP_RES_TICK_COUNT] = 42u;
     e->hub.loader_state = 2u; /* LOADING */
     e->hub.total_chunks_read = 10u;

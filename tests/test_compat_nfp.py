@@ -132,14 +132,21 @@ class CompatNfpTests(unittest.TestCase):
             (b['name'], int(b['lo'], 16), int(b['hi'], 16))
             for b in reg['modules']['bird-af']['banks']
         ]
-        self.assertEqual(bird_spans, [('bird_af', 0x40ADD000, 0x40AE6000)])
+        self.assertEqual(bird_spans, [('bird_af', 0x40B70000, 0x40B7C000)])
 
-        # Must sit completely inside share_tables.SPANS so Stage 0 zeroes it even with NFP v0.5.2 enabled
+        # 0x40B70000..0x40B7C000 is 100% zero in stock ROM, vacated by NFP R1/R2
+        # (0x40B70000..0x40B74000 -> 0x40955000 / 0x409FC000), and strictly below z8area (0x40B7C000)
+        # and disjoint from feat/usb-debug-diag hil_lab (0x40ADD000..0x40AE6000) & diag_d1 (0x40B7F000..0x40B8A000).
         for bname, blo, bhi in bird_spans:
-            self.assertTrue(
-                any(slo <= blo and bhi <= shi for slo, shi in st.SPANS),
-                f'{bname} ({blo:#x}..{bhi:#x}) is not covered by share_tables.SPANS',
-            )
+            for rlabel, rlo, rhi in (
+                ('hil_lab',       0x40ADD000, 0x40AE6000),
+                ('z8area_geom',   0x40B7C000, 0x40B7E000),
+                ('diag_d1',       0x40B7F000, 0x40B8A000),
+            ):
+                self.assertFalse(
+                    blo < rhi and rlo < bhi,
+                    f'{bname} ({blo:#x}..{bhi:#x}) overlaps {rlabel} ({rlo:#x}..{rhi:#x})',
+                )
 
         # Must have zero overlap with every NFP v0.5.2 relocated bank (excluding str_tables_photo_tight which share_tables zeroes)
         for rel in man['relocations']:

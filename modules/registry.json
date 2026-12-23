@@ -135,7 +135,7 @@
       "stub_source": "modules/bird-af/stub/bird_af_stub.c",
       "depends": ["core", "ai-af", "face-priority"],
       "banks": [
-        { "name": "bird_af", "lo": "0x40ADD000", "hi": "0x40AE6000" }
+        { "name": "bird_af", "lo": "0x40B70000", "hi": "0x40B7C000" }
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },

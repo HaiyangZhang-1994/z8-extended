@@ -75,11 +75,11 @@ class ModuleRegistryTests(unittest.TestCase):
                     s.lo < ghi and s.hi > glo,
                     f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})',
                 )
-        # Guard relocated bird_af (0x40ADD000..0x40AE6000) and removal of static bird_memory/bird_pictures ROM banks.
+        # Guard relocated bird_af (0x40B70000..0x40B7C000, 48 KiB) and removal of static bird_memory/bird_pictures ROM banks.
         self.assertNotIn('bird_memory', names)
         self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
-        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x40ADD000, 0x40AE6000))
+        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x40B70000, 0x40B7C000))
         self.assertEqual((by_name['ext_menu'].lo, by_name['ext_menu'].hi), (0x401B0000, 0x401E1000))
         self.assertEqual((by_name['auto_hd_aux'].lo, by_name['auto_hd_aux'].hi), (0x401E1000, 0x401E2000))
         self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4094B000))
@@ -113,7 +113,7 @@ class ModuleRegistryTests(unittest.TestCase):
             self.assertFalse(off['bird_af_enabled'])
             bird_banks = [b for b in on['banks'] if b['owner'] == 'module:bird-af']
             self.assertEqual({b['name'] for b in bird_banks}, banks)
-            self.assertEqual((int(bird_banks[0]['lo'], 16), int(bird_banks[0]['hi'], 16)), (0x40ADD000, 0x40AE6000))
+            self.assertEqual((int(bird_banks[0]['lo'], 16), int(bird_banks[0]['hi'], 16)), (0x40B70000, 0x40B7C000))
             self.assertFalse(banks & {b['name'] for b in off['banks']})
             self.assertEqual(check_paths_for_plan(on), [])
             self.assertEqual(check_paths_for_plan(off), [])

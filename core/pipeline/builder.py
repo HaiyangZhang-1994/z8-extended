@@ -1509,8 +1509,8 @@ SECTIONS {
     for name, (lo, hi) in reserve.items():
         if any(stage0_bytes[lo - BASE:hi - BASE]):
             raise ValueError(f'{name} is occupied before linking')
-    if plan.get('bird_af_enabled') and any(stage0_bytes[0x40ADD000 - BASE:0x40AE6000 - BASE]):
-        raise ValueError('bird_af bank 0x40ADD000..0x40AE6000 is occupied before linking')
+    if plan.get('bird_af_enabled') and any(stage0_bytes[0x40B70000 - BASE:0x40B7C000 - BASE]):
+        raise ValueError('bird_af bank 0x40B70000..0x40B7C000 is occupied before linking')
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
 SECTIONS {{
@@ -1842,17 +1842,6 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
 
-  /* Relocated bird_af bank (0x40ADD000..0x40AE6000, 36 KiB inside share_tables SPANS[1]):
-   * 0 stock bytes, 0 physical-alias hits, 0 overlap with NFP v0.5.2 pixelshift/log. */
-  .bird_af 0x40add000 : {{
-    *v71nf_bird_bird_all.c.o(.text*)
-    *v71nf_bird_bird_hooks.c.o(.text*)
-    . = ALIGN(16);
-    *v71nf_bird_bird_all.c.o(.rodata*)
-    *v71nf_bird_bird_hooks.c.o(.rodata*)
-  }}
-  ASSERT(. <= 0x40ae6000, "bird_af bank 0x40ADD000..0x40AE6000 exhausted")
-
   .core2_hd_ext 0x40af3000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
@@ -1946,6 +1935,19 @@ SECTIONS {{
     *(.fp_f2_menu.rodata*)
   }}
   ASSERT(. <= 0x40b70000, "fp_f2_menu bank 0x40B6B000..0x40B70000 exhausted")
+
+  /* Relocated bird_af bank (0x40B70000..0x40B7C000, 48 KiB):
+   * 0 stock bytes, 0 physical-alias hits, 0 overlap with hil_lab (0x40ADD000..0x40AE6000),
+   * diag_d1 (0x40B7F000..0x40B8A000), or NFP v0.5.2 (R1/R2 vacate 0x40B70000..0x40B74000;
+   * z8area starts at 0x40B7C000). */
+  .bird_af 0x40b70000 : {{
+    *v71nf_bird_bird_all.c.o(.text*)
+    *v71nf_bird_bird_hooks.c.o(.text*)
+    . = ALIGN(16);
+    *v71nf_bird_bird_all.c.o(.rodata*)
+    *v71nf_bird_bird_hooks.c.o(.rodata*)
+  }}
+  ASSERT(. <= 0x40b7c000, "bird_af bank 0x40B70000..0x40B7C000 exhausted")
 
   .reserve_font_b 0x40bfb000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.reserve_font_b*)

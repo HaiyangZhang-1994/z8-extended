@@ -98,7 +98,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 ```
 
 > [!TIP]
-> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`M1U480.BIN`, `FACE_C2.BIN`, `BODYNP.BIN`, `FACENP_V3_PCS16.BIN`, `FACEA1A.BIN` / `FACEMDL_A1A.BIN`, `LAND5.BIN` / `LAND5MDL.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FWEXT/` (for example, `FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`, `QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`).
+> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`M1U480.BIN`, `FACE_C2.BIN`, `BODYNP.BIN`, `FACENP_V3_PCS16.BIN`, `FACEA1A.BIN` / `FACEMDL_A1A.BIN`, `LAND5.BIN` / `LAND5MDL.BIN`, `BIRDFIND.BIN` + `BIRDEXAM.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FWEXT/` (for example, `FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`, `QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`).
 
 ### 2.1 Safe Bypass Rules (`0 B` Dormant Stock Behavior)
 

@@ -35,7 +35,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
 | Repository | Scope | License |
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)** (this repo) | Modular Pure-EL1 firmware extensions (`C 4.71`) + non-fork `compat/nfp/` (`v0.5.2`) & macOS Packager | `GPL-3.0-only` ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)) |
-| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`M1U480`, `FACE_C2`, `BODYNP`, `FACENP_V3_PCS16`, `FACEA1A` / `FACEMDL_A1A`, `LAND5`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S QAT models (`M1U480`, `FACE_C2`, `BODYNP`, `FACENP_V3_PCS16`, `FACEA1A` / `FACEMDL_A1A`, `LAND5`, `BIRDFIND` / `BIRDEXAM`, `PCNNP*` / `QDATA*`) | See repo `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | Unified QEMU 11.1.1 Nikon Z8 hardware emulator & interactive `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]

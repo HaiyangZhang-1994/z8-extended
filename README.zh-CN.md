@@ -35,7 +35,7 @@
 | 仓库 | 定位 | 许可证 |
 | :--- | :--- | :--- |
 | **[`YCX81/z8-extended`](https://github.com/YCX81/z8-extended)**（本仓库） | 模块化纯 EL1 固件扩展（`C 4.71`）+ 非 Fork `compat/nfp/`（`v0.5.2`）与 macOS 图形打包器 | `GPL-3.0-only`（[LICENSE](LICENSE)、[NOTICE.md](NOTICE.md)） |
-| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`M1U480`、`FACE_C2`、`BODYNP`、`FACENP_V3_PCS16`、`FACEA1A` / `FACEMDL_A1A`、`LAND5`、`PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
+| **[`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)** | EXPEED 7 NeuPro-S 量化模型仓（`M1U480`、`FACE_C2`、`BODYNP`、`FACENP_V3_PCS16`、`FACEA1A` / `FACEMDL_A1A`、`LAND5`、`BIRDFIND` / `BIRDEXAM`, `PCNNP*` / `QDATA*`） | 详见仓库 `LICENSE` / `MANIFEST.json` |
 | **[`YCX81/z8-qemu`](https://github.com/YCX81/z8-qemu)** | 统一 QEMU 11.1.1 Nikon Z8 硬件模拟器与交互式 `lab/` | GPL-2.0-or-later |
 
 > [!IMPORTANT]

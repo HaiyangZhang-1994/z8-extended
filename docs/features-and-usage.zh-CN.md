@@ -98,7 +98,7 @@
 ```
 
 > [!TIP]
-> **可选 AI 模型获取与命名**：全部 EXPEED 7 NeuPro-S 与 ARM64 模型权重均独立托管在 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)。拷贝到存储卡 `FWEXT/` 时请按运行期槽位文件名重命名（例如：`FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`、`QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`、`QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`；Core 2 模型直接放置为 `M1U480.BIN`、`FACE_C2.BIN`、`BODYNP.BIN`、`FACEA1A.BIN`、`LAND5.BIN`）。
+> **可选 AI 模型获取与命名**：全部 EXPEED 7 NeuPro-S 与 ARM64 模型权重均独立托管在 [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models)。拷贝到存储卡 `FWEXT/` 时请按运行期槽位文件名重命名（例如：`FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`、`QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`、`QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`；Core 2 模型直接放置为 `M1U480.BIN`、`FACE_C2.BIN`、`BODYNP.BIN`、`FACEA1A.BIN`、`LAND5.BIN`，鸟类的 `BIRDFIND.BIN` 与 `BIRDEXAM.BIN` 原名成对放置）。
 
 ### 2.1 0 字节安全旁路规则（Safe Bypass）
 

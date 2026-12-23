@@ -20,6 +20,7 @@
 #include "z8_af_b1_abi.h"
 #include "z8_subject_policy_v2_abi.h"
 #include "z8_ai_res_guard.h"
+#include "z8_bird_af.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_AF_B1_HOST_TEST)
 #define B1_R117_AUX_SECTION  __attribute__((section(".hil_ctrl.r117"), noinline))
@@ -304,14 +305,7 @@ static void b1_zero_words(void *dst, uint32_t n) {
     while (n--) *d++ = 0u;
 }
 
-#ifndef Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK
-#define Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK (1u << 4)
-#endif
 #ifndef Z8_AF_B1_HOST_TEST
-extern uint32_t z8_bhaf_b1_apply(
-    void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
-    uint32_t ref_fid, int pan_now, uint32_t gyro_state
-);
 extern uint32_t z8_fc2z_b1_apply(
     void *pkt_void, int32_t *io_final_slot, int32_t fw, int32_t fh,
     uint32_t ref_fid, int pan_now
@@ -4181,6 +4175,7 @@ B1_L5_EYE_SECTION void z8_l4_post_copy_sync(void) {
 void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
     Z8AfB1State *st = b1_state();
     if (!st || !pkt) return;
+    if (z8_bird_af_packet(pkt)) return;
     if (st->magic != Z8_AF_B1_MAGIC || st->version != Z8_AF_B1_VERSION) b1_lazy_init(st);
 
     st->hook_calls++;
@@ -4547,9 +4542,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             {
                 const z8_subject_db_t *bh_db = b1_subject_db();
                 uint32_t bh_fid = (bh_db != NULL && bh_db->frame_id != 0u) ? bh_db->frame_id : pkt->frame_id;
-                if (z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now, gyro) != 0u) {
-                    b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                } else if (z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now) != 0u) {
+                if (z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid, pan_now) != 0u) {
                     b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
                     pos_src = (uint8_t)Z8_COORD_SRC_DETECTED;
                 }
@@ -4579,7 +4572,7 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
                 b1_flags |= Z8_AFT1_FFLAG_PART_TIGHTENED;
             }
 
-            /* (B) Wave 2 Core 2 Seqlock Mailbox (Eye Refinement & Twig Veto) */
+            /* (B) Wave 2 Core 2 Seqlock Mailbox (Eye Refinement) */
             int w2_eye_applied = 0;
             if (feat & Z8_B1_FEAT_WAVE2_MBOX) {
                 const volatile z8_b1_wave2_mbox_t *src = &st->wave2_mbox;
@@ -4656,18 +4649,10 @@ void z8_hook_b1_on_af_packet(z8_af_subject_packet_t *pkt) {
             {
                 const z8_subject_db_t *bh_db2 = b1_subject_db();
                 uint32_t bh_fid2 = (bh_db2 != NULL && bh_db2->frame_id != 0u) ? bh_db2->frame_id : pkt->frame_id;
-                uint32_t bh_ret = z8_bhaf_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now, gyro);
-                if (bh_ret != 0u) {
+                uint32_t fc_ret = z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now);
+                if (fc_ret != 0u) {
                     b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                    if ((bh_ret & Z8_BHAF_B1_RET_SKIP_DOWNSTREAM_SHRINK) != 0u) {
-                        bh_skip_shrink = 1;
-                    }
-                } else {
-                    uint32_t fc_ret = z8_fc2z_b1_apply(pkt, &final_slot, fw, fh, bh_fid2, pan_now);
-                    if (fc_ret != 0u) {
-                        b1_flags |= Z8_AFT1_FFLAG_WAVE2_APPLIED;
-                        if ((fc_ret & 0x10u) != 0u) bh_skip_shrink = 1;
-                    }
+                    if ((fc_ret & 0x10u) != 0u) bh_skip_shrink = 1;
                 }
             }
 #endif

@@ -10,7 +10,7 @@
  *   - 0 writable .data/.bss globals in ROM
  *   - 0 FP / 0 SIMD / 0 Q-spills (-mgeneral-regs-only -mstrict-align -Oz)
  *   - 0 ARMv8.2+ / 0 LL/SC (acquire/release loads & stores only; single CV thread counters)
- *   - 100% opt-in: SAFE.FLAG or enabled==0 preserves stock thresholds bit-for-bit
+ *   - 100% opt-in: SAFE.FLAG, enabled==0 or the Birds subject keeps the stock thresholds bit-for-bit
  */
 #include "z8_cv_thresh_abi.h"
 #include "z8_nf_shared.h"
@@ -64,13 +64,6 @@ static inline int cvt_safe_bypass_active(void) {
     return 0;
 }
 
-/* Host fallback for Birds AF-ON force/disable stock-row swap (exact values from 0x44005A88/5B78/70DC/71CC) */
-static inline int32_t cvt_stock_birds_row_val(uint32_t is_track, uint32_t row_0_or_1, uint32_t idx, int32_t fallback) {
-    (void)is_track;
-    if (idx == 30u || idx == 34u) return row_0_or_1 ? 600 : 800;
-    if (idx == 35u)               return row_0_or_1 ? 400 : 800;
-    return fallback;
-}
 #else /* Bare-metal Nikon Z8 C3.11 EL1 */
 
 volatile Z8CvThreshState *z8_cv_thresh_state(void) {
@@ -107,16 +100,6 @@ static inline int cvt_safe_bypass_active(void) {
     return __atomic_load_n(&c->safe_bypass, __ATOMIC_ACQUIRE) != 0u;
 }
 
-static inline int32_t cvt_stock_birds_row_val(uint32_t is_track, uint32_t row_0_or_1, uint32_t idx, int32_t fallback) {
-    if (idx >= Z8_CVT_TBL_COLS) return fallback;
-    uint64_t base;
-    if (is_track) {
-        base = row_0_or_1 ? Z8_CVT_ROM_TBL_S1_TRACK_R1_VA : Z8_CVT_ROM_TBL_S1_TRACK_R0_VA;
-    } else {
-        base = Z8_CVT_ROM_TBL_S1_START_VA + (uint64_t)(row_0_or_1 ? 1u : 0u) * Z8_CVT_TBL_ROW_STRIDE;
-    }
-    return *(const int32_t *)(uintptr_t)(base + (uint64_t)idx * 4ULL);
-}
 #endif
 
 /* ============================================================================
@@ -189,7 +172,7 @@ static int cvt_resolve_named(const volatile Z8CvThreshState *st,
                              uint32_t idx,
                              uint32_t is_track,
                              uint32_t is_dyn_eye,
-                             uint32_t eff_afon,
+                             uint32_t birds_afon,
                              int32_t *out_th) {
     uint32_t nmask = __atomic_load_n(&st->named_active_mask, __ATOMIC_ACQUIRE);
     if (nmask == 0u) return 0;
@@ -219,17 +202,17 @@ static int cvt_resolve_named(const volatile Z8CvThreshState *st,
         } else if (idx == 31u) {
             slot = (int)Z8_CVT_N_BIRD_HEAD;
         } else if (idx == 35u) {
-            if (eff_afon && (nmask & (1u << Z8_CVT_N_BIRD_WHOLE_AFON))) {
+            if (birds_afon && (nmask & (1u << Z8_CVT_N_BIRD_WHOLE_AFON))) {
                 slot = (int)Z8_CVT_N_BIRD_WHOLE_AFON;
-            } else if (is_track && !eff_afon && (nmask & (1u << Z8_CVT_N_BIRD_TRACK))) {
+            } else if (is_track && !birds_afon && (nmask & (1u << Z8_CVT_N_BIRD_TRACK))) {
                 slot = (int)Z8_CVT_N_BIRD_TRACK;
             } else {
                 slot = (int)Z8_CVT_N_BIRD_WHOLE_START;
             }
         } else { /* idx 30 or 34: Bird body */
-            if (eff_afon && (nmask & (1u << Z8_CVT_N_BIRD_BODY_AFON))) {
+            if (birds_afon && (nmask & (1u << Z8_CVT_N_BIRD_BODY_AFON))) {
                 slot = (int)Z8_CVT_N_BIRD_BODY_AFON;
-            } else if (is_track && !eff_afon && (nmask & (1u << Z8_CVT_N_BIRD_TRACK))) {
+            } else if (is_track && !birds_afon && (nmask & (1u << Z8_CVT_N_BIRD_TRACK))) {
                 slot = (int)Z8_CVT_N_BIRD_TRACK;
             } else {
                 slot = (int)Z8_CVT_N_BIRD_BODY_START;
@@ -347,25 +330,16 @@ int32_t z8_cv_thresh_eval_s1(int32_t stock_th,
                               ? ((mode_row == 1u && raw_afon) ? 1u : 0u)
                               : ((mode_row == 1u) ? (raw_afon ? 1u : 0u) : mode_row);
 
-    /* Compute effective Birds AF-ON flag after optional FORCE/DISABLE override */
-    uint32_t eff_afon = raw_afon;
-    if (subj_mode == Z8_CVT_SUBJ_BIRDS) {
-        if (flags & Z8_CVT_FLAG_DISABLE_BIRDS_AFON)     eff_afon = 0u;
-        else if (flags & Z8_CVT_FLAG_FORCE_BIRDS_AFON)  eff_afon = 1u;
-    }
-
     int32_t cand_th = stock_th;
-    uint32_t en = __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE);
+    uint32_t en = (subj_mode != Z8_CVT_SUBJ_BIRDS) ? __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE) : 0u;
     if (en != 0u) {
         int32_t ovr = stock_th;
         if (cvt_resolve_rules(st, Z8_CVT_STAGE_S1, tbl_id, eff_row, subj_mode, part_type, idx,
                               raw_afon, is_track, stock_th, &ovr)) {
             cand_th = ovr;
         } else if (cvt_resolve_named(st, 0u, subj_mode, part_type, idx, is_track, is_dyn_eye,
-                                     eff_afon, &ovr)) {
+                                     raw_afon, &ovr)) {
             cand_th = ovr;
-        } else if (subj_mode == Z8_CVT_SUBJ_BIRDS && !is_dyn_eye && eff_afon != raw_afon) {
-            cand_th = cvt_stock_birds_row_val(is_track, eff_afon, idx, stock_th);
         }
     }
 
@@ -471,14 +445,8 @@ int32_t z8_cv_thresh_eval_s2(int32_t stock_th,
     }
     uint32_t raw_afon = cvt_read_birds_afon(0ULL) ? 1u : 0u;
     uint32_t is_track = (tbl_id == Z8_CVT_TBL_S2_176AD || tbl_id == Z8_CVT_TBL_S2_MATCH) ? 1u : 0u;
-    uint32_t eff_afon = raw_afon;
-    if (subj_mode == Z8_CVT_SUBJ_BIRDS) {
-        if (flags & Z8_CVT_FLAG_DISABLE_BIRDS_AFON)     eff_afon = 0u;
-        else if (flags & Z8_CVT_FLAG_FORCE_BIRDS_AFON)  eff_afon = 1u;
-    }
-
     int32_t cand_th = stock_th;
-    uint32_t en = __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE);
+    uint32_t en = (subj_mode != Z8_CVT_SUBJ_BIRDS) ? __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE) : 0u;
     if (en != 0u) {
         int32_t ovr = stock_th;
         if (cvt_resolve_rules(st, Z8_CVT_STAGE_S2, tbl_id, row, subj_mode, part_type, idx,
@@ -486,13 +454,8 @@ int32_t z8_cv_thresh_eval_s2(int32_t stock_th,
             cand_th = ovr;
         } else if ((flags & Z8_CVT_FLAG_APPLY_NAMED_TO_S2) != 0u &&
                    cvt_resolve_named(st, 1u, subj_mode, part_type, idx, is_track, 0u,
-                                     eff_afon, &ovr)) {
+                                     raw_afon, &ovr)) {
             cand_th = ovr;
-        } else if (subj_mode == Z8_CVT_SUBJ_BIRDS &&
-                   eff_afon != raw_afon &&
-                   (idx == 30u || idx == 34u || idx == 35u)) {
-            /* Symmetric Stage-2 Birds AF-ON Row-0 (800) <-> Row-1 (700/700/400) override across 62D0/64B0/6690 */
-            cand_th = eff_afon ? ((idx == 35u) ? 400 : 700) : 800;
         }
     }
 

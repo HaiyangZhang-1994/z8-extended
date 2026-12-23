@@ -56,7 +56,7 @@ static void handoff(uint32_t area, int stale) {
     assert(st.active_gid==-1);
 }
 
-static void branch(uint32_t area, int protect) {
+static void wave2(uint32_t area) {
     Z8AfB1State st;
     z8_af_b1_init_defaults(&st);
     st.enabled=1;
@@ -65,20 +65,11 @@ static void branch(uint32_t area, int protect) {
     uint32_t gyro = Z8_GYRO_STATE_STATIC;
     z8_af_b1_host_env_t env = {.b1_state=&st, .photo_af_area_mode=&area, .cv_gyro_state=&gyro};
     z8_af_b1_set_host_env(&env);
-    st.wave2_mbox=(z8_b1_wave2_mbox_t){.seq=2, .frame_id=42, .group_id=7,
-        .flags=Z8_B1_W2_FLAG_TWIG_VETO, .twig_score_q15=27000};
-    z8_af_subject_packet_t pkt={.frame_id=42, .entry_count=1};
+    z8_af_subject_packet_t pkt={.frame_id=43, .entry_count=1};
     pkt.entries[0]=(z8_af_subject_entry_t){.group_id=7,.subject_type=2,
         .face={.detect_status=1,.cx=192,.cy=128,.w=32,.h=32}};
-    z8_hook_b1_on_af_packet(&pkt);
-    assert((pkt.entries[0].priority_inv==0)==protect);
-    assert((pkt.entries[0].face.w>0)==protect);
-    assert(st.wave2_twig_vetoes==(unsigned)!protect);
-    if (!protect) return;
-
     st.wave2_mbox=(z8_b1_wave2_mbox_t){.seq=4, .frame_id=43, .group_id=7,
         .flags=Z8_B1_W2_FLAG_EYE_VALID, .eye_cx=191, .eye_cy=127, .eye_w=12, .eye_h=12};
-    pkt.frame_id=43;
     z8_hook_b1_on_af_packet(&pkt);
     assert(st.wave2_eye_hits==1 && pkt.entries[0].eye_left.cx==191);
 
@@ -92,11 +83,8 @@ static void branch(uint32_t area, int protect) {
 }
 
 int main(void) {
-    branch(Z8_SETDB_AF_AREA_3D,0);
-    branch(Z8_SETDB_AF_AREA_WIDE_L,0);
-    branch(Z8_SETDB_AF_AREA_AUTO,0);
     for (uint32_t m=12; m<=13; ++m) {
-        branch(m,1);
+        wave2(m);
         handoff(m,0);
         handoff(m,1);
     }

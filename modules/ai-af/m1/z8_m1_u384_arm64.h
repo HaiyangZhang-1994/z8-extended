@@ -57,9 +57,11 @@ extern "C" {
 #define Z8_M1_QDATA_BUDGET_BYTES  3735552u
 #define Z8_M1_HDR_BYTES           1024u
 #define Z8_M1_BUNDLE_MAGIC        0x3355314Du            /* 'M1U3' (M1U384.BIN / unified v1..5) */
-#define Z8_C2_BIRD_BUNDLE_MAGIC   0x55324342u            /* 'BC2U' (BIRD_C2.BIN dedicated magic) */
+#define Z8_C2_BUNDLE_MAGIC        0x55324342u            /* 'BC2U' (single-subject Core 2 bundle) */
+#define Z8_C2_REQ_KIND_BC2U       2u                     /* request kind of a 'BC2U' bundle */
 #define Z8_M1_NEUPRO_MAGIC        0x5AA5A55Au
 #define Z8_M1_NUM_REGS            5u
+#define Z8_C2_BIRD_NUM_REGS       6u
 
 /* Factory ROM QDATA & Core 2 ELF#2 state addresses (verified from 0x40C91F3C & 0x41D159A0) */
 #define Z8_C2_ROM_VEH_QDATA_VA    UINT64_C(0x41D10E30)   /* Vehicle Slot 32 QDATA in RO .rodata */
@@ -107,7 +109,7 @@ extern "C" {
 #define Z8_M1_DFLAG_MODE_A        (1u << 1) /* Stage 4 continuous: Mode A alt fallback */
 #define Z8_M1_DFLAG_NO_RESTORE    (1u << 2) /* Disable Scheme A restore (force legacy PING bypass) */
 #define Z8_M1_DFLAG_NO_MODE_GUARD (1u << 3) /* Disable subject-mode exit guard */
-#define Z8_M1_DFLAG_MULTI_MODEL   (1u << 4) /* model=auto: Auto->M1U384, Birds->BIRD_C2 */
+#define Z8_M1_DFLAG_MULTI_MODEL   (1u << 4) /* model=auto: Auto->M1U384 */
 
 /* Request parse telemetry flags (req_parse_flags) */
 #define Z8_M1_RPARSE_FOUND        (1u << 0) /* M1DIAG.REQ or C2MODEL.REQ opened */
@@ -120,12 +122,12 @@ extern "C" {
 /* Core 2 exclusive model IDs (Slot 36) */
 #define Z8_C2_MODEL_NONE          0u
 #define Z8_C2_MODEL_M1U384        1u /* \FWEXT\M1U384.BIN / M1U480.BIN (Auto / Animal / Vehicle) */
-#define Z8_C2_MODEL_BIRD_C2       2u /* \FWEXT\BIRD_C2.BIN (Birds Core2 v3..v6)                  */
+#define Z8_C2_MODEL_BIRD          2u /* \FWEXT\BIRDEXAM.BIN (modules/bird-af, started part by part in Slot 35) */
 #define Z8_C2_MODEL_FACE_C2       3u /* \FWEXT\FACE_C2.BIN (People Core2)                        */
 
-/* Model selection policy (from model=m1|bird|auto|face in .REQ) */
+/* Model selection policy (from model=m1|auto|face in .REQ) */
 #define Z8_C2_CFG_MODEL_M1        0u
-#define Z8_C2_CFG_MODEL_BIRD      1u
+/* id 1 is reserved */
 #define Z8_C2_CFG_MODEL_AUTO      2u
 #define Z8_C2_CFG_MODEL_FACE      3u
 
@@ -327,7 +329,7 @@ typedef struct z8_core2_loader_ext_telem {
     uint32_t t_restore_slot29_us;    /* +0x6C: recovery Slot 29 Core 2 round-trip duration */
     uint32_t t_first_infer_us;       /* +0x70: Stage 4 first inference round-trip duration */
     uint32_t t_last_infer_us;        /* +0x74: latest Slot 36 inference round-trip duration */
-    uint32_t model_switch_cnt;       /* +0x78: successful M1U384 <-> BIRD_C2 swaps */
+    uint32_t model_switch_cnt;       /* +0x78: successful Core 2 model swaps */
     uint32_t mode_exit_cnt;          /* +0x7C: mode-exit triggered restores */
 
     /* +0x80..+0xBF (64 B): Timestamps & Verified Hardware Pointers */
@@ -418,10 +420,13 @@ uint32_t pb_m1_on_complete(uint32_t cb_code, void *req_ptr);
 void pb_m1_mirror_sibling(uint32_t is_ani_primary, void *sibling_ctx, uint8_t *det_flags, uint32_t flag_val);
 
 /* Active 30 Hz progression entry points (called by CPU1 30 Hz worker loop in z8_faceprio_worker.c) */
+uint64_t z8_m1_slot29_arm_va(uint64_t p);
+void z8_m1_on_core2_start(void);
+void z8_m1_slot29_to_arm(uint64_t s29_in);
 int z8_m1_u384_active_is_armed(void);
 int z8_m1_u384_active_tick(uint32_t *out_sleep_ms);
 
-/* Unified Core 2 multi-model & recovery control helpers (also callable by Bird Core2 & tests) */
+/* Unified Core 2 multi-model & recovery control helpers (also callable by z8_c2_hd.c & tests) */
 uint32_t pb_c2_request_restore(uint32_t reason);
 uint32_t pb_c2_restore_qdata_now(uint32_t reason);
 uint32_t pb_c2_prepare_model(uint32_t target_model, uint32_t subj_mode, uint64_t img_arm_va);

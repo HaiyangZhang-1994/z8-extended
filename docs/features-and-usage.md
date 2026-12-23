@@ -14,7 +14,7 @@ Every feature compiles directly into native EL1 firmware with **no external runt
 2. [Memory Card Layout, Dual-Slot Persistence & Safe Bypass](#2-memory-card-layout-dual-slot-persistence--safe-bypass)
 3. [Entry Point, Title Status Badges & Root Menu (Page `0x5D5`)](#3-entry-point-title-status-badges--root-menu-page-0x5d5)
 4. [VIP Face Priority Re-ID, 2×4 Avatar Grid, Photo Enrollment & Native `f2` Controls](#4-vip-face-priority-re-id-24-avatar-grid-photo-enrollment--native-f2-controls)
-5. [AI AF Strategy (`AF Strategy` 10+5 Menu, Core 2 HD Sub-NPU, Bird Radar, RG45 Guard, Hook B1 & EXPEED 7 Models)](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-bird-radar-rg45-guard-hook-b1--expeed-7-models)
+5. [AI AF Strategy (`AF Strategy` 10+5 Menu, Core 2 HD Sub-NPU, RG45 Guard, Hook B1 & EXPEED 7 Models)](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-rg45-guard-hook-b1--expeed-7-models)
 6. [Film Simulation, 3-Style Optical HDF, HDA1 Async Grading & 10-Bit HEIF (`HIF10`)](#6-film-simulation-3-style-optical-hdf-hda1-async-grading--10-bit-heif-hif10)
 7. [Optional 3D LUT Grading & Photo Shooting Menu Row 47 (`Page 0x5D6`)](#7-optional-3d-lut-grading--photo-shooting-menu-row-47-page-0x5d6)
 8. [Live Photo (`DCIM/100LIVE_` Apple Direct Import, `PAIRQ.BIN/.BAK` & `REC` Bridge)](#8-live-photo-dcim100live_-apple-direct-import-pairqbinbak--rec-bridge)
@@ -66,16 +66,14 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 <Card Root>/
 ├── Z_8_0471.BIN                  # Firmware update container — delete immediately after flashing
 ├── FWEXT/                        # Empty folder activates all Pure-EL1 extensions
-│   ├── PCNNP744.BIN              # [Optional] Bird main Balanced (V4) detector (copy PCNNP744_V4.BIN as PCNNP744.BIN)
-│   ├── PCNNP74R.BIN              # [Optional] Bird main Radar (High-Recall) detector (pairs with BIRD_C2.BIN)
-│   ├── BIRD_C2.BIN               # [Optional] Core 2 Slot 36 Bird HD zoom & Dual-NPU verification (Photo-only)
 │   ├── M1U480.BIN                # [Optional] Core 2 Slot 36 Auto-mode 480p 30 Hz full-frame HD detector (Photo-only)
 │   ├── FACE_C2.BIN               # [Optional] Core 2 Slot 36 People distant/small-face/RC1/crossing HD zoom (Photo & Video)
 │   ├── BODYNP.BIN                # [Optional] Body Re-ID for People tracking & occlusion recovery (Photo & Video)
+│   ├── BIRDFIND.BIN              # [Optional] Finder of bird-af, main path (Photo Birds; goes with BIRDEXAM.BIN)
+│   ├── BIRDEXAM.BIN              # [Optional] Examiner of bird-af, Core 2 Slot 35 (Photo Birds; goes with BIRDFIND.BIN)
 │   ├── FACENP.BIN                # [Optional] VIP Face Priority 96x96 Re-ID (copy FACENP_V3_PCS16.BIN; Photo & Video)
 │   ├── FACEA1A.BIN               # [Optional] ARM64 INT8 cross-verifier & CPU Re-ID fallback (also accepts FACEMDL_A1A.BIN)
 │   ├── LAND5.BIN                 # [Optional] 5-point facial landmark aligner (also accepts LAND5MDL.BIN)
-│   ├── BIRDNP.BIN                # [Optional] Wave 2 96x96 Bird eye/twig refiner (copy BIRDNP_V2.BIN as BIRDNP.BIN)
 │   ├── PCNNP700.BIN / 740 / 750 / 754.BIN  # [Optional] Upgraded People/Animal/Vehicle/Airplane detectors
 │   ├── QDATA_VEH.BIN / QDATA_ANI.BIN       # [Optional] Route B Auto-mode detectors (copy *_V2.BIN)
 │   ├── VOICE.BIN                 # [Optional] 16 kHz IMA-ADPCM voice prompt pack for enrollment
@@ -84,7 +82,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 │   ├── FACEGAL2.BIN / .BAK       # Auto-managed transactional VIP Face gallery (17,024 B)
 │   ├── FACETHM.BIN / .BAK        # Auto-managed 64x64 RGB565 face thumbnail vault (528,448 B)
 │   ├── FACECFG0.CFG / 1.CFG      # Auto dual-slot Face Priority & native f2 button bindings (64 B)
-│   ├── AFOPT0.CFG / 1.CFG        # Auto dual-slot AI AF Strategy, Core 2 HD & Bird Main Model config (64 B)
+│   ├── AFOPT0.CFG / 1.CFG        # Auto dual-slot AI AF Strategy & Core 2 HD config (64 B)
 │   ├── FLMSIM0.CFG / 1.CFG       # Auto dual-slot FilmSim / 3-Style HDF / RAW preview config (64 B)
 │   ├── FXLUT0.CFG / 1.CFG        # Auto dual-slot 3D LUT gates (32 B)
 │   ├── FXPHOTO0.CFG / 1.CFG      # Auto dual-slot active .cube relative path (96 B)
@@ -100,7 +98,7 @@ All settings apply instantaneously in EL1 with **zero card I/O on the GUI thread
 ```
 
 > [!TIP]
-> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`PCNNP744_V4.BIN`, `PCNNP74R.BIN`, `BIRD_C2.BIN`, `M1U480.BIN`, `FACE_C2.BIN`, `BODYNP.BIN`, `FACENP_V3_PCS16.BIN`, `FACEA1A.BIN` / `FACEMDL_A1A.BIN`, `LAND5.BIN` / `LAND5MDL.BIN`, `BIRDNP_V2.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FWEXT/` (for example, `FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`, `BIRDNP_V2.BIN` → `FWEXT/BIRDNP.BIN`, `PCNNP744_V4.BIN` → `FWEXT/PCNNP744.BIN`, `QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`).
+> **Optional Model Hosting**: All EXPEED 7 NeuPro-S and ARM64 model weights (`M1U480.BIN`, `FACE_C2.BIN`, `BODYNP.BIN`, `FACENP_V3_PCS16.BIN`, `FACEA1A.BIN` / `FACEMDL_A1A.BIN`, `LAND5.BIN` / `LAND5MDL.BIN`, `BIRDFIND.BIN` + `BIRDEXAM.BIN`, `PCNNP*.BIN`, `QDATA_*.BIN`) are hosted separately in [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models). Rename versioned model profiles to their runtime slot names inside `FWEXT/` (for example, `FACENP_V3_PCS16.BIN` → `FWEXT/FACENP.BIN`, `QDATA_VEH_V2.BIN` → `FWEXT/QDATA_VEH.BIN`, `QDATA_ANI_V2.BIN` → `FWEXT/QDATA_ANI.BIN`).
 
 ### 2.1 Safe Bypass Rules (`0 B` Dormant Stock Behavior)
 
@@ -142,7 +140,7 @@ On boot, the firmware waits up to `3.0 s` for inserted cards to mount:
 | 4 | `Portrait Video` | `On` / `Off` | **Inline toggle** (immediate apply + persists to `PORT0/1.CFG`) |
 | 5 | `Slow & Quick (S&Q)` | `Off` / `On` / `Slow 24p..60p` / `Fast 2x..30x` | Opens [Slow & Quick (S&Q)](#9-dual-pipeline-slow--quick-motion-sq--video-row-45-g2-row-94--g1-row-39) |
 | 6 | `Face Priority & Reg` | `Off` / `Registered VIP` / `Leftmost Face` / `Rightmost Face` + `(<n>)` | Opens [Face Priority & Reg](#4-vip-face-priority-re-id-24-avatar-grid-photo-enrollment--native-f2-controls) |
-| 7 | `AF Strategy` | `Off` / `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | Opens [AF Strategy](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-bird-radar-rg45-guard-hook-b1--expeed-7-models) |
+| 7 | `AF Strategy` | `Off` / `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | Opens [AF Strategy](#5-ai-af-strategy-af-strategy-105-menu-core-2-hd-sub-npu-rg45-guard-hook-b1--expeed-7-models) |
 | 8 | `Diagnostics & Reset` | — | Opens [Diagnostics & Reset](#12-diagnostics--reset-z8-extensions--diagnostics--reset) |
 | 9 | `Back` | — | Returns to Setup Menu |
 
@@ -248,31 +246,25 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 
 ---
 
-## 5. AI AF Strategy (`AF Strategy` 10+5 Menu, Core 2 HD Sub-NPU, Bird Radar, RG45 Guard, Hook B1 & EXPEED 7 Models)
+## 5. AI AF Strategy (`AF Strategy` 10+5 Menu, Core 2 HD Sub-NPU, RG45 Guard, Hook B1 & EXPEED 7 Models)
 
 `modules/ai-af` upgrades Nikon Z8's autofocus tracking and subject-detection pipeline while keeping tracking-policy overrides **opt-in (`AI AF Enhancement = Off` by default)**, enabling **`Core 2 HD Sub-NPU = On (Auto)` by default**, and remaining strictly isolated from Face Registration:
 
 - **Core 2 HD Sub-NPU (`Slot 36`, Default `On (Auto)`)**:
   - **Photo Mode**:
     - **`Auto` (`M1U480.BIN`)**: Runs 480p 30 Hz full-frame HD detection when Subject Detection is `Auto`.
-    - **`Birds` (`BIRD_C2.BIN`)**: Runs local HD zoom crops with **Dual-NPU Asymmetric Gate** verification, **multi-bird tracking hysteresis**, **big-bird anti-double-shrink & strict head/eye validation**, and pure-integer **Case B protection & twig false-positive suppression** against foliage and background decoys.
     - **`People` (`FACE_C2.BIN` + `BODYNP.BIN`)**: Runs distant/small-face/single-person (RC1)/crossing HD zoom detection paired with body Re-ID.
   - **Video Mode**:
     - Full People Core 2 support covering **both** `Slot 35` VIP Face Recognition (`FACENP V3 + A1A`) **and** `Slot 36` `FACE_C2.BIN` + `BODYNP.BIN` (active in Video People mode even when VIP is `Off` whenever `Core 2 HD Sub-NPU` is `On (Auto)` or `People Only`), with automatic `16:9` letterbox vs Open Gate `3:2` coordinate alignment and smooth 24 Hz cadence.
-    - Setting `Core 2 HD Sub-NPU` to `Off` leaves Video `Slot 35` VIP recognition unaffected. `BIRD_C2.BIN` and `M1U480.BIN` remain strictly Photo-only.
-- **Bird Main Model Live Switch (`Balanced (V4)` ↔ `Radar (High-Recall)`)**:
-  - Switch live in-menu between **`Balanced (V4)`** (`PCNNP744.BIN`, recommended standalone) and **`Radar (High-Recall)`** (`PCNNP74R.BIN`, faster acquisition of distant/fast birds paired with Core 2 `BIRD_C2.BIN` precision verification & false-positive rejection).
-  - Status badges confirm live model state: **`(RD)`** when `PCNNP74R.BIN` is active and loaded, **`(FB)`** when `PCNNP74R.BIN` is missing on the card and safely fell back to `Balanced (V4)`.
-  - **Safe pairing interlock**: Selecting `Radar (High-Recall)` while `Core 2 HD Sub-NPU` is `Off` automatically switches `Core 2 HD Sub-NPU` to `On (Auto)`; explicitly switching `Core 2 HD Sub-NPU` to `Off` while Radar is active safely steps `Bird Main Model` back to `Balanced (V4)`.
+    - Setting `Core 2 HD Sub-NPU` to `Off` leaves Video `Slot 35` VIP recognition unaffected. `M1U480.BIN` remains strictly Photo-only.
 - **RG45 Lock-Free Cross-Core Resource Guard & Core 2 Quarantine**: Hardens all 19 shared concurrency TUs across CPU0/CPU1/CPU2 and isolates Core 2 Slot 35/36 workspaces so NeuPro-S model loading and inference never race Nikon's stock CV tasks.
-- **SubjectPolicy v2 + 4 Tracking Styles**: Orthogonal `AF Style` (`Standard`, `Panasonic style`, `Sony style`, `Hybrid`) paired with 5 `Scene Presets` (`Bird & Wildlife`, `Portrait & Event`, `Sports & Action`, `Motorsport & Air`, `Custom CFG`).
+- **SubjectPolicy v2 + 4 Tracking Styles**: Orthogonal `AF Style` (`Standard`, `Panasonic style`, `Sony style`, `Hybrid`) paired with 5 `Scene Presets` (`Wildlife`, `Portrait & Event`, `Sports & Action`, `Motorsport & Air`, `Custom CFG`).
 - **Hook B1 Eye-Lead & `37×25` PDAF Depth Shrink**: Tightens AF-ROI around subject eyes/heads and shrinks the `37×25` PDAF depth window to resist foreground twigs and busy backgrounds.
 - **CVT1 Per-Mode CV Threshold Engine**: Hooks both Stage 1 candidate pre-filter and Stage 2 SubjectDb admission inside ARM CV consumer `0x40FEEDF4` (100% stock passthrough unless explicitly enabled).
 - **Route B NeuPro-S & IPU Hot-Loader**: Automatically hot-loads optional upgraded detectors placed in `FWEXT/` from [`YCX81/expeed7-models`](https://github.com/YCX81/expeed7-models):
-  - IPU detectors (`0.0 ms` latency overhead): `PCNNP744.BIN` (Birds Balanced V4), `PCNNP74R.BIN` (Birds Radar High-Recall), `PCNNP700.BIN` (People), `PCNNP740.BIN` (Animal), `PCNNP750.BIN` (Vehicle), `PCNNP754.BIN` (Airplane).
-  - Core 2 Slot 36 HD models: `BIRD_C2.BIN` (Photo Birds HD zoom), `M1U480.BIN` (Photo Auto 480p 30 Hz HD), `FACE_C2.BIN` (Photo & Video People HD zoom), `BODYNP.BIN` (Photo & Video body Re-ID).
+  - IPU detectors (`0.0 ms` latency overhead): `PCNNP700.BIN` (People), `PCNNP740.BIN` (Animal), `PCNNP750.BIN` (Vehicle), `PCNNP754.BIN` (Airplane).
+  - Core 2 Slot 36 HD models: `M1U480.BIN` (Photo Auto 480p 30 Hz HD), `FACE_C2.BIN` (Photo & Video People HD zoom), `BODYNP.BIN` (Photo & Video body Re-ID).
   - Route B Auto-mode NeuPro-S detectors: `QDATA_VEH.BIN` + `QDATA_ANI.BIN` (`V2` pair recommended for general + Auto-mode aircraft tracking).
-  - Wave 2 high-resolution refiner: `BIRDNP.BIN` (`BIRDNP_V2.BIN`, `96×96` dual-scale, `pcs <= 16` eye refiner + twig filter).
 
 ### 5.1 `AF Strategy` 10+5 Menu (`AFOPT0/1.CFG`)
 
@@ -281,17 +273,17 @@ Persisted in dual-slot `FWEXT/FACECFG0.CFG` / `FACECFG1.CFG` (`64 B`, CRC32):
 | Row | English | 简体中文 | Options | Default | Behavior |
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `Z8 Extensions` root. |
-| 1 | `AI AF Enhancement` | `策略开关` | `Off` / `On` | **`Off`** | Master opt-in switch for AI AF tracking policy & optional `PCNNP*.BIN` / `QDATA_*.BIN` detector overrides. |
-| 2 | `Follow Subject Detection` | `跟随主体识别` | `Off` / `On` | **`Off`** | Locks the scene in gray with an `A`. Turn off to restore manual settings. |
-| 3 | `Scene Preset` | `场景预设` | `Bird & Wildlife` / `Portrait & Event` / `Sports & Action` / `Motorsport & Air` / `Custom CFG` | **`Bird & Wildlife`** | Loads scene-tuned SubjectPolicy v2 + Hook B1 + Wave 2 defaults (or honors card `SUBJPOL.CFG` in `Custom CFG`). |
-| 4 | `AF Style` | `对焦风格` | `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | **`Standard`** | Independent tracking response style; preserved when switching Scene Presets and isolated from Face Registration. |
-| 5 | `Occlusion Coast` | `遮挡续追` | `On` / `Off` | **`On`** | Velocity-assisted subject coasting & quick reacquisition through temporary occlusions. |
-| 6 | `Part Stability` | `部位稳定` | `On` / `Off` | **`On`** | Stabilizes eye/head sub-part switching and cancels erratic bias jumps. |
-| 7 | `Core 2 HD Sub-NPU` | `副路高清加速` | `On (Auto)` / `Birds Only` / `People Only` / `Auto HD 480` / `Off` | **`On (Auto)`** | Enables Core 2 Slot 36 HD Sub-NPU (`On (Auto)`: Photo Auto/Birds/People + Video People; `Birds Only`: Photo `BIRD_C2`; `People Only`: Photo & Video `FACE_C2` + `BODYNP`; `Auto HD 480`: Photo `M1U480`; `Off`: stock only, Video `Slot 35` VIP unaffected). |
-| 8 | `Bird Main Model` | `飞鸟主路模型` | `Balanced (V4)` / `Radar (High-Recall)` *(with `(RD)` / `(FB)` badge)* | **`Balanced (V4)`** | Live in-menu IPU0 Bird main detector switch (`PCNNP744.BIN` vs `PCNNP74R.BIN`). Selecting Radar auto-enables `Core 2 HD Sub-NPU = On (Auto)`; setting Core 2 HD to `Off` safely steps Radar back to `Balanced (V4)`. |
+| 1 | `Enable Bird AF Boost (beta)` | `开启鸟类对焦增强（beta）` | `On` / `Off` | **`On`** | Birds in photo mode: `modules/bird-af` finds, holds and focuses on its own, independent of `AI AF Enhancement` and `Follow Subject Detection`. Needs `BIRDFIND.BIN` and `BIRDEXAM.BIN`. `Off`: stock AF logic. |
+| 2 | `AI AF Enhancement` | `策略开关` | `Off` / `On` | **`Off`** | Master opt-in switch for AI AF tracking policy & optional `PCNNP*.BIN` / `QDATA_*.BIN` detector overrides. |
+| 3 | `Follow Subject Detection` | `跟随主体识别` | `Off` / `On` | **`Off`** | Locks the scene in gray with an `A`. Turn off to restore manual settings. |
+| 4 | `Scene Preset` | `场景预设` | `Wildlife` / `Portrait & Event` / `Sports & Action` / `Motorsport & Air` / `Custom CFG` | **`Wildlife`** | Loads scene-tuned SubjectPolicy v2 + Hook B1 + Wave 2 defaults (or honors card `SUBJPOL.CFG` in `Custom CFG`). |
+| 5 | `AF Style` | `对焦风格` | `Standard` / `Panasonic style` / `Sony style` / `Hybrid` | **`Standard`** | Independent tracking response style; preserved when switching Scene Presets and isolated from Face Registration. |
+| 6 | `Occlusion Coast` | `遮挡续追` | `On` / `Off` | **`On`** | Velocity-assisted subject coasting & quick reacquisition through temporary occlusions. |
+| 7 | `Part Stability` | `部位稳定` | `On` / `Off` | **`On`** | Stabilizes eye/head sub-part switching and cancels erratic bias jumps. |
+| 8 | `Core 2 HD Sub-NPU` | `副路高清加速` | `On (Auto)` / `People Only` / `Auto HD 480` / `Off` | **`On (Auto)`** | Enables Core 2 Slot 36 HD Sub-NPU (`On (Auto)`: Photo Auto/People + Video People; `People Only`: Photo & Video `FACE_C2` + `BODYNP`; `Auto HD 480`: Photo `M1U480`; `Off`: stock only, Video `Slot 35` VIP unaffected). |
 | 9 | `Advanced AF >` | `高级设置 >` | Subview | — | Opens the 5-row Advanced AF view below. |
 
-People uses Portrait & Event, Animal and Birds use Bird & Wildlife, and Vehicle and Airplanes use Motorsport & Air. Auto and Off retain your manual scene. AF Style remains independent. Highlight any row and press **`?`** (or tap top-right **`?`**) for full scrollable multi-line help.
+People uses Portrait & Event, Animal uses Wildlife, and Vehicle and Airplanes use Motorsport & Air. Auto and Off retain your manual scene. Birds go by `Enable Bird AF Boost (beta)`, or without it by the stock AF logic; while the subject is Birds, Scene Preset, AF Style, Occlusion Coast, Part Stability, Anti-Decoy Lock, AF Depth Shrink and the Wave 2 row are gray and have no effect. AF Style remains independent. Highlight any row and press **`?`** (or tap top-right **`?`**) for full scrollable multi-line help.
 
 **Advanced View (`AF Strategy → Advanced AF >`, 5 Rows)**:
 
@@ -299,8 +291,8 @@ People uses Portrait & Event, Animal and Birds use Bird & Wildlife, and Vehicle 
 | :-: | :--- | :--- | :--- | :---: | :--- |
 | 0 | `< Back` | `< 返回上一级` | Action | — | Returns to `AF Strategy` main view. |
 | 1 | `Anti-Decoy Lock` | `防背景抢焦` | `On` / `Off` | **`On`** | Resists false lock transfers onto high-contrast background decoys. |
-| 2 | `AF Depth Shrink` | `景深缩窗` | `On` / `Off` | Preset-dependent *(On for Bird/Sports/Vehicle; Off for Portrait)* | Enables Hook B1 `37×25` PDAF depth window shrink + part tighten (manual Off survives AF Style changes). |
-| 3 | `Wave 2 AI Eye/Twig` | `Wave2 眼部/防树枝` | `On` / `Off` | **`On`** *(Bird/Portrait)* | Enables Core 2 Wave 2 mailbox for `BIRDNP.BIN` / `FACENP.BIN` sub-pixel eye refinement & twig rejection. |
+| 2 | `AF Depth Shrink` | `景深缩窗` | `On` / `Off` | Preset-dependent *(On for Wildlife/Sports/Vehicle; Off for Portrait)* | Enables Hook B1 `37×25` PDAF depth window shrink + part tighten (manual Off survives AF Style changes). |
+| 3 | `Wave 2 AI Eye` | `Wave2 眼部` | `On` / `Off` | **`On`** *(Wildlife/Portrait)* | Enables Core 2 Wave 2 mailbox for `FACENP.BIN` sub-pixel eye refinement. |
 | 4 | `Status` | `状态` | `P <n> B1 <n> W2 <n> [C2 <n>] [CFG]` | Read-only | Live counters for SubjectPolicy (`P`), Hook B1 (`B1`), Wave 2 (`W2`), Core 2 Sub-NPU inferences (`C2`), plus `CFG` if `SUBJPOL.CFG` is active. |
 
 ---

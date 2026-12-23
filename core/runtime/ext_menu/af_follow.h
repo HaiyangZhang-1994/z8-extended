@@ -7,6 +7,7 @@
 #define AF_LINK (1u << 18)
 #define AF_GLOBAL (AF_LINK | 1u | Z8_AF_STRATEGY_MASK)
 #define AF_VALID (1u << 19)
+#define AF_REST (1u << 20) /* applied word only: Birds keep the original AF logic */
 static inline uint32_t af_pack(uint32_t master, uint32_t preset, uint32_t pol,
                                uint32_t b1, uint32_t wave) {
     return AF_VALID | !!master | (preset << 1) | (!!wave << 4) |
@@ -23,9 +24,9 @@ static inline uint32_t af_wave(uint32_t v) { return (v >> 4) & 1u; }
 static inline uint32_t af_link_scene(uint32_t mode) {
     switch (mode) {
     case 2: return Z8_AF_PRESET_PORTRAIT;
-    case 3: case 5: return Z8_AF_PRESET_BIRD;
+    case 3: return Z8_AF_PRESET_BIRD;
     case 4: case 6: return Z8_AF_PRESET_VEHICLE;
-    default: return Z8_AF_PRESET_COUNT; /* Off, Auto or unknown */
+    default: return Z8_AF_PRESET_COUNT; /* Off, Auto, Birds or unknown */
     }
 }
 

@@ -23,12 +23,11 @@ struct CardModelEntry: Identifiable {
 
 enum CardModelChecklist {
     static let entries: [CardModelEntry] = [
-        CardModelEntry(id: "pcnnp744", filename: "PCNNP744.BIN", role: "Balanced (V4) Bird main detector"),
-        CardModelEntry(id: "pcnnp74r", filename: "PCNNP74R.BIN", role: "Radar (High-Recall) Bird main detector"),
-        CardModelEntry(id: "bird_c2", filename: "BIRD_C2.BIN", role: "Core 2 Bird local-zoom HD verifier (Photo)"),
         CardModelEntry(id: "m1u480", filename: "M1U480.BIN", role: "Core 2 Auto HD 480 full-frame detector (Photo, 30 Hz)"),
         CardModelEntry(id: "face_c2", filename: "FACE_C2.BIN", role: "Core 2 distant/RC1/crossing HD face zoom (Photo & Video People)"),
         CardModelEntry(id: "bodynp", filename: "BODYNP.BIN", role: "Body ReID continuity (Photo & Video People)"),
+        CardModelEntry(id: "birdfind", filename: "BIRDFIND.BIN", role: "Bird AF finder, main path (Photo Birds; goes with BIRDEXAM)"),
+        CardModelEntry(id: "birdexam", filename: "BIRDEXAM.BIN", role: "Bird AF examiner, Core 2 (Photo Birds; goes with BIRDFIND)"),
         CardModelEntry(id: "facenp", filename: "FACENP.BIN", role: "VIP Face Priority Re-ID (FACENP_V3_PCS16)"),
         CardModelEntry(id: "facea1a", filename: "FACEA1A.BIN", role: "VIP Face Priority dual-model verifier (FACEMDL_A1A)"),
         CardModelEntry(id: "land5", filename: "LAND5.BIN", role: "VIP Face Priority 5-point landmark aligner (LAND5MDL)"),

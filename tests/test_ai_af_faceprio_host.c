@@ -80,7 +80,7 @@ static void test_cfg_codecs_and_af_styles(void) {
     assert(!ext_af_cfg_valid(&af));
     ext_af_cfg_finalize(&af, 7u);
     assert(af.follow_subject == 1);
-    const uint8_t expected[] = {4,4,1,0,3,0,3,4};
+    const uint8_t expected[] = {4,4,1,0,3,4,3,4};
     for (uint32_t style = 0; style < 4; ++style) {
         uint32_t mask = (style << Z8_AF_STRATEGY_SHIFT) | Z8_AF_DEPTH_VETO | 7u;
         uint32_t manual = af_pack(1, Z8_AF_PRESET_CUSTOM, 0x95, mask, 0);

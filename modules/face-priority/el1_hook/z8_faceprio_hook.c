@@ -25,6 +25,7 @@
 #include "z8_p0_mbox_abi.h"
 #include "z8_ai_ui_abi.h"
 #include "z8_enroll_hud_card.h"
+#include "z8_bird_af.h"
 
 #if defined(__aarch64__) && defined(__ELF__) && !defined(Z8_FACEPRIO_HOST_TEST)
 #define FP_R110_SECTION        __attribute__((section(".face_vault.r110"), noinline))
@@ -3425,12 +3426,12 @@ void z8_faceprio_layer0_tap_c(uint32_t route, const void *pkt) {
         uint32_t c2_cm = (ctrl && ctrl->magic == Z8_NF_CTRL_MAGIC && ctrl->safe_bypass == 0u)
                        ? (__atomic_load_n(&ctrl->reserved[2], __ATOMIC_ACQUIRE) & 0x0Fu)
                        : 0u;
-        if (c2_cm == 0u) {
+        if (c2_cm == 0u && !z8_bird_af_on()) {
             if (!fp_nf_allowed_tap(st)) {
                 return;
             }
             if (st->mode != Z8_FP_MODE_REID &&
-                (st->flags & (Z8_FP_FLAG_BIRDNP_TAP | Z8_FP_FLAG_FACENP_V2_TAP)) == 0u &&
+                (st->flags & Z8_FP_FLAG_FACENP_V2_TAP) == 0u &&
                 st->reserved[Z8_FP_RES_ENROLL_ACTIVE_FLAG] == 0u) {
                 return;
             }

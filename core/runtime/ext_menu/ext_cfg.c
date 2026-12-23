@@ -40,6 +40,7 @@
 #include "z8_face_geom_v2.h"
 #include "z8_allinone_probe.h"
 #include "af_follow.h"
+#include "z8_bird_af.h"
 _Static_assert(Z8_POL_V2_FEAT_ALL == 255u && Z8_B1_FEAT_ALL == 31u, "update AF packing");
 #if defined(__aarch64__)
 #define ENROLL_WIRE_SECTION __attribute__((section(".enroll_ux.wire"), noinline))
@@ -1428,27 +1429,12 @@ static uint32_t af_mode(void) {
 
 /* Worker only. Preserve the card profile and both crop settings before a
  * linked scene can replace them. A mode transition never reloads the card. */
-static void ext_cfg_publish_c2_word(uint32_t c2_mode, uint32_t bird_mode,
-                                    int bump_epoch, int req_bird_reload) {
+static void ext_cfg_publish_c2_word(uint32_t c2_mode) {
     volatile Z8NfControlState *c = z8_nf_ctrl();
-    if (c2_mode >= Z8_AF_C2_COUNT) c2_mode = Z8_AF_C2_OFF;
-    if (bird_mode >= Z8_AF_BIRD_MDL_COUNT) bird_mode = Z8_AF_BIRD_MDL_BALANCED;
     uint32_t old = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
-    uint32_t ep = z8_nf_c2_word_epoch(old);
-    if (bump_epoch) {
-        ep = (ep + 1u) & 0xFFu;
-        if (ep == 0u) ep = 1u;
-    }
-    uint32_t keep = old & (Z8_NF_C2_BIT_REQ_OVRD | Z8_NF_C2_BIT_BIRD_RELOAD);
-    if (!req_bird_reload) {
-        keep |= old & (Z8_NF_C2_BIT_RADAR_FB | Z8_NF_C2_BIT_RADAR_LIVE);
-    } else {
-        keep |= Z8_NF_C2_BIT_BIRD_RELOAD;
-    }
-    uint32_t nw = (c2_mode & Z8_NF_C2_MODE_MASK) |
-                  ((bird_mode << Z8_NF_C2_BIRD_MDL_SHIFT) & Z8_NF_C2_BIRD_MDL_MASK) |
-                  keep |
-                  ((ep << Z8_NF_C2_EPOCH_SHIFT) & Z8_NF_C2_EPOCH_MASK);
+    uint32_t ep = (z8_nf_c2_word_epoch(old) + 1u) & 0xFFu;
+    if (ep == 0u) ep = 1u;
+    uint32_t nw = z8_af_c2_mode(c2_mode) | (old & Z8_NF_C2_BIT_REQ_OVRD) | (ep << Z8_NF_C2_EPOCH_SHIFT);
     __atomic_store_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], nw, __ATOMIC_RELEASE);
 }
 
@@ -1463,15 +1449,16 @@ static void af_load_card(ExtCfgCtx *ctx, char drv) {
 }
 
 static void af_update(ExtCfgCtx *ctx) {
+    z8_bird_af_set(ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF);
     uint64_t req = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
-    if (!req || (req == ctx->af_applied && !(req & AF_LINK))) return;
+    if (!req) return;
     uint32_t mode = af_mode();
     if ((req >> 32) && ((req >> 52) & 15u) != mode) {
         if (!__atomic_compare_exchange_n(&ctx->af_request, &req, (uint32_t)req, 0,
                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
         req = (uint32_t)req;
     }
-    uint32_t v = af_resolve(req, mode);
+    uint32_t v = af_resolve(req, mode) | (mode == 5u ? AF_REST : 0u);
     if (v == ctx->af_applied) return;
     if (af_scene(v) == Z8_AF_PRESET_CUSTOM && z8_ai_ui_state()->af_cfg_override_active) {
         volatile Z8AfB1State *b = (volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
@@ -1479,7 +1466,7 @@ static void af_update(ExtCfgCtx *ctx) {
         b->head_shrink_pct = ctx->custom_head;
         ((volatile z8_subject_policy_state_t *)(uintptr_t)Z8_SUBJ_POLICY_STATE_VA)->profile = ctx->custom_profile;
     }
-    z8_allinone_apply_af_ui(v & 1u, af_scene(v), af_pol(v), af_b1(v), af_wave(v));
+    z8_allinone_apply_af_ui((v & 1u) && !(v & AF_REST), af_scene(v), af_pol(v), af_b1(v), af_wave(v));
     ctx->af_applied = v;
 }
 
@@ -1772,11 +1759,7 @@ static void load_all_configs(ExtCfgCtx *ctx, char drv) {
                              best.b1_feat_mask, best.wave2_on);
         __atomic_store_n(&ctx->af_request, v | (best.follow_subject ? AF_LINK : 0u), __ATOMIC_RELEASE);
         af_update(ctx);
-        if (best.bird_model_mode == Z8_AF_BIRD_MDL_RADAR && best.c2_hd_mode == Z8_AF_C2_OFF) {
-            best.c2_hd_mode = Z8_AF_C2_AUTO;
-            ctx->af_cfg.c2_hd_mode = Z8_AF_C2_AUTO;
-        }
-        ext_cfg_publish_c2_word(best.c2_hd_mode, best.bird_model_mode, 1, 0);
+        ext_cfg_publish_c2_word(best.c2_hd_mode);
     }
 
     __atomic_store_n(&c->boot_cfg_loaded, loaded_bits, __ATOMIC_RELEASE);
@@ -1852,8 +1835,7 @@ static void flush_dirty_saves(ExtCfgCtx *ctx) {
         __atomic_store_n(&ctx->af_request, af_pack(0, Z8_AF_PRESET_BIRD, Z8_POL_V2_FEAT_ALL,
                                                    Z8_B1_FEAT_ALL, 1), __ATOMIC_RELEASE);
         ctx->af_cfg.c2_hd_mode = Z8_AF_C2_AUTO;
-        ctx->af_cfg.bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
-        ext_cfg_publish_c2_word(Z8_AF_C2_AUTO, Z8_AF_BIRD_MDL_BALANCED, 1, 1);
+        ext_cfg_publish_c2_word(Z8_AF_C2_AUTO);
         ext_cfg_apply_pref_drive(SC_DRIVE_AUTO);
         ext_cfg_apply_c64_limit(64u);
         ext_cfg_apply_c64_hide_c20(0u);
@@ -2485,6 +2467,8 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     }
 
     ExtCfgCtx *af = cfg_ctx_get(0);
+    out->af_birds = af_mode() == 5u;
+    out->af_bird_on = !af || af->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
         uint32_t v = af_resolve(request, af_mode());
@@ -2504,18 +2488,11 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     const volatile Z8AfB1State *b1 = (const volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
     if (b1->magic == Z8_AF_B1_MAGIC) {
         out->af_b1_hits = b1->part_tighten_hits + b1->depth_shrink_hits + b1->bias_cancel_hits + b1->coast_refresh_hits;
-        out->af_w2_hits = b1->wave2_eye_hits + b1->wave2_twig_vetoes;
+        out->af_w2_hits = b1->wave2_eye_hits;
     }
 
     uint32_t c2w = __atomic_load_n(&c->reserved[Z8_NF_RES_C2_MENU_WORD], __ATOMIC_ACQUIRE);
-    out->af_c2_hd_mode          = z8_nf_c2_word_mode(c2w);
-    out->af_bird_model_mode     = z8_nf_c2_word_bird_mdl(c2w);
-    out->af_bird_radar_fallback = (c2w & Z8_NF_C2_BIT_RADAR_FB) ? 1u : 0u;
-    out->af_bird_radar_loaded   = (c2w & Z8_NF_C2_BIT_RADAR_LIVE) ? 1u : 0u;
-    if (af) {
-        if (out->af_c2_hd_mode >= Z8_AF_C2_COUNT) out->af_c2_hd_mode = af->af_cfg.c2_hd_mode;
-        if (out->af_bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) out->af_bird_model_mode = af->af_cfg.bird_model_mode;
-    }
+    out->af_c2_hd_mode = z8_af_c2_mode(z8_nf_c2_word_mode(c2w));
     {
         uint32_t c2_cnt = 0u;
         const volatile uint32_t *bhaf = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x0A11720000);
@@ -2808,24 +2785,11 @@ void ext_cfg_apply_af_opt(uint32_t master_on, uint32_t preset, uint32_t pol_feat
     if ((uint32_t)next != (uint32_t)old) ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 
-void ext_cfg_apply_af_c2(uint32_t c2_hd_mode, uint32_t bird_model_mode) {
+void ext_cfg_apply_af_c2(uint32_t c2_hd_mode) {
     ExtCfgCtx *ctx = cfg_ctx_get(0);
     if (!ctx) return;
-    if (c2_hd_mode >= Z8_AF_C2_COUNT) c2_hd_mode = Z8_AF_C2_AUTO;
-    if (bird_model_mode >= Z8_AF_BIRD_MDL_COUNT) bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
-    if (bird_model_mode == Z8_AF_BIRD_MDL_RADAR && c2_hd_mode == Z8_AF_C2_OFF) {
-        if (ctx->af_cfg.bird_model_mode == Z8_AF_BIRD_MDL_RADAR) {
-            /* User explicitly turned Core 2 HD Off -> step Bird Main Model safely back to Balanced */
-            bird_model_mode = Z8_AF_BIRD_MDL_BALANCED;
-        } else {
-            /* User turned Bird Radar On while Core 2 HD was Off -> auto-enable On (Auto) */
-            c2_hd_mode = Z8_AF_C2_AUTO;
-        }
-    }
-    int bird_changed = (ctx->af_cfg.bird_model_mode != (uint8_t)bird_model_mode) ? 1 : 0;
-    ctx->af_cfg.c2_hd_mode      = (uint8_t)c2_hd_mode;
-    ctx->af_cfg.bird_model_mode = (uint8_t)bird_model_mode;
-    ext_cfg_publish_c2_word(c2_hd_mode, bird_model_mode, 1, bird_changed);
+    ctx->af_cfg.c2_hd_mode = (uint8_t)z8_af_c2_mode(c2_hd_mode);
+    ext_cfg_publish_c2_word(c2_hd_mode);
     ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 
@@ -2835,6 +2799,13 @@ void ext_cfg_follow_subject(uint32_t on) {
     uint32_t manual = (uint32_t)__atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
     if (!manual) return;
     __atomic_store_n(&ctx->af_request, (manual & ~AF_LINK) | (on ? AF_LINK : 0u), __ATOMIC_RELEASE);
+    ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
+}
+
+void ext_cfg_bird_af(uint32_t on) {
+    ExtCfgCtx *ctx = cfg_ctx_get(0);
+    if (!ctx) return;
+    ctx->af_cfg.bird_af = on ? 0u : EXT_AFOPT_BIRD_OFF;
     ext_cfg_request_action(Z8_NF_SAVE_AFOPT);
 }
 

@@ -94,8 +94,7 @@ extern "C" {
 
 /* Control flags in Z8CvThreshState.flags */
 #define Z8_CVT_FLAG_SHADOW_ONLY          (1u << 0) /* Count deltas only; return exact stock thresh */
-#define Z8_CVT_FLAG_FORCE_BIRDS_AFON     (1u << 1) /* Force Birds Row-1 (600/400) even in standby  */
-#define Z8_CVT_FLAG_DISABLE_BIRDS_AFON   (1u << 2) /* Keep Birds Row-0 (800) even during AF-ON!    */
+/* bits 1 and 2 are reserved */
 #define Z8_CVT_FLAG_STANDALONE_NO_NF     (1u << 3) /* Bypass Z8NfControlState gate (tests/PoC)     */
 #define Z8_CVT_FLAG_APPLY_NAMED_TO_S2    (1u << 4) /* Also apply named slots to Stage 2 (as T-1)   */
 #define Z8_CVT_FLAG_DEFAULT              (Z8_CVT_FLAG_APPLY_NAMED_TO_S2)

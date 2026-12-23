@@ -5,7 +5,7 @@
  */
 #include "z8_people_async_coord.h"
 #include "z8_async_af_telem.h"
-#include "z8_bird_c2_hybrid.h"
+#include "z8_c2_hd.h"
 #include "z8_m1_u384_arm64.h"
 #include "z8_subject_select_abi.h"
 #include "z8_af_b1_abi.h"

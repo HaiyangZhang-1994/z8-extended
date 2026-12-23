@@ -1441,6 +1441,38 @@ int z8_xm6_c2_get_arena_dsp_va(void **out_arena_va, uint32_t *out_arena_dsp_va) 
 #endif
 }
 
+/* What the first request after a start of the accelerator has to ask for. */
+#define C2P_FIRST_FLAGS (Z8_XM6_REID_FLAG_INIT_RT | Z8_XM6_REID_FLAG_INIT_DEV)
+
+/*
+ * XM6 Core 2 is about to start: called right before every Slot 29 request of
+ * the stock firmware, at power-on and after standby, playback and a change
+ * between photo and video.  The core has lost its registers, while the runtime
+ * object lies in DRAM and is still there, even after off and on.  Taken for a
+ * live one it keeps the next request from initialising the device, which then
+ * fails with INIT_REG and trips the breaker.  So the object goes, and with it
+ * what a failure of the life before has left behind.
+ */
+C2P_FV_SEC
+void z8_xm6_c2_on_core2_start(void) {
+#if C2P_IMPL_ENABLED
+    volatile Z8AiHubState *hub = c2p_hub();
+    uintptr_t arena = c2p_get_arena_base();
+
+    if (arena) {
+        uint8_t *rt_buf = (uint8_t *)(arena + Z8_XM6_C2_OFF_RT_OBJ);
+        c2p_dcache_civac(rt_buf, 256u);
+        if (*(const volatile uint32_t *)rt_buf == Z8_ELF2_CNNHARUNTIME_VTABLE_VA) {
+            c2p_zero_bytes(rt_buf, 256u);
+            c2p_dcache_civac(rt_buf, 256u);
+        }
+    }
+    if (hub && __atomic_load_n(&hub->magic, __ATOMIC_ACQUIRE) == Z8_AI_HUB_MAGIC) {
+        z8_ai_rg_on_core2_slot29_reset(hub);
+    }
+#endif
+}
+
 C2P_FV_SEC
 int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t reg_dsp_va,
@@ -1527,7 +1559,7 @@ int z8_xm6_c2_dispatch_neupro_registry(
     if (rt_vptr != Z8_ELF2_CNNHARUNTIME_VTABLE_VA) {
         c2p_zero_bytes(rt_buf, 256u);
         c2p_dcache_civac(rt_buf, 256u);
-        flags |= Z8_XM6_REID_FLAG_INIT_RT | Z8_XM6_REID_FLAG_INIT_DEV;
+        flags |= C2P_FIRST_FLAGS;
     }
 
     c2p_zero_bytes(req, (uint32_t)sizeof(*req));
@@ -1551,6 +1583,17 @@ int z8_xm6_c2_dispatch_neupro_registry(
     uint32_t err = c2p_submit_slot35_sync(
         hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
     );
+    if (err == C2P_ERR_DSP_STATUS && dsp_st == Z8_XM6_REID_ERR_NEUPRO_INIT_REG &&
+        (flags & C2P_FIRST_FLAGS) == 0u) {
+        /* The device is not initialised after all: once more, from the start. */
+        __atomic_store_n(&slot->breaker, 0u, __ATOMIC_RELEASE);
+        c2p_zero_bytes(rt_buf, 256u);
+        c2p_dcache_civac(rt_buf, 256u);
+        req->flags = flags | C2P_FIRST_FLAGS;
+        err = c2p_submit_slot35_sync(
+            hub, slot, req, req_dsp, resp, resp_dsp, &dt_us, &dsp_st, &cb_code
+        );
+    }
     if (__atomic_load_n(&slot->breaker, __ATOMIC_ACQUIRE) != 0u) {
         __atomic_store_n(&hub->router_breaker_tripped, 1u, __ATOMIC_RELEASE);
     }

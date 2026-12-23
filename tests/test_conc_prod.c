@@ -74,7 +74,7 @@ static void gate_arrive_and_wait(conc_sync_gate_t *g) {
  * Proves 0/30 lost-busy (specifically closing the 4/30 ABaWb failure of binary WORKER_LEASE). */
 static void test_t1_1_exhaustive_30_interleavings(void) {
     uint32_t bsz = 0u;
-    uint8_t *bird = conc_make_z8m1_birdnp(&bsz, 0x11u);
+    uint8_t *s3m = conc_make_z8m1_facenp(&bsz, 0x11u);
 
     uint32_t total_schedules = 0u;
     uint32_t lost_busy_bugs = 0u;
@@ -96,9 +96,9 @@ static void test_t1_1_exhaustive_30_interleavings(void) {
                     total_schedules++;
 
                     conc_env_reset();
-                    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
+                    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", s3m, bsz, 0u);
                     /* Advance Loader to WAIT_QUIESCE_COMMIT (right after streaming completes) */
-                    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
+                    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) == 0);
                     while (__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) != Z8_AI_LDR_WAIT_QUIESCE_COMMIT) {
                         z8_ai_step_rc_t r = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
                         assert(r == Z8_AI_STEP_IN_PROGRESS || r == Z8_AI_STEP_WAITING_QUIESCE);
@@ -146,26 +146,26 @@ static void test_t1_1_exhaustive_30_interleavings(void) {
                         z8_ai_step_rc_t rc2 = step_loader_quiesce(8);
                         assert(rc2 == Z8_AI_STEP_COMMITTED);
                     }
-                    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+                    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
                 }
             }
         }
     }
-    free(bird);
+    free(s3m);
     assert(total_schedules == 30u);
     assert(abawb_checked == 1u);
     assert(lost_busy_bugs == 0u);
     printf("[PASS] T1.1: Exhaustive 30/30 dual-reader interleavings (incl. ABaWb) -> 0/30 lost-busy\n");
 }
 
-/* T1.2: Forced Bakery Lock Interleaving + 5-Thread Multi-Path Production Stress */
+/* T1.2: Forced Bakery Lock Interleaving + 4-Thread Multi-Path Production Stress */
 static conc_sync_gate_t g_bk_gate;
 static uint32_t g_bk_cut_pt[2];
 static uint32_t g_bk_hit[2];
 
 static void bk_inject_hook(uint32_t pt, uint32_t a0, uint32_t a1) {
     if (a0 != 1u) return; /* Only ws_lock */
-    int idx = (a1 == (uint32_t)Z8_AI_WS_PART_BIRD) ? 0
+    int idx = (a1 == (uint32_t)Z8_AI_WS_PART_OWNED) ? 0
             : (a1 == (uint32_t)Z8_AI_WS_PART_FACE) ? 1 : -1;
     if (idx < 0) return;
     if (pt == g_bk_cut_pt[idx] && __atomic_exchange_n(&g_bk_hit[idx], 1u, __ATOMIC_SEQ_CST) == 0u) {
@@ -174,13 +174,18 @@ static void bk_inject_hook(uint32_t pt, uint32_t a0, uint32_t a1) {
 }
 
 typedef struct bk_pair_arg {
-    int which; /* 0 = bird, 1 = face */
+    int which; /* 0 = owned frame, 1 = face */
     int rc;
 } bk_pair_arg_t;
 
 static void *bk_pair_thread(void *arg) {
     bk_pair_arg_t *a = (bk_pair_arg_t *)arg;
-    a->rc = (a->which == 0) ? z8_birdnp_worker_tick() : z8_faceprio_cpu1_worker_tick();
+    z8_nv12_frame_t owned_fr = {
+        .y_plane = g_conc.lv_y, .uv_plane = g_conc.lv_uv,
+        .width = 384u, .height = 256u, .y_stride = 384u, .uv_stride = 384u
+    };
+    a->rc = (a->which == 0) ? z8_faceprio_cpu1_worker_run_owned_frame(&g_conc.subject_db, &owned_fr, 384, 256)
+                            : z8_faceprio_cpu1_worker_tick();
     return NULL;
 }
 
@@ -202,12 +207,10 @@ static void *t1_2_stress_worker(void *arg) {
     for (uint32_t i = 0u; i < a->iters; ++i) {
         int rc = 0;
         if (a->role == 0) {
-            rc = z8_birdnp_worker_tick();
-        } else if (a->role == 1) {
             rc = z8_faceprio_cpu1_worker_tick();
-        } else if (a->role == 2) {
+        } else if (a->role == 1) {
             rc = z8_faceprio_cpu1_worker_run_owned_frame(&g_conc.subject_db, &owned_fr, 384, 256);
-        } else if (a->role == 3) {
+        } else if (a->role == 2) {
             rc = z8_xm6_c2_dispatch_neupro_registry(CONC_SLOT3_DSP_BASE + 0x51000u,
                                                     CONC_SLOT3_DSP_BASE + 0x1000u,
                                                     CONC_SLOT3_DSP_BASE + 0x13000u,
@@ -222,25 +225,22 @@ static void *t1_2_stress_worker(void *arg) {
 }
 
 static void test_t1_2_bakery_forced_and_multithread(void) {
-    /* Part A: All 4 forced Bakery cut-point pairs between real Bird & Face threads */
+    /* Part A: All 4 forced Bakery cut-point pairs between real owned-frame & Face threads */
     uint32_t pts[4][2] = {
         { Z8_CONC_PT_WS_AFTER_ENTERING, Z8_CONC_PT_WS_AFTER_ENTERING },
         { Z8_CONC_PT_WS_AFTER_ENTERING, Z8_CONC_PT_WS_AFTER_TICKET   },
         { Z8_CONC_PT_WS_AFTER_TICKET,   Z8_CONC_PT_WS_AFTER_ENTERING },
         { Z8_CONC_PT_WS_AFTER_TICKET,   Z8_CONC_PT_WS_AFTER_TICKET   },
     };
-    uint32_t fsz = 0u, bsz = 0u, asz = 0u, lsz = 0u;
+    uint32_t fsz = 0u, asz = 0u, lsz = 0u;
     uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0x22u);
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0x23u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0x33u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0x44u);
 
     for (int c = 0; c < 4; ++c) {
         conc_env_reset();
-        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
         conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
         conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
-        conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
         conc_commit_slot_sync(Z8_AI_SLOT_FACE_A1A, 0u);
         conc_commit_slot_sync(Z8_AI_SLOT_FACE_LAND5, 0u);
         conc_setup_live_face_scene(1);
@@ -269,7 +269,7 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
         assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
     }
 
-    /* Part B: 5-thread concurrent production stress (Bird + Face + Owned + C2 Dispatch + Enroll) */
+    /* Part B: 4-thread concurrent production stress (Face + Owned + C2 Dispatch + Enroll) */
     conc_env_reset();
     conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
     conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
@@ -281,14 +281,14 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
     g_conc.infer_delay_iters = 50u;
 
     conc_sync_gate_t sg;
-    gate_init(&sg, 5u);
-    stress_arg_t sa[5];
-    pthread_t th[5];
-    for (int i = 0; i < 5; ++i) {
+    gate_init(&sg, 4u);
+    stress_arg_t sa[4];
+    pthread_t th[4];
+    for (int i = 0; i < 4; ++i) {
         sa[i].role = i; sa[i].iters = 120u; sa[i].ok_cnt = 0u; sa[i].busy_cnt = 0u; sa[i].start_gate = &sg;
         assert(pthread_create(&th[i], NULL, t1_2_stress_worker, &sa[i]) == 0);
     }
-    for (int i = 0; i < 5; ++i) pthread_join(th[i], NULL);
+    for (int i = 0; i < 4; ++i) pthread_join(th[i], NULL);
     gate_destroy(&sg);
 
     assert(g_conc.ws_overlap_violations == 0u);
@@ -297,8 +297,8 @@ static void test_t1_2_bakery_forced_and_multithread(void) {
     assert(g_conc.c2_submit_calls > 0u);
     assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
 
-    free(fn); free(bn); free(a1); free(l5);
-    printf("[PASS] T1.2: Forced Bakery 4-cut-point + 5-thread stress -> ws_overlaps=0 (max=%u, entries=%u, c2=%u)\n",
+    free(fn); free(a1); free(l5);
+    printf("[PASS] T1.2: Forced Bakery 4-cut-point + 4-thread stress -> ws_overlaps=0 (max=%u, entries=%u, c2=%u)\n",
            g_conc.ws_max_overlap, g_conc.ws_entries_total, g_conc.c2_submit_calls);
 }
 
@@ -343,10 +343,10 @@ static void test_t1_3_ctx_init_single_publish(void) {
  * GROUP 2: Loader commit / rollback / L744 vs Active Inference & Busy-After-Quiesce
  * ============================================================================ */
 
-/* T2.1: Loader commit for Slot 3 (FACENP/BIRDNP) AND CPU models (A1A/LAND5) blocked by EVERY owner */
+/* T2.1: Loader commit for Slot 3 (FACENP) AND CPU models (A1A/LAND5) blocked by EVERY owner */
 static void test_t2_1_loader_quiesce_all_owners(void) {
     uint32_t bsz = 0u, asz = 0u, lsz = 0u;
-    uint8_t *bird = conc_make_z8m1_birdnp(&bsz, 0x55u);
+    uint8_t *s3m = conc_make_z8m1_facenp(&bsz, 0x55u);
     uint8_t *a1a  = conc_make_z8m1_a1a(&asz, 0x66u);
     uint8_t *l5   = conc_make_z8m1_land5(&lsz, 0x77u);
 
@@ -358,12 +358,12 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
     for (size_t i = 0; i < sizeof(s3_owners) / sizeof(s3_owners[0]); ++i) {
         conc_env_reset();
         memset(g_conc.slot3_arena + CONC_SLOT3_MODEL_OFF, 0xA5, 4096u);
-        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\FACENP.BIN", s3m, bsz, 0u);
         uint32_t ep0 = 0u;
         uint32_t rfl = (s3_owners[i] == Z8_AI_OWN_C2_M1) ? Z8_AI_RFLAG_CORE2_HW : Z8_AI_RFLAG_SLOT3;
         assert(z8_ai_rg_acquire_reader(&g_conc.hub, s3_owners[i], rfl, &ep0) == 1);
 
-        assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
+        assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) == 0);
         z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
         for (int s = 0; s < 32; ++s) {
             rc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
@@ -382,7 +382,7 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
         z8_ai_rg_release_reader(&g_conc.hub, s3_owners[i]);
         assert(step_loader_quiesce(8) == Z8_AI_STEP_COMMITTED);
         assert(z8_ai_rg_read_epoch(&g_conc.hub) > ep_before);
-        assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+        assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
     }
 
     /* CPU model slots (FACE_A1A & FACE_LAND5) MUST block while CPU_MODELS owner holds lease */
@@ -406,7 +406,7 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
         assert(step_loader_quiesce(8) == Z8_AI_STEP_COMMITTED);
     }
 
-    free(bird); free(a1a); free(l5);
+    free(s3m); free(a1a); free(l5);
     printf("[PASS] T2.1: All 7 Slot-3/Core-2 owners & CPU-model owners block Loader commit with 0 B written\n");
 }
 
@@ -428,14 +428,14 @@ static void t2_2_busy_inject_hook(uint32_t pt, uint32_t a0, uint32_t a1) {
 
 static void test_t2_2_r140_busy_after_quiesce(void) {
     uint32_t bsz = 0u, lsz = 0u;
-    uint8_t *bird = conc_make_z8m1_birdnp(&bsz, 0x81u);
+    uint8_t *s3m = conc_make_z8m1_facenp(&bsz, 0x81u);
     uint8_t *ipum = conc_make_z8m1_l744(&lsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0x82u); /* Normal <= 1.5 MiB IPU Birds */
 
     /* Case A: Core 2 mailbox flips busy on probe #1 / #2 / BEFORE_LIVE_WRITE during Slot 3 commit */
     for (int mode = 0; mode < 3; ++mode) {
         conc_env_reset();
         memset(g_conc.slot3_arena + CONC_SLOT3_MODEL_OFF, 0xCC, 4096u);
-        conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bird, bsz, 0u);
+        conc_vfs_put("A:\\FWEXT\\FACENP.BIN", s3m, bsz, 0u);
         if (mode == 0) {
             g_conc.ldr_flip_c2_busy_on_probe = 1u;
         } else if (mode == 1) {
@@ -445,7 +445,7 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
             g_t22_fired = 0u; g_t22_flip_c2 = 1;
             conc_set_inject_hook(t2_2_busy_inject_hook);
         }
-        assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
+        assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) == 0);
         z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
         for (int s = 0; s < 48; ++s) {
             rc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
@@ -463,13 +463,13 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
         g_conc.ldr_flip_c2_busy_on_probe = 0u;
         conc_set_c2_mailbox_idle(1);
         assert(step_loader_quiesce(8) == Z8_AI_STEP_COMMITTED);
-        assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+        assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
     }
 
     /* Case B: Exact r140 IPU busy-after-quiesce on commit (probe #2) AND on rollback (BEFORE_RB_SLOT_WRITE) */
     conc_env_reset();
     memset(g_conc.ipu_target, 0xDD, 65536u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", ipum, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", ipum, lsz, 0u);
     g_conc.ldr_flip_ipu_busy_on_probe = 2u; /* Flip IPU busy right AFTER quiesce probe #2! */
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
@@ -505,7 +505,7 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
     assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);
     assert(g_conc.ipu_target[0] == 0x5Au);
 
-    free(bird); free(ipum);
+    free(s3m); free(ipum);
     printf("[PASS] T2.2: r139/r140 busy-after-quiesce (Slot3/IPU commit + rollback) -> 0 B written, clean retry\n");
 }
 
@@ -515,7 +515,7 @@ static void test_t2_3_l744_mid_chunk_busy(void) {
     const uint32_t l744_pay_sz = CONC_BIRDS_SLOT_CAP + 65536u; /* 1,638,400 B (> 1.5 MiB triggers L744!) */
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0x91u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 0u);
     memset(g_conc.ipu_target, 0xEE, l744_pay_sz);
 
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
@@ -570,9 +570,9 @@ static void test_t2_3_l744_mid_chunk_busy(void) {
     printf("[PASS] T2.3: L744 busy-after-quiesce (0 B written) & deferred reboot-fail rollback recover cleanly\n");
 }
 
-/* T2.4: Multi-Threaded Continuous Loader Hot-Swap Storm vs 4 Live Reader Threads */
+/* T2.4: Multi-Threaded Continuous Loader Hot-Swap Storm vs 3 Live Reader Threads */
 typedef struct storm_arg {
-    int               role; /* 0=Loader, 1=Bird, 2=Face, 3=Dispatch, 4=Owned */
+    int               role; /* 0=Loader, 1=Face, 2=Dispatch, 3=Owned */
     uint32_t         *stop_flag;
     uint32_t          ops_done;
     conc_sync_gate_t *start_gate;
@@ -587,7 +587,7 @@ static void *t2_4_storm_thread(void *arg) {
     gate_arrive_and_wait(a->start_gate);
 
     if (a->role == 0) {
-        z8_ai_slot_id_t seq_slots[3] = { Z8_AI_SLOT_FACENP, Z8_AI_SLOT_BIRDNP, Z8_AI_SLOT_FACE_A1A };
+        z8_ai_slot_id_t seq_slots[3] = { Z8_AI_SLOT_FACENP, Z8_AI_SLOT_FACE_LAND5, Z8_AI_SLOT_FACE_A1A };
         for (int round = 0; round < 18; ++round) {
             z8_ai_slot_id_t sid = seq_slots[round % 3];
             assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, sid, 'A', 0u, 0u) == 0);
@@ -604,9 +604,8 @@ static void *t2_4_storm_thread(void *arg) {
         __atomic_store_n(a->stop_flag, 1u, __ATOMIC_SEQ_CST);
     } else {
         while (__atomic_load_n(a->stop_flag, __ATOMIC_ACQUIRE) == 0u) {
-            if (a->role == 1)      (void)z8_birdnp_worker_tick();
-            else if (a->role == 2) (void)z8_faceprio_cpu1_worker_tick();
-            else if (a->role == 3) (void)z8_xm6_c2_dispatch_neupro_registry(CONC_SLOT3_DSP_BASE + 0x51000u,
+            if (a->role == 1)      (void)z8_faceprio_cpu1_worker_tick();
+            else if (a->role == 2) (void)z8_xm6_c2_dispatch_neupro_registry(CONC_SLOT3_DSP_BASE + 0x51000u,
                                                                             CONC_SLOT3_DSP_BASE + 0x1000u,
                                                                             CONC_SLOT3_DSP_BASE + 0x13000u,
                                                                             24u, 576u, 24u, 576u);
@@ -619,13 +618,11 @@ static void *t2_4_storm_thread(void *arg) {
 
 static void test_t2_4_multithread_loader_vs_readers_storm(void) {
     conc_env_reset();
-    uint32_t fsz = 0u, bsz = 0u, asz = 0u, lsz = 0u;
+    uint32_t fsz = 0u, asz = 0u, lsz = 0u;
     uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0xA1u);
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xA2u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xA3u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xA4u);
     conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
     conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
     conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
@@ -636,14 +633,14 @@ static void test_t2_4_multithread_loader_vs_readers_storm(void) {
 
     uint32_t stop_flag = 0u;
     conc_sync_gate_t sg;
-    gate_init(&sg, 5u);
-    storm_arg_t sa[5];
-    pthread_t th[5];
-    for (int i = 0; i < 5; ++i) {
+    gate_init(&sg, 4u);
+    storm_arg_t sa[4];
+    pthread_t th[4];
+    for (int i = 0; i < 4; ++i) {
         sa[i].role = i; sa[i].stop_flag = &stop_flag; sa[i].ops_done = 0u; sa[i].start_gate = &sg;
         assert(pthread_create(&th[i], NULL, t2_4_storm_thread, &sa[i]) == 0);
     }
-    for (int i = 0; i < 5; ++i) pthread_join(th[i], NULL);
+    for (int i = 0; i < 4; ++i) pthread_join(th[i], NULL);
     gate_destroy(&sg);
 
     assert(sa[0].ops_done == 18u);
@@ -651,8 +648,8 @@ static void test_t2_4_multithread_loader_vs_readers_storm(void) {
     assert(g_conc.ws_overlap_violations == 0u);
     assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
 
-    free(fn); free(bn); free(a1); free(l5);
-    printf("[PASS] T2.4: Multi-threaded Loader hot-swap storm (18 commits) vs 4 reader threads -> 0 overlaps, 0 TSan races\n");
+    free(fn); free(a1); free(l5);
+    printf("[PASS] T2.4: Multi-threaded Loader hot-swap storm (18 commits) vs 3 reader threads -> 0 overlaps, 0 TSan races\n");
 }
 
 /* ============================================================================
@@ -661,13 +658,11 @@ static void test_t2_4_multithread_loader_vs_readers_storm(void) {
 
 static void test_t3_1_slot35_timeout_quarantine_and_late_cb(void) {
     conc_env_reset();
-    uint32_t fsz = 0u, bsz = 0u, asz = 0u, lsz = 0u;
+    uint32_t fsz = 0u, asz = 0u, lsz = 0u;
     uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0xB1u);
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xB2u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xB3u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xB4u);
     conc_vfs_put("A:\\FWEXT\\FACENP.BIN", fn, fsz, 0u);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
     conc_vfs_put("A:\\FWEXT\\FACEMDL_A1A.BIN", a1, asz, 0u);
     conc_vfs_put("A:\\FWEXT\\LAND5MDL.BIN", l5, lsz, 0u);
     conc_vfs_put("A:\\FWEXT\\XM6PING.REQ", "1", 1u, 0u);
@@ -716,7 +711,7 @@ static void test_t3_1_slot35_timeout_quarantine_and_late_cb(void) {
     assert(g_conc.a1a_infer_calls >= 1u && "Face Re-ID should gracefully degrade to CPU1 A1a!");
 
     /* 4. Loader Slot 3 commit MUST stay BLOCKED while quarantined */
-    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
+    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) == 0);
     z8_ai_step_rc_t lrc = Z8_AI_STEP_IN_PROGRESS;
     for (int s = 0; s < 32; ++s) {
         lrc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
@@ -734,12 +729,12 @@ static void test_t3_1_slot35_timeout_quarantine_and_late_cb(void) {
     assert(g_conc.hub.reserved_tail[25] == 0u /* cb_code NOT polluted! */);
     assert(g_conc.rg.c2_quarantine_active == 1u && "Mailbox still busy -> stay quarantined!");
 
-    /* 6. Mailbox becomes idle -> Loader step drains quarantine cleanly & commits BIRDNP! */
+    /* 6. Mailbox becomes idle -> Loader step drains quarantine cleanly & commits FACENP! */
     conc_set_c2_mailbox_idle(1);
     assert(step_loader_quiesce(8) == Z8_AI_STEP_COMMITTED);
     assert(g_conc.rg.c2_quarantine_active == 0u);
     assert(g_conc.rg.quarantine_clears == 1u);
-    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
 
     /* 7. New Slot 35 request (seq2 > qseq) now succeeds cleanly! */
     assert(z8_xm6_c2_dispatch_neupro_registry(CONC_SLOT3_DSP_BASE + 0x51000u,
@@ -757,7 +752,7 @@ static void test_t3_1_slot35_timeout_quarantine_and_late_cb(void) {
                                               24u, 576u, 24u, 576u) == -16 /* -(10 + C2P_ERR_RESP_MISMATCH) */);
     assert(g_conc.rg.stale_result_dropped == sd0 + 1u);
 
-    free(fn); free(bn); free(a1); free(l5);
+    free(fn); free(a1); free(l5);
     printf("[PASS] T3.1: Slot 35 timeout quarantine blocks reuse+Loader, degrades Face to A1a, drains cleanly on late cb\n");
 }
 
@@ -795,9 +790,9 @@ static void test_t3_2_slot35_stale_cb_no_pollution(void) {
 static void test_t3_3_m1_slot36_quarantine(void) {
     conc_env_reset();
     uint32_t bsz = 0u, msz = 0u;
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xC1u);
+    uint8_t *bn = conc_make_z8m1_facenp(&bsz, 0xC1u);
     uint8_t *m1b = conc_make_m1u384_bundle(&msz);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", bn, bsz, 0u);
     conc_vfs_put("A:\\FWEXT\\M1DIAG.REQ", "stage=4 continuous=1\n", 21u, 0u);
     conc_vfs_put("A:\\FWEXT\\M1U384.BIN", m1b, msz, 0u);
 
@@ -841,7 +836,7 @@ static void test_t3_3_m1_slot36_quarantine(void) {
     assert(g_conc.rg.quarantine_trips == 1u);
 
     /* 3. Loader Slot 3 commit MUST be blocked while M1 is quarantined */
-    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) == 0);
+    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) == 0);
     z8_ai_step_rc_t lrc = Z8_AI_STEP_IN_PROGRESS;
     for (int s = 0; s < 32; ++s) {
         lrc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
@@ -887,29 +882,12 @@ static void t4_epoch_bump_hook(uint32_t pt, uint32_t a0, uint32_t a1) {
     }
 }
 
-/* T4.1: Mid-inference epoch bump rejects BN96 & Face Re-ID / FN96 / dv_mbox publication */
+/* T4.1: Mid-inference epoch bump rejects Face Re-ID / FN96 / dv_mbox publication */
 static void test_t4_1_worker_stale_epoch_reject(void) {
-    uint32_t bsz = 0u, fsz = 0u, asz = 0u, lsz = 0u;
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xD1u);
+    uint32_t fsz = 0u, asz = 0u, lsz = 0u;
     uint8_t *fn = conc_make_z8m1_facenp(&fsz, 0xD2u);
     uint8_t *a1 = conc_make_z8m1_a1a(&asz, 0xD3u);
     uint8_t *l5 = conc_make_z8m1_land5(&lsz, 0xD4u);
-
-    /* BirdNP stale epoch rejection */
-    conc_env_reset();
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
-    conc_setup_live_bird_scene();
-    g_t4_bump_owner = 0x36394E42u; /* 'BN96' */
-    g_t4_bump_fired = 0u;
-    conc_set_inject_hook(t4_epoch_bump_hook);
-    uint32_t seq_before = g_conc.afb1.wave2_mbox.seq;
-    int brc = z8_birdnp_worker_tick();
-    conc_set_inject_hook(NULL);
-    assert(g_t4_bump_fired == 1u);
-    assert(brc == 0);
-    assert(g_conc.afb1.wave2_mbox.seq == seq_before && "Stale BN96 MUST NOT publish to wave2_mbox!");
-    assert(g_conc.rg.stale_result_dropped >= 1u);
 
     /* Face Re-ID stale epoch rejection */
     conc_env_reset();
@@ -932,24 +910,21 @@ static void test_t4_1_worker_stale_epoch_reject(void) {
     assert(g_conc.dv_mbox.active == 0u && "Stale Re-ID MUST NOT publish to dv_mbox!");
     assert(g_conc.rg.stale_result_dropped >= 1u);
 
-    free(bn); free(fn); free(a1); free(l5);
-    printf("[PASS] T4.1: Mid-inference epoch bump blocks stale BN96, FN96, reid_out & dv_mbox publish\n");
+    free(fn); free(a1); free(l5);
+    printf("[PASS] T4.1: Mid-inference epoch bump blocks stale FN96, reid_out & dv_mbox publish\n");
 }
 
 /* T4.2: Hook B1 rejects stale wave2_mbox after epoch bump or during LOADER_QUIESCE */
 static void test_t4_2_hook_b1_wave2_epoch_check(void) {
     conc_env_reset();
-    uint32_t bsz = 0u;
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xD5u);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
-    conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
-    conc_setup_live_bird_scene();
 
-    /* Let real z8_birdnp_worker_tick publish fresh BN96 eye box at current epoch */
-    assert(z8_birdnp_worker_tick() == 1);
-    assert(g_conc.afb1.wave2_mbox.flags & Z8_B1_W2_FLAG_EYE_VALID);
-    uint32_t pub_ep = g_conc.rg.wave2_pub_epoch;
-    assert(pub_ep == z8_ai_rg_read_epoch(&g_conc.hub));
+    /* A fresh eye box of the current epoch */
+    g_conc.afb1.wave2_mbox = (z8_b1_wave2_mbox_t){
+        .seq = 2u, .frame_id = 200u, .group_id = 7, .flags = Z8_B1_W2_FLAG_EYE_VALID,
+        .eye_cx = 192, .eye_cy = 128, .eye_w = 12, .eye_h = 12, .eye_conf_q15 = 30000,
+        .model_tag = Z8_FACENP_V2_MODEL_TAG_B1
+    };
+    g_conc.rg.wave2_pub_epoch = z8_ai_rg_read_epoch(&g_conc.hub);
 
     /* Build realistic 0x04150002 AF packet for group_id=7 */
     z8_af_subject_packet_t pkt;
@@ -984,7 +959,6 @@ static void test_t4_2_hook_b1_wave2_epoch_check(void) {
     z8_hook_b1_on_af_packet(&pkt);
     assert(g_conc.afb1.wave2_eye_hits == 1u && "Hook B1 should apply fresh wave2_mbox when epoch matches!");
 
-    free(bn);
     printf("[PASS] T4.2: Hook B1 rejects stale/quiesced wave2_mbox and accepts epoch-matched wave2_mbox\n");
 }
 
@@ -1124,7 +1098,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     uint32_t lsz = 0u;
     uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0xF1u);
     /* Inject card read failure mid-stream (after 128 KiB staged) */
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", l744, lsz, 131072u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 131072u);
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
                                    Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
     z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
@@ -1141,8 +1115,17 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     /* Recover with clean file and then exercise explicit rollback */
     uint32_t nsz = 0u;
     uint8_t *norm = conc_make_z8m1_l744(&nsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0xF2u);
-    conc_vfs_put("A:\\FWEXT\\PCNNP744.BIN", norm, nsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", norm, nsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
+
+    /* Slot 0 alone goes back to stock and can be filled again; nothing is latched for the others */
+    assert(z8_ai_loader_rollback_slot(&g_conc.hub, Z8_AI_SLOT_BIRD744) == 0);
+    assert(z8_ai_loader_rollback_slot(&g_conc.hub, Z8_AI_SLOT_BIRD744) < 0);
+    assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);
+    assert(g_conc.ipu_target[0] == 0x5Au);
+    assert(g_conc.hub.safe_rollback_latched == 0u);
+    conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
+
     uint32_t ep1 = z8_ai_rg_read_epoch(&g_conc.hub);
     assert(z8_ai_loader_request_rollback(&g_conc.hub, &g_conc.ldr_ops) >= 1);
     assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);
@@ -1156,8 +1139,8 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
 static void test_t5_2_slot29_core2_reset_recovery(void) {
     conc_env_reset();
     uint32_t bsz = 0u;
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xF3u);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    uint8_t *bn = conc_make_z8m1_facenp(&bsz, 0xF3u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", bn, bsz, 0u);
 
     /* Enter BOTH Slot 35 quarantine (via real timeout) AND M1 Slot 36 quarantine */
     g_conc.c2_mock_mode = CONC_C2_TIMEOUT_UNCONFIRMED;
@@ -1194,8 +1177,8 @@ static void test_t5_2_slot29_core2_reset_recovery(void) {
                                               CONC_SLOT3_DSP_BASE + 0x1000u,
                                               CONC_SLOT3_DSP_BASE + 0x13000u,
                                               24u, 576u, 24u, 576u) == 0);
-    conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
-    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
+    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
 
     free(bn);
     printf("[PASS] T5.2: Slot-29 Core-2 reset clears dual Slot35+Slot36 quarantine & restores dispatch + Loader\n");
@@ -1204,9 +1187,9 @@ static void test_t5_2_slot29_core2_reset_recovery(void) {
 static void test_t5_3_safe_flag_bypass_recovery(void) {
     conc_env_reset();
     uint32_t bsz = 0u, msz = 0u;
-    uint8_t *bn = conc_make_z8m1_birdnp(&bsz, 0xF4u);
+    uint8_t *bn = conc_make_z8m1_facenp(&bsz, 0xF4u);
     uint8_t *m1b = conc_make_m1u384_bundle(&msz);
-    conc_vfs_put("A:\\FWEXT\\BIRDNP.BIN", bn, bsz, 0u);
+    conc_vfs_put("A:\\FWEXT\\FACENP.BIN", bn, bsz, 0u);
     conc_vfs_put("A:\\FWEXT\\M1DIAG.REQ", "stage=4\n", 8u, 0u);
     conc_vfs_put("A:\\FWEXT\\M1U384.BIN", m1b, msz, 0u);
     conc_vfs_put("A:\\SAFE.FLAG", "1", 1u, 0u);
@@ -1225,17 +1208,16 @@ static void test_t5_3_safe_flag_bypass_recovery(void) {
     assert(g_conc.m1_st.qdata_clobbered == 0u);
     assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
 
-    /* 2. Global safe_bypass=1 cleanly bypasses Bird, Face, Loader, Dispatch, and Hook B1 */
+    /* 2. Global safe_bypass=1 cleanly bypasses Face, Loader, Dispatch, and Hook B1 */
     g_conc.safe_bypass_flag = 1u;
     g_conc.nf_ctrl.safe_bypass = 1u;
     g_conc.standby_quiesce = 1u;
-    assert(z8_birdnp_worker_tick() == -2);
     assert(z8_faceprio_cpu1_worker_tick() == -1);
     assert(z8_xm6_c2_dispatch_neupro_registry(CONC_SLOT3_DSP_BASE + 0x51000u,
                                               CONC_SLOT3_DSP_BASE + 0x1000u,
                                               CONC_SLOT3_DSP_BASE + 0x13000u,
                                               24u, 576u, 24u, 576u) != 0);
-    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRDNP, 'A', 0u, 0u) < 0);
+    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_FACENP, 'A', 0u, 0u) < 0);
     z8_af_subject_packet_t pkt;
     memset(&pkt, 0, sizeof(pkt));
     pkt.frame_id = 1u; pkt.entry_count = 1u;
@@ -1248,8 +1230,8 @@ static void test_t5_3_safe_flag_bypass_recovery(void) {
     g_conc.safe_bypass_flag = 0u;
     g_conc.nf_ctrl.safe_bypass = 0u;
     g_conc.standby_quiesce = 0u;
-    conc_commit_slot_sync(Z8_AI_SLOT_BIRDNP, 0u);
-    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_BIRDNP);
+    conc_commit_slot_sync(Z8_AI_SLOT_FACENP, 0u);
+    assert(z8_ai_slot3_active_magic(&g_conc.hub) == Z8_AI_MAGIC_FACENP);
     assert(z8_ai_rg_count_active_readers(&g_conc.hub, Z8_AI_RFLAG_ALL) == 0u);
 
     free(bn); free(m1b);

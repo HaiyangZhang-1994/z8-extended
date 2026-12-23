@@ -69,7 +69,7 @@ struct bird_thing {
 };
 
 struct bird_ban { struct bird_box b; double top, until; };
-struct bird_side { struct bird_point at[BIRD_PLACES]; double weight[BIRD_PLACES]; struct bird_box head; int n, led, now; };          /* places of the head on one bird, the leading one first at `led`; `now`: the last look showed `head` there */
+struct bird_side { struct bird_point at[BIRD_PLACES]; double weight[BIRD_PLACES]; struct bird_box head; struct bird_point call; int n, led, now, sure, called; };          /* places of the head on one bird, the leading one first at `led`; `sure`: it is far enough ahead of the others to be shown; `now`: the last look showed `head` there; `called`: it showed a strong one at `call` alone */
 struct bird_spot { struct bird_point at; double size; int n, t; };
 struct bird_mark { struct bird_box head, eye_box; struct bird_point at, v; double size, eye_score, fit; int on, eye, of, k, j, blind; };          /* boxes against `at`, which holds in picture j */
 struct bird_part { double x, y, w, h, score; int on, seen; };          /* middle and size in px of 384 x 256 */
@@ -114,7 +114,9 @@ struct bird {
     int obj, old, old_t, home_t, was, known_of, side;
     int ncand, nban, nspot, nmoving, nsure, nrest;
     struct bird_box home;                   /* where a proven bird stood when it was lost */
-    struct bird_point was_at, v1;
+    struct bird_point was_at, v1, flown;    /* flown: the way of the held bird over the ground, 1 once some looks in a row agree on it */
+    struct bird_box flew;                   /* its box at the last look, `flew_t`, and whose */
+    int flew_t, flew_of;
     double was_len;
     struct bird_length known;
     struct bird_box moving[BIRD_MOVING];

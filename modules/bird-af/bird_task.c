@@ -572,6 +572,12 @@ static struct bird_point draw(struct bird_shown *q, const struct bird_part *p, d
     return (struct bird_point){ way * x / 384, way * y / 256 };
 }
 
+/* The middle of p lies on q, up to this share of its size off the middle. */
+static int lies_on(const struct bird_shown *p, const struct bird_shown *q, double share)
+{
+    return mag(p->x - q->x) <= share * q->w && mag(p->y - q->y) <= share * q->h;
+}
+
 /* What the display and the focus get.  Every part goes along with the picture around it; the looks of the two networks scatter around the bird and draw it there by and by.  So neither the networks nor a wing that beats make the frame twitch.  `followed`: the image tracker saw the bird go. */
 static void steady(struct bird_work *t, const struct bird *s, int followed, int k)
 {
@@ -589,7 +595,11 @@ static void steady(struct bird_work *t, const struct bird *s, int followed, int 
     near = max2(ASIDE * max2(s->part[BIRD_BODY].w, s->part[BIRD_BODY].h), 4);
     if (s->part[BIRD_BODY].on) {
         const int new = !q->on;
-        const struct bird_point by = draw(q, s->part + BIRD_BODY, near, followed, k);
+        const double off = hyp(s->part[BIRD_BODY].x - q->x, s->part[BIRD_BODY].y - q->y);
+        struct bird_point by;
+
+        followed &= off <= (q->apart ? near : 2 * near);          /* else what the picture was followed by is not the bird */
+        by = draw(q, s->part + BIRD_BODY, near, followed, k);
 
         if (!followed && !new) {
             put_right(&t->path, by);
@@ -618,7 +628,7 @@ static void steady(struct bird_work *t, const struct bird *s, int followed, int 
     }
     eye = q + t->side;
     for (struct bird_shown *i = q + BIRD_HEAD; i < q + BIRD_PARTS; i++)
-        if ((i > q + BIRD_HEAD && i != eye) || k - i->k > KEEP || mag(i->x - q->x) > .6 * q->w || mag(i->y - q->y) > .6 * q->h)
+        if (k - i->k > KEEP || !lies_on(i, q, .6) || (i > q + BIRD_HEAD && (i != eye || (q[BIRD_HEAD].on && !lies_on(i, q + BIRD_HEAD, 1)))))
             i->on = i->apart = 0;
 }
 

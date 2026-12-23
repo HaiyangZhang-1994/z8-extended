@@ -23,7 +23,7 @@ static void add_row(int *sum, const short *row, int sign)
 }
 
 /* Without its slow part, the mean over 15 x 15 px, a picture keeps no exposure and no clouds.  Row by row in place: `last` keeps the rows that are gone and still count. */
-int bird_picture(struct bird_sight *g)
+PIXELS int bird_picture(struct bird_sight *g)
 {
     const short *grey = (const short *)bird_grey(g);
     short last[8][SIGHT_W], *out = g->pic[g->now ^= 1];
@@ -290,6 +290,69 @@ static int sight_match(struct bird_sight *g, const struct bird_box *leave, int n
     return SIGHT_STEP;
 }
 
+/*
+ * The step of the ground since the last picture when a pan goes too far for the
+ * blocks: 48 x 30 cells of 4 px, up to 44 px across and 36 px up and down,
+ * without the bird in either picture.  1: one step fits far better than the
+ * others.  The numbers of the blocks are lost.
+ */
+PIXELS static int sight_far(struct bird_sight *g, struct bird_box before, struct bird_box now, double *step)
+{
+    enum { W = SIGHT_W / 4, H = 30, FAR_X = 11, FAR_Y = 9, FEW = 200 };
+    short *cell[2] = { (short *)g->work, g->loose };          /* of the last picture and of the one before */
+    unsigned short *use[2] = { g->fit, g->least };
+    double best = 1e9, sum = 0;
+    int at = 0, n = 0;
+
+    g->fitted = -1;
+    for (int k = 0; k < 2; k++) {
+        const short *p = g->pic[g->now ^ k] + 4 * ROW + SIGHT_REACH;
+        const struct bird_box b = k ? before : now;
+
+        for (int y = 0; y < H; y++, p += 4 * ROW)
+            for (int x = 0; x < W; x++) {
+                int s = 0;
+
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++)
+                        s += p[i * ROW + 4 * x + j];
+                cell[k][y * W + x] = s >> 2;
+                use[k][y * W + x] = x + 2 > b.x0 * W && x - 1 < b.x1 * W && y + 3 > b.y0 * (H + 2) && y < b.y1 * (H + 2) ? 0 : 65535;
+            }
+    }
+    for (int s = 0; s < (2 * FAR_X + 1) * (2 * FAR_Y + 1); s++) {
+        const int dx = s % (2 * FAR_X + 1) - FAR_X, dy = s / (2 * FAR_X + 1) - FAR_Y, wide = W - imax(dx, -dx);
+        uint32x4_t cost = vdupq_n_u32(0), count = cost;
+        double c;
+
+        for (int y = imax(dy, 0); y < H + imin(dy, 0); y++) {
+            const int b = y * W + imax(dx, 0), a = (y - dy) * W + imax(-dx, 0);
+
+            for (int x = 0; x < wide; x += 8) {
+                static const unsigned short LANE[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+                uint16x8_t on = vcltq_u16(vld1q_u16(LANE), vdupq_n_u16(wide - x));
+
+                on = vandq_u16(on, vandq_u16(vld1q_u16(use[0] + b + x), vld1q_u16(use[1] + a + x)));
+                cost = vpadalq_u16(cost, vandq_u16(on, vreinterpretq_u16_s16(vabdq_s16(vld1q_s16(cell[0] + b + x), vld1q_s16(cell[1] + a + x)))));
+                count = vpadalq_u16(count, vshrq_n_u16(on, 15));
+            }
+        }
+        if (vaddvq_u32(count) < FEW)
+            continue;
+        c = (double)vaddvq_u32(cost) / vaddvq_u32(count);
+        sum += c;
+        n++;
+        if (c < best) {
+            best = c;
+            at = s;
+            step[0] = (double)dx / W;
+            step[1] = (double)dy / (H + 2);
+        }
+    }
+    return n > FAR_X * FAR_Y && sum > 64 * n && best * n < .6 * sum          /* two greys: a sky says nothing */
+        && at % (2 * FAR_X + 1) % (2 * FAR_X) && at / (2 * FAR_X + 1) % (2 * FAR_Y);
+}
+
 /* How freely the box moves against what surrounds it: 0 as they do, 1 about three times as well with a step of its own, as a logarithm. */
 static double sight_loose(struct bird_sight *g, struct bird_box b)
 {
@@ -394,7 +457,7 @@ static void squeeze(const unsigned char *in, int n, int (*weight)[TAPS], const i
 }
 
 /* n x n samples of the square of half width `half` px (of 384) around a place; n is a multiple of eight. */
-static void cut(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, double half, int n, unsigned char *out)
+PIXELS static void cut(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, double half, int n, unsigned char *out)
 {
     int down[TAPS], from[AREA], len[AREA], sum[AREA], held[TAPS];
     double fx = v->sx / 384, fy = v->sy / 256;
@@ -439,7 +502,7 @@ void bird_patch_cut(struct bird_patch *p, const struct bird_plane *v, struct bir
 }
 
 /* Where the patch is in this picture, and how well it fits: searched one head around its place and around the place where its last step leads. */
-double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, struct bird_point way, struct bird_point *to)
+PIXELS double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, struct bird_point way, struct bird_point *to)
 {
     const long n = PATCH * PATCH;
     long st = 0, vt = 0;

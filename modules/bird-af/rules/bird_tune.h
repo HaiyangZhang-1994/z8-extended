@@ -81,12 +81,30 @@ static const double VIEWS[2] = { 1, .7 };
 #define HEAD_START 700.0                /* score that starts one, that keeps one, and hits that a head elsewhere needs */
 #define HEAD_KEEP 500.0
 #define HEAD_AGAIN 2
-#define SIDE_NEAR .3                    /* lengths within which two heads are one place on the bird */
-#define SIDE_TOP 12.0
+#define SIDE_NEAR .22                   /* lengths within which two heads are one place on the bird: the tips of open wings are .25 off its middle */
+#define SIDE_TOP 8.0
 #define SIDE_STAYS .95
+#define JUMPS .25                       /* how far the box is from its usual size, as a logarithm, when its middle says nothing about the head */
+#define SIDE_GOES .3                    /* how far a place goes to a head that counts this much or more */
+#define SPEAKS_LOW .1
+#define SURE_HEAD 750.0                 /* a head below this score is as often a wing or the tail: it hardly counts */
+#define SPEAKS .0004                    /* what each point of a score above HEAD_KEEP counts, and each above SURE_HEAD */
+#define SPEAKS_SURE .016
+#define SPEAKS_MOST 2.5
+#define LONE_HEAD 600.0                 /* a head from this score counts ALONE where nothing else on the bird looks like one: four looks make it sure */
+#define ALONE .4
+#define LOUD 1.0                        /* what a head must count that takes the lead at once when two looks in a row show it */
+#define IN_FRONT 2.0                    /* times that of two heads in one look, by the way the bird flies */
+#define BEHIND .25
+#define FLIES .08                       /* lengths over the ground from look to look with which it flies */
+#define FLIES_COUNTS .4                 /* what one look counts in the way, and how long it must be: three looks that agree */
+#define FLIES_SURE .7
+#define DENIED .85                      /* what the place that leads keeps when a look shows a sure head elsewhere alone */
 #define TURN_TIMES 1.5                  /* what another place needs against the one that leads */
 #define TURN_PLUS .5
-#define LEADS 1.2                       /* weight from which a place decides */
+#define LEADS 1.2                       /* weight from which a place is sure, and how many times that of the next one */
+#define CERTAIN 1.5
+#define GRASP .3                        /* lengths of the bird that the patch around its head takes in at least: a head at the edge of a wing alone slides along it */
 
 /* The record */
 #define LIFE 1.5                        /* evidence for a living thing */

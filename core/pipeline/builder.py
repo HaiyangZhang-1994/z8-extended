@@ -1808,6 +1808,7 @@ SECTIONS {{
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.text.pb_m1_mirror_sibling)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.fhb_probe_bodies_impl)
     *v71nf_bnp_z8_bodynp_runtime.c.o(.bodynp_v1.text.z8_bodynp_tpl_clear .bodynp_v1.text.z8_body_mbox_* .bodynp_v1.text.bnp_zero_mem .bodynp_v1.text.bnp_read_u32_le .bodynp_v1.text.bnp_copy_* .bodynp_v1.text.z8_bodynp_cosine_q7_to_q15_scalar .bodynp_v1.text.z8_bodynp_cloth_hist_from_rgb888 .bodynp_v1.text.z8_bodynp_cloth_hist_cosine_q15)
+    *v71nf_bird_bird_all.c.o(.bird_pixels)
     . = ALIGN(16);
     *(.rodata.pbf462*)
   }}

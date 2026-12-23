@@ -60,7 +60,7 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40A24000..0x40A2F000` | 44.0 KiB | `modules/ai-af` (`af_aux`) | Route B NeuPro-S hot-loader, All-in-One probe, geometry & auxiliary AF helpers (zero lab/HIL code) |
 | `0x40A2F000..0x40A30000` | 4.0 KiB | `core` (`cardslot_paths`) | Dual-card `FWEXT/` & legacy `FENESTRA/` path table |
 | `0x40A32000..0x40A40000` | 56.0 KiB | `modules/ai-af` (`af_r113`) | Hook B1 AF-ROI optimizer, `37×25` PDAF depth shrink, async loader, CVT1 runtime |
-| `0x40A42000..0x40A50000` | 56.0 KiB | `modules/ai-af` (`birdnp_v2`) | XM6 Core 2 probe & album auto-ROI high-res crop helpers |
+| `0x40A42000..0x40A50000` | 56.0 KiB | `modules/ai-af` (`birdnp_v2`) (+ optional `bird-af`) | XM6 Core 2 probe & album auto-ROI high-res crop helpers; work on pixels of `bird-af` |
 | `0x40A78000..0x40A80000` | 32.0 KiB | `modules/ai-af` (`menu_aux`) | Multi-line `?` help index (`Page 0x7`), zh-TW/JA help strings & menu renderers (capped `< 0x40A7F800` clear of playback icons) |
 | `0x40ACFB00..0x40AD2E00` | 12.75 KiB | `core` (`reserve_lang_a`) | P0 Re-ID FSM, body tier classifier & zh-CN `?` help strings (reclaimed via `share_tables.py`) |
 | `0x40AD9400..0x40ADD000` | 15.0 KiB | `core` (`reserve_lang_b`) | Auto HD 480 controller helpers (inside `0x40AD9400..0x40AE6000` shared table span) |
@@ -123,6 +123,8 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 | Display, `0x410EDCDC` (Hook B1) | `bird_packet.c` | puts the AF frame on the bird |
 
 **Frame.** The image tracker leads it, and hands its place over at the start of a turn, before the networks look. The networks draw it slowly: their boxes scatter by about 5 % of the bird. A place far off the last one counts when a second look says the same, at once when the tracker has lost the bird. The other eye takes the frame after four looks in a row. A patch without detail is not followed: it fits everywhere.
+
+**Head.** The networks often show two heads on a bird with open wings, the true one and the tip of a wing or the tail. `vote()` in `rules/bird_rules.c` keeps the places on the bird where heads were seen; heads within 0.22 lengths are one place. Where two places compete, a head below 750 of 1000 hardly counts, and the one in front on the way over the ground counts more (`flies()`; the ground is searched up to 44 of 192 px a look). Without a rival a head counts from 600 on, after four looks. A strong head that two looks in a row show elsewhere takes the lead: the bird has turned round. A mark that the picture has carried away from the place that leads is dropped, and while no place is well ahead the frame is on the body.
 
 **Focus.** `bird_focus.c` follows place and speed of the bird, and beside them the slow part of the noise of the phase cells, which holds for a tenth of a second and would pass for motion. It measures both parts of the noise as it goes.
 

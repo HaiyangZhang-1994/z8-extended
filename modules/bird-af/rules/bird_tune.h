@@ -61,6 +61,9 @@ static const double SMALLEST[6] = { 8, 8, 1, 1, 8, 8 };                      /* 
 static const double AGAIN[4] = { 1, .75, 1.35, 1.8 };          /* windows after a silent look */
 static const double VIEWS[2] = { 1, .7 };
 
+/* The disk of the lens, as the examiner sees it, lengths of the bird */
+#define BLUR_PACE .5                    /* what a look changes of the mean */
+
 /* The head */
 #define HEAD_KEEP 500.0                 /* score from which a hit may be the head */
 #define HEAD_FRESH 5                    /* steps for which the place of the last head and eye in the picture says something */
@@ -106,11 +109,13 @@ static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its
 #define SPREAD_LEAST 16.0
 
 /* The filter over time */
-#define SWING 2000.0                    /* um/s2 per root s by which the speed of a bird changes */
+#define SWING 2000.0                    /* um/s2 per root s by which the speed of a bird changes ... */
+#define STEADY 1000.0                   /* ... and of one that flies steadily */
 #define FAST 1000.0                     /* um/s that it may have at the start */
 #define GATE 4.0
 #define GATE_LEAST 80.0
-#define SOON 30.0                       /* ms that a nearer and a farther jump have to last */
+#define TIGHT .5                        /* what is left of the gate while the bird is known: else its own scatter lets something in front through */
+#define SOON 30.0                       /* ms that a nearer and a farther jump have to last before the bird is known */
 #define LATE 300.0
 #define AGREE 120.0
 #define BRAKE .8                        /* what a picture without a reading leaves of the speed */
@@ -118,5 +123,8 @@ static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its
 #define OFF_PACE .12                    /* the mean of the last eight readings or so ... */
 #define AGREES 37.0                     /* ... lies this close to the place that the lens goes by, um, and the last one is this young, ms: in focus */
 #define AGREES_MS 100.0
+#define FOCUSED 50.0                    /* the bird is in focus from here on, um, both ways ... */
+#define FOCUSED_MOST 110.0              /* ... until the lens is this far from the order, or no reading for so many ms */
+#define FOCUSED_MS 500.0
 
 #endif

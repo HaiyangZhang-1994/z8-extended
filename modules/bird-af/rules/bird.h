@@ -32,8 +32,8 @@
 struct bird_point { double x, y; };
 struct bird_box { double x0, y0, x1, y1; };
 
-/* 0 4 5 body, 1 head, 2 3 eye; `out` is scratch; score 0..1000. */
-struct bird_hit { int cls, out; double score; struct bird_box b; };
+/* 0 4 5 body, 1 head, 2 3 eye; `out` is scratch; score 0..1000; blur: how far out of focus the examiner sees it, lengths of the bird. */
+struct bird_hit { int cls, out; double score; struct bird_box b; double blur; };
 
 #ifndef BIRD_ROOM
 #define BIRD_ROOM 48          /* things known at once; the one unseen for longest makes room */
@@ -54,6 +54,7 @@ struct bird_thing {
     double seen_at;                         /* window in lengths in which the examiner saw it */
     struct bird_point skull;                /* place of the head on the bird, lengths from its middle, and what speaks for it */
     double says, eye_score;
+    double blur;                            /* mean of the last looks of the examiner, lengths */
     int at_t, mark, serial, id, headed, eyed;          /* steps; 0: never */
     short hits, count, miss, asks, visits, rates, yes, dark;
     signed char live;                       /* 1: in use, 2: and needed until the call ends */
@@ -122,6 +123,8 @@ struct bird_map { int d[CELLS]; unsigned char rank[CELLS + 3]; struct bird_box b
 struct bird_cell { double d, in, out; };          /* um; weight on the bird and around it */
 struct bird_focus {
     int of, k, maps, known, started, doubts, against;
+    int wait, back;                         /* how the bird is followed: see bird_follow_as */
+    double swing, gate;                     /* how much its speed changes; the gate when the doubt began, um */
     double noise, spread, way;              /* scatter of one cell and of a reading; how far the bird has flown since the last one; um */
     double t, x, v, xx, xv, vv;             /* place and speed, um and um/s, and their scatter */
     double other, since;                    /* the layer in doubt, and since when, ms */
@@ -143,6 +146,7 @@ int bird_between(struct bird *s);                                           /* t
 int bird_answer(struct bird *s, struct bird_hit *d, int n, int k);          /* the hits of the examiner, whenever they come, in picture k; 1: they show the held bird */
 int bird_trial(struct bird *s, int k, double fps);                          /* 1: a candidate for the focus while nothing is held; out: its number, box and score */
 int bird_in_area(const struct bird *s, struct bird_box b);                  /* the box touches the wide area, or there is none */
+double bird_blur(const struct bird *s);                                     /* how far out of focus the examiner sees the held bird, lengths of it */
 
 void bird_patch_cut(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, double size);
 double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, struct bird_point at, struct bird_point way, struct bird_point *to);
@@ -150,7 +154,9 @@ double bird_patch_find(struct bird_patch *p, const struct bird_plane *v, struct 
 void bird_focus_start(struct bird_focus *f);
 int bird_read(struct bird_focus *f, int of, const struct bird_box *b, const struct bird_box *aim, const int *d, const unsigned char *rank, int v);
 void bird_follow_start(struct bird_focus *f);                                /* the next reading starts anew */
-void bird_follow(struct bird_focus *f, double ms, double sent, int d, double *out);
+void bird_follow(struct bird_focus *f, double ms, double sent, int d, double most, double *out);
+void bird_follow_as(struct bird_focus *f, int wait, int back, int steady);
 int bird_agrees(const struct bird_focus *f, double ms);                      /* the readings of the last moments lie where the order leads */
+int bird_in_focus(const struct bird_focus *f, double ms, double way, int was);          /* the bird is in focus; way: from the lens to the order, um; was: the answer before */
 
 #endif

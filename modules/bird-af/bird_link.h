@@ -38,7 +38,7 @@ struct bird_looks {
 };
 
 /* What the camera asks a look for. */
-struct bird_asked { uint32_t seq; int32_t area, x, y; };          /* AF area of the firmware; AF point, px */
+struct bird_asked { uint32_t seq; int32_t area, x, y, w, h; };          /* AF area of the firmware; its middle and size, px of 384 x 256 */
 
 struct bird_wanted { uint32_t seq; int32_t x, y, scale; };          /* the next look: middle, px; share of the picture, 1/1024 */
 
@@ -49,7 +49,7 @@ struct bird_target {
     uint32_t seq, run, beat, area;      /* `run`: goes up at every start; `beat`: ms of the last turn */
     int32_t kind, id, k, sighted;       /* `sighted`: a network has just seen the bird */
     uint32_t ms, shown;                 /* when the picture was taken in which all this lies; the bird that the display shows with these parts, or 0 */
-    int32_t spare[2];
+    int32_t blur, spare;                /* how far out of focus the examiner sees the bird, 1/1000 of its length */
     struct bird_box body, aim;
     struct { int32_t on, score; int16_t x, y, w, h; } part[BIRD_PARTS];          /* px of 384 x 256 */
     struct bird_point past[BIRD_PAST];  /* how far the bird has gone in the last 16, 32, 48 and 64 ms before that picture, as the image tracker saw it */
@@ -58,6 +58,7 @@ struct bird_target {
 struct bird_lens_state {
     uint32_t run, rest;                 /* start of the worker that this belongs to; 1: the bird has just been lost, no candidate yet */
     int32_t t, had, good, tried, fresh, lost;          /* ms: last reading, last one with the bird in focus, and for how long it was */
+    int32_t of, since;                  /* the held bird, and since when, ms */
     double z, v;                        /* last order, um x 256 and per ms */
     struct bird_target target;
 };
@@ -66,6 +67,8 @@ struct bird_lens_state {
 struct bird_lens_place {
     int32_t steps, focal, ours, blind;  /* last place and focal length as the firmware has them; 1: it goes by our order; ms: since when there is no distance, or 0 */
     double um;                          /* the same place, um x 256 */
+    double from;                        /* where the bird was when something nearer took the lens, um x 256 */
+    int32_t left, focused;              /* and when, ms, or 0: the lens is with the bird; 1: the bird is in focus */
 };
 
 /* The part of the bird by which the image tracker goes: the last turn that showed it and when a network saw it, where it was in that turn, its way per turn, and how far the frame has gone on without it since. */
@@ -200,8 +203,8 @@ static inline struct bird_pictures *bird_pics(struct bird_memory *m)
 #endif
 }
 
-/* Focus-task lens order helper (FP/double math runs in bird_task.c so bird_hooks.c stays 100% scalar). */
-void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me);
+/* Focus-task lens order helper (FP/double math runs in bird_task.c so bird_hooks.c stays 100% scalar).  1: the bird is in focus, 0: it is not, below 0: the stock firmware leads the lens, and judges. */
+int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me);
 
 /* The work of the examiner's task (bird_task.c): the look that the worker has asked for; 0: there is none. */
 int z8_bird_af_exam(void);

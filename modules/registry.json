@@ -26,7 +26,7 @@
       { "name": "diag_p2_fzh", "lo": "0x401FF200", "hi": "0x401FFF80" },
       { "name": "diag_p2_csp", "lo": "0x40A2F900", "hi": "0x40A30000" },
       { "name": "diag_d1",     "lo": "0x40B7F000", "hi": "0x40B8A000" },
-      { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x4094B000" },
+      { "name": "cjk_ext_1",   "lo": "0x408C6000", "hi": "0x4093E000" },
       { "name": "cjk_ext_2",   "lo": "0x40B8A000", "hi": "0x40BFB000" },
       { "name": "reserve_font_a", "lo": "0x4094B000", "hi": "0x40951000" },
       { "name": "reserve_font_b", "lo": "0x40BFB000", "hi": "0x40C00000" },
@@ -140,10 +140,7 @@
       "stub_source": "modules/bird-af/stub/bird_af_stub.c",
       "depends": ["core", "ai-af", "face-priority"],
       "banks": [
-        { "name": "bird_af",     "lo": "0x408C0000", "hi": "0x408C6000" },
-        { "name": "bird_af_mid", "lo": "0x40974000", "hi": "0x40976000" },
-        { "name": "bird_af_hi",  "lo": "0x40A20000", "hi": "0x40A24000" },
-        { "name": "bird_af_aux", "lo": "0x40A30000", "hi": "0x40A32000" }
+        { "name": "bird_af",     "lo": "0x4093E000", "hi": "0x4094B000" }
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },

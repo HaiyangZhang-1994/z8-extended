@@ -118,10 +118,7 @@ git -C /tmp/NikonFirmwarePatch log -1 --oneline
 
 ```bash
 python3 -B compat/nfp/packager.py --list --with-nfp /tmp/NikonFirmwarePatch
-# 保留 3D LUT + 完整 NFP（禁用被 NFP v0.5.2 占用独立 Bank 的 bird-af）：
-python3 -B build.py --plan --profile full --disable bird-af --with-nfp /tmp/NikonFirmwarePatch
-# 或保留 Bird AF + 完整 NFP（将 bird-af 折入释放的 LUT Bank）：
-python3 -B build.py --plan --profile core-no-lut --with-nfp /tmp/NikonFirmwarePatch
+python3 -B build.py --plan --profile full --with-nfp /tmp/NikonFirmwarePatch
 ```
 
 ---
@@ -155,23 +152,12 @@ python3 -B compat/nfp/packager.py --patch \
 
 #### 构建方案 2：`z8-extended` + 外部原版 NFP `v0.5.2` 合体版
 
-上游 NFP `v0.5.2` 占用 `bird-af` 的 4 个独立 Bank（`0x408C0000` / `0x40974000` / `0x40A20000` / `0x40A30000`）。组合 `--with-nfp` 时请二选一：**3D LUT + 完整 NFP**（`--profile full --disable bird-af`）或 **Bird AF + 完整 NFP**（`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`，自动将 `bird-af` 折入释放的 LUT Bank）：
-
 ```bash
-# 方案 2a：3D LUT + 完整 NFP v0.5.2（不含 bird-af）
+# 同时保留 3D LUT + Bird AF 新打鸟 + AI 对焦 + VIP 人脸 + 完整 4 组 NFP v0.5.2：
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
-  --profile full --disable bird-af \
-  --with-nfp /tmp/NikonFirmwarePatch \
-  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p3
-
-# 方案 2b：Bird AF + 完整 NFP v0.5.2（无 lut-3d；自动将 bird-af 折入释放的 LUT Bank）
-python3 -B compat/nfp/packager.py --patch \
-  --stock /path/to/Z_8_0311.bin \
-  --output /tmp/z8-out/Z_8_0471.bin \
-  --profile core-no-lut \
+  --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
@@ -189,11 +175,10 @@ bash compat/nfp/macos/build_macos_app.sh
 open "out/macos/Z8 Extended Packager.app"
 
 # 或对已有的外部原版 Z8 Patch Builder.app 生成非 Fork 桥接副本
-# （Bird AF + NFP 选 --profile core-no-lut；3D LUT + NFP 选 --profile full --disable bird-af）
 bash compat/nfp/macos/build_macos_app.sh \
   --attach-nfp-app "/path/to/Z8 Patch Builder.app" \
   --upstream-nfp /tmp/NikonFirmwarePatch \
-  --profile core-no-lut \
+  --profile full \
   --out /tmp/z8ext-bridged-app
 ```
 

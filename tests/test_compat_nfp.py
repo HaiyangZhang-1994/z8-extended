@@ -135,58 +135,38 @@ class CompatNfpTests(unittest.TestCase):
         reg = load_registry()
         man = load_nfp_manifest()
 
-        # Standalone builds keep bird-af's 4 dedicated banks untouched.
-        p_standalone = build_plan(profile='full', with_nfp=False)
-        self.assertFalse(p_standalone['bird_af_in_lut_banks'])
-        bird_spans = [
-            (b['name'], int(b['lo'], 16), int(b['hi'], 16))
-            for b in p_standalone['banks']
-            if b['owner'] == 'module:bird-af'
-        ]
-        self.assertEqual(bird_spans, [
-            ('bird_af', 0x408C0000, 0x408C6000),
-            ('bird_af_mid', 0x40974000, 0x40976000),
-            ('bird_af_hi', 0x40A20000, 0x40A24000),
-            ('bird_af_aux', 0x40A30000, 0x40A32000),
-        ])
+        # Contiguous 52 KiB bird_af bank (0x4093E000..0x4094B000) carved from NFP-protected cjk_ext_1 tail
+        # coexists natively with full 3D LUT + full 4-group NFP v0.5.2 + usb-diag (and with SPAF when usb-diag is disabled).
+        for prof in ('full', 'core-no-lut', 'bird-only'):
+            for with_nfp in (False, True):
+                for with_spaf, dis in ((False, []), (True, ['usb-diag'])):
+                    plan = build_plan(profile=prof, disable=dis, with_nfp=with_nfp, with_spaf=with_spaf)
+                    self.assertTrue(plan['bird_af_enabled'])
+                    bird_spans = [
+                        (b['name'], int(b['lo'], 16), int(b['hi'], 16))
+                        for b in plan['banks']
+                        if b['owner'] == 'module:bird-af'
+                    ]
+                    self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x4094B000)])
+                    for b in plan['banks']:
+                        blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
+                        if with_nfp:
+                            for ulabel, ulo, uhi in NFP_V052_UNRELOCATED_BANKS:
+                                self.assertFalse(
+                                    blo < uhi and ulo < bhi,
+                                    f'{b["owner"]}/{b["name"]} ({blo:#x}..{bhi:#x}) overlaps NFP v0.5.2 {ulabel} ({ulo:#x}..{uhi:#x})',
+                                )
+                            for rel in man['relocations']:
+                                if 'new_range' not in rel or rel['id'] == 'str_tables_photo_tight' or b['owner'] == 'compat:nfp':
+                                    continue
+                                rlo, rhi = int(rel['new_range'][0], 16), int(rel['new_range'][1], 16)
+                                self.assertFalse(
+                                    blo < rhi and rlo < bhi,
+                                    f'{b["owner"]}/{b["name"]} overlaps NFP relocation {rel["id"]}',
+                                )
 
-        # With NFP v0.5.2, those 4 banks belong to NFP prores/anamorphic/quality/video_menu:
-        # full (lut-3d + bird-af) must fail fast with actionable guidance.
-        with self.assertRaisesRegex(ValueError, '--disable bird-af'):
-            build_plan(profile='full', with_nfp=True)
-
-        # Disabling bird-af keeps 3D LUT + full NFP v0.5.2 cleanly.
-        p_nfp_lut = build_plan(profile='full', disable=['bird-af'], with_nfp=True)
-        self.assertFalse(p_nfp_lut['bird_af_enabled'])
-        self.assertFalse(p_nfp_lut['bird_af_in_lut_banks'])
-
-        # Disabling lut-3d (or using core-no-lut / bird-only) folds bird-af into
-        # the freed core lut_menu/lut_core banks alongside full NFP v0.5.2.
-        for prof, dis in (('bird-only', []), ('core-no-lut', []), ('full', ['lut-3d'])):
-            plan = build_plan(profile=prof, disable=dis, with_nfp=True)
-            self.assertTrue(plan['bird_af_enabled'])
-            self.assertTrue(plan['bird_af_in_lut_banks'])
-            self.assertEqual([b for b in plan['banks'] if b['owner'] == 'module:bird-af'], [])
-            for b in plan['banks']:
-                blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
-                for ulabel, ulo, uhi in NFP_V052_UNRELOCATED_BANKS:
-                    self.assertFalse(
-                        blo < uhi and ulo < bhi,
-                        f'{b["owner"]}/{b["name"]} ({blo:#x}..{bhi:#x}) overlaps NFP v0.5.2 {ulabel} ({ulo:#x}..{uhi:#x})',
-                    )
-                for rel in man['relocations']:
-                    if 'new_range' not in rel or rel['id'] == 'str_tables_photo_tight':
-                        continue
-                    rlo, rhi = int(rel['new_range'][0], 16), int(rel['new_range'][1], 16)
-                    if b['owner'] == 'compat:nfp':
-                        continue
-                    self.assertFalse(
-                        blo < rhi and rlo < bhi,
-                        f'{b["owner"]}/{b["name"]} overlaps NFP relocation {rel["id"]}',
-                    )
-
-        # Standalone bird_af banks remain disjoint from hil_lab, z8area_geom, and diag_d1.
-        for bname, blo, bhi in bird_spans:
+        # bird_af remains strictly disjoint from hil_lab, z8area_geom, and diag_d1.
+        for bname, blo, bhi in (('bird_af', 0x4093E000, 0x4094B000),):
             for rlabel, rlo, rhi in (
                 ('hil_lab',       0x40ADD000, 0x40AE6000),
                 ('z8area_geom',   0x40B7C000, 0x40B7E000),

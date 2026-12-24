@@ -5,7 +5,8 @@
  *
  *   0x40FE9E8C  the hits of the finder reach the track manager
  *   0x4103C954  the window of the next look is made
- *   0x40E11440  a distance has become an order to the lens
+ *   0x40E11440  a distance has become an order to the lens, and is about to be
+ *               called in focus or not
  *
  * The stock routine always runs too; while the module is off or has nothing
  * to say, nothing around it is touched.
@@ -82,13 +83,11 @@ static void take(struct bird_memory *m, uintptr_t in, uintptr_t hits)
 /* The track manager gets the one bird that the rules hold, and nothing else. */
 static void hand_on(uintptr_t hits, const struct bird_target *t)
 {
-    const uint32_t now = bird_ms();
-
     for (int i = 0; i < 6; i++)
         *(volatile int32_t *)(hits + NAMES[i].slot * SLOT + NUMBER) = 0;
     for (int i = 0; i < BIRD_PARTS && t->shown; i++) {
         uintptr_t s = hits + NAMES[OF_PART[i]].slot * SLOT;
-        const int32_t v[8] = { bird_now(t, t->part[i].x, t->vx, now, 384), bird_now(t, t->part[i].y, t->vy, now, 256), t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
+        const int32_t v[8] = { bird_inside(t->part[i].x, 384), bird_inside(t->part[i].y, 256), t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
 
         if (!t->part[i].on)
             continue;
@@ -149,7 +148,7 @@ uint64_t z8_bird_window(uintptr_t in, uintptr_t out, REST)
 
     if (!m || !z8_bird_af_on() || word(in + 8) != (int)BIRD_SUBJECT)
         return r;
-    a = (struct bird_asked){ .area = word(in), .x = half(in + 0x14), .y = half(in + 0x16) };
+    a = (struct bird_asked){ .area = word(in), .x = half(in + 0x14), .y = half(in + 0x16), .w = half(in + 0x10), .h = half(in + 0x12) };
     bird_put(&m->asked, &a, sizeof a);
     of_w = half(0xA047CE260);
     of_h = half(0xA047CE268);
@@ -175,11 +174,37 @@ uint64_t z8_bird_window(uintptr_t in, uintptr_t out, REST)
 
 /* ---- the order to the lens ---- */
 
+/*
+ * In focus or not, in place of the answer of 0x40E11A50, which asks only
+ * whether the lens stands where the reading is and not whether the bird was
+ * read.  The green frame, the dot in the finder and the release (a1, a2) go by
+ * it.  The caller reads it again after this call: from its own frame, 0x38
+ * behind `in`; from the place that 0x10 names; and only with the byte of the
+ * lens state that says a reading came.
+ */
+enum { VERDICT = 0x38, VERDICT_AT = 0x10, STATE_OF = 0x18, READING = 0x78, READING_OTHER = 0x70, IN_FOCUS = 1, OUT_OF_FOCUS = 2 };
+
+static void call_focused(uintptr_t in, int focused)
+{
+    const int32_t v = focused ? IN_FOCUS : OUT_OF_FOCUS;
+    uintptr_t at = (uintptr_t)wide(in + VERDICT_AT);
+
+    *(volatile int32_t *)(in + VERDICT) = v;
+    if (in_dram(at))
+        *(volatile int32_t *)at = v;
+    *(volatile uint8_t *)(in + (*(const volatile uint8_t *)(in + STATE_OF) ? READING_OTHER : READING)) = 1;
+}
+
 uint64_t z8_bird_lens(uintptr_t in, uintptr_t b, REST)
 {
     struct bird_memory *m = bird_mem();
+    int focused = -1;
+    uint64_t r;
 
     if (m && bird_runs_m(m) && m->target.area)
-        z8_bird_lens_order(m, in, (uintptr_t)wide(in + 8));
-    return STOCK(0x40E0F660)(in, b, c, d, e, f, g, h);
+        focused = z8_bird_lens_order(m, in, (uintptr_t)wide(in + 8));
+    r = STOCK(0x40E0F660)(in, b, c, d, e, f, g, h);
+    if (focused >= 0)
+        call_focused(in, focused);
+    return r;
 }

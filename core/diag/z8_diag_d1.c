@@ -2469,13 +2469,15 @@ static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_poll_pvtr_1hz(volatile Z8DiagAn
     uint32_t pack = 0u, anom = 0u;
     if (pv) {
         /* V71r7PvTelem ('PVTR', 128 B @ 0x0A11640180):
-         * [0] stock scanout overlap / mid-VSync double-flip
-         *     (isp_gap_40ms_cnt @ +0x24 stays recorded in PVTR TLV, but is excluded
-         *     from WARN auto-flush because normal low-light 20/15 fps LiveView has
-         *     50..66 ms ISP intervals every frame)
+         * [0] stock scanout wrap only (isp_gap_40ms_cnt @ +0x24 and
+         *     disp_mid_vsync_flip_cnt @ +0x38 stay recorded in PVTR TLV, but are
+         *     excluded from WARN auto-flush because low-light LiveView and normal
+         *     menu/playback display transitions trigger them without real tearing)
          * [1] Layer 0 raw band tear abort / lag=0 tear drop / POOL_MUTEX 2ms lock fail
-         * [2] Live Photo P0TP ring-wrap drop / 16-row pre+post hash tear drop */
-        cur[0] = RD32(pv, 0x34u) + RD32(pv, 0x38u);
+         * [2] Live Photo P0TP ring-wrap drop / 16-row pre+post hash tear drop
+         *     (logged as informational EVA event only — never triggers ERR_*.BIN
+         *     card write because the tear guard already dropped the frame safely) */
+        cur[0] = RD32(pv, 0x34u);
         cur[1] = RD32(pv, 0x40u) + RD32(pv, 0x44u) + RD32(pv, 0x54u);
         cur[2] = RD32(pv, 0x68u) + RD32(pv, 0x6Cu);
         pack   = RD32(pv, 0x74u);
@@ -2485,8 +2487,9 @@ static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_poll_pvtr_1hz(volatile Z8DiagAn
         uint32_t prev = anc->pv_shadow[i];
         anc->pv_shadow[i] = cur[i];
         if (seeded && cur[i] > prev) {
+            uint8_t ev_flags = (i == 2u) ? 0u : Z8_DIAG_EVF_WARN;
             diag_ev_core((uint32_t)k_pv_ev[i] | ((anom & 0xFFFFu) << 16u),
-                         Z8_DIAG_EVF_WARN, prev, cur[i], pack, NULL);
+                         ev_flags, prev, cur[i], pack, NULL);
         }
     }
     diag_poll_afdm_1hz(anc, seeded);

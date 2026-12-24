@@ -99,14 +99,7 @@ def collect_banks(registry: dict, enabled_modules: list[str], *, include_nfp: bo
     for b in registry['core']['banks']:
         spans.append(BankSpan('core', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
 
-    # When composing with NFP v0.5.2 without lut-3d, bird-af folds into the freed
-    # core lut_menu / lut_core banks rather than claiming its 4 standalone banks
-    # (which are occupied by NFP v0.5.2 prores / anamorphic / quality / video_menu).
-    fold_bird_into_lut = include_nfp and ('bird-af' in enabled_modules) and ('lut-3d' not in enabled_modules)
-
     for mod_id in enabled_modules:
-        if mod_id == 'bird-af' and fold_bird_into_lut:
-            continue
         mod = registry['modules'][mod_id]
         for b in mod.get('banks', []):
             spans.append(BankSpan(f'module:{mod_id}', b['name'], int(b['lo'], 16), int(b['hi'], 16)))
@@ -154,15 +147,6 @@ def build_plan(
     disabled = [m for m in registry['modules'] if m not in enabled]
     lut_3d_enabled = 'lut-3d' in enabled
     bird_af_enabled = 'bird-af' in enabled
-    if with_nfp and bird_af_enabled and lut_3d_enabled:
-        raise ValueError(
-            'Compat NFP v0.5.2 occupies bird-af standalone banks '
-            '(0x408C0000, 0x40974000, 0x40A20000, 0x40A30000). '
-            'When using --with-nfp, either pass --disable bird-af (keeps 3D LUT + NFP) '
-            'or pass --disable lut-3d / --profile core-no-lut / --profile bird-only '
-            '(folds bird-af into the freed LUT banks alongside full NFP v0.5.2).'
-        )
-    bird_af_in_lut_banks = with_nfp and bird_af_enabled and not lut_3d_enabled
     spans = collect_banks(registry, enabled, include_nfp=with_nfp, include_spaf=with_spaf)
     overlaps = audit_bank_overlaps(spans)
     if overlaps:
@@ -187,7 +171,6 @@ def build_plan(
         'lut_3d_enabled': lut_3d_enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
         'bird_af_enabled': bird_af_enabled,
-        'bird_af_in_lut_banks': bird_af_in_lut_banks,
         'compat_nfp_enabled': with_nfp,
         'compat_spaf_enabled': with_spaf,
         'xm6_dsp_enabled': not no_xm6,

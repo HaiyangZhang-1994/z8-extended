@@ -5,7 +5,8 @@
  *
  *   recognition   bird_hits    the finder's hits       -> looks
  *   recognition   bird_window  the next look of it     <- window
- *   worker, CPU 1 bird_task.c  rules and examiner      -> window, target
+ *   worker, CPU 1 bird_task.c  the rules               -> window, target, a look of the examiner
+ *   examiner, CPU 2 bird_task.c  its network           <- that look, -> its hits
  *   focus         bird_lens    phase cells, lens       <- target, -> rest
  *   display       bird_packet  the frame on the bird   <- target
  *
@@ -37,24 +38,27 @@ struct bird_looks {
 };
 
 /* What the camera asks a look for. */
-struct bird_asked { uint32_t seq; int32_t area, x, y; };          /* AF area of the firmware; AF point, px */
+struct bird_asked { uint32_t seq; int32_t area, x, y, w, h; };          /* AF area of the firmware; its middle and size, px of 384 x 256 */
 
 struct bird_wanted { uint32_t seq; int32_t x, y, scale; };          /* the next look: middle, px; share of the picture, 1/1024 */
 
 /* What the focus and the display go by. */
 enum { BIRD_FREE, BIRD_HELD, BIRD_TRIED };          /* no bird; the bird; a candidate for the focus */
+enum { BIRD_PAST = 4, BIRD_PAST_MS = 16 };
 struct bird_target {
     uint32_t seq, run, beat, area;      /* `run`: goes up at every start; `beat`: ms of the last turn */
-    int32_t kind, id, k, sighted;
+    int32_t kind, id, k, sighted;       /* `sighted`: a network has just seen the bird */
     uint32_t ms, shown;                 /* when the picture was taken in which all this lies; the bird that the display shows with these parts, or 0 */
-    int32_t vx, vy;                     /* the way of the bird, 1/65536 px of 384 x 256 per ms */
+    int32_t blur, spare;                /* how far out of focus the examiner sees the bird, 1/1000 of its length */
     struct bird_box body, aim;
     struct { int32_t on, score; int16_t x, y, w, h; } part[BIRD_PARTS];          /* px of 384 x 256 */
+    struct bird_point past[BIRD_PAST];  /* how far the bird has gone in the last 16, 32, 48 and 64 ms before that picture, as the image tracker saw it */
 };
 
 struct bird_lens_state {
     uint32_t run, rest;                 /* start of the worker that this belongs to; 1: the bird has just been lost, no candidate yet */
     int32_t t, had, good, tried, fresh, lost;          /* ms: last reading, last one with the bird in focus, and for how long it was */
+    int32_t of, since;                  /* the held bird, and since when, ms */
     double z, v;                        /* last order, um x 256 and per ms */
     struct bird_target target;
 };
@@ -63,25 +67,41 @@ struct bird_lens_state {
 struct bird_lens_place {
     int32_t steps, focal, ours, blind;  /* last place and focal length as the firmware has them; 1: it goes by our order; ms: since when there is no distance, or 0 */
     double um;                          /* the same place, um x 256 */
+    double from;                        /* where the bird was when something nearer took the lens, um x 256 */
+    int32_t left, focused;              /* and when, ms, or 0: the lens is with the bird; 1: the bird is in focus */
 };
 
-struct bird_cut { int32_t k; double half; unsigned char t[PATCH * PATCH]; };          /* a patch, and the picture that it comes from */
+/* The part of the bird by which the image tracker goes: the last turn that showed it and when a network saw it, where it was in that turn, its way per turn, and how far the frame has gone on without it since. */
+struct bird_cut { int32_t on, last; uint32_t ms; struct bird_point at, step, gone; double half; unsigned char t[PATCH * PATCH]; };
 
-/* The last places of one bird, the newest last: count and ms of the picture, and how far it has gone since the first. */
+/* The way of the held bird through the last pictures, all of it seen by the image tracker, the newest last: count and time of the picture, and how far the bird has gone since the first. */
 enum { BIRD_PATH = 8 };
-struct bird_path { int32_t of, n; uint32_t seq[BIRD_PATH], ms[BIRD_PATH]; struct bird_point at[BIRD_PATH], now, step; };
+struct bird_path { int32_t of, n; uint32_t seq[BIRD_PATH], ms[BIRD_PATH]; struct bird_point at[BIRD_PATH]; };
 
-struct bird_shown { double x, y, w, h, ax, ay; int32_t on, score, k, apart; };          /* a part on the display, and the turn that last saw it; 1: a look has seen it so far away from there */
+struct bird_shown { double x, y, w, h; int32_t on, score; uint32_t ms; };          /* a part on the display, and when a network last saw it */
+
+/* One look of the examiner: the worker asks, the examiner's task answers.  `state` says whose turn it is, and nobody else touches the rest. */
+enum { EXAM_FREE, EXAM_ASKED, EXAM_DONE };
+struct bird_exam {
+    uint32_t state;
+    int32_t task;                       /* its number; 0: not made yet; below 0: there is none, and the worker does its work */
+    uint32_t picture;                   /* that the look shows, by the count of the live view */
+    int32_t x, y, w, h, n;              /* the look, px of 384 x 256; hits, below 0: no answer */
+    uint64_t mem;                       /* work memory of the second accelerator, with the look in it */
+    struct bird_hit hit[BIRD_HITS];
+};
 
 struct bird_work {                      /* the worker's own */
     uint32_t on, epoch, run, area, number, used;          /* networks in place, since which wake; starts so far; AF area; last look of the finder; AF-ON has been pressed */
     uint32_t seq, done, tried, paused;  /* last picture; ms: last turn, last try to load, last failure of the examiner */
-    int32_t k;                          /* this turn */
-    struct bird_point body, gone;       /* where that was, and how far the bird had gone by then */
+    uint32_t kept[2];                   /* the pictures in our two planes, 0: none */
+    int32_t planes, newest;             /* how many there are; the one with the newer picture */
+    uint32_t looked, seen;              /* ms: last look of the finder, last time that a network saw the bird */
+    int32_t k, due;                     /* this turn; 1: a look of the finder that the examiner has not been asked about */
+    uint32_t heard, apart;              /* the picture of the last look of the finder, and how many lie between it and the one before */
     struct bird_path path;
     struct bird_shown shown[BIRD_PARTS];
-    int32_t shown_of, sure;             /* the bird on the display; the last turn that held it when it was proven */
-    int32_t side, turned;               /* the eye on the display, and how many looks in a row have called it the other one */
+    int32_t shown_of, side;             /* the bird on the display, and which of its eyes */
     struct bird_net net;
 };
 
@@ -103,8 +123,9 @@ struct bird_memory {
     struct bird_lens_place place;
     struct bird_seen seen[BIRD_SEEN];
     uint32_t nseen;
+    struct bird_exam exam;
 };
-struct bird_pictures { struct bird_sight sight; struct bird_patch patch; struct bird_cut part, whole; };          /* the last two: of the part by which the bird is followed, and of its body */
+struct bird_pictures { struct bird_patch patch; struct bird_cut part; };
 
 #define BIRD_ANCHOR_VA     UINT64_C(0x0A1171D380)  /* 16 B (0xD380..0xD38F), boot-zeroed DRAM */
 #define BIRD_ANCHOR_MAGIC  UINT32_C(0x31464142)    /* 'BAF1' */
@@ -119,9 +140,12 @@ _Static_assert(BIRD_ANCHOR_VA >= Z8_NF_C2_VIDEO_STATE_VA + 64u, "bird_anchor ove
 _Static_assert(BIRD_ANCHOR_VA + sizeof(struct bird_anchor) <= Z8_NF_CV_THRESH_STATE_VA, "bird_anchor overlaps CVT1");
 
 /* Single combined 64B-aligned cached heap layout:
- *   [0]                 : OWN_W * OWN_H luma picture plane (221,184 B, 64B-aligned)
- *   [BIRD_HEAP_MEM_OFF] : struct bird_memory               (64B-aligned)
- *   [BIRD_HEAP_PIC_OFF] : struct bird_pictures             (64B-aligned) */
+ *   [0]                   : OWN_W * OWN_H luma picture plane (221,184 B, 64B-aligned)
+ *   [BIRD_HEAP_MEM_OFF]   : struct bird_memory               (64B-aligned)
+ *   [BIRD_HEAP_PIC_OFF]   : struct bird_pictures             (64B-aligned)
+ *   [BIRD_HEAP_STACK_OFF] : stack of the examiner's task
+ *   [BIRD_HEAP_OLDER_OFF] : the picture before
+ * Without room for the last two the worker does the examiner's work itself. */
 enum { BIRD_OWN_W = 576, BIRD_OWN_H = 384 };
 #define BIRD_ALIGN64(n)       (((size_t)(n) + 63u) & ~(size_t)63u)
 #define BIRD_HEAP_PLANE_OFF   ((size_t)0u)
@@ -130,7 +154,11 @@ enum { BIRD_OWN_W = 576, BIRD_OWN_H = 384 };
 #define BIRD_HEAP_MEM_SIZE    BIRD_ALIGN64(sizeof(struct bird_memory))
 #define BIRD_HEAP_PIC_OFF     (BIRD_HEAP_MEM_OFF + BIRD_HEAP_MEM_SIZE)
 #define BIRD_HEAP_PIC_SIZE    BIRD_ALIGN64(sizeof(struct bird_pictures))
-#define BIRD_HEAP_TOTAL_BYTES ((uint32_t)(BIRD_HEAP_PIC_OFF + BIRD_HEAP_PIC_SIZE))
+#define BIRD_HEAP_STACK_OFF   (BIRD_HEAP_PIC_OFF + BIRD_HEAP_PIC_SIZE)
+#define BIRD_HEAP_STACK_SIZE  ((size_t)32768u)
+#define BIRD_HEAP_OLDER_OFF   (BIRD_HEAP_STACK_OFF + BIRD_HEAP_STACK_SIZE)
+#define BIRD_HEAP_LEAST_BYTES ((uint32_t)BIRD_HEAP_STACK_OFF)
+#define BIRD_HEAP_TOTAL_BYTES ((uint32_t)(BIRD_HEAP_OLDER_OFF + BIRD_HEAP_PLANE_SIZE))
 
 _Static_assert(sizeof(struct bird_looks) % 4u == 0u, "bird_looks size");
 _Static_assert(sizeof(struct bird_asked) % 4u == 0u, "bird_asked size");
@@ -175,8 +203,11 @@ static inline struct bird_pictures *bird_pics(struct bird_memory *m)
 #endif
 }
 
-/* Focus-task lens order helper (FP/double math runs in bird_task.c so bird_hooks.c stays 100% scalar). */
-void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me);
+/* Focus-task lens order helper (FP/double math runs in bird_task.c so bird_hooks.c stays 100% scalar).  1: the bird is in focus, 0: it is not, below 0: the stock firmware leads the lens, and judges. */
+int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me);
+
+/* The work of the examiner's task (bird_task.c): the look that the worker has asked for; 0: there is none. */
+int z8_bird_af_exam(void);
 
 /* Words after the first one, which counts: odd while they are written. */
 static inline void bird_put(void *to, const void *from, unsigned bytes)
@@ -213,20 +244,8 @@ static inline int bird_get(void *to, const void *from, unsigned bytes)
     return 0;
 }
 
-/* How far the bird has gone at `now` along one side of the picture, px of 384 x 256: a turn is older than what the camera shows and measures.  Not further than it can be foretold. */
-static inline int bird_gone(const struct bird_target *t, int32_t v, uint32_t now)
-{
-    int32_t ms = (int32_t)(now - t->ms);
-
-    return (v * (ms < -60 ? -60 : ms > 120 ? 120 : ms) + 32768) >> 16;
-}
-
-/* The same for the middle of a part, which stays in the picture. */
-static inline int bird_now(const struct bird_target *t, int at, int32_t v, uint32_t now, int size)
-{
-    at += bird_gone(t, v, now);
-    return at < 0 ? 0 : at >= size ? size - 1 : at;
-}
+/* The middle of a part stays in the picture. */
+static inline int bird_inside(int at, int size) { return at < 0 ? 0 : at >= size ? size - 1 : at; }
 
 /* The worker is at it.  Its beat may be younger than the time read here. */
 static inline int bird_runs_m(const struct bird_memory *m)

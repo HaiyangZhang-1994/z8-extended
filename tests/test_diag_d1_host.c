@@ -1732,14 +1732,19 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     z8_diag_worker_tick('A', 1000000ULL); /* seeds pv_shadow[0..2] */
     assert(e->anchor.warn_dirty == 0u);
 
-    /* Low-light 20/15 fps LiveView advances isp_gap_40ms_cnt every frame: must NOT trigger WARN */
-    e->pvtr.isp_frames_total      = 210u;
-    e->pvtr.vsync_frames_total    = 120u;
-    e->pvtr.isp_max_dt_us         = 61800u;
-    e->pvtr.isp_gap_40ms_cnt      = 5u;
+    /* Low-light 20/15 fps LiveView (isp_gap_40ms_cnt), normal display mode
+     * transitions (disp_mid_vsync_flip_cnt), and Live Photo tear-guard drops
+     * (lp_fr_torn_drops) must NOT arm warn_dirty / trigger ERR_*.BIN writes. */
+    e->pvtr.isp_frames_total        = 210u;
+    e->pvtr.vsync_frames_total      = 120u;
+    e->pvtr.isp_max_dt_us           = 61800u;
+    e->pvtr.isp_gap_40ms_cnt        = 5u;
+    e->pvtr.disp_mid_vsync_flip_cnt = 12u;
+    e->pvtr.lp_fr_torn_drops        = 3u;
     e->now_us = 2100000ULL;
     z8_diag_worker_tick('A', e->now_us);
     assert(!has_eva_id(e, Z8_DIAG_EV_PV_SCAN_OVERLAP, NULL));
+    assert(has_eva_id(e, Z8_DIAG_EV_PV_LIVE_TORN, NULL));
     assert(e->anchor.warn_dirty == 0u);
 
     /* Simulate HDF=0, Grain=0, LivePhoto=0, LUT=0 C0 Pool 0 scanout wrap (real anomaly) */
@@ -1760,14 +1765,12 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     assert(arg_anom == V71R7_PV_ANOM_STOCK_SCAN_WRAP);
     assert(e->anchor.warn_dirty == 1u);
 
-    /* Next 1 Hz tick: Layer 0 tear guard + Live Photo torn frame counters also advance */
+    /* Next 1 Hz tick: Layer 0 tear guard counter also advances */
     e->pvtr.l0_copy_tear_aborts   = 1u;
-    e->pvtr.lp_fr_torn_drops      = 1u;
     e->pvtr.last_anom_kind        = V71R7_PV_ANOM_L0_COPY_TEAR;
     e->now_us = 4300000ULL;
     z8_diag_worker_tick('A', e->now_us);
     assert(has_eva_id(e, Z8_DIAG_EV_PV_L0_TEAR_DROP, NULL));
-    assert(has_eva_id(e, Z8_DIAG_EV_PV_LIVE_TORN, NULL));
 
     /* After 10 s idle from last warning (4.3s + 10.1s = 14.4s), auto-flushes ERR_0.BIN with TRIG_WARN */
     uint32_t d0 = e->anchor.err_dumps_total;

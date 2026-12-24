@@ -1552,14 +1552,6 @@ SECTIONS {
     for name, (lo, hi) in reserve.items():
         if any(stage0_bytes[lo - BASE:hi - BASE]):
             raise ValueError(f'{name} is occupied before linking')
-    bird_af_in_lut = bool(plan.get('bird_af_in_lut_banks'))
-    if plan.get('bird_af_enabled') and not bird_af_in_lut and (
-        any(stage0_bytes[0x408C0000 - BASE:0x408C6000 - BASE])
-        or any(stage0_bytes[0x40974000 - BASE:0x40976000 - BASE])
-        or any(stage0_bytes[0x40A20000 - BASE:0x40A24000 - BASE])
-        or any(stage0_bytes[0x40A30000 - BASE:0x40A32000 - BASE])
-    ):
-        raise ValueError('bird_af banks occupied before linking')
     hil_lab_sec = """
   .hil_lab 0x40add000 : {
     *v71nf_hil_*.o(.text* .hil_* .r463_* .af_* .ai_* .face_* .enroll_* .ext_* .pbf462*)
@@ -1572,49 +1564,22 @@ SECTIONS {
   }
   ASSERT(. <= 0x40ae6000, "hil_lab bank 0x40ADD000..0x40AE6000 exhausted")
 """ if plan.get('usb_diag_enabled') else ""
-
-    bird_af_section_main = '' if bird_af_in_lut else """
-  .bird_af 0x408c0000 : {
-    *v71nf_bird_bird_all.c.o(.text.bird_step .text.aim .text.lives .text.read_look .text.sum .text.is_head .text.bird_trial .text.gain .text.follows .text.lock .text.found .text.bird_window .text.bird_patch_* .text.bird_sight_* .text.bird_picture .text.bird_grey)
-    . = ALIGN(16);
-    *v71nf_bird_bird_all.c.o(.rodata*)
-  }
-  ASSERT(. <= 0x408c6000, "bird_af bank 0x408C0000..0x408C6000 exhausted")
-"""
-    bird_af_section_mid = '' if bird_af_in_lut else """
-  .bird_af_mid 0x40974000 : {
-    *v71nf_bird_bird_all.c.o(.text.bird_follow .text.vote .text.bird_parts)
-  }
-  ASSERT(. <= 0x40976000, "bird_af_mid bank 0x40974000..0x40976000 exhausted")
-"""
-    bird_af_section_hi = '' if bird_af_in_lut else """
-  .bird_af_hi 0x40a20000 : {
+    bird_af_section = ''
+    if plan.get('bird_af_enabled'):
+        if any(stage0_bytes[0x4093E000 - BASE:0x4094B000 - BASE]):
+            raise ValueError('bird_af bank 0x4093E000..0x4094B000 occupied before linking')
+        bird_af_section = """
+  /* Contiguous 52 KiB Bird AF bank carved cleanly from the NFP-protected cjk_ext_1 tail
+   * (0x4093E000..0x4094B000): zero collision with NFP v0.5.2, 3D LUT, usb-diag, or SPAF. */
+  .bird_af 0x4093e000 : {
     *v71nf_bird_bird_hooks.c.o(.text*)
-    *v71nf_bird_bird_all.c.o(.text.bird_answer .text.match .text.bird_start .text.bird_again .text.bird_stays .text.bird_proven .text.bird_aim .text.bird_between .text.bird_ask* .text.bird_glide .text.bird_in_area .text.bird_sighted .text.bird_focus_start .text.bird_follow_start .text.a* .text.b* .text.c* .text.d* .text.e* .text.f* .text.g* .text.h* .text.i* .text.k* .text.l*)
-    . = ALIGN(16);
-    *v71nf_bird_bird_hooks.c.o(.rodata*)
-  }
-  ASSERT(. <= 0x40a24000, "bird_af_hi bank 0x40A20000..0x40A24000 exhausted")
-"""
-    bird_af_section_aux = '' if bird_af_in_lut else """
-  .bird_af_aux 0x40a30000 : {
     *v71nf_bird_bird_all.c.o(.text*)
     . = ALIGN(16);
+    *v71nf_bird_bird_hooks.c.o(.rodata*)
     *v71nf_bird_bird_all.c.o(.rodata*)
   }
-  ASSERT(. <= 0x40a32000, "bird_af_aux bank 0x40A30000..0x40A32000 exhausted")
+  ASSERT(. <= 0x4094b000, "bird_af bank 0x4093E000..0x4094B000 exhausted")
 """
-    bird_in_lut_menu_text = """
-    *v71nf_bird_bird_all.c.o(.text.bird_step .text.aim .text.lives .text.read_look .text.sum .text.is_head .text.bird_trial .text.gain .text.follows .text.lock .text.found .text.bird_window .text.bird_patch_* .text.bird_sight_* .text.bird_picture .text.bird_grey)
-    *v71nf_bird_bird_all.c.o(.text.bird_answer .text.match .text.bird_start .text.bird_again .text.bird_stays .text.bird_proven .text.bird_aim .text.bird_between .text.bird_ask* .text.bird_glide .text.bird_in_area .text.bird_sighted .text.bird_focus_start .text.bird_follow_start)
-    *v71nf_bird_bird_all.c.o(.text.a* .text.c* .text.d* .text.e* .text.f* .text.g* .text.h* .text.i* .text.j* .text.k* .text.l* .text.m* .text.n* .text.o* .text.p* .text.q* .text.r* .text.s* .text.t* .text.u* .text.w* .text.x* .text.y* .text.z* .text.OUTLINED_*)""" if bird_af_in_lut else ''
-    bird_in_lut_menu_ro = '\n    *v71nf_bird_bird_all.c.o(.rodata*)' if bird_af_in_lut else ''
-    bird_in_lut_core_text = """
-    *v71nf_bird_bird_hooks.c.o(.text*)
-    *v71nf_bird_bird_all.c.o(.text*)""" if bird_af_in_lut else ''
-    bird_in_lut_core_ro = """
-    *v71nf_bird_bird_hooks.c.o(.rodata*)
-    *v71nf_bird_bird_all.c.o(.rodata*)""" if bird_af_in_lut else ''
     ld1_body = f"""
 ENTRY(live_ui_system_dispatch)
 SECTIONS {{
@@ -1631,8 +1596,7 @@ SECTIONS {{
     *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
-{bird_af_section_main}
-
+{bird_af_section}
   /* Series 41 + j10/k1..k5 dedicated placement in zero-collision reserve banks
    * (MUST follow .core2_hd 0x4018e000 so lowest VMA 0x4018e000 anchors ELF file offsets!) */
   .reserve_font_a 0x4094b000 : {{
@@ -1640,7 +1604,6 @@ SECTIONS {{
     *v71nf_aicore_z8_faceprio_worker.c.o(.face_vault.migrate*)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_find_same_template_dual .text.z8_face_gallery_v2_upsert_dual_gated .text.z8_face_gallery_v2_upsert_adaptive_gated .text.z8_face_crop_sharpness_y .text.z8_face_gallery_v2_reset_adaptive)
     *v71nf_p0ux_p0_enroll_plan.c.o(.text* .face_ux* .rodata*)
-    *v71nf_bird_bird_all.c.o(.text.bird_read .text.weigh_cell .text.learn)
     *v71r7_b1_layer0_provider.c.o(.reserve_slot_a.l0_pvtr .reserve_slot_c.l0_pvtr .reserve_slot_c.l0_cold .reserve_slot_d.l0_pvtr)
     *filmsim_02-z8_hdf_kernels.c.o(.rodata.hdf_srgb_lin_lo .rodata.hdf_srgb_lin_hi)
     *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .reserve_font_a .reserve_font_a.*)
@@ -1821,7 +1784,7 @@ SECTIONS {{
     *v71nf_fc2z_z8_face_c2_zoom.c.o(.core2_hd_aux.j4)
   }}
   ASSERT(. <= 0x40966000, "core2_hd_aux bank 0x40965000..0x40966000 exhausted")
-{bird_af_section_mid}
+
   .ai_ext 0x40976000 : {{
     *v71nf_aiext_z8_ai_async_loader.c.o(.r463_ext)
     *v71nf_aiext_z8_ipu_snap_trampoline.S.o(.text*)
@@ -1847,13 +1810,13 @@ SECTIONS {{
     *v71r7_b2_*.o(.text*)
     *v71nf_fc2z_z8_people_async_coord.c.o(.face_c2_zoom.text.fhb_collect_body_cands)
     *v71nf_reid_z8_face_geom_v2.c.o(.text.z8_face_gallery_v2_stamp_bundle)
-    *v71nf_r10m_*.o(.text*){bird_in_lut_menu_text}
+    *v71nf_r10m_*.o(.text*)
     *(.v71r7_lut_menu .v71r7_lut_menu.*)
     . = ALIGN(16);
     *v71r7_b2_*.o(.rodata*)
     *v71nf_r10m_*.o(.rodata*)
     *v71nf_bnp_*.o(.rodata* .bodynp_v1.rodata*)
-    *v71nf_fc2z_z8_people_async_coord.c.o(.rodata*){bird_in_lut_menu_ro}
+    *v71nf_fc2z_z8_people_async_coord.c.o(.rodata*)
   }}
   ASSERT(. <= 0x40990000, "Bank 2 lut_menu exhausted")
 {filmsim_inc_body}
@@ -1861,16 +1824,11 @@ SECTIONS {{
     *filmsim_14-filmsim_runtime.c.o(.r463_ext)
     *v71r7_b1_*.o(.text*)
     *v71nf_r10_z8_facenp_neon.c.o(.text*)
-<<<<<<< ours
     *v71nf_bnp_z8_facenp_v3_stem_neon.c.o(.bodynp_v1* .text*)
     *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .v71r7_lut_core .v71r7_lut_core.text*)
-=======
-    *v71nf_bnp_z8_facenp_v3_stem_neon.c.o(.bodynp_v1* .text*){bird_in_lut_core_text}
-    *(.v71r7_lut_core .v71r7_lut_core.text*)
->>>>>>> theirs
     . = ALIGN(16);
     *v71r7_b1_*.o(.rodata*)
-    *v71nf_r10_z8_facenp_neon.c.o(.rodata*){bird_in_lut_core_ro}
+    *v71nf_r10_z8_facenp_neon.c.o(.rodata*)
     *(.v71r7_lut_core.rodata*)
     . = ALIGN(4);
     *(EXCLUDE_FILE(*v71nf_diag_z8_diag_d1.c.o) .v71r7_lut_core.*)
@@ -1898,7 +1856,7 @@ SECTIONS {{
     *(.menu_help.zh)
   }}
   ASSERT(. <= 0x40a20000, "Face Vault bank exhausted")
-{bird_af_section_hi}
+
   .af_aux 0x40a24000 : {{
     *v71nf_aiext_z8_allinone_probe.c.o(.text*)
     *v71nf_aiext_z8_route_b_loader.c.o(.text*)
@@ -1915,7 +1873,6 @@ SECTIONS {{
     *(.diag_p2_csp .diag_p2_csp.*)
   }}
   ASSERT(. <= 0x40a30000, "diag_p2_csp bank 0x40A2F900..0x40A30000 exhausted")
-{bird_af_section_aux}
   .af_r113 0x40a32000 : {{
     *v71nf_r10_z8_hook_b1_trampoline.S.o(.text*)
     *v71nf_r10_z8_hook_b1_af_roi.c.o(.text*)

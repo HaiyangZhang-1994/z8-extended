@@ -63,23 +63,16 @@ python3 compat/nfp/relocate_nfp.py \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/nfp-v052-relocated
 
-# Or let build.py / compat/nfp/packager.py invoke it automatically while building z8-extended:
-# (a) 3D LUT + full NFP v0.5.2 (disables bird-af whose 4 standalone banks are used by NFP v0.5.2)
+# Or let build.py / compat/nfp/packager.py invoke it automatically while building z8-extended
+# (keeps full 3D LUT + Bird AF + AI AF + VIP Face Priority + full 4-group NFP v0.5.2 together!)
 python3 build.py \
   --stock /path/to/Z_8_0311.bin \
-  --disable bird-af \
+  --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
-  --output-dir build/z8-extended-lut-plus-nfp
-
-# (b) Bird AF + full NFP v0.5.2 (folds bird-af into the freed lut_menu/lut_core banks)
-python3 build.py \
-  --stock /path/to/Z_8_0311.bin \
-  --profile core-no-lut \
-  --with-nfp /tmp/NikonFirmwarePatch \
-  --output-dir build/z8-extended-bird-plus-nfp
+  --output-dir build/z8-extended-plus-nfp
 ```
 
-*(Note: Upstream NFP `v0.5.2` occupies `0x408C0000`, `0x40974000`, `0x40A20000`, and `0x40A30000` with unrelocated ProRes / Anamorphic / Quality / Video-menu regions. Pure `z8-extended` builds without `--with-nfp` keep both 3D LUT and Bird AF enabled together; with `--with-nfp`, pick either `--disable bird-af` or `--disable lut-3d` / `--profile core-no-lut` / `--profile bird-only`.)*
+*(Note: `bird-af` lives in a single contiguous 52 KiB bank at `0x4093E000..0x4094B000` carved cleanly from the NFP-protected `cjk_ext_1` tail, so `--profile full --with-nfp` preserves 3D LUT, Bird AF, full 4-group NFP `v0.5.2`, and 100% GB2312 Level-1 CJK coverage simultaneously with zero bank or physical-alias collisions.)*
 
 *(Note: Upstream NFP `v0.5.2`'s own `patches/` modules require `capstone` in the Python environment when running `relocate_nfp.py`; `z8-extended`'s own auditor uses a zero-dependency pure-Python ARM64 decoder.)*
 

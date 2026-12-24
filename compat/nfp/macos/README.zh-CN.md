@@ -85,11 +85,12 @@ python3 -B compat/nfp/packager.py --patch \
   --version 04.71 --tag p3 \
   --dry-run
 
-# 组合构建 z8-extended + 外部未修改上游 NikonFirmwarePatch
+# 组合构建 z8-extended + 外部未修改上游 NikonFirmwarePatch v0.5.2
+# （3D LUT + NFP 用 --profile full --disable bird-af；Bird AF + NFP 用 --profile core-no-lut）
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
 python3 -B compat/nfp/packager.py --patch \
   /path/to/Z_8_0311.bin /tmp/Z_8_0471.bin \
-  --profile full \
+  --profile full --disable bird-af \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
@@ -107,10 +108,11 @@ python3 -B compat/nfp/packager.py --verify /tmp/Z_8_0471.bin
 若你本地已有通过上游仓库构建或下载的 `Z8 Patch Builder.app`，可通过 `--attach-nfp-app` 生成一个**独立的桥接副本**，全程不改动原版 `.app` 与上游 Git 仓库：
 
 ```bash
+# Bird AF + NFP 用 --profile core-no-lut；3D LUT + NFP 用 --profile full --disable bird-af
 bash compat/nfp/macos/build_macos_app.sh \
   --attach-nfp-app "/path/to/Z8 Patch Builder.app" \
   --upstream-nfp /path/to/NikonFirmwarePatch \
-  --profile full \
+  --profile core-no-lut \
   --out /tmp/z8ext-bridged-app
 ```
 

@@ -106,7 +106,7 @@ typedef enum conc_c2_mock_mode {
 #define CONC_VFS_MAX_FDS      32u
 #define CONC_SLOT3_ARENA_SZ   0x00180000u /* 1.5 MiB exact QData Slot 3 size */
 #define CONC_SLOT3_DSP_BASE   0x42000000u
-#define CONC_L744_TARGET_SZ   0x00200000u /* 2.0 MiB for Large-744 (> 0x180000) */
+#define CONC_IPU_SLOT_SZ      0x00180000u /* 1.5 MiB exact IPU 744 slot size */
 #define CONC_M1_POOL_SZ       0x01100000u /* >= 0xC70000 + 3.7 MiB */
 #define CONC_M1_DSP_BASE      0x44000000u
 
@@ -163,9 +163,9 @@ typedef struct conc_prod_env {
     uint8_t               *a1a_staging;     /* 256 KiB */
     uint8_t               *land5_target;    /* 128 KiB */
     uint8_t               *land5_staging;   /* 128 KiB */
-    uint8_t               *ipu_target;      /* 2.0 MiB (normal + Large-744) */
-    uint8_t               *ipu_staging;     /* 2.0 MiB */
-    uint8_t               *ipu_rom_bak;     /* 256 KiB */
+    uint8_t               *ipu_target;      /* 1.5 MiB */
+    uint8_t               *ipu_staging;     /* 1.5 MiB */
+    uint8_t               *ipu_rom_bak;     /* 1.5 MiB */
     uint8_t               *m1_dsp_pool;     /* M1 QDATA pool */
     uint8_t                m1_mgr_buf[2048];
     uint8_t               *lv_y;            /* 384x256 Y */
@@ -178,7 +178,6 @@ typedef struct conc_prod_env {
     uint32_t               c2_mailbox[4];
     uint32_t               ipu_busy_mask;   /* 0 = idle */
     uint8_t                ipu_ready_flag;
-    uint64_t               ipu_dir6_entry;
     uint32_t               safe_bypass_flag;
     uint32_t               photo_video_sw;
     uint32_t               photo_subj_detect;
@@ -196,12 +195,9 @@ typedef struct conc_prod_env {
     uint32_t               ldr_c2_probe_count;
     uint32_t               ldr_flip_ipu_busy_on_probe;  /* >0: flip busy AFTER returning idle on Nth probe */
     uint32_t               ldr_flip_c2_busy_on_probe;   /* >0: flip mailbox busy AFTER returning idle on Nth probe */
-    uint32_t               ldr_flip_ipu_busy_on_read;   /* >0: flip IPU busy on Nth card_read during L744 */
     uint32_t               ldr_card_reads_total;
     uint32_t               ldr_live_civac_hits;
     uint32_t               ldr_ipu_reboot_calls;
-    uint32_t               ldr_fail_ipu_reboot;
-    uint32_t               ldr_flip_busy_on_reboot_fail;
 
     /* Concurrency & mutual exclusion invariants (atomic!) */
     uint32_t               ws_active_now;
@@ -249,7 +245,7 @@ void conc_vfs_clear(void);
 uint8_t *conc_make_z8m1_facenp(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_z8m1_a1a(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_z8m1_land5(uint32_t *out_sz, uint32_t tag_byte);
-uint8_t *conc_make_z8m1_l744(uint32_t *out_sz, uint32_t payload_sz, uint32_t tag_byte);
+uint8_t *conc_make_z8m1_bird744(uint32_t *out_sz, uint32_t tag_byte);
 uint8_t *conc_make_m1u384_bundle(uint32_t *out_sz);
 
 /* Scene / subject / gallery helpers */

@@ -153,10 +153,6 @@ static uint32_t vfs_read_common(int32_t fd, void *dst, uint32_t n, uint32_t *got
     conc_vfs_fd_t *f = &g_conc.vfs_fds[fd];
     conc_vfs_file_t *vf = &g_conc.vfs_files[f->file_idx];
     uint32_t rnum = __atomic_add_fetch(&g_conc.ldr_card_reads_total, 1u, __ATOMIC_SEQ_CST);
-    uint32_t flip_r = __atomic_load_n(&g_conc.ldr_flip_ipu_busy_on_read, __ATOMIC_ACQUIRE);
-    if (flip_r != 0u && rnum == flip_r) {
-        __atomic_store_n(&g_conc.ipu_busy_mask, 1u, __ATOMIC_SEQ_CST);
-    }
     void (*cb)(uint32_t, const char *) = __atomic_load_n(&g_conc.on_card_read, __ATOMIC_ACQUIRE);
     char path_copy[96];
     strncpy(path_copy, vf->path, sizeof(path_copy) - 1u);
@@ -217,7 +213,7 @@ static int ldr_dcache_civac(void *u, void *addr, uint32_t bytes) {
     uintptr_t ip = (uintptr_t)g_conc.ipu_target;
     int is_live_slot3 = (a >= s3 && a < s3 + CONC_SLOT3_ARENA_SZ);
     int is_live_cpu   = (a >= a1 && a < a1 + 262144u) || (a >= l5 && a < l5 + 131072u);
-    int is_live_ipu   = (a >= ip && a < ip + CONC_L744_TARGET_SZ);
+    int is_live_ipu   = (a >= ip && a < ip + CONC_IPU_SLOT_SZ);
     if (is_live_slot3 || is_live_cpu || is_live_ipu) {
         __atomic_add_fetch(&g_conc.ldr_live_civac_hits, 1u, __ATOMIC_SEQ_CST);
         if (is_live_slot3 && __atomic_load_n(&g_conc.slot3_reader_now, __ATOMIC_SEQ_CST) != 0u) {
@@ -265,21 +261,6 @@ static void ldr_c2_hw_status(void *u, uint32_t *st, uint8_t *fw2, uint8_t *flt) 
 static int ldr_ipu_reboot(void *u) {
     (void)u;
     __atomic_add_fetch(&g_conc.ldr_ipu_reboot_calls, 1u, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&g_conc.ldr_fail_ipu_reboot, __ATOMIC_ACQUIRE) != 0u) {
-        if (__atomic_load_n(&g_conc.ldr_flip_busy_on_reboot_fail, __ATOMIC_ACQUIRE) != 0u) {
-            __atomic_store_n(&g_conc.ipu_busy_mask, 1u, __ATOMIC_SEQ_CST);
-        }
-        return 0; /* 0 = reboot failed */
-    }
-    volatile Z8IpuL744LockBlock *blk =
-        (volatile Z8IpuL744LockBlock *)(uintptr_t)&g_conc.hub.reserved_tail[0];
-    if (blk->magic == Z8_IPU_L744_LOCK_MAGIC && blk->active == 1u) {
-        blk->reapply_count++;
-        g_conc.ipu_dir6_entry = ((uint64_t)blk->locked_size << 32) | (uint64_t)blk->locked_off;
-    } else {
-        g_conc.ipu_dir6_entry = ((uint64_t)Z8_IPU_PCNNP744_SLOT_BYTES << 32) |
-                                (uint64_t)Z8_IPU_PCNNP744_DRAM_OFFSET;
-    }
     __atomic_store_n(&g_conc.ipu_ready_flag, 1u, __ATOMIC_RELEASE);
     return 1; /* 1 = reboot succeeded */
 }
@@ -687,7 +668,8 @@ uint8_t *conc_make_z8m1_land5(uint32_t *out_sz, uint32_t tag_byte) {
     return wrapped;
 }
 
-uint8_t *conc_make_z8m1_l744(uint32_t *out_sz, uint32_t payload_sz, uint32_t tag_byte) {
+uint8_t *conc_make_z8m1_bird744(uint32_t *out_sz, uint32_t tag_byte) {
+    const uint32_t payload_sz = Z8_IPU_PCNNP744_TOTAL_BYTES;
     uint8_t *pay = (uint8_t *)calloc(1u, payload_sz);
     assert(pay != NULL);
     uint32_t pm_lo = Z8_AI_MAGIC_PCNNP_LO;
@@ -773,9 +755,9 @@ void conc_env_init(void) {
     g_conc.a1a_staging   = (uint8_t *)calloc(1u, (uint32_t)sizeof(z8_a1a_model_t) + 65536u);
     g_conc.land5_target  = (uint8_t *)calloc(1u, (uint32_t)sizeof(z8_land5_model_t) + 65536u);
     g_conc.land5_staging = (uint8_t *)calloc(1u, (uint32_t)sizeof(z8_land5_model_t) + 65536u);
-    g_conc.ipu_target    = (uint8_t *)calloc(1u, CONC_L744_TARGET_SZ);
-    g_conc.ipu_staging   = (uint8_t *)calloc(1u, CONC_L744_TARGET_SZ);
-    g_conc.ipu_rom_bak   = (uint8_t *)calloc(1u, CONC_L744_TARGET_SZ);
+    g_conc.ipu_target    = (uint8_t *)calloc(1u, CONC_IPU_SLOT_SZ);
+    g_conc.ipu_staging   = (uint8_t *)calloc(1u, CONC_IPU_SLOT_SZ);
+    g_conc.ipu_rom_bak   = (uint8_t *)calloc(1u, CONC_IPU_SLOT_SZ);
     g_conc.m1_dsp_pool   = (uint8_t *)calloc(1u, CONC_M1_POOL_SZ);
     g_conc.lv_y          = (uint8_t *)calloc(1u, 384u * 256u);
     g_conc.lv_uv         = (uint8_t *)calloc(1u, 384u * 128u);
@@ -830,8 +812,8 @@ void conc_env_reset(void) {
     memset(g_conc.slot3_arena, 0, CONC_SLOT3_ARENA_SZ);
     memset(g_conc.a1a_target, 0, sizeof(z8_a1a_model_t) + 65536u);
     memset(g_conc.land5_target, 0, sizeof(z8_land5_model_t) + 65536u);
-    memset(g_conc.ipu_target, 0, CONC_L744_TARGET_SZ);
-    memset(g_conc.ipu_rom_bak, 0x5A, CONC_L744_TARGET_SZ);
+    memset(g_conc.ipu_target, 0, CONC_IPU_SLOT_SZ);
+    memset(g_conc.ipu_rom_bak, 0x5A, CONC_IPU_SLOT_SZ);
     memset(g_conc.m1_mgr_buf, 0, sizeof(g_conc.m1_mgr_buf));
 
     /* Fill high-contrast NV12 LiveView texture for sharpness gates */
@@ -848,7 +830,6 @@ void conc_env_reset(void) {
     conc_set_c2_mailbox_idle(1);
     g_conc.ipu_busy_mask = 0u;
     g_conc.ipu_ready_flag = 1u;
-    g_conc.ipu_dir6_entry = 0ULL;
     g_conc.safe_bypass_flag = 0u;
     g_conc.standby_quiesce = 0u;
     g_conc.photo_video_sw = 0u;
@@ -865,12 +846,9 @@ void conc_env_reset(void) {
     g_conc.ldr_c2_probe_count = 0u;
     g_conc.ldr_flip_ipu_busy_on_probe = 0u;
     g_conc.ldr_flip_c2_busy_on_probe = 0u;
-    g_conc.ldr_flip_ipu_busy_on_read = 0u;
     g_conc.ldr_card_reads_total = 0u;
     g_conc.ldr_live_civac_hits = 0u;
     g_conc.ldr_ipu_reboot_calls = 0u;
-    g_conc.ldr_fail_ipu_reboot = 0u;
-    g_conc.ldr_flip_busy_on_reboot_fail = 0u;
     g_conc.ws_active_now = 0u;
     g_conc.ws_max_overlap = 0u;
     g_conc.ws_overlap_violations = 0u;
@@ -908,7 +886,6 @@ void conc_env_reset(void) {
     g_conc.ldr_ops.resolve_slot_mem   = ldr_resolve_slot_mem;
     g_conc.ldr_ops.ext_slots          = &g_conc.ext_slots;
     g_conc.ldr_ops.ipu_ready_flag     = &g_conc.ipu_ready_flag;
-    g_conc.ldr_ops.ipu_dir6_entry     = &g_conc.ipu_dir6_entry;
 
     /* Wire NF control & AFB1 */
     g_conc.nf_ctrl.magic        = Z8_NF_CTRL_MAGIC;

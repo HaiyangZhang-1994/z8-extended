@@ -1029,7 +1029,7 @@ void z8_allinone_cfg_load(char drive_letter, z8_aio_read_small_fn read_small_fil
     if (has_facenp) present_mask |= (1u << Z8_AI_SLOT_FACENP);
     if (has_a1a)   present_mask |= (1u << Z8_AI_SLOT_FACE_A1A);
     if (has_land5) present_mask |= (1u << Z8_AI_SLOT_FACE_LAND5);
-    if (allow_pcnnp && (hub->hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) == 0u) {
+    if (allow_pcnnp) {
         if (aio_file_exists(drive_letter, "PCNNP754.BIN")) present_mask |= (1u << Z8_AI_SLOT_AIRPLANE754);
         if (aio_file_exists(drive_letter, "PCNNP700.BIN")) present_mask |= (1u << Z8_AI_SLOT_PEOPLE700);
         if (aio_file_exists(drive_letter, "PCNNP740.BIN")) present_mask |= (1u << Z8_AI_SLOT_ANIMAL740);

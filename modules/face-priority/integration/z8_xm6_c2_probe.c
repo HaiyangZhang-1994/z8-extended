@@ -19,7 +19,7 @@
  *     z8_allinone_worker_step() with 128 B cacheable Z8Xm6C2AsyncSlot at AIH1 +0x380).
  *   - Progressive 3-stage opt-in: XM6PING.REQ (OP_PING only) -> XM6PROBE.BIN (+T7) ->
  *     XM6REG1.BIN (+Reg 1), with monotonic step breadcrumbs in BOTH Normal-NC telem
- *     (+0xB8..+0xFC) only. AIH1 +0x360 is reserved for L744.
+ *     (+0xB8..+0xFC) only. AIH1 +0x360 holds the IPU submit gate.
  */
 
 #include "z8_faceprio_abi.h"
@@ -131,7 +131,7 @@ typedef struct z8_xm6_c2_async_slot {
 _Static_assert(sizeof(Z8Xm6C2AsyncSlot) == 128u, "Z8Xm6C2AsyncSlot must be 128 B");
 _Static_assert(offsetof(Z8Xm6C2AsyncSlot, dsp_req) == 0u, "dsp_req must be at offset 0");
 _Static_assert(offsetof(Z8AiHubState, reserved_tail) == 0x360u, "AIH1 reserved_tail must be +0x360");
-_Static_assert(offsetof(Z8AiHubState, reserved_tail) + sizeof(Z8IpuL744LockBlock) == C2P_AIH_SLOT_OFFSET, "L744 ends before C2 slot");
+_Static_assert(offsetof(Z8AiHubState, reserved_tail) + sizeof(Z8IpuGateBlock) == C2P_AIH_SLOT_OFFSET, "IPU gate ends before C2 slot");
 _Static_assert(C2P_AIH_SLOT_OFFSET + sizeof(Z8Xm6C2AsyncSlot) == sizeof(Z8AiHubState), "C2 slot ends at hub boundary");
 _Static_assert(sizeof(Z8AiHubState) == 0x400u, "AIH1 must be 1024 B");
 _Static_assert(offsetof(Z8Xm6C2AsyncSlot, req_in_flight) == 0x48u && (8u + 0x48u / 4u) == 26u, "req_in_flight == reserved_tail[26]");
@@ -407,7 +407,7 @@ static void c2p_sync_bc(
         /* Read-only diagnostic mirror of cacheable slot into Normal-NC arena +0x180 */
         c2p_copy_bytes((void *)(arena + Z8_XM6_C2_OFF_ASYNC_SLOT), slot, (uint32_t)sizeof(*slot));
     }
-    (void)hub; /* AIH1 +0x360..0x37f belongs exclusively to L744. */
+    (void)hub; /* AIH1 +0x360..0x37f belongs exclusively to the IPU submit gate. */
     c2p_dsb_sy();
 }
 

@@ -150,11 +150,8 @@ extern "C" {
 #define Z8_IPU_FN_SEND_REBOOT_VA         0x40C99D14ULL   /* Posts event 0x40 -> clean reboot*/
 #define Z8_IPU_DIR_PTR_VA                0x0A02E901A0ULL /* Pointer to live IPU_DIR struct  */
 #define Z8_IPU_READY_FLAG_VA             0x0A02E8D8ECULL /* 1-byte IPU ready flag (0/1)     */
-#define Z8_IPU_STATUS_754_LOADED_VA      0x0A02E90188ULL /* 754 loaded status word          */
 #define Z8_IPU_REBOOT_TIMEOUT_US         1500000ULL      /* 1500 ms bounded reboot poll     */
-#define Z8_IPU_PCNNP744_LARGE_MAX_BYTES  0x00480000u     /* 4.50 MiB (0x500000..0x980000)   */
-#define Z8_IPU_L744_LOCK_MAGIC           0x3434374Cu     /* 'L744'                          */
-#define Z8_IPU_L744_MAX_END_OFFSET       0x00980000u     /* 0x0A0166C000 (keeps IPS1 safe)  */
+#define Z8_IPU_GATE_MAGIC                0x3434374Cu     /* 'L744'                          */
 #define Z8_ROM_FN_HEAP_ALLOC_VA          0x40D2C408ULL   /* RTOS Pool 0 alloc(size, flags)  */
 #define Z8_ROM_FN_HEAP_FREE_VA           0x40D2C448ULL   /* RTOS Pool 0 free(ptr)           */
 #define Z8_ROM_FN_FW_CLEAN_VA            0x40D2B8B8ULL   /* FW_CLEAN(p, n) (<= 0x88000)    */
@@ -303,9 +300,7 @@ typedef enum z8_ai_loader_state {
     Z8_AI_LDR_OPENING              = 1u,
     Z8_AI_LDR_STREAMING            = 2u,
     Z8_AI_LDR_WAIT_QUIESCE_COMMIT  = 3u,
-    Z8_AI_LDR_WAIT_QUIESCE_ROLLBACK= 4u,
-    Z8_AI_LDR_WAIT_QUIESCE_L744    = 5u,
-    Z8_AI_LDR_STREAMING_L744_WRITE = 6u
+    Z8_AI_LDR_WAIT_QUIESCE_ROLLBACK= 4u
 } z8_ai_loader_state_t;
 
 /* Per-slot & manifest flags */
@@ -316,26 +311,17 @@ typedef enum z8_ai_loader_state {
 #define Z8_AI_SFLAG_REBOOT_IPU_ON_COMMIT (1u << 4)
 #define Z8_AI_SFLAG_FULL_PCNNP_CONTAINER (1u << 5)
 #define Z8_AI_SFLAG_REQUIRE_CRC          (1u << 6)
-#define Z8_AI_SFLAG_ALLOW_LARGE744       (1u << 7) /* Opt-in via \FENESTRA\LARGE744.REQ          */
-#define Z8_AI_SFLAG_LARGE744_ACTIVE      (1u << 8) /* Committed exclusive Large-744 (> 0x180000) */
 
-/* Master hub_flags (+0x7C) */
-#define Z8_AI_HUB_FLAG_LARGE744_LOCKED   (1u << 0) /* Exclusive owner of 0x0A011EC000..0x0A0166C000 */
-
-/* 32-byte IPU Directory Lock & Submit Exclusion Control Block at Z8AiHubState.reserved_tail[0..7] (0x0A11724F60) */
-typedef struct z8_ipu_l744_lock_block {
+/* 32-byte IPU Submit Gate at Z8AiHubState.reserved_tail[0..7] (0x0A11724F60), read by z8_hook_ipu_is_ready */
+typedef struct z8_ipu_gate_block {
     uint32_t magic;              /* +0x00: 'L744' (0x3434374C)                         */
-    uint32_t active;             /* +0x04: 1=locked, 0=stock                           */
-    uint32_t locked_off;         /* +0x08: 0x00500000                                  */
-    uint32_t locked_size;        /* +0x0C: 32B-aligned <= 0x480000                     */
-    uint32_t reapply_count;      /* +0x10: incremented by z8_hook_ipu_init_dir_tail    */
-    uint32_t gdma_skip_cnt;      /* +0x14: incremented by GDMA suppression hooks       */
-    uint32_t reject_count;       /* +0x18: incremented on OOB/alignment rejection      */
+    uint32_t reserved[6];        /* +0x04                                              */
     uint16_t commit_in_progress; /* +0x1C: 1=IPU submit gated during commit/rollback   */
     uint16_t blocked_submits;    /* +0x1E: count of IPU submits cleanly rejected       */
-} Z8IpuL744LockBlock;
+} Z8IpuGateBlock;
 
-_Static_assert(sizeof(Z8IpuL744LockBlock) == 32u, "Z8IpuL744LockBlock must be exact 32 B");
+_Static_assert(sizeof(Z8IpuGateBlock) == 32u, "Z8IpuGateBlock must be exact 32 B");
+_Static_assert(offsetof(Z8IpuGateBlock, commit_in_progress) == 0x1Cu, "commit_in_progress +0x1C");
 
 typedef enum z8_ai_err_code {
     Z8_AI_ERR_OK               = 0u,
@@ -480,7 +466,7 @@ typedef struct z8_ai_hub_state {
     uint32_t last_err;
     uint32_t last_quiesce_mask;
     uint32_t safe_rollback_latched;
-    uint32_t hub_flags;
+    uint32_t hub_flags;                /* +0x07C: reserved */
 
     /* 0x080..0x0BF (64 B) */
     uint32_t router_last_backend;
@@ -526,7 +512,7 @@ typedef struct z8_ai_hub_state {
     /* 0x300..0x33F (64 B) */
     char cur_path[64];
 
-    /* 0x340..0x3FF (192 B): Geometry v2 + reserved_tail[0..7]=L744 lock, [8..39]=Z8Xm6C2AsyncSlot */
+    /* 0x340..0x3FF (192 B): Geometry v2 + reserved_tail[0..7]=Z8IpuGateBlock, [8..39]=Z8Xm6C2AsyncSlot */
     uint64_t gallery_v2_va;
     uint32_t geom_head_dual_hits;
     uint32_t geom_face_fallback_hits;

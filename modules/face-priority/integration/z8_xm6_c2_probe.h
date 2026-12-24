@@ -7,7 +7,7 @@
  *
  * r6-xm6-fix structural hardening:
  *   - P0: Monotonic step breadcrumbs written to Normal-NC telem->reserved[0..17]
- *         (0x0A022F00B8) only. AIH1 +0x360 is the L744 lock.
+ *         (0x0A022F00B8) only. AIH1 +0x360 is the IPU submit gate.
  *   - V2: Streams XM6PROBE.BIN / XM6REG1.BIN strictly via <= 64 KiB cacheable heap
  *         DMA bounce buffer (hub->bounce_buf_va), NEVER direct card DMA into DSP Pool.
  *   - V3: Runs cooperatively inside z8_allinone_worker_step() (ZERO extra CPU1 task /

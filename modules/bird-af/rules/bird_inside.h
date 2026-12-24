@@ -31,10 +31,4 @@ static inline double mix(double a, double b, double t) { return t >= .5 ? b - (b
 #define PIXELS __attribute__((noinline, section(".bird_pixels")))
 #endif
 
-enum { SIGHT_NONE, SIGHT_STEP, SIGHT_FAST };
-
-static int sight_match(struct bird_sight *g, const struct bird_box *leave, int n, double *step, struct bird_box *moving, int *nmoving);
-static int sight_far(struct bird_sight *g, struct bird_box before, struct bird_box now, double *step);
-static double sight_loose(struct bird_sight *g, struct bird_box b);
-
 #endif

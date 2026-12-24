@@ -82,13 +82,11 @@ static void take(struct bird_memory *m, uintptr_t in, uintptr_t hits)
 /* The track manager gets the one bird that the rules hold, and nothing else. */
 static void hand_on(uintptr_t hits, const struct bird_target *t)
 {
-    const uint32_t now = bird_ms();
-
     for (int i = 0; i < 6; i++)
         *(volatile int32_t *)(hits + NAMES[i].slot * SLOT + NUMBER) = 0;
     for (int i = 0; i < BIRD_PARTS && t->shown; i++) {
         uintptr_t s = hits + NAMES[OF_PART[i]].slot * SLOT;
-        const int32_t v[8] = { bird_now(t, t->part[i].x, t->vx, now, 384), bird_now(t, t->part[i].y, t->vy, now, 256), t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
+        const int32_t v[8] = { bird_inside(t->part[i].x, 384), bird_inside(t->part[i].y, 256), t->part[i].w, t->part[i].h, -1, SCORE, NAMES[OF_PART[i]].slot, NAMES[OF_PART[i]].name };
 
         if (!t->part[i].on)
             continue;

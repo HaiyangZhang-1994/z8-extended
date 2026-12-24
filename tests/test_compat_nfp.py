@@ -145,12 +145,10 @@ class CompatNfpTests(unittest.TestCase):
         ]
         self.assertEqual(bird_spans, [
             ('bird_af', 0x408C0000, 0x408C6000),
-            ('bird_af_mid', 0x40974000, 0x40976000),
-            ('bird_af_hi', 0x40A20000, 0x40A24000),
-            ('bird_af_aux', 0x40A30000, 0x40A32000),
+            ('bird_af_hooks', 0x40974000, 0x40976000),
         ])
 
-        # With NFP v0.5.2, those 4 banks belong to NFP prores/anamorphic/quality/video_menu:
+        # With NFP v0.5.2, those 2 banks belong to NFP prores/anamorphic:
         # full (lut-3d + bird-af) must fail fast with actionable guidance.
         with self.assertRaisesRegex(ValueError, '--disable bird-af'):
             build_plan(profile='full', with_nfp=True)

@@ -24,7 +24,6 @@ int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
 {
     static const uint8_t at[BIRD_PARTS] = { offsetof(z8_af_subject_entry_t, head), offsetof(z8_af_subject_entry_t, face), offsetof(z8_af_subject_entry_t, eye_right), offsetof(z8_af_subject_entry_t, eye_left) };          /* an animal has its body where people have the head */
     struct bird_memory *m = bird_mem();
-    const uint32_t now = bird_ms();
     struct bird_target t;
     z8_af_subject_entry_t *e = pkt->entries;
 
@@ -45,8 +44,8 @@ int z8_bird_af_packet(z8_af_subject_packet_t *pkt)
         if (!t.part[i].on)
             continue;
         p->detect_status = 1u;
-        p->cx = bird_now(&t, t.part[i].x, t.vx, now, 384);
-        p->cy = bird_now(&t, t.part[i].y, t.vy, now, 256);
+        p->cx = bird_inside(t.part[i].x, 384);
+        p->cy = bird_inside(t.part[i].y, 256);
         p->w = t.part[i].w;
         p->h = t.part[i].h;
         p->conf = t.part[i].score;

@@ -155,7 +155,7 @@ python3 -B compat/nfp/packager.py --patch \
 
 #### 构建方案 2：`z8-extended` + 外部原版 NFP `v0.5.2` 合体版
 
-上游 NFP `v0.5.2` 占用 `bird-af` 的 4 个独立 Bank（`0x408C0000` / `0x40974000` / `0x40A20000` / `0x40A30000`）。组合 `--with-nfp` 时请二选一：**3D LUT + 完整 NFP**（`--profile full --disable bird-af`）或 **Bird AF + 完整 NFP**（`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`，自动将 `bird-af` 折入释放的 LUT Bank）：
+上游 NFP `v0.5.2` 占用 `bird-af` 的 2 个独立 Bank（`0x408C0000` / `0x40974000`）。组合 `--with-nfp` 时请二选一：**3D LUT + 完整 NFP**（`--profile full --disable bird-af`）或 **Bird AF + 完整 NFP**（`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`，自动将 `bird-af` 折入释放的 LUT Bank）：
 
 ```bash
 # 方案 2a：3D LUT + 完整 NFP v0.5.2（不含 bird-af）

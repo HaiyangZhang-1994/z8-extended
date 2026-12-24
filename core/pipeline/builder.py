@@ -1523,11 +1523,9 @@ SECTIONS {
   /* Contiguous 52 KiB Bird AF bank carved cleanly from the NFP-protected cjk_ext_1 tail
    * (0x4093E000..0x4094B000): zero collision with NFP v0.5.2, 3D LUT, usb-diag, or SPAF. */
   .bird_af 0x4093e000 : {
-    *v71nf_bird_bird_hooks.c.o(.text*)
-    *v71nf_bird_bird_all.c.o(.text*)
+    *v71nf_bird_*.o(.text*)
     . = ALIGN(16);
-    *v71nf_bird_bird_hooks.c.o(.rodata*)
-    *v71nf_bird_bird_all.c.o(.rodata*)
+    *v71nf_bird_*.o(.rodata*)
   }
   ASSERT(. <= 0x4094b000, "bird_af bank 0x4093E000..0x4094B000 exhausted")
 """
@@ -1542,10 +1540,8 @@ SECTIONS {{
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
     *live_codec_mp_pack.c.o(.af_r113.r116.mp)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .text*)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.rodata*)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 {bird_af_section}

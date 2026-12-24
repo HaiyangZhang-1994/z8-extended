@@ -25,28 +25,24 @@ static const double SMALLEST[6] = { 8, 8, 1, 1, 8, 8 };                      /* 
 /* The evidence, log-odds */
 #define FINDER_SHARE .5
 #define LOOK_SHARE .7
-#define FADE .9                         /* what a step leaves of the looks */
+#define FORGETS_MS 1000.0               /* so long what a look has said of a place counts: a bird that comes, goes or is taken over by another is judged anew within a second */
 #define LEAST -1.8                      /* the most that one look says against a bird */
 #define TOP 5.0
 #define TRUST 1.0                       /* what a lock brings along */
 #define YES 0.0                         /* sum that takes the lock */
-#define OFF -1.0                        /* sum that ends an unproven one, after so many silent looks */
-#define BLIND_LOOKS 2
+#define OFF -1.0                        /* sum that ends the one of a thing that is not proven, after so many looks in a row that saw nothing there */
+#define BLIND_LOOKS 2                   /* a look that sees nothing says 50 to 1 that there is no bird.  One that sees something and gives it a low score says 7 to 10 to 1, and says so of a bird that is hard to see each time: low scores alone end no lock */
 #define VISIT -1.5                      /* least sum for a visit of the finder; the first one is free */
-#define VIE_AHEAD .6                    /* mean of the looks by which a candidate has to be ahead of a held bird */
 #define PLAIN 500.0                     /* what a hit of the examiner alone counts for the finder */
-#define VIE_PROVEN 3                    /* looks that it takes against a proven bird */
-#define SURE_LOOKS 3                    /* looks that prove a bird */
-#define RATED 1.5                       /* mean of the looks at a bird that stays when AF-ON is pressed again */
-#define SURE_SCORE 700.0
+#define SURE_LOOKS 3                    /* looks that prove a bird: it is held for as long as it is in sight */
+#define SURE_SCORE 700.0                /* ... each with this score for body or head: 96 % of the looks at birds have it, and 12 % of those at leaves, trunks and stones that a finder took for one.  Losing a bird is worse than holding a leaf, which any bird in the picture takes the lock from */
+#define SURELY 1.5                      /* mean of the looks at a bird that nothing takes the lock from while it is in sight, and that stays when AF-ON is pressed again.  From here on 720 birds had each mean ten times as often as 350 leaves, trunks and stones: 84 % of the birds come to it and 2 % of the others; 0.3 is a trunk as often as a bird */
+#define VIE_AHEAD .6                    /* mean of the looks by which another has to be ahead */
 #define LIVE 450.0                      /* score at which a look has seen something */
 
-/* Is the held bird still there, log-odds: full with every hit of the finder, gone at 0 */
-#define HERE 6.0
-#define MISS_LEAST .2                   /* what a miss of the finder takes at least; else the share of its looks that saw this bird */
-#define SEEN_PACE .03
-#define SILENT 1.0                      /* what a silent look of the examiner takes, and what one gives that saw it: less than a finder that knew the bird takes, so the examiner alone does not hold on to a twig */
-#define SPOKEN .3
+/* How long the held bird may be out of sight */
+#define COVERED_MS 250.0                /* a wing or a twig in front hides a bird or its head that is still there: the slowest wings beat twice a second and hide it for half a beat.  After that another bird may take the lock */
+#define HIDDEN_MS 500.0                 /* after that the bird loses the lock: as long as the camera lets the focus wait when something comes between, custom setting a3 at 3 */
 
 /* The looks of the examiner */
 #define BIRD_PX 120.0                   /* length of the bird in a look */
@@ -54,7 +50,7 @@ static const double SMALLEST[6] = { 8, 8, 1, 1, 8, 8 };                      /* 
 #define AHEAD 2.0                       /* window: the bird, so many times its way ... */
 #define MARGIN .25                      /* ... and this share of its length on both sides */
 #define WIDEN .5                        /* wider with each miss */
-#define GUEST 0.0                       /* sum of a candidate that is looked at beside a proven bird */
+#define GUEST 0.0                       /* sum of a candidate that is looked at beside a bird that is certain */
 #define ASIDE 600.0                     /* score from which other hits of a look become candidates */
 #define IDLE_ZOOM 2.5                   /* a search look, and tiles across and down */
 #define IDLE_TILES 3
@@ -65,8 +61,8 @@ static const double VIEWS[2] = { 1, .7 };
 #define BLUR_PACE .5                    /* what a look changes of the mean */
 
 /* The head */
+#define TURNS_MS 1000.0                 /* a bird on a perch turns its head about once a second: an estimate, not measured on the camera.  Half as long the place of the last head says something */
 #define HEAD_KEEP 500.0                 /* score from which a hit may be the head */
-#define HEAD_FRESH 5                    /* steps for which the place of the last head and eye in the picture says something */
 #define SIDE_NEAR .22                   /* lengths within which two heads are one place on the bird: the tips of open wings are .25 off its middle */
 #define SIDE_TOP 4.0                    /* the most that speaks for a place: two sure heads in a row elsewhere take it */
 #define SIDE_STAYS .95
@@ -79,8 +75,13 @@ static const double VIEWS[2] = { 1, .7 };
 #define LONE_HEAD 600.0                 /* a head from this score counts ALONE where nothing else on the bird looks like one: four looks make it sure */
 #define ALONE .4
 #define LEADS 1.2                       /* what must speak for a place before the head is shown */
-#define EYE_SURE 800.0                  /* score that makes an eye, and that keeps one */
-#define EYE_STAYS 600.0
+/* The eye, finder and examiner.  From photos of 250 birds that show it and 98 that turn it away, sharp and as soft as motion and a lens on its way leave them, by the scores of the camera: both kinds of heads get EYE_EVEN equally often, and with each step above it the odds rise by e.  Below it a score says no more than no eye at all, for faint eyes are seen on heads of both kinds: EYE_NONE against it */
+static const double EYE_EVEN[2] = { 875, 845 };
+static const double EYE_NONE[2] = { .9, 1.5 };
+#define EYE_STEP 27.0
+#define EYE_SHARE .4                    /* what each look after the first adds: one agrees with the next by .45, whether they are right or wrong */
+#define EYE_SURE 2.3                    /* ten to one for or against the eye moves the frame, and nothing below */
+#define EYE_LOOK 3.0                    /* the most that one look says for it: four of them bring the frame back to an eye that was gone for sure */
 
 /* Trials of the focus while nothing is held */
 #define TRY_LEAST -2.0
@@ -89,42 +90,46 @@ static const double VIEWS[2] = { 1, .7 };
 #define TRY_AGAIN_S 4.0
 
 /* The reading of the phase cells, um */
-static const double RANK[3] = { 1, .7, .3 };          /* weight of a cell by its rank */
 #define RING 1.6                        /* cells around the box */
 #define SHRINK .85
-#define TOL 110.0
+#define PX 4.35                         /* um: a pixel of the sensor */
+#define SHORTEST 100000.0               /* um: no bird is shorter, the smallest with its tail is 9 to 10 cm long; this says how large it can be in the picture where the lens does not */
+#define ROUND .08                       /* radius of the head in lengths of the bird: 0.05 of a heron or a duck, 0.07 of a tit, 0.1 of an owl, and more of one that comes towards the camera; its body has three times that */
+#define ROUNDER .35                     /* by so much of it a head is rounder or flatter than that: the span of those birds */
+#define NECK_NEAR .4                    /* the head is nearer than the body by that much of the length of the bird at most: the stretched neck of one that comes */
+#define NECK_FAR 1.4                    /* and farther by that much of it: one that looks away has its head .55 of its length behind the near side of its body, and appears .4 of that long */
+#define NARROW 1.2                      /* half a layer, in scatters of a cell: width of a group and distance of two */
 #define GROUP_LEAST .5
 #define GROUP_SHARE .12
 #define SOFT .1
-#define OLD .6                          /* what a picture counts against the one after it */
-#define NARROW 1.2                      /* width of a group and distance of two, in scatters */
-#define NOISE_FIRST 40.0
-#define NOISE_LEAST 16.0
-#define NOISE_MOST 700.0
-#define NOISE_PACE .3
-#define REACH 2.0                       /* cells near the part that decides: its size times this ... */
-#define REACH_NOISE 60.0                /* ... and more from this scatter on, up to REACH_MOST */
-#define REACH_MOST 2.5
-#define SPREAD 1.7                      /* scatter of a whole reading in scatters of one cell: the cells of a picture err together, and more of them do not take that away */
-#define SPREAD_LEAST 16.0
+#define OLD .6                          /* what a picture counts against the one after it.  By pictures and not by time: the way of the bird is taken out, and where they are rare each is needed most */
+#define KEEP 2.5                        /* scatters between two cells from which a leap parts them: chance does it one time in eighty */
+#define SHAPE 330.0                     /* ms from which the shape of the bird is learned: about as long as it holds its head between two turns */
+#define NOISE_FIRST 72.0                /* scatter of one cell until the cells have told it: that of a camera at rest in daylight, 70 to 73 ... */
+#define NOISE_TRUST 2                   /* ... which counts as so many pairs of cells: it can be off by more than half */
+#define NOISE_LEAST 16.0                /* 20 is the least of two cameras ... */
+#define NOISE_MOST 700.0                /* ... and 416 the most, at ISO 16000 */
+#define NOISE_PAIRS 300                 /* pairs of cells, of late, that it is the mean of: then it is known to 7 % */
+#define TREMOR 30.0                     /* um by which all cells of a picture err together, which no number of them takes away: 28 to 31 on two cameras, whether a cell scatters by 20 or by 72 */
 
 /* The filter over time */
-#define SWING 2000.0                    /* um/s2 per root s by which the speed of a bird changes ... */
-#define STEADY 1000.0                   /* ... and of one that flies steadily */
-#define FAST 1000.0                     /* um/s that it may have at the start */
-#define GATE 4.0
-#define GATE_LEAST 80.0
-#define TIGHT .5                        /* what is left of the gate while the bird is known: else its own scatter lets something in front through */
+/* The next five are of the bird itself, um/s; in the focus they are that times the square of the magnification */
+#define SWING 1e6                       /* by which the speed of a bird changes within a second: 1 m/s, a tenth of 1 g all the time, as in level flight ... */
+#define STEADY 5e5                      /* ... half of it for one that flies steadily */
+#define TURNS 4.5e6                     /* ... at most: 1 g for a fifth of a second */
+#define CALM 1e4                        /* ... and at least, for one that sits: the photographer who holds the camera sways by some 5 mm/s, twice a second; what the bird does itself the readings show */
+#define FLIGHT 1e7                      /* what is read for the first time may have: a bird at 10 m/s */
+#define GATE 6.0                        /* scatters of the forecast, while the bird is not known: a small one at a magnification of 0.06 that comes at 3 m/s is 0.18 mm nearer after two pictures, five of a good reading */
+#define TIGHT .5                        /* what is left of the gate once it is: three scatters, one reading in 370 by chance; more lets something in front through */
 #define SOON 30.0                       /* ms that a nearer and a farther jump have to last before the bird is known */
 #define LATE 300.0
-#define AGREE 120.0
-#define BRAKE .8                        /* what a picture without a reading leaves of the speed */
-#define DEADBAND 30.0                   /* um for which the lens stays where it is: less than half of what a sharp picture allows */
-#define OFF_PACE .12                    /* the mean of the last eight readings or so ... */
-#define AGREES 37.0                     /* ... lies this close to the place that the lens goes by, um, and the last one is this young, ms: in focus */
-#define AGREES_MS 100.0
-#define FOCUSED 50.0                    /* the bird is in focus from here on, um, both ways ... */
-#define FOCUSED_MOST 110.0              /* ... until the lens is this far from the order, or no reading for so many ms */
-#define FOCUSED_MS 500.0
+#define BRAKE 40.0                      /* ms without a reading that leave 1/e of the speed: what is not seen where it was expected has gone another way */
+#define OFF_PACE .12                    /* the same: the mean of the last sixteen readings or so */
+
+/* Sharp or not */
+#define SHARP (3 * PX)                  /* um of focus per f-number, both ways: a disk of 3 px */
+#define SURE 1.64                       /* scatters of its place that count against the bird before it is called sharp: one place in twenty lies farther off than that to one side */
+#define DEADBAND .2                     /* of it, for which the lens stays where it is: a disk of 0.6 px, which nobody sees */
+#define AGREES_MS 100.0                 /* ms: a reading that is older says nothing about now */
 
 #endif

@@ -16,6 +16,7 @@ static struct bird_thing *held(struct bird *s) { return s->obj < 0 ? 0 : s->pool
 static struct bird_thing *cand(struct bird *s, int i) { return s->pool + s->cand[i]; }
 static double long_of(const struct bird_thing *o) { return max2(o->w, o->h / 1.5); }
 static int proven(const struct bird_thing *o) { return o->yes >= SURE_LOOKS; }
+static int out_of_sight(const struct bird *s, const struct bird_thing *o, double ms) { return s->ms - o->seen >= ms; }
 static int age(const struct bird *s, const struct bird_thing *q) { return q->at_t ? imin(s->t - q->at_t, 6) : 0; }          /* steps since its place was known */
 static struct bird_box ahead(const struct bird_thing *q, double n) { return shifted(q->b, q->v.x * n, q->v.y * n); }
 
@@ -58,7 +59,6 @@ static struct bird_thing *new_thing(struct bird *s, const struct bird_hit *h, do
     q->w = h->b.x1 - h->b.x0;
     q->h = h->b.y1 - h->b.y0;
     q->live = q->hits = q->count = 1;
-    q->seen_by = .5;
     q->zoom = 1 / width;
     q->mark = s->t;
     q->serial = ++s->made;
@@ -84,7 +84,8 @@ static int name(struct bird *s, struct bird_thing *o)
 /* The finder has seen a candidate again. */
 static void again(struct bird *s, struct bird_thing *q, const struct bird_hit *h)
 {
-    q->b = h->b;
+    if (h->cls != 1 || q->cls == 1)          /* a head on it leaves the body where the examiner has seen it */
+        q->b = h->b;
     q->score = h->score;
     q->top = max2(q->top, h->score);
     q->hits++;
@@ -156,21 +157,21 @@ static int cut_off(struct bird_box b, struct bird_view w)
         || (b.y0 < w.y + e && w.y > .01) || (b.y1 > w.y + w.width - e && w.y + w.width < .99);
 }
 
-/* A head that touches a body of the same look. */
-static int on_a_body(const struct bird_hit *h, const struct bird_hit *d, int n)
+/* A head that touches a body of the same look, one that may start a candidate itself. */
+static int on_a_body(const struct bird *s, const struct bird_hit *h, const struct bird_hit *d, int n)
 {
     while (n--)
-        if (!d[n].out && body(d[n].cls) && iou(h->b, d[n].b) > 0)
+        if (!d[n].out && body(d[n].cls) && d[n].score >= s->first[d[n].cls] && iou(h->b, d[n].b) > 0)
             return 1;
     return 0;
 }
 
 /* The i-th of 2 n hits that may start a candidate, bodies before heads without one; 0: this one may not. */
-static const struct bird_hit *starter(const struct bird_hit *d, int n, int i)
+static const struct bird_hit *starter(const struct bird *s, const struct bird_hit *d, int n, int i)
 {
     const struct bird_hit *h = d + i % n;
 
-    return h->out || (i < n ? !body(h->cls) : h->cls != 1 || on_a_body(h, d, n)) ? 0 : h;
+    return h->out || (i < n ? !body(h->cls) : h->cls != 1 || on_a_body(s, h, d, n)) ? 0 : h;
 }
 
 /* ---- the evidence ---- */
@@ -205,7 +206,7 @@ static void moved(struct bird *s, struct bird_thing *q)
 static void takes(struct bird_thing *o, struct bird_box b, int whole)
 {
     if (odd(o, b) > TIE)
-        o->yes = 0;
+        o->rates = o->yes = o->certain = 0;
     speed(&o->v, mid(o->b), mid(b), o->miss + 1);
     o->b = b;
     if (whole) {
@@ -216,12 +217,14 @@ static void takes(struct bird_thing *o, struct bird_box b, int whole)
 
 /* ---- the lock ---- */
 
-/* A candidate in the area takes the lock with enough evidence; from another bird when its looks say more in the mean, and from a proven one only after some: a twig rates high for one, and a small bird low for a while.  Not the sums: the held bird gets more looks than any other, so its sum would win over a better one. */
+/* A candidate in the area takes the lock with enough evidence.  From a held bird it does when its looks say more in the mean, by VIE_AHEAD and over as many looks, for single ones go up and down; not in the sum: the held one gets more looks.  What has had no look yet has no mean, and gets its look first.  One that is certain and in sight is not up for it: a bird that turns its back says less than its neighbour that shows its face. */
 static int may_lock(struct bird *s, const struct bird_thing *q)
 {
     const struct bird_thing *o = held(s);
 
-    return sum(s, q) >= YES && bird_in_area(s, q->b) && (!o || (q->rates >= (proven(o) ? VIE_PROVEN : 1) && q->rate > o->rate + VIE_AHEAD));
+    if (sum(s, q) < YES || !bird_in_area(s, q->b))
+        return 0;
+    return !o || ((!o->certain || out_of_sight(s, o, COVERED_MS)) && o->rates && q->rates >= imin(o->rates, SURE_LOOKS) && q->rate > o->rate + VIE_AHEAD);
 }
 
 /* The held bird is one of the candidates again, with what speaks against it. */
@@ -253,7 +256,7 @@ static void lock(struct bird *s, struct bird_thing *q)
     q->miss = q->yes = q->dark = 0;
     q->has_head = q->eye = 0;
     q->looks = max2(q->looks, 0) + TRUST;
-    q->here = HERE;
+    q->seen = s->ms;
 }
 
 /* ---- the head ---- */
@@ -268,15 +271,27 @@ static struct bird_point on_bird(struct bird_box b, struct bird_box bird, double
 
 static double apart(struct bird_point a, struct bird_point b) { return hyp(a.x - b.x, a.y - b.y); }
 
-/* What a head counts by itself; an eye in it says as much again. */
-static double speaks(const struct bird_hit *h, const struct bird_hit *d, int n)
+/* The bird can hardly have turned its head since then. */
+static int fresh(const struct bird *s, unsigned int then) { return then && s->ms - then <= TURNS_MS / 2; }
+
+/* The best eye in a head; 0: none. */
+static const struct bird_hit *eye_in(const struct bird_hit *h, const struct bird_hit *d, int n)
 {
-    double w = min2(SPEAKS * (h->score - HEAD_KEEP) + SPEAKS_SURE * max2(h->score - SURE_HEAD, 0), SPEAKS_MOST);
+    const struct bird_hit *e = 0;
 
     for (int i = 0; i < n; i++)
-        if (eye(d[i].cls) && d[i].score >= EYE_SURE && has(h->b, mid(d[i].b), 0))
-            return w + 1;
-    return w;
+        if (eye(d[i].cls) && has(h->b, mid(d[i].b), 0) && (!e || d[i].score > e->score))
+            e = d + i;
+    return e;
+}
+
+/* What a look says for the eye, and against it, log-odds. */
+static double eye_says(const struct bird_hit *e, int by) { return clip(((e ? e->score : 0) - EYE_EVEN[by]) / EYE_STEP, -EYE_NONE[by], EYE_LOOK); }
+
+/* What a head counts by itself; an eye in it says as much again. */
+static double speaks(const struct bird_hit *h, const struct bird_hit *d, int n, int by)
+{
+    return min2(SPEAKS * (h->score - HEAD_KEEP) + SPEAKS_SURE * max2(h->score - SURE_HEAD, 0), SPEAKS_MOST) + clip(eye_says(eye_in(h, d, n), by), 0, 1);
 }
 
 /*
@@ -285,13 +300,14 @@ static double speaks(const struct bird_hit *h, const struct bird_hit *d, int n)
  * and moves it; one seen elsewhere speaks against it, and takes over once
  * nothing is left.  So a wing that looks like a head for one look changes
  * nothing, and a bird that turns round has its head back after two.  While two
- * heads contradict each other the body decides.
+ * heads contradict each other the body decides.  The eye comes and goes when all
+ * looks together say so, never by one alone: its score goes up and down from look
+ * to look.  by: 0 the finder, 1 the examiner.
  */
-static void find_head(struct bird *s, struct bird_thing *o, const struct bird_hit *d, int n)
+static void find_head(struct bird *s, struct bird_thing *o, const struct bird_hit *d, int n, int by)
 {
     const double l = max2(long_of(o), 1e-3);
-    const int fresh = o->headed && s->t - o->headed <= HEAD_FRESH;
-    const struct bird_point carried = fresh ? on_bird(o->head, o->b, l) : o->skull;
+    const struct bird_point carried = fresh(s, o->headed) ? on_bird(o->head, o->b, l) : o->skull;
     const struct bird_hit *is = 0, *rival = 0, *e = 0;
     struct bird_point at = o->skull, to = at;
     double one = 0, other = 0;
@@ -303,10 +319,10 @@ static void find_head(struct bird *s, struct bird_thing *o, const struct bird_hi
         const double r = ext(h->b) / l;
         double w;
 
-        if (h->cls != 1 || h->score < HEAD_KEEP || r < .08 || r > .75 || !has(o->b, mid(h->b), .15))
+        if (h->cls != 1 || h->score < HEAD_KEEP || r > .75 || !has(o->b, mid(h->b), .15))
             continue;
         heads++;
-        w = speaks(h, d, n);
+        w = speaks(h, d, n, by);
         if (o->says > 0 && min2(apart(a, o->skull), apart(a, carried)) < SIDE_NEAR) {
             if (!is || w > one) {
                 is = h;
@@ -333,23 +349,26 @@ static void find_head(struct bird *s, struct bird_thing *o, const struct bird_hi
     if (rival && o->says <= 0) {
         o->says = min2(max2(-o->says, .5 * other), other);
         o->skull = to;
+        o->eye_sum = o->eye_on = 0;
+        o->turned = s->ms;
         is = rival;
     }
     if (!is)
         return;
     o->head = is->b;
-    o->headed = s->t;
+    o->headed = s->ms;
     if (o->says < LEADS)
         return;
     o->has_head = 1;
-    for (int i = 0; i < n; i++)
-        if (eye(d[i].cls) && d[i].score >= (o->eyed && s->t - o->eyed <= HEAD_FRESH ? EYE_STAYS : EYE_SURE) && has(is->b, mid(d[i].b), 0) && (!e || d[i].score > e->score))
-            e = d + i;
-    if (e) {
+    e = eye_in(is, d, n);
+    one = eye_says(e, by);
+    o->eye_sum = clip(o->eye_sum + (o->eye_sum ? EYE_SHARE : 1) * one, -EYE_SURE, EYE_SURE);          /* the first look at a head counts whole */
+    if (mag(o->eye_sum) >= EYE_SURE)
+        o->eye_on = o->eye_sum > 0;
+    if (o->eye_on && one > 0) {
         o->eye = e->cls;
         o->eye_box = e->b;
         o->eye_score = e->score;
-        o->eyed = s->t;
     }
 }
 
@@ -423,8 +442,7 @@ void bird_window(struct bird *s)
 static int find_bird(struct bird *s, struct bird_thing *o, const struct bird_hit *d, int n)
 {
     const double *keep = s->keep[s->how];
-    const int fresh = o->headed && s->t - o->headed <= HEAD_FRESH;
-    const struct bird_box from = fresh ? o->head : o->b;
+    const struct bird_box from = fresh(s, o->headed) ? o->head : o->b;
     const struct bird_hit *best = body_of(o, d, n, keep);
     double key = 0;
 
@@ -447,7 +465,7 @@ static int find_bird(struct bird *s, struct bird_thing *o, const struct bird_hit
     if (!within(o->b, mid(best->b))) {
         const struct bird_point a = mid(best->b), b = mid(from);
 
-        if (!fresh || key > NOD * long_of(o) * (1 + o->miss))
+        if (!fresh(s, o->headed) || key > NOD * long_of(o) * (1 + o->miss))
             return 0;
         o->b = shifted(o->b, a.x - b.x, a.y - b.y);
     }
@@ -465,7 +483,7 @@ static void find_others(struct bird *s, struct bird_hit *d, int n)
         last[i] = s->cand[i];
     s->ncand = 0;
     for (int i = 0; i < 2 * n; i++) {
-        const struct bird_hit *h = starter(d, n, i);
+        const struct bird_hit *h = starter(s, d, n, i);
         struct bird_thing *q = 0;
 
         if (!h || h->score < s->first[h->cls] || (o && near_bird(o, h, .6)))
@@ -495,12 +513,15 @@ static void find_others(struct bird *s, struct bird_hit *d, int n)
 /* The evidence fades, and who has gathered enough takes the lock. */
 static void weigh(struct bird *s)
 {
+    const double left = s->before ? ex(-(double)(s->ms - s->before) / FORGETS_MS) : 1;
+
+    s->before = s->ms;
     if (held(s))
-        held(s)->looks *= FADE;
+        held(s)->looks *= left;
     for (int i = 0; i < s->ncand; i++) {
         struct bird_thing *q = cand(s, i);
 
-        q->looks *= FADE;
+        q->looks *= left;
         if (q->mark == s->t)
             moved(s, q);
     }
@@ -543,7 +564,7 @@ static void show(struct bird *s)
         s->part[o->eye == 2 ? BIRD_EYE_L : BIRD_EYE_R] = part_of(o->eye_box, o->eye_score);
 }
 
-int bird_step(struct bird *s, struct bird_view win, struct bird_hit *d, int n, int k)
+int bird_step(struct bird *s, struct bird_view win, struct bird_hit *d, int n, unsigned int ms)
 {
     struct bird_thing *o = held(s);
     const struct bird_thing *was = o;
@@ -557,26 +578,24 @@ int bird_step(struct bird *s, struct bird_view win, struct bird_hit *d, int n, i
             n++;
         }
     s->win = win;
+    s->ms = ms;
     s->t++;
     if (o) {
         const int seen = saw = find_bird(s, o, d, n);
 
         o->has_head = o->eye = 0;
         o->miss = seen ? 0 : o->miss + 1;
-        /* Is it still there?  A miss counts as much as the finder has seen of this bird so far: one that it hardly ever sees is not gone because it misses it once more. */
-        o->here = seen ? HERE : o->here - max2(o->seen_by, MISS_LEAST);
-        o->seen_by += SEEN_PACE * (seen - o->seen_by);
+        if (seen)
+            o->seen = ms;
     }
     find_others(s, d, n);
     weigh(s);
-    if (o == held(s) && o && o->here <= 0)
+    if (o == held(s) && o && out_of_sight(s, o, HIDDEN_MS))
         let_go(s);
     o = held(s);
     saw = o && (saw || o != was);          /* one that has just taken the lock was seen, too */
-    if (saw)
-        s->seen_k = k;
     if (o && !o->miss)
-        find_head(s, o, d, n);
+        find_head(s, o, d, n, 0);
     show(s);
     sweep(s);
     return saw;
@@ -646,7 +665,7 @@ static int look_at_bird(struct bird *s, struct bird_thing *o)
     return look_at(s, mid(o->b), min2(1, window(o, long_of(o), o->dark - 1) * (1 + WIDEN * imin(o->miss, 4))), o);
 }
 
-/* With a look of the finder: the bird until it is proven, and every other time the best of the others.  Without a bird the best candidate, or a search. */
+/* With a look of the finder: the bird until it is proven, and every other time the best of the others; beside a bird that is certain, one that may be a bird as well.  Without a bird the best candidate, or a search. */
 int bird_aim(struct bird *s)
 {
     struct bird_thing *o = held(s), *q = 0;
@@ -665,7 +684,7 @@ int bird_aim(struct bird *s)
             key = v;
         }
     }
-    if (o && !(q && seen && s->t & 1 && (!proven(o) || sum(s, q) >= GUEST)))
+    if (o && !(q && seen && s->t & 1 && (!o->certain || sum(s, q) >= GUEST)))
         return (s->every < 2 || !proven(o)) && look_at_bird(s, o);          /* a proven bird gets its look on the next picture */
     if (!q) {
         if (s->area == BIRD_WIDE)
@@ -733,6 +752,7 @@ static void gain(struct bird *s, struct bird_thing *q, const struct said *a)
         q->blur += BLUR_PACE * (a->blur - q->blur);
     q->rates++;
     q->rate += max2(.3, 1.0 / q->rates) * (one - q->rate);
+    q->certain |= q->rates >= SURE_LOOKS && q->rate >= SURELY;
     q->looks = clip(q->looks + LOOK_SHARE * one, q == held(s) ? -TOP : LOW[s->how], TOP);
 }
 
@@ -744,7 +764,7 @@ static void found(struct bird *s, struct bird_hit *d, int n, double least)
     for (int i = 0; i < n; i++)
         d[i].out = d[i].score < max2(s->first[d[i].cls], least) || (d[i].cls != 1 && ext(d[i].b) * LOOK_PX < 8);
     for (int i = 0; i < 2 * n; i++) {
-        const struct bird_hit *h = starter(d, n, i);
+        const struct bird_hit *h = starter(s, d, n, i);
         struct bird_thing *q;
         struct said a;
 
@@ -766,14 +786,13 @@ static int follow(struct bird *s, struct bird_thing *o, const struct said *a, co
 
     o->has_head = o->eye = 0;
     gain(s, o, a);
+    o->yes += score >= SURE_SCORE;
     if (score < LIVE) {
-        o->here -= SILENT;
-        if (o->here <= 0 || (!proven(o) && o->dark >= BLIND_LOOKS && sum(s, o) <= OFF))
+        if (out_of_sight(s, o, HIDDEN_MS) || (!proven(o) && o->dark >= BLIND_LOOKS && sum(s, o) <= OFF))
             let_go(s);
         return 0;
     }
-    o->here = min2(o->here + SPOKEN, HERE);
-    o->yes += score >= SURE_SCORE;
+    o->seen = s->ms;
     if (a->body >= LIVE)
         takes(o, *a->box, !cut_off(*a->box, s->look.win));
     else if (o->miss && !has(o->b, mid(*a->skull), 0)) {
@@ -782,14 +801,16 @@ static int follow(struct bird *s, struct bird_thing *o, const struct said *a, co
         o->b = shifted(o->b, x.x - y.x, x.y - y.y);
     }
     o->miss = 0;
-    find_head(s, o, d, n);
+    find_head(s, o, d, n, 1);
     return 1;
 }
 
-/* A look at a candidate; 1: it takes the lock.  Others on the body that the examiner just boxed are the same thing. */
+/* A look at a candidate; 1: it takes the lock, which nothing can that the look does not show.  Others on the body that the examiner just boxed are the same thing. */
 static int judge(struct bird *s, struct bird_thing *q, const struct said *a)
 {
     gain(s, q, a);
+    if (max2(a->body, a->head) < LIVE)
+        return 0;
     if (a->box && a->body >= LIVE) {
         struct bird_box b = *a->box;
         int n = 0;
@@ -815,11 +836,11 @@ static int judge(struct bird *s, struct bird_thing *q, const struct said *a)
     if (a->box)
         q->b = *a->box;
     lock(s, q);
-    q->yes = 1;
+    q->yes = max2(a->body, a->head) >= SURE_SCORE;
     return 1;
 }
 
-int bird_answer(struct bird *s, struct bird_hit *d, int n, int k)
+int bird_answer(struct bird *s, struct bird_hit *d, int n, unsigned int ms)
 {
     struct bird_look *l = &s->look;
     struct bird_thing *q = s->pool + l->target;
@@ -827,6 +848,7 @@ int bird_answer(struct bird *s, struct bird_hit *d, int n, int k)
     int saw = 0;
 
     l->kind = NO_LOOK;
+    s->ms = ms;
     for (int i = 0; i < n; i++)
         d[i].out = 0;
     if (kind == NO_LOOK)
@@ -844,8 +866,6 @@ int bird_answer(struct bird *s, struct bird_hit *d, int n, int k)
         } else
             q->dark++;
         saw = q == held(s) ? follow(s, q, &a, d, n) : judge(s, q, &a);
-        if (saw)
-            s->seen_k = k;
         q->live = 2;
         found(s, d, n, ASIDE);
         show(s);
@@ -913,6 +933,8 @@ int bird_trial(struct bird *s, int k, double fps)
 
 double bird_blur(const struct bird *s) { return s->obj >= 0 ? s->pool[s->obj].blur : 0; }
 
+int bird_in_sight(const struct bird *s) { return s->obj >= 0 && !out_of_sight(s, s->pool + s->obj, COVERED_MS); }
+
 int bird_proven(const struct bird *s) { return s->obj >= 0 && proven(s->pool + s->obj); }
 
 int bird_stays(const struct bird *s)
@@ -922,7 +944,7 @@ int bird_stays(const struct bird *s)
     if (!bird_proven(s))
         return 0;
     o = s->pool + s->obj;
-    return o->miss <= 1 && o->dark <= 1 && o->rate >= RATED && bird_in_area(s, o->b) && (s->area != BIRD_3D || has(o->b, s->point, .2));
+    return bird_in_sight(s) && o->rate >= SURELY && bird_in_area(s, o->b) && (s->area != BIRD_3D || has(o->b, s->point, .2));
 }
 
 /* ---- the start ---- */
@@ -932,7 +954,7 @@ static void anew(struct bird *s, int area, int every)
     clear(s, __builtin_offsetof(struct bird, keep));
     s->area = area;
     s->every = every;
-    s->obj = s->seen_k = -1;
+    s->obj = -1;
     s->tile = 1;
 }
 

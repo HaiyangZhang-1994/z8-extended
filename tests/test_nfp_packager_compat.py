@@ -201,41 +201,23 @@ class PackagerCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             mock_nfp = _create_mock_upstream_nfp(Path(td) / 'mock-nfp')
 
-            # full (lut-3d + bird-af) + --with-nfp fails fast with actionable message
-            r_conflict = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'full',
-                '--with-nfp', str(mock_nfp), '--dry-run',
-            )
-            self.assertNotEqual(r_conflict.returncode, 0)
-            self.assertIn('--disable bird-af', r_conflict.stderr)
-
-            # All 4 groups default (with --disable bird-af to keep 3D LUT + NFP)
+            # All 4 groups default with full profile (3D LUT + Bird AF + full NFP v0.5.2 all coexist!)
             r_all = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'full', '--disable', 'bird-af',
+                PACKAGER_PY, '--patch', '--profile', 'full',
                 '--with-nfp', str(mock_nfp), '--dry-run',
             )
             self.assertEqual(r_all.returncode, 0, r_all.stderr)
             d_all = json.loads(r_all.stdout)
             self.assertTrue(d_all['plan']['compat_nfp_enabled'])
-            self.assertFalse(d_all['plan']['bird_af_enabled'])
+            self.assertTrue(d_all['plan']['lut_3d_enabled'])
+            self.assertTrue(d_all['plan']['bird_af_enabled'])
             self.assertFalse(d_all['nfp']['subset_requested'])
             self.assertEqual(d_all['nfp']['groups_requested'], list(packager.NFP_CANONICAL_GROUPS))
             self.assertTrue(d_all['nfp']['about_nfp_omitted'])
 
-            # bird-only + --with-nfp folds bird-af into freed LUT banks
-            r_bird_nfp = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'bird-only',
-                '--with-nfp', str(mock_nfp), '--dry-run',
-            )
-            self.assertEqual(r_bird_nfp.returncode, 0, r_bird_nfp.stderr)
-            d_bird_nfp = json.loads(r_bird_nfp.stdout)
-            self.assertTrue(d_bird_nfp['plan']['compat_nfp_enabled'])
-            self.assertTrue(d_bird_nfp['plan']['bird_af_enabled'])
-            self.assertTrue(d_bird_nfp['plan']['bird_af_in_lut_banks'])
-
             # Partial subset clearly flagged with subset_note
             r_sub = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'core-no-lut',
+                PACKAGER_PY, '--patch', '--profile', 'full',
                 '--with-nfp', str(mock_nfp),
                 '--groups', 'video-recording,log-colour',
                 '--dry-run',
@@ -247,7 +229,7 @@ class PackagerCliTests(unittest.TestCase):
 
             # Invalid group rejected cleanly
             r_bad = self._run_py(
-                PACKAGER_PY, '--patch', '--profile', 'core-no-lut', '--with-nfp', str(mock_nfp),
+                PACKAGER_PY, '--patch', '--profile', 'full', '--with-nfp', str(mock_nfp),
                 '--groups', 'not-a-real-group', '--dry-run',
             )
             self.assertNotEqual(r_bad.returncode, 0)

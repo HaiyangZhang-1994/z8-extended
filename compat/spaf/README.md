@@ -45,9 +45,7 @@ python3 -B build.py \
   --version 04.71 --tag p3
 ```
 
-For a build with NFP `v0.5.2`, add `--with-nfp /path/to/NikonFirmwarePatch` together with
-either `--disable bird-af` (keeps 3D LUT + NFP) or `--profile core-no-lut` / `--disable lut-3d`
-(folds `bird-af` into the freed LUT banks alongside full NFP `v0.5.2`).
+For a full build with NFP `v0.5.2` (3D LUT + Bird AF + SPAF + NFP), add `--with-nfp /path/to/NikonFirmwarePatch` as usual.
 The adapter is applied after the normal build has produced its MAIN and before the
 final identity/build-id stamp, then the build id is recomputed. The output package
 remains a standard complete-profile package; `verify.py --check-package` and the

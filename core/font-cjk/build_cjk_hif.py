@@ -31,7 +31,7 @@ BASE = 0x40160000
 FONT_PTR_TABLE = 0x42DEC310
 FONT_SIZE_TABLE = 0x42DEC3D0
 
-MAX_BLOB_1 = 0x40951000 - 0x408C6000  # 569,344 B (556 KiB)
+MAX_BLOB_1 = 0x4093E000 - 0x408C6000  # 491,520 B (480 KiB; 0x4093E000..0x4094B000 reserved for bird_af)
 MAX_BLOB_2 = 0x40C00000 - 0x40B8A000  # 483,328 B (472 KiB)
 
 # Glyph record flags (matching Nikon stock CJK fonts)
@@ -882,7 +882,7 @@ def main():
     # Preserve the original glyph selection, including all optional characters.
     blob_ext1, runs1, ranges1 = compact(blob_ext1)
     blob_ext2, runs2, ranges2 = compact(blob_ext2)
-    limit1, limit2 = 0x4094B000 - 0x408C6000, 0x40BFB000 - 0x40B8A000
+    limit1, limit2 = 0x4093E000 - 0x408C6000, 0x40BFB000 - 0x40B8A000
     assert len(blob_ext1) <= limit1 and len(blob_ext2) <= limit2
     # Verify zero overlap between CJK_EXT_1 and CJK_EXT_2
     assert not (set(chosen1.keys()) & set(chosen2.keys()))

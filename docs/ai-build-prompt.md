@@ -121,10 +121,7 @@ Verify the combined catalog and ROM bank plan (zero byte/alias collisions across
 
 ```bash
 python3 -B compat/nfp/packager.py --list --with-nfp /tmp/NikonFirmwarePatch
-# Keep 3D LUT + full NFP (disables bird-af whose 2 standalone banks are used by NFP v0.5.2):
-python3 -B build.py --plan --profile full --disable bird-af --with-nfp /tmp/NikonFirmwarePatch
-# Or keep Bird AF + full NFP (folds bird-af into the freed LUT banks):
-python3 -B build.py --plan --profile core-no-lut --with-nfp /tmp/NikonFirmwarePatch
+python3 -B build.py --plan --profile full --with-nfp /tmp/NikonFirmwarePatch
 ```
 
 ---
@@ -158,23 +155,12 @@ python3 -B compat/nfp/packager.py --patch \
 
 #### Build Variant 2: Composed `z8-extended` + External Upstream NFP `v0.5.2`
 
-Upstream NFP `v0.5.2` occupies `bird-af`'s 2 standalone banks (`0x408C0000`, `0x40974000`). Choose either **3D LUT + full NFP** (`--profile full --disable bird-af`) or **Bird AF + full NFP** (`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`, which folds `bird-af` into the freed LUT banks):
-
 ```bash
-# Option 2a: 3D LUT + full NFP v0.5.2 (without bird-af)
+# Keeps full 3D LUT + Bird AF + AI AF + VIP Face Priority + full 4-group NFP v0.5.2 simultaneously:
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output /tmp/z8-out/Z_8_0471.bin \
-  --profile full --disable bird-af \
-  --with-nfp /tmp/NikonFirmwarePatch \
-  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
-  --version 04.71 --tag p3
-
-# Option 2b: Bird AF + full NFP v0.5.2 (without lut-3d; folds bird-af into freed LUT banks)
-python3 -B compat/nfp/packager.py --patch \
-  --stock /path/to/Z_8_0311.bin \
-  --output /tmp/z8-out/Z_8_0471.bin \
-  --profile core-no-lut \
+  --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
@@ -192,11 +178,10 @@ bash compat/nfp/macos/build_macos_app.sh
 open "out/macos/Z8 Extended Packager.app"
 
 # Or create a non-fork bridged copy of an existing upstream Z8 Patch Builder.app
-# (use --profile core-no-lut for Bird AF + NFP, or --profile full --disable bird-af for 3D LUT + NFP)
 bash compat/nfp/macos/build_macos_app.sh \
   --attach-nfp-app "/path/to/Z8 Patch Builder.app" \
   --upstream-nfp /tmp/NikonFirmwarePatch \
-  --profile core-no-lut \
+  --profile full \
   --out /tmp/z8ext-bridged-app
 ```
 

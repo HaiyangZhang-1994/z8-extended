@@ -37,8 +37,8 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x401FE264..0x401FE2A8` | 68 B | `modules/portrait-video` | `tkhd` rotation & policy gate |
 | `0x401FE300..0x401FEF00` | 3.0 KiB | `core` (`cardslot`) | Dual-card A/B active slot router |
 | `0x401FEF00..0x401FFF80` | 4.1 KiB | `core/font-cjk` | Stage 3 CJK font dispatch overlay |
-| `0x408C0000..0x408C6000` | 24.0 KiB | `modules/bird-af` *(optional)* | Rules, motion of the picture and focus for birds. Its memory comes from the heap once |
-| `0x408C6000..0x4094B000` | 532.0 KiB | `core/font-cjk` | `cjk_ext_1.hif` (trimmed 24.0 KiB tail padding) |
+| `0x408C6000..0x4093E000` | 480.0 KiB | `core/font-cjk` | `cjk_ext_1.hif` (100% GB2312 Level-1 `3,755/3,755` + zh-CN/TW UI + CJK punctuation) |
+| `0x4093E000..0x4094B000` | 52.0 KiB | `modules/bird-af` *(optional)* | Rules, motion of the picture, focus and hooks for birds (carved from NFP-protected `cjk_ext_1` tail; zero collision with NFP `v0.5.2` or 3D LUT; heap-backed runtime memory) |
 | `0x4094B000..0x40951000` | 24.0 KiB | `core` (`reserve_font_a`) | `Z8FaceVault` auto-migration, dual-gated gallery upsert, P0 enrollment planner |
 | `0x40952000..0x40953000` | 4.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `Q3_STASH` (`+0x2000`, RW-alias `0xA0FF52000`) |
 | `0x40955000..0x40957000` | 8.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R1 heif_base` (`sdr-heif` + `photo_shared`) |
@@ -47,7 +47,6 @@ In `C 4.71` (`04.71.p3`), **`+118.75 KiB`** of additional zero-collision ROM cap
 | `0x40968000..0x40969000` | 4.0 KiB | `compat/nfp` *(optional)* | NFP `v0.5.2` `framing-fixes` |
 | `0x40969000..0x4096F000` | 24.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R3/R4` `area_geom_pb` + `area_menu` + `area_sizes` |
 | `0x40971000..0x40974000` | 12.0 KiB | `compat/nfp` *(optional)* | Relocated NFP `v0.5.2` `R8 area_rawfx` (strictly `< ai_ext`) |
-| `0x40974000..0x40976000` | 8.0 KiB | `modules/bird-af` *(optional)* | Hooks of `bird-af` |
 | `0x40976000..0x4097F000` | 36.0 KiB | `modules/ai-af` (`ai_ext`) | SubjectPolicy v2, IPU snap, CVT1 resolvers, BODYNP NEON kernels (**hard ceiling `< 0x4097F000`** to avoid NFP `ap_state` alias `0x0A0FF7F000`) |
 | `0x40981000..0x40990000` | 60.0 KiB | `modules/lut-3d` *(optional)* | Bank 2: Photo Menu Row 47 (`Page 0x5D6`) — freed when `--disable lut-3d` |
 | `0x409B0000..0x409D8000` | 160.0 KiB | `modules/filmsim-hdf` | 3-Style HDF + Zf Film Grain + HDA1 Async + HIF10 10-bit XM6 + NEON scaler |

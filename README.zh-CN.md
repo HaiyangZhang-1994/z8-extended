@@ -140,15 +140,12 @@ python3 -B compat/nfp/packager.py --patch \
   --profile core-no-lut \
   --version 04.71 --tag p3
 
-# C. 组合 z8-extended C 4.71 + 外部原版 NikonFirmwarePatch v0.5.2（非 Fork）
-# 说明：NFP v0.5.2 占用 bird-af 的 4 个独立 ROM Bank；传入 --with-nfp 时，
-# 需二选一：加 --disable bird-af（保留 3D LUT + 完整 NFP），或改用 --profile core-no-lut / --profile bird-only
-# （自动将 bird-af 折入释放的 LUT Bank，与完整 NFP v0.5.2 共存）。
+# C. 组合 z8-extended C 4.71（full：同时保留 3D LUT + Bird AF 新打鸟 + AI 对焦 + VIP 人脸）+ 外部原版 NikonFirmwarePatch v0.5.2（非 Fork）
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
 python3 -B compat/nfp/packager.py --patch \
   --stock /path/to/Z_8_0311.bin \
   --output build/z8-extended-plus-nfp/Z_8_0471.bin \
-  --profile full --disable bird-af \
+  --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3

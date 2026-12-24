@@ -85,12 +85,11 @@ python3 -B compat/nfp/packager.py --patch \
   --version 04.71 --tag p3 \
   --dry-run
 
-# Compose z8-extended + external unmodified upstream NikonFirmwarePatch v0.5.2
-# (use --profile full --disable bird-af for 3D LUT + NFP, or --profile core-no-lut for Bird AF + NFP)
+# Full build composing z8-extended (3D LUT + Bird AF + AI AF + VIP Face) + external unmodified upstream NikonFirmwarePatch v0.5.2
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch
 python3 -B compat/nfp/packager.py --patch \
   /path/to/Z_8_0311.bin /tmp/Z_8_0471.bin \
-  --profile full --disable bird-af \
+  --profile full \
   --with-nfp /tmp/NikonFirmwarePatch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
@@ -108,11 +107,10 @@ python3 -B compat/nfp/packager.py --verify /tmp/Z_8_0471.bin
 If you already built or downloaded upstream `NikonFirmwarePatch`'s `Z8 Patch Builder.app`, you can create a **bridged copy** wired to `z8-extended` without modifying upstream git or the original `.app` bundle:
 
 ```bash
-# Use --profile core-no-lut (Bird AF + NFP) or --profile full --disable bird-af (3D LUT + NFP)
 bash compat/nfp/macos/build_macos_app.sh \
   --attach-nfp-app "/path/to/Z8 Patch Builder.app" \
   --upstream-nfp /path/to/NikonFirmwarePatch \
-  --profile core-no-lut \
+  --profile full \
   --out /tmp/z8ext-bridged-app
 ```
 

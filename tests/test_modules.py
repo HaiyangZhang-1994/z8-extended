@@ -21,12 +21,7 @@ class ModuleRegistryTests(unittest.TestCase):
 
         for prof in reg['profiles']:
             for with_nfp in (False, True):
-                if with_nfp and prof == 'full':
-                    with self.assertRaises(ValueError):
-                        build_plan(profile=prof, with_nfp=True)
-                    plan = build_plan(profile=prof, disable=['bird-af'], with_nfp=True)
-                else:
-                    plan = build_plan(profile=prof, with_nfp=with_nfp)
+                plan = build_plan(profile=prof, with_nfp=with_nfp)
                 missing = check_paths_for_plan(plan)
                 self.assertEqual(missing, [], f'Missing paths for {prof}/nfp={with_nfp}: {missing}')
 
@@ -80,15 +75,14 @@ class ModuleRegistryTests(unittest.TestCase):
                     s.lo < ghi and s.hi > glo,
                     f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})',
                 )
-        # Guard the two bird_af banks and removal of static bird_memory/bird_pictures ROM banks.
+        # Guard contiguous NFP-protected bird_af (0x4093E000..0x4094B000, 52 KiB) and removal of static bird_memory/bird_pictures ROM banks.
         self.assertNotIn('bird_memory', names)
         self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
-        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x408C0000, 0x408C6000))
-        self.assertEqual((by_name['bird_af_hooks'].lo, by_name['bird_af_hooks'].hi), (0x40974000, 0x40976000))
+        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x4093E000, 0x4094B000))
         self.assertEqual((by_name['ext_menu'].lo, by_name['ext_menu'].hi), (0x401B0000, 0x401E1000))
         self.assertEqual((by_name['auto_hd_aux'].lo, by_name['auto_hd_aux'].hi), (0x401E1000, 0x401E2000))
-        self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4094B000))
+        self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4093E000))
         self.assertEqual((by_name['cjk_ext_2'].lo, by_name['cjk_ext_2'].hi), (0x40B8A000, 0x40BFB000))
 
     def test_ai_af_and_face_priority_registered(self):
@@ -112,13 +106,13 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertEqual(check_paths_for_plan(p_diag), [])
 
     def test_bird_af_optional_default_on_and_nfp_clean(self):
-        banks = {'bird_af', 'bird_af_hooks'}
+        banks = {'bird_af'}
         for profile in ('full', 'core-no-lut', 'bird-only'):
             on, off = build_plan(profile=profile), build_plan(profile=profile, disable=['bird-af'])
             self.assertTrue(on['bird_af_enabled'])
             self.assertFalse(off['bird_af_enabled'])
             bird_banks = {b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in on['banks'] if b['owner'] == 'module:bird-af'}
-            self.assertEqual(bird_banks, {'bird_af': (0x408C0000, 0x408C6000), 'bird_af_hooks': (0x40974000, 0x40976000)})
+            self.assertEqual(bird_banks, {'bird_af': (0x4093E000, 0x4094B000)})
             self.assertFalse(banks & {b['name'] for b in off['banks']})
             self.assertEqual(check_paths_for_plan(on), [])
             self.assertEqual(check_paths_for_plan(off), [])
@@ -134,11 +128,9 @@ class ModuleRegistryTests(unittest.TestCase):
         plan = build_plan(profile='bird-only')
         plan_nfp = build_plan(profile='bird-only', with_nfp=True)
         self.assertTrue(plan['bird_af_enabled'])
-        self.assertFalse(plan['bird_af_in_lut_banks'])
         self.assertFalse(plan['lut_3d_enabled'])
         self.assertFalse(plan['usb_diag_enabled'])
         self.assertTrue(plan_nfp['bird_af_enabled'])
-        self.assertTrue(plan_nfp['bird_af_in_lut_banks'])
         self.assertIn('bird-af', plan['enabled_modules'])
         self.assertIn('lut-3d', plan['disabled_modules'])
         self.assertIn('usb-diag', plan['disabled_modules'])

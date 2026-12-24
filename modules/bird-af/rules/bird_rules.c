@@ -216,12 +216,12 @@ static void takes(struct bird_thing *o, struct bird_box b, int whole)
 
 /* ---- the lock ---- */
 
-/* A candidate takes the lock with enough evidence; from another bird when its looks say more in the mean, and from a proven one only after some: a twig rates high for one, and a small bird low for a while.  Not the sums: the held bird gets more looks than any other, so its sum would win over a better one. */
+/* A candidate in the area takes the lock with enough evidence; from another bird when its looks say more in the mean, and from a proven one only after some: a twig rates high for one, and a small bird low for a while.  Not the sums: the held bird gets more looks than any other, so its sum would win over a better one. */
 static int may_lock(struct bird *s, const struct bird_thing *q)
 {
     const struct bird_thing *o = held(s);
 
-    return sum(s, q) >= YES && (!o || (q->rates >= (proven(o) ? VIE_PROVEN : 1) && q->rate > o->rate + VIE_AHEAD));
+    return sum(s, q) >= YES && bird_in_area(s, q->b) && (!o || (q->rates >= (proven(o) ? VIE_PROVEN : 1) && q->rate > o->rate + VIE_AHEAD));
 }
 
 /* The held bird is one of the candidates again, with what speaks against it. */
@@ -693,12 +693,12 @@ int bird_between(struct bird *s)
 
 /* ---- the answer of the examiner ---- */
 
-struct said { double body, head; const struct bird_box *box, *skull; };          /* what a look says about one thing */
+struct said { double body, head, blur; const struct bird_box *box, *skull; };          /* what a look says about one thing */
 
 static struct said read_look(struct bird *s, const struct bird_hit *d, int n, const struct bird_thing *q, double steps)
 {
     const struct bird_hit *own = q == held(s) ? body_of(q, d, n, 0) : 0;
-    struct said a = { own ? own->score : 0, 0, own ? &own->b : 0, 0 };
+    struct said a = { own ? own->score : 0, 0, own ? own->blur : 0, own ? &own->b : 0, 0 };
     struct bird_box b = ahead(q, steps), in = b;
     double l = max2(ext(b), 1e-4);
     const int skull = q->cls == 1 && q != held(s);          /* a candidate that is a head alone */
@@ -710,6 +710,7 @@ static struct said read_look(struct bird *s, const struct bird_hit *d, int n, co
         if (body(d[i].cls) && (!a.box || d[i].score > a.body) && (skull ? has(x, mid(b), 0) : iou(x, b) > .2 || (dist(x, b) < .5 * max2(l, ext(x)) && .33 < r && r < 3))) {
             a.box = &d[i].b;
             a.body = d[i].score;
+            a.blur = d[i].blur;
         }
     }
     if (a.box && !skull)
@@ -728,6 +729,8 @@ static void gain(struct bird *s, struct bird_thing *q, const struct said *a)
     const double *w = s->examiner_says;
     const double one = max2(w[0] + w[1] * (a->body / 1000) + w[2] * (a->head / 1000) + w[3] * (max2(min2(a->body, a->head) - 750, 0) / 250), LEAST);
 
+    if (a->box && a->body >= LIVE)
+        q->blur += BLUR_PACE * (a->blur - q->blur);
     q->rates++;
     q->rate += max2(.3, 1.0 / q->rates) * (one - q->rate);
     q->looks = clip(q->looks + LOOK_SHARE * one, q == held(s) ? -TOP : LOW[s->how], TOP);
@@ -745,7 +748,7 @@ static void found(struct bird *s, struct bird_hit *d, int n, double least)
         struct bird_thing *q;
         struct said a;
 
-        if (!h || (o && near_bird(o, h, FITS)) || first_same(s, h->b))
+        if (!h || !bird_in_area(s, h->b) || (o && near_bird(o, h, FITS)) || first_same(s, h->b))
             continue;
         q = new_thing(s, h, PLAIN, s->look.win.width);
         if (!q)
@@ -856,7 +859,7 @@ int bird_answer(struct bird *s, struct bird_hit *d, int n, int k)
 
 static int worth_a_try(struct bird *s, const struct bird_thing *q)
 {
-    return s->t - imax(q->at_t, q->mark) <= 3 && q->hits + (q->looks > 0) >= TRY_LOOKS && sum(s, q) >= TRY_LEAST;
+    return bird_in_area(s, q->b) && s->t - imax(q->at_t, q->mark) <= 3 && q->hits + (q->looks > 0) >= TRY_LOOKS && sum(s, q) >= TRY_LEAST;
 }
 
 /* While nothing is held the focus tries the candidates: a blurred bird cannot prove itself, so the picture has to become sharp there first. */
@@ -907,6 +910,8 @@ int bird_trial(struct bird *s, int k, double fps)
     s->out[5] = q->score;
     return 1;
 }
+
+double bird_blur(const struct bird *s) { return s->obj >= 0 ? s->pool[s->obj].blur : 0; }
 
 int bird_proven(const struct bird *s) { return s->obj >= 0 && proven(s->pool + s->obj); }
 

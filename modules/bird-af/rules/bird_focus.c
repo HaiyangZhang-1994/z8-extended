@@ -240,8 +240,21 @@ static void begin(struct bird_focus *f, double d, double noise)
     f->off = 0;
 }
 
-/* A reading far from the forecast is another layer.  It counts once it has lasted, sooner towards the camera than away from it: what lies behind a bird shows through whenever the box slips.  1: it counts. */
-static int jumped(struct bird_focus *f, double ms, double d, double noise)
+/*
+ * How the photographer wants the bird followed.  wait: ms that something
+ * nearer or farther has to last before it counts, once the bird is known;
+ * 0: it is not yet.  back: something nearer has taken the lens, and the way
+ * back to the bird is open.  steady: it flies steadily.
+ */
+void bird_follow_as(struct bird_focus *f, int wait, int back, int steady)
+{
+    f->wait = wait;
+    f->back = back;
+    f->swing = steady ? STEADY : SWING;
+}
+
+/* A reading far from the forecast is another layer.  It counts once it has lasted; before the bird is known sooner towards the camera than away from it: what lies behind a bird shows through whenever the box slips.  Beyond `most` it does not count, but may last.  1: it counts. */
+static int jumped(struct bird_focus *f, double ms, double d, double noise, double most)
 {
     if (f->doubts && mag(d - f->other) <= max2(AGREE, 3 * noise)) {
         f->other += (d - f->other) / imin(++f->doubts, 4);
@@ -252,14 +265,15 @@ static int jumped(struct bird_focus *f, double ms, double d, double noise)
         f->doubts = 1;
         f->against = 0;
     }
-    return f->doubts > 2 && ms - f->since >= (f->other < f->x ? SOON : LATE);
+    return f->doubts > 2 && f->other <= most && ms - f->since >= (f->back && f->other > f->x ? SOON : f->wait ? f->wait : f->other < f->x ? SOON : LATE);
 }
 
-/* Place and speed of the bird.  sent: where the last order leads the lens by now, um x 256.  out: place for the lens, its speed per ms, both um x 256. */
-void bird_follow(struct bird_focus *f, double ms, double sent, int dist, double *out)
+/* Place and speed of the bird.  sent: where the last order leads the lens by now; most: the farthest place that the bird can have reached; both um x 256.  out: place for the lens, its speed per ms, both um x 256. */
+void bird_follow(struct bird_focus *f, double ms, double sent, int dist, double most, double *out)
 {
-    const double noise = f->spread, n = noise * noise, h = max2((ms - f->t) / 1000, 0), a = SWING * SWING, d = dist / 256.;
+    const double noise = f->spread, n = noise * noise, h = max2((ms - f->t) / 1000, 0), a = f->swing * f->swing, d = dist / 256., beyond = most / 256 + max2(AGREE, 3 * noise);
     const int ok = dist != BIRD_INVALID;
+    double gate;
 
     f->t = ms;
     out[0] = ok ? dist : sent;
@@ -275,7 +289,10 @@ void bird_follow(struct bird_focus *f, double ms, double sent, int dist, double 
     f->xx += 2 * h * f->xv + h * h * f->vv + h * h * h / 3 * a;
     f->xv += h * f->vv + h * h / 2 * a;
     f->vv += h * a;
-    if (ok && mag(d - f->x) <= max2(GATE * root(f->xx + n), GATE_LEAST)) {
+    gate = GATE * root(f->xx + n);
+    if (!f->doubts)
+        f->gate = gate;          /* it grows with every reading that does not count, and would let the other layer in before its time */
+    if (ok && d <= beyond && mag(d - f->x) <= max2(f->wait ? TIGHT * min2(f->gate, gate) : gate, GATE_LEAST)) {
         const double e = d - f->x, s = f->xx + n, x = f->xx / s, v = f->xv / s;
 
         f->x += x * e;
@@ -285,7 +302,7 @@ void bird_follow(struct bird_focus *f, double ms, double sent, int dist, double 
         f->xx -= x * f->xx;
         f->doubts = 0;
         f->off += OFF_PACE * (e - f->off);
-    } else if (ok && jumped(f, ms, d, noise))
+    } else if (ok && jumped(f, ms, d, noise, beyond))
         begin(f, f->other, noise);
     else
         f->v *= BRAKE;          /* nothing to go by */
@@ -299,8 +316,18 @@ void bird_follow(struct bird_focus *f, double ms, double sent, int dist, double 
 
 int bird_agrees(const struct bird_focus *f, double ms) { return f->started && !f->doubts && ms - f->read <= AGREES_MS && mag(f->off) <= AGREES; }
 
+int bird_in_focus(const struct bird_focus *f, double ms, double way, int was)
+{
+    if (!f->started)
+        return 0;
+    if (!f->doubts && ms - f->read <= AGREES_MS && mag(way) <= FOCUSED && mag(f->off) <= FOCUSED)
+        return 1;
+    return was && f->doubts < 3 && ms - f->read <= FOCUSED_MS && mag(way) <= FOCUSED_MOST && mag(f->off) <= 2 * FOCUSED;
+}
+
 void bird_focus_start(struct bird_focus *f)
 {
     clear(f, sizeof *f);
     f->noise = f->spread = NOISE_FIRST;
+    f->swing = SWING;
 }

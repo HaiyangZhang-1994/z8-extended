@@ -114,25 +114,25 @@ static void test_focus_duplicate_timestamps_and_read(void)
     assert(bird_agrees(&f, 1000.0) == 0);
 
     /* 1. The first reading is the order */
-    bird_follow(&f, 1000.0, 0.0, 0, out);
+    bird_follow(&f, 1000.0, 0.0, 0, 1e12, out);
     check_filter(&f, out);
     assert(out[0] == 0.0 && out[1] == 0.0);
 
     /* 2. Multiple large-jump readings at identical timestamp ms = 1033.0 */
     for (int i = 0; i < 6; i++) {
-        bird_follow(&f, 1033.0, out[0], (5000 + i * 1000) * 256, out);
+        bird_follow(&f, 1033.0, out[0], (5000 + i * 1000) * 256, 1e12, out);
         check_filter(&f, out);
     }
     assert(bird_agrees(&f, 1033.0) == 0);
 
     /* 3. Backward timestamp (ms < f.t) must not produce negative variance or NaN */
-    bird_follow(&f, 1020.0, out[0], 5500 * 256, out);
+    bird_follow(&f, 1020.0, out[0], 5500 * 256, 1e12, out);
     check_filter(&f, out);
 
     /* 4. A bird that flies away steadily is followed at its speed (3 m/s on the image side), and the readings agree */
     bird_follow_start(&f);
     for (int i = 0; i <= 30; i++) {
-        bird_follow(&f, 2000.0 + i * 33.0, out[0] + out[1] * 33.0, (1000 + i * 99) * 256, out);
+        bird_follow(&f, 2000.0 + i * 33.0, out[0] + out[1] * 33.0, (1000 + i * 99) * 256, 1e12, out);
         check_filter(&f, out);
     }
     assert(fabs(out[0] / 256.0 - (1000 + 30 * 99)) < 40.0);
@@ -141,7 +141,7 @@ static void test_focus_duplicate_timestamps_and_read(void)
     assert(bird_agrees(&f, 4000.0) == 0);          /* too old */
 
     /* A gap in the readings keeps the order going */
-    bird_follow(&f, 3023.0, out[0] + out[1] * 33.0, BIRD_INVALID, out);
+    bird_follow(&f, 3023.0, out[0] + out[1] * 33.0, BIRD_INVALID, 1e12, out);
     check_filter(&f, out);
 
     /* 5. Exercise bird_read() with synthetic 29x17 phase cells + degenerate box */
@@ -172,7 +172,7 @@ static void test_focus_duplicate_timestamps_and_read(void)
         d[i] = BIRD_INVALID;
     bird_focus_start(&f);
     assert(bird_read(&f, 1, &body, &aim, d, rank, 1234) == 1234);
-    bird_follow(&f, 1000.0, 0.0, 1234, out);
+    bird_follow(&f, 1000.0, 0.0, 1234, 1e12, out);
     assert(bird_read(&f, 1, &body, &aim, d, rank, 1234) == BIRD_INVALID);
 
     printf("PASS: test_focus_duplicate_timestamps_and_read\n");

@@ -120,7 +120,7 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 | Recognition, `0x4103C954` | `bird_hooks.c` | sets the window of the finder's next look |
 | Worker on CPU 1 | `bird_task.c` | runs the rules: a turn for every picture of a live view of 60 a second, about 45 a second at 120, with a look of the finder 13 times a second |
 | Task on CPU 2 | `bird_task.c` | runs the examiner beside it, 20 to 25 looks a second. Without room for its stack (one block of the heap for all of `bird-af`) the worker does its work, one after the other |
-| Focus, `0x40E11440` | `bird_hooks.c` | reads the distance from the phase cells layer by layer and orders the lens in its own steps, inside its range; without any distance the stock focus goes on |
+| Focus, `0x40E11440` | `bird_hooks.c` | reads the distance from the phase cells layer by layer, orders the lens in its own steps, inside its range and the limiter, and says whether the bird is in focus; without any distance the stock focus goes on |
 | Display, `0x410EDCDC` (Hook B1) | `bird_packet.c` | puts the AF frame on the bird |
 
 **Lock.** One sum of log-odds says how likely a thing is the bird: the best hit of the finder and every look of the examiner. A candidate takes the lock when the sum is high enough, and takes it from another bird when its looks say more in the mean, not in the sum: the held bird gets more looks than any other. A candidate that has had no look yet is looked at first. Whether the held bird is still there is a second sum: every hit of the finder fills it, a miss and a silent look take from it, a miss as much as the finder has seen of this bird so far. At nothing the bird is let go, after about four looks without a sign of it, with or without the examiner.
@@ -129,7 +129,18 @@ When built with `--profile core-no-lut` or `--disable lut-3d`:
 
 **Head.** The networks often show two heads on a bird with open wings, the true one and the tip of a wing or the tail. `find_head()` in `rules/bird_rules.c` keeps one place of the head on the bird, in lengths from its middle. A head within 0.22 lengths of it, or of where the picture has carried the last head, speaks for the place and moves it; one elsewhere speaks against it and takes over once nothing is left. So a wing that looks like a head for one look changes nothing, and a bird that turns round has its head back after two sure looks. A head below 750 of 1000 hardly counts, unless nothing else on the bird looks like one. While two heads contradict each other the frame is on the body.
 
-**Focus.** `bird_focus.c` pools the phase cells of the last three pictures, takes the layer that is frequent on the bird and rare around it, and follows place and speed of it with one filter. The filter takes the scatter of a whole reading to be 1.7 times that of a cell: the cells of a picture err together. A reading far from the forecast is another layer and has to last, 30 ms if it is nearer and 300 ms if it is farther, for what lies behind a bird shows through whenever the box slips. The lens stays where it is within 30 um. The camera is told that it is in focus only while a network sees the bird, the last reading is at most 100 ms old, the lens is where it was sent and the readings of late agree with that place.
+**Focus.** `bird_focus.c` pools the phase cells of the last three pictures, takes the layer that is frequent on the bird and rare around it, and follows place and speed of it with one filter. The filter takes the scatter of a whole reading to be 1.7 times that of a cell: the cells of a picture err together. A reading far from the forecast is another layer and has to last: 30 ms if it is nearer and 300 ms if it is farther, for what lies behind a bird shows through whenever the box slips. Once the bird has been in focus for 200 ms, custom setting a3 says how long. The lens stays where it is within 30 um.
+
+**The settings of the camera** steer the focus on birds as they do the stock one; the module has none of its own.
+
+| Setting | What it does while the module leads |
+| :--- | :--- |
+| a3, blocked shot response 1 to 5 | Something nearer or farther than the bird has to last 200, 300, 500, 700 or 1000 ms before the focus goes there, the times of the stock table. When something nearer has taken the lens, the way back to where the bird was is open at once, for 3 s |
+| a3, subject motion | Steady: the filter expects half the change of speed (`STEADY`), so the lens runs smoother. Erratic: the full change (`SWING`) |
+| Limiter, in the menu or on the lens | The lens is sent no farther than its ends. A bird beyond them is not in focus |
+| a1, a2, release or focus first | The stock firmware releases as always, but by the answer of the module |
+
+**In focus** is the answer of the module and not of the stock firmware, which asks only whether the lens stands where the reading is. The green frame, the dot in the finder and the release go by it. Yes: a bird is held, its last reading is at most 100 ms old, none is in doubt, and lens and readings lie within 50 um of the place of the bird. It stays yes until the lens is 110 um off, the readings 100 um, three readings in a row lie elsewhere or none has come for 500 ms. No: while something nearer has the lens, while the focus tries a candidate, and while it waits for a bird that was just lost. Without a bird the answer is that of the stock firmware.
 
 The tasks tell each other what they know through small records with a count before and after (`bird_link.h`); nobody waits and nobody locks. The worker asks the examiner for a look and takes the answer in a later turn. `rules/` is plain C without a call to the firmware.
 

@@ -24,7 +24,7 @@
 #define BIRD_TURN 16                    /* ms from turn to turn at least: one for every picture of a live view of 60 a second */
 #endif
 enum { TURN = BIRD_TURN, LOOK = 58, WAIT = 2, REST = 100, RETRY = 2000 };          /* ms; LOOK: from one look of the finder to the next, which come 30 times a second */
-enum { AREA_WIDE_S = 3, AREA_WIDE_L = 4, AREA_3D = 5, AREA_AUTO = 6, AREA_TRACKING = 11 };          /* AF areas of the firmware */
+enum { AREA_WIDE_S = 3, AREA_WIDE_L = 4, AREA_3D = 5, AREA_AUTO = 6, AREA_TRACKING = 11, AREA_C1 = 12, AREA_C2 = 13 };          /* AF areas of the firmware */
 
 extern int z8_fp_bird_snapshot_l0(uint32_t *seq, uint32_t *w, uint32_t *h, uint32_t *cv_fid, int32_t *cv_w, int32_t *cv_h);
 extern int z8_fp_bird_copy_strip_nv12_hd(uint32_t seq, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t dst_w, uint32_t dst_h, int32_t strip_y, int32_t strip_h, uint8_t *out_y, uint8_t *out_uv, uint32_t *hold_us);
@@ -506,6 +506,24 @@ static int answer(struct bird_exam *e, struct bird_hit *hit)
     return n;
 }
 
+/* How far out of focus the examiner sees what lies in a box, px of its look: the disk of the lens in lengths of the bird, the mean of the coarse cells on it.  0: the network does not say. */
+static double blur_of(const struct bird_net *net, uintptr_t mem, const struct found *b)
+{
+    const struct bird_net_out *o = &net->coarse;
+    const unsigned at = net->way + 3u;
+    const int16_t *q = (const int16_t *)(mem + o->at) + at * o->plane;
+    const double sx = (double)o->w / net->w, sy = (double)o->h / net->h;
+    const int x0 = iclip((int)((b->x - b->w / 2) * sx), 0, o->w - 1), x1 = iclip((int)((b->x + b->w / 2) * sx), x0, o->w - 1), y0 = iclip((int)((b->y - b->h / 2) * sy), 0, o->h - 1), y1 = iclip((int)((b->y + b->h / 2) * sy), y0, o->h - 1);
+    double v = 0;
+
+    if (at >= o->channels)
+        return 0;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+            v += q[y * (int)o->row + x];
+    return v * o->scale / ((x1 - x0 + 1) * (y1 - y0 + 1));
+}
+
 /* The network looks.  Below 0: no answer. */
 static int examine(const struct bird_net *net, const struct bird_exam *e, struct bird_hit *hit)
 {
@@ -528,6 +546,7 @@ static int examine(const struct bird_net *net, const struct bird_exam *e, struct
         if (too_small(f[i].cls, max2(f[i].w, f[i].h)))
             continue;
         hit[kept] = hit_of(f[i].cls, f[i].score, (x + f[i].x / net->w * w) / 384, (y + f[i].y / net->h * h) / 256, f[i].w / net->w * w / 384, f[i].h / net->h * h / 256);
+        hit[kept].blur = blur_of(net, mem, f + i);
         kept++;
     }
     return kept;
@@ -628,6 +647,25 @@ static void give_back(void)
         z8_c2_hd_restore_slot29(st);
 }
 
+/* ---- the AF area ---- */
+
+static int custom(int area) { return area == AREA_C1 || area == AREA_C2; }
+static int wide(int area) { return area == AREA_WIDE_S || area == AREA_WIDE_L || custom(area); }
+
+/* Birds are ours in this area.  A custom one without a size is none. */
+static int ours_in(const struct bird_asked *a)
+{
+    return a->area == AREA_AUTO || a->area == AREA_3D || a->area == AREA_TRACKING || (wide(a->area) && (!custom(a->area) || (a->w > 0 && a->h > 0)));
+}
+
+/* The size of a wide area in phase cells; the photographer sets that of C1 and C2. */
+static struct bird_point cells_of(const struct bird_asked *a)
+{
+    if (custom(a->area))
+        return (struct bird_point){ a->w * 21.5 / 256, a->h * 21.5 / 288 };
+    return a->area == AREA_WIDE_S ? (struct bird_point){ 3, 3 } : a->area == AREA_WIDE_L ? (struct bird_point){ 9, 5 } : (struct bird_point){ 0, 0 };
+}
+
 /* ---- a turn ---- */
 
 static struct bird_box box_of(const struct bird_shown *p)
@@ -712,10 +750,11 @@ static void tell(struct bird_memory *m, int k, const struct view *v)
         q.kind = BIRD_HELD;
         q.id = q.shown = s->main;
         q.sighted = q.beat - t->seen < LOOK;
+        q.blur = (int32_t)(1000 * bird_blur(s));
         q.body = box_of(p + BIRD_BODY);
         q.aim = box_of(p + (p[t->side].on ? t->side : p[BIRD_HEAD].on ? BIRD_HEAD : BIRD_BODY));
         remember(&q, &t->path);
-    } else if (!s->main && s->held && t->area == AREA_AUTO && !(lens->run == t->run && lens->rest) && bird_trial(s, (int)q.beat, 1000)) {          /* not while the focus waits for a bird that was just lost */
+    } else if (!s->main && s->held && (t->area == AREA_AUTO || wide((int)t->area)) && !(lens->run == t->run && lens->rest) && bird_trial(s, (int)q.beat, 1000)) {          /* not while the focus waits for a bird that was just lost */
         q.kind = BIRD_TRIED;
         q.id = (int)s->out[0];
         q.body = q.aim = (struct bird_box){ s->out[1], s->out[2], s->out[3], s->out[4] };
@@ -778,7 +817,7 @@ static void start(struct bird_memory *m, uint32_t area)
     bird_pics(m)->part.on = 0;
     t->path.of = t->path.n = t->shown_of = 0;
     t->side = BIRD_EYE_R;
-    bird_start(&m->rules, &t->net, area == AREA_AUTO ? BIRD_AUTO : area == AREA_WIDE_S || area == AREA_WIDE_L ? BIRD_WIDE : BIRD_3D, 2);
+    bird_start(&m->rules, &t->net, area == AREA_AUTO ? BIRD_AUTO : wide((int)area) ? BIRD_WIDE : BIRD_3D, 2);
 }
 
 /* The hits of the finder as the rules want them. */
@@ -924,7 +963,7 @@ uint32_t z8_bird_af_turn(void)
         t->area = 0;
     }
     (void)bird_get(&a, &m->asked, sizeof a);
-    here = a.area == AREA_AUTO || a.area == AREA_3D || a.area == AREA_TRACKING || a.area == AREA_WIDE_S || a.area == AREA_WIDE_L;
+    here = ours_in(&a);
     if (!here || a.area != (int)t->area) {
         if (here)
             start(m, (uint32_t)a.area);
@@ -937,7 +976,7 @@ uint32_t z8_bird_af_turn(void)
         ask_finder(m);
     }
     m->rules.point = a.area == AREA_AUTO ? (struct bird_point){ .5, .5 } : (struct bird_point){ (a.x + .25) / 383, (a.y + .25) / 255 };
-    m->rules.cells = a.area == AREA_WIDE_S ? (struct bird_point){ 3, 3 } : a.area == AREA_WIDE_L ? (struct bird_point){ 9, 5 } : (struct bird_point){ 0, 0 };
+    m->rules.cells = cells_of(&a);
     m->target.beat = now;
 
     look = now - t->looked >= LOOK && bird_get(&l, &m->looks, sizeof l) && l.number != t->number;
@@ -962,6 +1001,7 @@ typedef uint64_t (*lens_stock_call)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, 
 static inline int32_t lens_word(uintptr_t at) { return *(const volatile int32_t *)at; }
 static inline int64_t lens_wide(uintptr_t at) { return *(const volatile int64_t *)at; }
 static inline int lens_half(uintptr_t at) { return *(const volatile int16_t *)at; }
+static inline int lens_byte(uintptr_t at) { return *(const volatile uint8_t *)at; }
 static inline int lens_in_dram(uintptr_t at) { return (at >= 0xA00000000u && at < 0xA80000000u) || (at >= 0xE00000000u && at < 0xE80000000u); }
 
 /* The stock routine 0x40E0F660 takes an order when the byte at 0xB00 is set.  It chooses its formula by the speed at 0xB04, and leads a slow order by one more picture with the finer speed at 0xB08; ours is for now already. */
@@ -971,6 +1011,12 @@ enum { LENS_STATES = 0x19F0, LENS_ORDER = 0xB00, LENS_SPEED = 0xB04, LENS_DRIFT 
 #define LENS_BLIND 500                  /* ms without a distance after which the stock firmware goes on */
 #define LENS_ZOOMED 50                  /* the focal length has changed by a part of so many: what was measured before says nothing any more */
 #define LENS_FORGIVE 3000               /* ms that the focus waits where it was when the bird is lost, and no longer than it was right */
+#define LENS_FLIES 30                   /* m/s, or mm per ms: no bird flies away faster */
+#define LENS_ANYWHERE 1e12
+#define LENS_KNOWN 200                  /* ms in focus after which the bird is known */
+#define LENS_AWAY (200 * 256)           /* nearer than the bird by so much: the lens has left it */
+#define LENS_BEYOND (30 * 256)          /* beyond an end of the way of the lens by more than the readings scatter */
+#define LENS_BLURRED 100                /* 1/1000 of its length: true of 1 % of the birds in focus, of half of those with a disk of .15 to .25 and of 78 % of those with more */
 
 /* The box as it lies on the 29 x 17 cells of the full sensor: the rules know those, and a smaller part of the sensor has its own. */
 static struct bird_box lens_on_cells(struct bird_box b)
@@ -983,6 +1029,10 @@ static struct bird_box lens_on_cells(struct bird_box b)
         return b;
     return (struct bird_box){ .5 + (b.x0 - x) / w * W, .5 + (b.y0 - y) / h * H, .5 + (b.x1 - x) / w * W, .5 + (b.y1 - y) / h * H };
 }
+
+/* What the photographer has set.  Custom setting a3: how long the focus waits when something comes between, 1 quick to 5 delayed, and whether the subject moves erratically.  The limiter: that of the menu and the switch on the lens. */
+enum { LENS_SET = 0x1188, SET_LIMITED = 0x2C, SET_WAIT = 0x48, SET_ERRATIC = 0x4C, SET_LIMITER = 0x128, SET_NEAR = 0x12C, SET_FAR = 0x130, SET_HAS_NEAR = 0x134, SET_HAS_FAR = 0x135, LENS_SWITCH = 0x48, LENS_SWITCHED = 0xC0, LENS_FAR = 0xC4, LENS_NEAR = 0xC8 };
+static const short WAITS[5] = { 200, 300, 500, 700, 1000 };          /* ms, as the stock firmware has them */
 
 /* The camera state that the order is made from. */
 enum { LENS_FOCAL = 0x58, LENS_LOWEST = 0x70, LENS_HIGHEST = 0x78, LENS_FACTORS = 0x19C, LENS_ONE_TO_ONE = 256000, LENS_LEAST = 1000, LENS_TRIM = 0x11F8 };
@@ -1005,6 +1055,49 @@ static int32_t lens_shift(uintptr_t camera, uintptr_t me)
     uintptr_t table = (uintptr_t)LENS_STOCK(0x40DB2A1C)(0, 0, 0, 0, 0, 0, 0, 0);
 
     return (lens_in_dram(table) ? lens_half(table + 0x20) * lens_word(me + 0x10) / 256 : 0) + lens_word(camera + LENS_TRIM);
+}
+
+/*
+ * The farthest place that a bird at `x` can have reached after `ms`, um x 256
+ * on the scale of the rules.  How far away it is follows from the way of the
+ * lens to its far end and the focal length: z = f * f / distance.  That end
+ * lies a little beyond the infinite, so the bird counts as nearer than it is
+ * and may go farther than it could.
+ */
+static double lens_reach(uintptr_t camera, const struct bird_lens_place *p, double x, int32_t ms)
+{
+    const int32_t low = lens_word(camera + LENS_LOWEST);
+    const double f = lens_word(camera + LENS_FOCAL) / 100., end = p->um + lens_um_of(camera, p->steps - low), z = (end - x) / 256000;          /* mm */
+
+    if (low >= lens_word(camera + LENS_HIGHEST) || f <= 0 || z <= 0)
+        return LENS_ANYWHERE;
+    return end - 256000 * z / (1 + z * LENS_FLIES * ms / (f * f));
+}
+
+/* The ends of the way of the lens, steps, with what the limiter leaves of it: as 0x40E0F0D8 cuts the order. */
+static void lens_ends(uintptr_t camera, int32_t *low, int32_t *high)
+{
+    const uintptr_t set = camera + LENS_SET;
+    const int menu = lens_byte(set + SET_LIMITER);
+    int32_t far = BIRD_INVALID, near = BIRD_INVALID;          /* no such end */
+
+    *low = lens_word(camera + LENS_LOWEST);
+    *high = lens_word(camera + LENS_HIGHEST);
+    if (lens_word(set + SET_LIMITED) != 1 || (!menu && !lens_half(camera + LENS_SWITCH)))
+        return;
+    if (lens_word(camera + LENS_SWITCHED) == 1) {
+        far = lens_word(camera + LENS_FAR);
+        near = lens_word(camera + LENS_NEAR);
+    } else if (menu) {
+        if (lens_byte(set + SET_HAS_FAR))
+            far = lens_word(set + SET_FAR);
+        if (lens_byte(set + SET_HAS_NEAR))
+            near = lens_word(set + SET_NEAR);
+    }
+    if (far != BIRD_INVALID)
+        *low = imax(*low, far);
+    if (near != BIRD_INVALID)
+        *high = imin(*high, near);
 }
 
 /* How far the bird has gone since `ms`. */
@@ -1038,26 +1131,26 @@ static int lens_distance(struct bird_memory *m, struct bird_lens_state *s, const
     return bird_read(&m->focus, t->kind == BIRD_TRIED ? -t->id : t->id, &body, &aim, cell, rank, t->kind == BIRD_TRIED ? BIRD_INVALID : v);
 }
 
-void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
+int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
 {
     if (!m)
-        return;
+        return -1;
     struct bird_lens_state *s = &m->lens;
     struct bird_target *t = &s->target;
     struct bird_focus *q = &m->focus;
     struct bird_lens_place *p = &m->place;
     uintptr_t at = LENS_STATE_AT + (lens_word(in + 0x18) & 0xFF) * (uintptr_t)LENS_STATES, camera = (uintptr_t)lens_wide(in);
-    int32_t now = lens_word(me + 0x24), steps = lens_word(me + 0x20), v = lens_word(me + 0x18), lens, zero, d, tried, sharp, anew, goal, low, high;
-    double to[2], forecast, speed, way;
+    int32_t now = lens_word(me + 0x24), steps = lens_word(me + 0x20), v = lens_word(me + 0x18), lens, zero, d, tried, sharp, anew, goal, low, high, held, same, known;
+    double to[2], forecast, speed, way, bird, most = LENS_ANYWHERE;
 
     bird_get(t, &m->target, sizeof *t);          /* else that of the last reading */
     if (!t->area || !lens_in_dram(camera) || lens_word(camera + LENS_FACTORS + 8) < LENS_LEAST)
-        return;
+        return -1;
     anew = s->run != t->run || (uint32_t)(now - s->t) > LENS_NEW_PRESS || mag(lens_word(camera + LENS_FOCAL) - p->focal) * LENS_ZOOMED > p->focal;          /* AF-ON has just been pressed, or the lens zooms */
     if (anew) {
         p->focal = lens_word(camera + LENS_FOCAL);
         p->um = -lens_um_of(camera, steps);
-        p->ours = p->blind = 0;
+        p->ours = p->blind = p->left = p->focused = 0;
     } else
         p->um -= lens_um_of(camera, steps - p->steps);
     p->steps = steps;
@@ -1080,23 +1173,44 @@ void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     if (s->fresh)
         bird_follow_start(q);
     d = lens_distance(m, s, t, v, zero, (uint32_t)now);
+    held = t->kind == BIRD_HELD;
+    same = t->id == s->of;
+    if (held && !same) {
+        s->of = t->id;
+        s->since = now;
+        p->left = 0;
+    }
+    if (held && t->blur < LENS_BLURRED && !s->lost && now - s->had < imin(LENS_FORGIVE, imin(s->good, s->had - s->since)))          /* this bird was in focus a moment ago: what lies farther than it can fly is the ground behind it.  For as long as it had been in focus, and not when it looks blurred there, for that may have been something else */
+        most = lens_reach(camera, p, q->x * 256, now - s->had);
+    if (p->left && now - p->left >= LENS_FORGIVE)
+        p->left = 0;
+    if (p->left)          /* back to where it was */
+        most = max2(most, lens_reach(camera, p, p->from, now - p->left));
+    known = held && !s->lost && now - s->had < LENS_FORGIVE && s->good > LENS_KNOWN;
+    bird_follow_as(q, known ? WAITS[iclip(lens_byte(camera + LENS_SET + SET_WAIT), 0, 4)] : 0, p->left != 0, !lens_byte(camera + LENS_SET + SET_ERRATIC));
+    bird = (q->x + q->v * (now - q->t) / 1000) * 256;
     if (s->fresh && d == BIRD_INVALID) {
         s->z = forecast;
         s->v *= .9;
     } else {
         s->fresh = 0;
-        bird_follow(q, now, forecast, d, to);          /* against the last order, not the lens: that is still on its way there, and to stop it where it was measured would turn it back */
+        bird_follow(q, now, forecast, d, most, to);          /* against the last order, not the lens: that is still on its way there, and to stop it where it was measured would turn it back */
         s->z = to[0];
         s->v = to[1];
+        if (known && !p->left && q->x * 256 < bird - LENS_AWAY) {          /* no bird comes nearer from one reading to the next */
+            p->from = bird;
+            p->left = now | 1;
+        } else if (q->x * 256 >= p->from - LENS_AWAY)
+            p->left = 0;
     }
-    sharp = t->kind == BIRD_HELD && t->sighted && mag(s->z - lens) <= LENS_IN_FOCUS / 2 && bird_agrees(q, now);          /* the lens is where the readings are, and a network sees the bird: an order that is carried out says nothing yet */
+    sharp = held && t->sighted && mag(s->z - lens) <= LENS_IN_FOCUS / 2 && bird_agrees(q, now);          /* the lens is where the readings are, and a network sees the bird: an order that is carried out says nothing yet */
     s->t = now;
-    if (t->kind == BIRD_HELD && d != BIRD_INVALID && mag((double)d - lens) <= LENS_IN_FOCUS) {
+    if (held && d != BIRD_INVALID && mag((double)d - lens) <= LENS_IN_FOCUS) {
         s->good = !s->lost && now - s->had < 500 ? s->good + now - s->had : 0;
         s->had = now;
         s->lost = 0;
     }
-    *(volatile uint32_t *)&s->rest = t->kind != BIRD_HELD && !s->lost && now - s->had < imin(LENS_FORGIVE, s->good);
+    *(volatile uint32_t *)&s->rest = !held && !s->lost && now - s->had < imin(LENS_FORGIVE, s->good);
 
     /* No distance where it counts, and none that was right a moment ago: far out of focus.  The stock firmware goes on, which can search, and the next distance counts at once. */
     p->blind = d != BIRD_INVALID || (!s->lost && now - s->had < LENS_FORGIVE) ? 0 : p->blind ? p->blind : now | 1;
@@ -1110,14 +1224,20 @@ void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     speed = -lens_steps_of(camera, s->v);
     way = -lens_steps_of(camera, s->z - lens) / 256;
     goal = steps + (int32_t)(way + (way > 0 ? .5 : -.5));
-    low = lens_word(camera + LENS_LOWEST);
-    high = lens_word(camera + LENS_HIGHEST);
+    p->focused = held && p->ours && !p->blind && !p->left && bird_in_focus(q, now, (s->z - lens) / 256, same && p->focused);          /* the order as it is before the limiter */
+    lens_ends(camera, &low, &high);
     if (low < high && (goal < low || goal > high)) {
-        goal = iclip(goal, low, high);
+        const int32_t end = iclip(goal, low, high);
+
+        if (mag(lens_um_of(camera, goal - end)) > LENS_BEYOND)          /* the bird lies where the lens may not go */
+            p->focused = 0;
+        goal = end;
         speed = 0;
+        s->z = lens - lens_um_of(camera, goal - steps);
+        s->v = 0;
     }
     if (!p->ours)
-        return;
+        return -1;
     *(volatile uint8_t *)(at + LENS_ORDER) = 1;
     *(volatile int32_t *)(at + LENS_SPEED) = (int32_t)speed;
     *(volatile int32_t *)(at + LENS_DRIFT) = 0;
@@ -1126,4 +1246,5 @@ void z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     ((volatile int32_t *)(at + LENS_PLACE))[2] = goal;
     ((volatile int32_t *)(at + LENS_PLACE))[3] = now;
     *(volatile uint8_t *)(in + 0x20) = !sharp;
+    return t->kind == BIRD_FREE && !s->rest ? -1 : p->focused;          /* without a bird the readings are those of the stock firmware, and so is the answer */
 }

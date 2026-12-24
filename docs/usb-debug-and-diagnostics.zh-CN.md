@@ -1,8 +1,8 @@
-# USB 调试、HIL 与黑匣子诊断指南（`feat/usb-debug-diag` / `04.71.e0`）
+# USB 调试、HIL 与黑匣子诊断指南（`feat/usb-debug-diag` / `04.71.e1`）
 
 [English](usb-debug-and-diagnostics.md) | **简体中文** · [返回 README](../README.zh-CN.md)
 
-本文档介绍独立公开分支 **`feat/usb-debug-diag`**（`04.71.e0`，`bcdDevice = 0x0471`）在 `z8-extended` 主线基础上集成的两套诊断与调试子系统：
+本文档介绍独立公开分支 **`feat/usb-debug-diag`**（`04.71.e1`，`bcdDevice = 0x0471`）在 `z8-extended` 主线基础上集成的两套诊断与调试子系统：
 
 1. **防拔电池故障黑匣子 + 照片联动对焦轨迹与配方回放（`core/diag/`）**：常驻、零隐私泄露的机内诊断记录器，将结构化 TLV 故障包与逐张照片对焦轨迹写入 `FWEXT\DIAG\`。
 2. **洁净室纯 EL1 USB 调试与 HIL 引擎（`modules/usb-diag/`）**：在本分支默认启用，提供只读内存/寄存器诊断、免手按虚拟按键与快门自动化、高速 `0x95E4` USB 3.2 免拔卡写文件与升级固件、以及插 USB 时的回放/录影/升级菜单解锁；同时支持通过 `--disable usb-diag` 一键彻底剥离。
@@ -16,7 +16,7 @@
 ```bash
 git clone -b feat/usb-debug-diag https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# A. 默认全功能诊断 + USB 调试/HIL 构建（04.71.e0）
+# A. 默认全功能诊断 + USB 调试/HIL 构建（04.71.e1）
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir out/diag-full
@@ -56,9 +56,9 @@ python3 -B build.py \
 | `LAST_OP.BIN` | 高风险操作（模型加载、人脸注册启动、异步卡 I/O）前的轻量检查点，卡死时可精确定位停留在哪个步骤。 |
 | `ERR_0.BIN` .. `ERR_7.BIN` | 8 槽循环 TLV 故障包（24 项标准白名单 TLV，`PREV_CRASH` 时含 `PCRS` 共 25 项：含 `CARD`、`ECFG`、`NBOD`、`BRDC`、`MFBX`、`PCRS`、`PHRP`、`PVTR`、`AFDM`、`AFST`、事件环与自愈计数），逐包 IEEE CRC32 校验。 |
 
-### `04.71.e0` 常驻预览撕裂、双模型协同与对焦策略 TLV
+### `04.71.e1` 常驻预览撕裂、双模型协同与对焦策略 TLV
 
-在核心故障/死机黑匣子之外，`04.71.e0` 在 `ERR_0..7.BIN` 内新增 3 项常驻白名单遥测 TLV（标准共 24 项，`PREV_CRASH` 时含 `PCRS` 共 25 项；依然严格保证零 PII、零人脸特征向量、零人名）：
+在核心故障/死机黑匣子之外，`04.71.e1` 在 `ERR_0..7.BIN` 内新增 3 项常驻白名单遥测 TLV（标准共 24 项，`PREV_CRASH` 时含 `PCRS` 共 25 项；依然严格保证零 PII、零人脸特征向量、零人名）：
 
 | TLV / 事件 | 大小 | 覆盖范围 |
 | :--- | :---: | :--- |

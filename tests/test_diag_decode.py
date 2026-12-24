@@ -1615,7 +1615,7 @@ def test_pvtr_preview_tearing_and_jelly_diagnosis(c_fixtures: Dict[str, Path]) -
     assert inc["integrity"]["ok"] is True
     assert inc["privacy"]["ok"] is True
     assert inc["header"]["trigger_kind"] == dec.TRIG_WARN
-    assert inc["header"]["fw_ver"] == "04.71.e0"
+    assert inc["header"]["fw_ver"] == "04.71.e1"
 
     pv = inc["tlvs"]["PVTR"]
     assert pv["valid"] is True

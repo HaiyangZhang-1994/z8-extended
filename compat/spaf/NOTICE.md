@@ -14,7 +14,7 @@ not contain Nikon firmware, keys, models, third-party LUTs or prebuilt byte diff
   - `data/core_lite.bin` (`bddb329f746446e61e3641ee7162b5a212a568dddd4689164915db937c4f247a`)
   - `data/arena_v35.bin` (`68f01f1cb9df467ce8a9a8d3dc25545c4d7c3fd85529c8fcf5ffb1fa07b0b86f`)
 - The adapter relocates the core and arena into the registered `spaf_core` bank
-  (`0x40ADD000..0x40AE0000`), rewrites branches/ADR/ADRP, migrates the title
+  (`0x40948000..0x4094B000`), rewrites branches/ADR/ADRP, migrates the title
   message id to `0xFAD`, dynamically chains the build's `live_ui_menu_text` and NFP
   Q3 hooks, and gates the main runtime entries on safe bypass.
 

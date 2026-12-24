@@ -135,19 +135,19 @@ class CompatNfpTests(unittest.TestCase):
         reg = load_registry()
         man = load_nfp_manifest()
 
-        # Contiguous 52 KiB bird_af bank (0x4093E000..0x4094B000) carved from NFP-protected cjk_ext_1 tail
-        # coexists natively with full 3D LUT + full 4-group NFP v0.5.2 + usb-diag (and with SPAF when usb-diag is disabled).
+        # Contiguous 40 KiB bird_af bank (0x4093E000..0x40948000) + 12 KiB spaf_core (0x40948000..0x4094B000)
+        # coexist natively with full 3D LUT + full 4-group NFP v0.5.2 + usb-diag + SPAF simultaneously!
         for prof in ('full', 'core-no-lut', 'bird-only'):
             for with_nfp in (False, True):
-                for with_spaf, dis in ((False, []), (True, ['usb-diag'])):
-                    plan = build_plan(profile=prof, disable=dis, with_nfp=with_nfp, with_spaf=with_spaf)
+                for with_spaf in (False, True):
+                    plan = build_plan(profile=prof, with_nfp=with_nfp, with_spaf=with_spaf)
                     self.assertTrue(plan['bird_af_enabled'])
                     bird_spans = [
                         (b['name'], int(b['lo'], 16), int(b['hi'], 16))
                         for b in plan['banks']
                         if b['owner'] == 'module:bird-af'
                     ]
-                    self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x4094B000)])
+                    self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x40948000)])
                     for b in plan['banks']:
                         blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
                         if with_nfp:
@@ -165,8 +165,8 @@ class CompatNfpTests(unittest.TestCase):
                                     f'{b["owner"]}/{b["name"]} overlaps NFP relocation {rel["id"]}',
                                 )
 
-        # bird_af remains strictly disjoint from hil_lab, z8area_geom, and diag_d1.
-        for bname, blo, bhi in (('bird_af', 0x4093E000, 0x4094B000),):
+        # bird_af and spaf_core remain strictly disjoint from hil_lab, z8area_geom, and diag_d1.
+        for bname, blo, bhi in (('bird_af', 0x4093E000, 0x40948000), ('spaf_core', 0x40948000, 0x4094B000)):
             for rlabel, rlo, rhi in (
                 ('hil_lab',       0x40ADD000, 0x40AE6000),
                 ('z8area_geom',   0x40B7C000, 0x40B7E000),

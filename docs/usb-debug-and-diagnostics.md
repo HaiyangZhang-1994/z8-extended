@@ -1,8 +1,8 @@
-# USB Debugging, HIL & Black-Box Diagnostics Guide (`feat/usb-debug-diag` / `04.71.e0`)
+# USB Debugging, HIL & Black-Box Diagnostics Guide (`feat/usb-debug-diag` / `04.71.e1`)
 
 **English** | [简体中文](usb-debug-and-diagnostics.zh-CN.md) · [Back to README](../README.md)
 
-This document explains the two diagnostic subsystems included on the standalone **`feat/usb-debug-diag`** branch (`04.71.e0`, `bcdDevice = 0x0471`):
+This document explains the two diagnostic subsystems included on the standalone **`feat/usb-debug-diag`** branch (`04.71.e1`, `bcdDevice = 0x0471`):
 
 1. **Anti-Battery-Pull Fault/Crash Black-Box + Photo-Linked AF Trajectory & Recipe Replay (`core/diag/`)**: always-on, zero-privacy-leak diagnostic recorders writing structured TLV bundles and per-shot AF trajectory records under `FWEXT\DIAG\`.
 2. **Clean-Room Pure-EL1 USB Debug & HIL Engine (`modules/usb-diag/`)**: enabled by default on this branch for read-only memory/register inspection, hands-free virtual key/shutter automation, high-speed `0x95E4` USB 3.2 card staging & firmware updates, and USB-connected playback/recording/FW-update UI unblocking — and cleanly removable via `--disable usb-diag`.
@@ -16,7 +16,7 @@ Every configuration builds directly from an official Nikon Z8 `C 3.11` (`Z_8_031
 ```bash
 git clone -b feat/usb-debug-diag https://github.com/YCX81/z8-extended.git && cd z8-extended
 
-# A. Default diagnostic + USB Debug/HIL build (04.71.e0, all modules enabled)
+# A. Default diagnostic + USB Debug/HIL build (04.71.e1, all modules enabled)
 python3 -B build.py \
   --stock /path/to/Z_8_0311.bin \
   --output-dir out/diag-full
@@ -56,9 +56,9 @@ When a field tester hits an unexpected freeze, lockup, slow enrollment, model lo
 | `LAST_OP.BIN` | Lightweight checkpoint written before high-risk operations (model load, face enrollment start, async I/O) so an in-flight freeze leaves exact proof of which step stalled. |
 | `ERR_0.BIN` .. `ERR_7.BIN` | Rotating 8-slot TLV fault bundles (24 standard whitelist TLVs, 25 on `PREV_CRASH`: `CARD`, `ECFG`, `NBOD`, `BRDC`, `MFBX`, `PCRS`, `PHRP`, `PVTR`, `AFDM`, `AFST`, ring events, and self-heal counters), each protected by IEEE CRC32. |
 
-### Always-On `04.71.e0` Preview, Dual-Model & AF Strategy TLVs
+### Always-On `04.71.e1` Preview, Dual-Model & AF Strategy TLVs
 
-In addition to core fault/crash black-box records, `04.71.e0` captures three dedicated always-on telemetry TLVs inside `ERR_0..7.BIN` (24 standard whitelist TLVs, or 25 when `PCRS` is attached on `PREV_CRASH`, preserving strict zero-PII guarantees):
+In addition to core fault/crash black-box records, `04.71.e1` captures three dedicated always-on telemetry TLVs inside `ERR_0..7.BIN` (24 standard whitelist TLVs, or 25 when `PCRS` is attached on `PREV_CRASH`, preserving strict zero-PII guarantees):
 
 | TLV / Event | Size | Scope |
 | :--- | :---: | :--- |

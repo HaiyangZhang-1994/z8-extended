@@ -144,11 +144,7 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     for profile in reg['profiles']:
         for with_nfp in (False, True):
             for with_spaf in (False, True):
-                combos = (
-                    ([], ['usb-diag']), ([], ['usb-diag', 'bird-af']), ([], ['usb-diag', 'lut-3d'])
-                ) if with_spaf else (
-                    ([], []), (['usb-diag'], []), ([], ['usb-diag']), ([], ['bird-af']), ([], ['lut-3d'])
-                )
+                combos = (([], []), (['usb-diag'], []), ([], ['usb-diag']), ([], ['bird-af']), ([], ['lut-3d']))
                 for extra_en, extra_dis in combos:
                     plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
                                       with_nfp=with_nfp, with_spaf=with_spaf)
@@ -169,24 +165,18 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
             if rlo < fhi and flo < rhi:
                 violations.append(f'NFP relocation {rid} ({rlo:#x}..{rhi:#x}) overlaps forbidden bank {fb["name"]}')
 
-    # Full-set bank check:
-    # - all modules + NFP v0.5.2 (contiguous bird_af + 3D LUT + usb-diag all coexist)
-    # - all modules except usb-diag + NFP v0.5.2 + SPAF (spaf_core shares 0x40ADD000 with hil_lab)
+    # Full-set bank check: ALL modules (incl. bird-af, lut-3d, usb-diag) + NFP v0.5.2 + SPAF simultaneously!
     all_mods = list(reg['modules'])
-    for label, mods, inc_spaf in (
-        ('all_nfp',      all_mods,                                     False),
-        ('all_nfp_spaf', [m for m in all_mods if m != 'usb-diag'],     True),
-    ):
-        spans = collect_banks(reg, mods, include_nfp=True, include_spaf=inc_spaf)
-        for a, b in audit_bank_overlaps(spans):
-            violations.append(f'{label} bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
-        for s in spans:
-            for gname, glo, ghi in NFP_V052_UNRELOCATED_BANKS:
-                if s.lo < ghi and glo < s.hi:
-                    violations.append(
-                        f'{label} bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) '
-                        f'overlaps {gname} ({glo:#x}..{ghi:#x})'
-                    )
+    spans = collect_banks(reg, all_mods, include_nfp=True, include_spaf=True)
+    for a, b in audit_bank_overlaps(spans):
+        violations.append(f'all_nfp_spaf bank overlap: {a.owner}/{a.name} vs {b.owner}/{b.name}')
+    for s in spans:
+        for gname, glo, ghi in NFP_V052_UNRELOCATED_BANKS:
+            if s.lo < ghi and glo < s.hi:
+                violations.append(
+                    f'all_nfp_spaf bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) '
+                    f'overlaps {gname} ({glo:#x}..{ghi:#x})'
+                )
 
     return {
         'passed': len(violations) == 0,

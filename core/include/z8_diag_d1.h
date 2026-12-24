@@ -121,7 +121,7 @@ extern "C" {
 #define Z8_DIAG_ANCHOR_BYTES          2048u
 #define Z8_DIAG_ANCHOR_MAGIC          UINT32_C(0x3147445A) /* 'ZDG1' */
 #define Z8_DIAG_ABI_VER               1u
-#define Z8_DIAG_FW_VER_STR            "04.71.e0"
+#define Z8_DIAG_FW_VER_STR            "04.71.e1"
 
 /* ROM build_id word (stamped by packager at 0x401FE060) */
 #define Z8_DIAG_BUILD_ID_VA           UINT64_C(0x401FE060)

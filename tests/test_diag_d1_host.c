@@ -1783,7 +1783,7 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     Z8DiagErrHeader hdr;
     memcpy(&hdr, ef->data, sizeof(hdr));
     assert(hdr.trigger_kind == Z8_DIAG_TRIG_WARN);
-    assert(strcmp(hdr.fw_ver, "04.71.e0") == 0);
+    assert(strcmp(hdr.fw_ver, "04.71.e1") == 0);
     assert(hdr.payload_crc32 == host_crc32(ef->data + 16u, ef->size - 16u));
 
     /* Routine TRIG_WARN flush must skip synchronous dual-card directory probing (CARD TLV absent) */
@@ -2192,6 +2192,6 @@ int main(void) {
     test_phase11_stalls_cpu2_watchdog_and_prev_crash();
     test_pvtr_preview_tearing_poll_and_tlv();
     test_afdm_afst_dual_model_and_strategy_tlvs();
-    printf("ALL 04.71.e0 PHASE 1.1 + PVTR + AFDM/AFST HOST TESTS PASSED!\n");
+    printf("ALL 04.71.e1 PHASE 1.1 + PVTR + AFDM/AFST HOST TESTS PASSED!\n");
     return 0;
 }

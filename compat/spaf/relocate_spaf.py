@@ -7,7 +7,7 @@ This is the compat/nfp-style external adapter: the upstream project
 copied into this repository.  Pass its unmodified checkout with
 ``--with-spaf <path>`` and this module reads only its ``data/`` directory,
 relocates the 1,552-byte menu/UI core and the 7,600-byte arena into the
-registered alias-free ``spaf_core`` bank (0x40ADD000..0x40AE0000, covered by
+registered alias-free ``spaf_core`` bank (0x40948000..0x4094B000, covered by
 ``scan_physical_aliases_dual``), rewrites every branch/ADR/ADRP that points at
 the old units, moves the AF title message id off 3137 to 0xFAD, dynamically
 chains the currently-installed menu text handler, and relocates the NFP v0.5.2
@@ -28,19 +28,19 @@ BASE = 0x40160000
 MAIN_BYTES = 0x4E0495D
 
 # Registered, alias-free bank (modules/registry.json -> compat_adapters.spaf).
-BANK_LO = 0x40ADD000
-BANK_HI = 0x40AE0000
+BANK_LO = 0x40948000
+BANK_HI = 0x4094B000
 CORE_VA = BANK_LO
 CORE_OLD_VA = 0x401A0000
-ARENA_VA = 0x40ADE000
+ARENA_VA = 0x40949000
 ARENA_OLD_VA = 0x401E4000
 ARENA_END = ARENA_VA + 7600
 
 # Tail stubs inside the same bank.
-CHAIN_SHIM = 0x40ADFDD0
-GATE_TEXT = 0x40ADFE00
-GATE_S1 = 0x40ADFE70
-GATE_S2 = 0x40ADFF00
+CHAIN_SHIM = 0x4094ADD0
+GATE_TEXT = 0x4094AE00
+GATE_S1 = 0x4094AE70
+GATE_S2 = 0x4094AF00
 
 TEXT_HOOK_VA = 0x4032E130
 SPAF_TEXT_OFF = 0x40              # text handler entry inside the core
@@ -140,7 +140,7 @@ def _remap_branches(buf: bytes, va: int, mappings: list[tuple[int, int, int]]) -
         if op in (0x05, 0x25):
             target = _branch_target(word, pc)
             new_target = _remap_address(target, mappings)
-            if new_target != target:
+            if (new_target - pc_new) != (target - pc):
                 struct.pack_into('<I', out, off, _encode_b(pc_new, new_target, op == 0x25))
         elif (word & 0xFF000010) == 0x54000000:  # B.cond
             imm = (word >> 5) & 0x7FFFF
@@ -148,7 +148,7 @@ def _remap_branches(buf: bytes, va: int, mappings: list[tuple[int, int, int]]) -
                 imm -= 0x80000
             target = pc + imm * 4
             new_target = _remap_address(target, mappings)
-            if new_target != target:
+            if (new_target - pc_new) != (target - pc):
                 delta = (new_target - pc_new) >> 2
                 if not -(1 << 18) <= delta < (1 << 18):
                     raise ValueError(f'B.cond out of range at {pc:#x}')
@@ -171,7 +171,7 @@ def _relocate_unit(buf: bytes, old_va: int, new_va: int,
                 imm -= 0x400000
             target = pc_old + imm
             new_target = _remap_address(target, mappings)
-            if new_target != target:
+            if (new_target - pc_new) != (target - pc_old):
                 delta = new_target - pc_new
                 if not -(1 << 20) <= delta < (1 << 20):
                     raise ValueError(f'ADR out of range at {pc_old:#x}')
@@ -185,7 +185,7 @@ def _relocate_unit(buf: bytes, old_va: int, new_va: int,
                 imm -= 0x400000
             target = (pc_old & ~0xFFF) + (imm << 12)
             new_target = _remap_address(target, mappings)
-            if new_target != target:
+            if (new_target - (pc_new & ~0xFFF)) != (target - (pc_old & ~0xFFF)):
                 delta = new_target - (pc_new & ~0xFFF)
                 if delta % 0x1000:
                     raise ValueError(f'ADRP target not page aligned at {pc_old:#x}')

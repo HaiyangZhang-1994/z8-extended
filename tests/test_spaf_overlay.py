@@ -35,26 +35,27 @@ class SpafAdapterTests(unittest.TestCase):
         self.assertFalse(spaf['default_enabled'])
         banks = spaf['relocated_banks']
         self.assertEqual(len(banks), 1)
-        self.assertEqual((banks[0]['lo'], banks[0]['hi']), ('0x40ADD000', '0x40AE0000'))
+        self.assertEqual((banks[0]['lo'], banks[0]['hi']), ('0x40948000', '0x4094B000'))
 
-        plan = build_plan(profile='full', disable=['usb-diag'], with_spaf=True)
+        # Coexists cleanly with full profile (including usb-diag + bird-af + lut-3d + NFP)!
+        plan = build_plan(profile='full', with_nfp=True, with_spaf=True)
         self.assertTrue(plan['compat_spaf_enabled'])
+        self.assertTrue(plan['usb_diag_enabled'])
         names = {b['name'] for b in plan['banks']}
         self.assertIn('spaf_core', names)
-        with self.assertRaises(ValueError):
-            build_plan(profile='full', with_spaf=True)
+        self.assertIn('hil_lab', names)
 
         plain = build_plan(profile='full')
         self.assertFalse(plain['compat_spaf_enabled'])
         self.assertNotIn('spaf_core', {b['name'] for b in plain['banks']})
 
     def test_bank_disjoint_from_all_banks(self):
-        mods = [m for m in self.reg['modules'] if m != 'usb-diag']
+        mods = list(self.reg['modules'])
         spans = collect_banks(self.reg, mods, include_nfp=True, include_spaf=True)
         spaf = [s for s in spans if s.owner == 'compat:spaf']
         self.assertEqual(len(spaf), 1)
         s = spaf[0]
-        self.assertEqual((s.lo, s.hi), (0x40ADD000, 0x40AE0000))
+        self.assertEqual((s.lo, s.hi), (0x40948000, 0x4094B000))
         for other in spans:
             if other is s:
                 continue
@@ -65,8 +66,8 @@ class SpafAdapterTests(unittest.TestCase):
         src = (SPAF / 'relocate_spaf.py').read_text(encoding='utf-8')
         self.assertNotIn('0x40A06000', src)
         self.assertNotIn('0x40A10000', src)
-        self.assertIn('0x40ADD000', src)
-        self.assertIn('0x40AE0000', src)
+        self.assertIn('0x40948000', src)
+        self.assertIn('0x4094B000', src)
 
     def test_dynamic_hooks(self):
         src = (SPAF / 'relocate_spaf.py').read_text(encoding='utf-8')
@@ -146,6 +147,33 @@ class SpafAdapterTests(unittest.TestCase):
             rec_nfp = spaf_mod.apply_spaf(nfp_img, bytes(stock), Path(td))
             self.assertEqual(rec_nfp['spans_applied'], 0)
             self.assertEqual(bytes(nfp_img[off:off + 8]), nfp_ptr)
+
+    def test_relocate_unit_rewrites_external_branches_and_adrp(self):
+        # Regression guard: external B/BL/ADRP targeting stock ROM (target unchanged, pc moved)
+        # MUST be re-encoded relative to pc_new so they still reach the exact stock ROM target.
+        old_va = spaf_mod.ARENA_OLD_VA
+        new_va = spaf_mod.ARENA_VA
+        stock_b_target = 0x40E236B0
+        stock_bl_target = 0x4050A5F8
+        stock_adrp_page = 0x41000000
+        imm_pg = (stock_adrp_page - (old_va & ~0xFFF)) >> 12
+        val = imm_pg & 0x1FFFFF
+        adrp_word = 0x90000000 | ((val >> 2) << 5) | ((val & 3) << 29)  # adrp x0, stock_adrp_page
+        raw = struct.pack(
+            '<3I',
+            spaf_mod._encode_b(old_va + 0, stock_b_target, link=False),
+            spaf_mod._encode_b(old_va + 4, stock_bl_target, link=True),
+            adrp_word,
+        )
+        mappings = [(old_va, old_va + len(raw), new_va)]
+        reloc = spaf_mod._relocate_unit(raw, old_va, new_va, mappings)
+        w0, w1, w2 = struct.unpack('<3I', reloc)
+        self.assertEqual(spaf_mod._branch_target(w0, new_va + 0), stock_b_target)
+        self.assertEqual(spaf_mod._branch_target(w1, new_va + 4), stock_bl_target)
+        imm2 = (((w2 >> 5) & 0x7FFFF) << 2) | ((w2 >> 29) & 3)
+        if imm2 & 0x200000:
+            imm2 -= 0x400000
+        self.assertEqual(((new_va + 8) & ~0xFFF) + (imm2 << 12), stock_adrp_page)
 
 
 if __name__ == '__main__':

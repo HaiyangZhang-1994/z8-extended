@@ -121,7 +121,7 @@ Verify the combined catalog and ROM bank plan (zero byte/alias collisions across
 
 ```bash
 python3 -B compat/nfp/packager.py --list --with-nfp /tmp/NikonFirmwarePatch
-# Keep 3D LUT + full NFP (disables bird-af whose 4 standalone banks are used by NFP v0.5.2):
+# Keep 3D LUT + full NFP (disables bird-af whose 2 standalone banks are used by NFP v0.5.2):
 python3 -B build.py --plan --profile full --disable bird-af --with-nfp /tmp/NikonFirmwarePatch
 # Or keep Bird AF + full NFP (folds bird-af into the freed LUT banks):
 python3 -B build.py --plan --profile core-no-lut --with-nfp /tmp/NikonFirmwarePatch
@@ -158,7 +158,7 @@ python3 -B compat/nfp/packager.py --patch \
 
 #### Build Variant 2: Composed `z8-extended` + External Upstream NFP `v0.5.2`
 
-Upstream NFP `v0.5.2` occupies `bird-af`'s 4 standalone banks (`0x408C0000`, `0x40974000`, `0x40A20000`, `0x40A30000`). Choose either **3D LUT + full NFP** (`--profile full --disable bird-af`) or **Bird AF + full NFP** (`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`, which folds `bird-af` into the freed LUT banks):
+Upstream NFP `v0.5.2` occupies `bird-af`'s 2 standalone banks (`0x408C0000`, `0x40974000`). Choose either **3D LUT + full NFP** (`--profile full --disable bird-af`) or **Bird AF + full NFP** (`--profile core-no-lut` / `--profile bird-only` / `--profile full --disable lut-3d`, which folds `bird-af` into the freed LUT banks):
 
 ```bash
 # Option 2a: 3D LUT + full NFP v0.5.2 (without bird-af)

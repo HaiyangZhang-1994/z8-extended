@@ -139,7 +139,7 @@ python3 -B compat/nfp/packager.py --patch \
   --version 04.71 --tag p3
 
 # C. Compose z8-extended C 4.71 + external unmodified upstream NikonFirmwarePatch v0.5.2 (non-fork)
-# Note: NFP v0.5.2 occupies bird-af's 4 standalone banks. With --with-nfp, either pass
+# Note: NFP v0.5.2 occupies bird-af's 2 standalone banks. With --with-nfp, either pass
 # --disable bird-af (keeps 3D LUT + full NFP) or use --profile core-no-lut / --profile bird-only
 # (folds bird-af into the freed LUT banks alongside full NFP v0.5.2).
 git clone https://github.com/XinmiaoZhao/NikonFirmwarePatch.git /tmp/NikonFirmwarePatch

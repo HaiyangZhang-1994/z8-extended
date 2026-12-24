@@ -21,7 +21,7 @@
 - Feature/data: [South-Bridge/z8-single-point-subject-detection](https://github.com/South-Bridge/z8-single-point-subject-detection)
   `v36-lite`, GPL-3.0. 1,552-byte menu/UI core and 7,600-byte arena.
 - z8-extended adaptation: relocates the core/arena into the registered alias-free
-  `spaf_core` bank (`0x40ADD000..0x40AE0000`, declared in
+  `spaf_core` bank (`0x40948000..0x4094B000`, declared in
   `modules/registry.json` and covered by `scan_physical_aliases_dual`), rewrites all
   branches/ADR/ADRP into the old unit ranges, moves the title message id from 3137
   to `0xFAD`, dynamically chains the current `live_ui_menu_text` handler, and gates
@@ -107,7 +107,7 @@ python3 -B build.py --stock /path/to/Z_8_0311.bin \
   --version 04.71 --tag p3
 ```
 
-- core/arena 重定位放进注册过的 `spaf_core` bank `0x40ADD000..0x40AE0000`，经过
+- core/arena 重定位放进注册过的 `spaf_core` bank `0x40948000..0x4094B000`，经过
   `registry` 重叠检查和 `scan_physical_aliases_dual` 物理别名门禁。
 - 动态读取当前 `0x4032E130` 的 `live_ui_menu_text` 目标并串联；动态检测 NFP
   `Q3_CODE` 钩子并重定位；标题 message id 从 3137 改到 `0xFAD`。

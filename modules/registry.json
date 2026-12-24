@@ -135,7 +135,7 @@
       "stub_source": "modules/bird-af/stub/bird_af_stub.c",
       "depends": ["core", "ai-af", "face-priority"],
       "banks": [
-        { "name": "bird_af",     "lo": "0x4093E000", "hi": "0x4094B000" }
+        { "name": "bird_af",     "lo": "0x4093E000", "hi": "0x40948000" }
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },
@@ -215,9 +215,9 @@
       "optional": true,
       "default_enabled": false,
       "relocated_banks": [
-        { "name": "spaf_core", "lo": "0x40ADD000", "hi": "0x40AE0000" }
+        { "name": "spaf_core", "lo": "0x40948000", "hi": "0x4094B000" }
       ],
-      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of South-Bridge/z8-single-point-subject-detection v36-lite, relocates its 1,552-byte menu/UI core and 7,600-byte arena into the alias-audited spaf_core bank (0x40ADD000..0x40AE0000), dynamically chains z8-extended's live_ui_menu_text and NFP Q3 hooks, gates the SPAF menu/producer/dual-box entries on safe bypass, and applies cleanly on a completed build."
+      "summary": "External compatibility adapter (NOT a fork) that reads an unmodified local checkout of South-Bridge/z8-single-point-subject-detection v36-lite, relocates its 1,552-byte menu/UI core and 7,600-byte arena into the alias-audited spaf_core bank (0x40948000..0x4094B000, strictly disjoint from hil_lab/bird_af/NFP), dynamically chains z8-extended's live_ui_menu_text and NFP Q3 hooks, gates the SPAF menu/producer/dual-box entries on safe bypass, and applies cleanly on a completed build."
     }
   },
   "profiles": {

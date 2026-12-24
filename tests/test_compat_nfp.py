@@ -146,7 +146,7 @@ class CompatNfpTests(unittest.TestCase):
                     for b in plan['banks']
                     if b['owner'] == 'module:bird-af'
                 ]
-                self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x4094B000)])
+                self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x40948000)])
                 for b in plan['banks']:
                     blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
                     if with_nfp:
@@ -165,7 +165,7 @@ class CompatNfpTests(unittest.TestCase):
                             )
 
         # bird_af remains strictly disjoint from hil_lab, z8area_geom, and diag_d1.
-        for bname, blo, bhi in (('bird_af', 0x4093E000, 0x4094B000),):
+        for bname, blo, bhi in (('bird_af', 0x4093E000, 0x40948000), ('spaf_core', 0x40948000, 0x4094B000)):
             for rlabel, rlo, rhi in (
                 ('hil_lab',       0x40ADD000, 0x40AE6000),
                 ('z8area_geom',   0x40B7C000, 0x40B7E000),

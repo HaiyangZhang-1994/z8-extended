@@ -1517,11 +1517,12 @@ SECTIONS {
             raise ValueError(f'{name} is occupied before linking')
     bird_af_section = ''
     if plan.get('bird_af_enabled'):
-        if any(stage0_bytes[0x4093E000 - BASE:0x4094B000 - BASE]):
-            raise ValueError('bird_af bank 0x4093E000..0x4094B000 occupied before linking')
+        if any(stage0_bytes[0x4093E000 - BASE:0x40948000 - BASE]):
+            raise ValueError('bird_af bank 0x4093E000..0x40948000 occupied before linking')
         bird_af_section = """
-  /* Contiguous 52 KiB Bird AF bank carved cleanly from the NFP-protected cjk_ext_1 tail
-   * (0x4093E000..0x4094B000): zero collision with NFP v0.5.2, 3D LUT, usb-diag, or SPAF. */
+  /* Contiguous 40 KiB Bird AF bank carved cleanly from the NFP-protected cjk_ext_1 tail
+   * (0x4093E000..0x40948000, leaving 0x40948000..0x4094B000 for spaf_core):
+   * zero collision with NFP v0.5.2, 3D LUT, usb-diag, or SPAF. */
   .bird_af 0x4093e000 : {
     *v71nf_bird_bird_hooks.c.o(.text*)
     *v71nf_bird_bird_all.c.o(.text*)
@@ -1529,7 +1530,7 @@ SECTIONS {
     *v71nf_bird_bird_hooks.c.o(.rodata*)
     *v71nf_bird_bird_all.c.o(.rodata*)
   }
-  ASSERT(. <= 0x4094b000, "bird_af bank 0x4093E000..0x4094B000 exhausted")
+  ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
 """
 
     ld1_body = f"""
@@ -2535,7 +2536,7 @@ SECTIONS {
         bid_f = stamp_identity(img_s, version, tag)
         final_main.write_bytes(img_s)
         alias_audit_spaf = scan_physical_aliases_dual(
-            bytes(img_s), [('spaf_core', 0x40ADD000, 0x40AE0000)])
+            bytes(img_s), [('spaf_core', spaf_mod.BANK_LO, spaf_mod.BANK_HI)])
         assert alias_audit_spaf['total_hits'] == 0, (
             f"SPAF physical-alias collision: {alias_audit_spaf['literal_hits'][:5]} "
             f"{alias_audit_spaf['movz_movk_hits'][:5]}")

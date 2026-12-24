@@ -79,7 +79,7 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertNotIn('bird_memory', names)
         self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
-        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x4093E000, 0x4094B000))
+        self.assertEqual((by_name['bird_af'].lo, by_name['bird_af'].hi), (0x4093E000, 0x40948000))
         self.assertEqual((by_name['ext_menu'].lo, by_name['ext_menu'].hi), (0x401B0000, 0x401E1000))
         self.assertEqual((by_name['auto_hd_aux'].lo, by_name['auto_hd_aux'].hi), (0x401E1000, 0x401E2000))
         self.assertEqual((by_name['cjk_ext_1'].lo, by_name['cjk_ext_1'].hi), (0x408C6000, 0x4093E000))
@@ -112,7 +112,7 @@ class ModuleRegistryTests(unittest.TestCase):
             self.assertTrue(on['bird_af_enabled'])
             self.assertFalse(off['bird_af_enabled'])
             bird_banks = {b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in on['banks'] if b['owner'] == 'module:bird-af'}
-            self.assertEqual(bird_banks, {'bird_af': (0x4093E000, 0x4094B000)})
+            self.assertEqual(bird_banks, {'bird_af': (0x4093E000, 0x40948000)})
             self.assertFalse(banks & {b['name'] for b in off['banks']})
             self.assertEqual(check_paths_for_plan(on), [])
             self.assertEqual(check_paths_for_plan(off), [])

@@ -1732,20 +1732,28 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     z8_diag_worker_tick('A', 1000000ULL); /* seeds pv_shadow[0..2] */
     assert(e->anchor.warn_dirty == 0u);
 
-    /* Simulate HDF=0, Grain=0, LivePhoto=0, LUT=0 preview stall + C0 Pool 0 scanout wrap */
+    /* Low-light 20/15 fps LiveView advances isp_gap_40ms_cnt every frame: must NOT trigger WARN */
+    e->pvtr.isp_frames_total      = 210u;
+    e->pvtr.vsync_frames_total    = 120u;
+    e->pvtr.isp_max_dt_us         = 61800u;
+    e->pvtr.isp_gap_40ms_cnt      = 5u;
+    e->now_us = 2100000ULL;
+    z8_diag_worker_tick('A', e->now_us);
+    assert(!has_eva_id(e, Z8_DIAG_EV_PV_SCAN_OVERLAP, NULL));
+    assert(e->anchor.warn_dirty == 0u);
+
+    /* Simulate HDF=0, Grain=0, LivePhoto=0, LUT=0 C0 Pool 0 scanout wrap (real anomaly) */
     e->pvtr.isp_frames_total      = 420u;
     e->pvtr.vsync_frames_total    = 210u;
-    e->pvtr.isp_max_dt_us         = 61800u;
     e->pvtr.isp_120hz_frames      = 410u;
-    e->pvtr.isp_gap_40ms_cnt      = 1u;
     e->pvtr.stock_scan_wrap_cnt   = 2u;
     e->pvtr.max_scan_ring_dist    = 6u;
     e->pvtr.pool0_nbufs_seen      = 6u;
     e->pvtr.last_state_pack       = (0u) | (1u << 7u) | ((2u | (1u << 4u) | (1u << 5u)) << 24u);
-    e->pvtr.last_anom_uptime_ms   = 2150u;
+    e->pvtr.last_anom_uptime_ms   = 3150u;
     e->pvtr.last_anom_kind        = V71R7_PV_ANOM_STOCK_SCAN_WRAP;
 
-    e->now_us = 2100000ULL;
+    e->now_us = 3200000ULL;
     z8_diag_worker_tick('A', e->now_us);
     uint16_t arg_anom = 0u;
     assert(has_eva_id(e, Z8_DIAG_EV_PV_SCAN_OVERLAP, &arg_anom));
@@ -1756,14 +1764,14 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     e->pvtr.l0_copy_tear_aborts   = 1u;
     e->pvtr.lp_fr_torn_drops      = 1u;
     e->pvtr.last_anom_kind        = V71R7_PV_ANOM_L0_COPY_TEAR;
-    e->now_us = 3200000ULL;
+    e->now_us = 4300000ULL;
     z8_diag_worker_tick('A', e->now_us);
     assert(has_eva_id(e, Z8_DIAG_EV_PV_L0_TEAR_DROP, NULL));
     assert(has_eva_id(e, Z8_DIAG_EV_PV_LIVE_TORN, NULL));
 
-    /* After 10 s idle from last warning (3.2s + 10.1s = 13.3s), auto-flushes ERR_0.BIN with TRIG_WARN */
+    /* After 10 s idle from last warning (4.3s + 10.1s = 14.4s), auto-flushes ERR_0.BIN with TRIG_WARN */
     uint32_t d0 = e->anchor.err_dumps_total;
-    e->now_us = 13300000ULL;
+    e->now_us = 14400000ULL;
     z8_diag_worker_tick('A', e->now_us);
     assert(e->anchor.err_dumps_total == d0 + 1u);
 
@@ -1775,6 +1783,10 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     assert(strcmp(hdr.fw_ver, "04.71.d9") == 0);
     assert(hdr.payload_crc32 == host_crc32(ef->data + 16u, ef->size - 16u));
 
+    /* Routine TRIG_WARN flush must skip synchronous dual-card directory probing (CARD TLV absent) */
+    uint16_t card_len = 0u;
+    assert(find_tlv_in_pkg(ef, Z8_DIAG_TLV_CARD, &card_len) == NULL);
+
     uint16_t pv_len = 0u;
     const uint8_t *pvp = find_tlv_in_pkg(ef, Z8_DIAG_TLV_PVTR, &pv_len);
     assert(pvp != NULL && pv_len == sizeof(V71r7PvTelem));
@@ -1782,7 +1794,7 @@ static void test_pvtr_preview_tearing_poll_and_tlv(void) {
     memcpy(&got, pvp, sizeof(got));
     assert(got.magic == V71R7_PV_TELEM_MAGIC);
     assert(got.stock_scan_wrap_cnt == 2u && got.max_scan_ring_dist == 6u);
-    assert(got.isp_gap_40ms_cnt == 1u && got.isp_max_dt_us == 61800u);
+    assert(got.isp_gap_40ms_cnt == 5u && got.isp_max_dt_us == 61800u);
 
     env_free(e);
     free(e);

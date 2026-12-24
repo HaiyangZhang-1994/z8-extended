@@ -1405,11 +1405,17 @@ static Z8_DIAG_SEC_IO Z8_DIAG_NOINLINE uint32_t diag_flush_err_pkg_to_card(volat
     uint32_t prev = RD_A32(&anc->last_err_slot);
     uint32_t slot = (prev < Z8_DIAG_ERR_SLOTS) ? ((prev + 1u) & 7u) : 0u;
 
-    /* Probe physical A: and B: directly via raw o_opendir/o_open BEFORE building package */
+    /* Probe physical A: and B: directly via raw o_opendir/o_open BEFORE building package.
+     * Skip the synchronous dual-card directory/file scan for routine WARN flushes
+     * so background warning dumps never stall CPU2 (~192 ms+ on real cards). */
     Z8DiagTlvCard card_snap;
-    diag_probe_phys_cards(&card_snap);
+    const Z8DiagTlvCard *card_ptr = NULL;
+    if (trigger_kind != Z8_DIAG_TRIG_WARN) {
+        diag_probe_phys_cards(&card_snap);
+        card_ptr = &card_snap;
+    }
 
-    uint32_t total = diag_build_err_package(anc, &card_snap, io, Z8_DIAG_ERR_PKG_MAX_BYTES, trigger_kind, slot, now_us);
+    uint32_t total = diag_build_err_package(anc, card_ptr, io, Z8_DIAG_ERR_PKG_MAX_BYTES, trigger_kind, slot, now_us);
     if (total < sizeof(Z8DiagErrHeader) || total > Z8_DIAG_ERR_PKG_MAX_BYTES) return 0xE005u;
 
     char p1[32];
@@ -2463,10 +2469,13 @@ static Z8_DIAG_SEC_AF Z8_DIAG_NOINLINE void diag_poll_pvtr_1hz(volatile Z8DiagAn
     uint32_t pack = 0u, anom = 0u;
     if (pv) {
         /* V71r7PvTelem ('PVTR', 128 B @ 0x0A11640180):
-         * [0] stock scanout overlap / mid-VSync double-flip / >=40ms APPLV enqueue stall
+         * [0] stock scanout overlap / mid-VSync double-flip
+         *     (isp_gap_40ms_cnt @ +0x24 stays recorded in PVTR TLV, but is excluded
+         *     from WARN auto-flush because normal low-light 20/15 fps LiveView has
+         *     50..66 ms ISP intervals every frame)
          * [1] Layer 0 raw band tear abort / lag=0 tear drop / POOL_MUTEX 2ms lock fail
          * [2] Live Photo P0TP ring-wrap drop / 16-row pre+post hash tear drop */
-        cur[0] = RD32(pv, 0x34u) + RD32(pv, 0x38u) + RD32(pv, 0x24u);
+        cur[0] = RD32(pv, 0x34u) + RD32(pv, 0x38u);
         cur[1] = RD32(pv, 0x40u) + RD32(pv, 0x44u) + RD32(pv, 0x54u);
         cur[2] = RD32(pv, 0x68u) + RD32(pv, 0x6Cu);
         pack   = RD32(pv, 0x74u);

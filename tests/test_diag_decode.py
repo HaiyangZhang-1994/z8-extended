@@ -1660,7 +1660,8 @@ def test_afdm_afst_dual_model_and_strategy_diagnosis(c_fixtures: Dict[str, Path]
     assert inc["integrity"]["ok"] is True
     assert inc["privacy"]["ok"] is True
     assert inc["header"]["trigger_kind"] == dec.TRIG_WARN
-    assert len(inc["tlv_order"]) == 24
+    assert len(inc["tlv_order"]) == 23
+    assert "CARD" not in inc["tlvs"]
     assert "AFDM" in inc["tlvs"] and "AFST" in inc["tlvs"]
 
     # Enriched C2L3 coordinator fields

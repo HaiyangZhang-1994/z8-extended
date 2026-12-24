@@ -1427,6 +1427,16 @@ static uint32_t af_mode(void) {
     return *(const volatile uint32_t *)address & 15u;
 }
 
+static int af_bird_on(const ExtCfgCtx *ctx) {
+    return !ctx || ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
+}
+
+/* The subject is Birds and modules/bird-af leads: scene, style and stability do not apply. */
+static int af_birds(const ExtCfgCtx *ctx, uint32_t mode) {
+    int is_photo = (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA == 0u);
+    return is_photo && mode == 5u && af_bird_on(ctx) && z8_bird_af_on();
+}
+
 /* Worker only. Preserve the card profile and both crop settings before a
  * linked scene can replace them. A mode transition never reloads the card. */
 static void ext_cfg_publish_c2_word(uint32_t c2_mode) {
@@ -1449,8 +1459,7 @@ static void af_load_card(ExtCfgCtx *ctx, char drv) {
 }
 
 static void af_update(ExtCfgCtx *ctx) {
-    int bird_cfg_on = (ctx->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF);
-    z8_bird_af_set(bird_cfg_on);
+    z8_bird_af_set(af_bird_on(ctx));
     uint64_t req = __atomic_load_n(&ctx->af_request, __ATOMIC_ACQUIRE);
     if (!req) return;
     uint32_t mode = af_mode();
@@ -1459,9 +1468,7 @@ static void af_update(ExtCfgCtx *ctx) {
                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
         req = (uint32_t)req;
     }
-    int is_photo = (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA == 0u);
-    int bird_rest = (is_photo && mode == 5u && bird_cfg_on && z8_bird_af_on());
-    uint32_t v = af_resolve(req, mode) | (bird_rest ? AF_REST : 0u);
+    uint32_t v = af_resolve(req, mode) | (af_birds(ctx, mode) ? AF_REST : 0u);
     if (v == ctx->af_applied) return;
     if (af_scene(v) == Z8_AF_PRESET_CUSTOM && z8_ai_ui_state()->af_cfg_override_active) {
         volatile Z8AfB1State *b = (volatile Z8AfB1State *)(uintptr_t)Z8_AF_B1_STATE_VA;
@@ -2470,10 +2477,8 @@ void ext_cfg_snapshot(ExtSnapshot *out) {
     }
 
     ExtCfgCtx *af = cfg_ctx_get(0);
-    int is_photo = (*(const volatile uint32_t *)(uintptr_t)Z8_DRAM_PHOTO_VIDEO_SW_VA == 0u);
-    int bird_cfg_on = !af || af->af_cfg.bird_af != EXT_AFOPT_BIRD_OFF;
-    out->af_bird_on = bird_cfg_on ? 1u : 0u;
-    out->af_birds = (is_photo && af_mode() == 5u && bird_cfg_on && z8_bird_af_on()) ? 1u : 0u;
+    out->af_bird_on = af_bird_on(af);
+    out->af_birds = af_birds(af, af_mode());
     uint64_t request = af ? __atomic_load_n(&af->af_request, __ATOMIC_ACQUIRE) : 0;
     if (request) {
         uint32_t v = af_resolve(request, af_mode());

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import unittest
 
-from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, collect_banks, load_nfp_manifest, load_registry
+from core.pipeline.registry import (
+    NFP_V052_UNRELOCATED_BANKS,
+    REPO_ROOT,
+    audit_bank_overlaps,
+    build_plan,
+    collect_banks,
+    load_nfp_manifest,
+    load_registry,
+)
 
 
 class CompatNfpTests(unittest.TestCase):
@@ -123,14 +131,17 @@ class CompatNfpTests(unittest.TestCase):
                         f"Relocation {rel['id']} ({lo:#x}..{hi:#x}) overlaps forbidden bank {fb['name']} ({f_lo:#x}..{f_hi:#x})",
                     )
 
-    def test_bird_af_zero_collision_with_nfp_v052_relocated_and_upstream_guards(self):
-        from core.pipeline import share_tables as st
-
+    def test_bird_af_coexistence_with_nfp_v052(self):
         reg = load_registry()
         man = load_nfp_manifest()
+
+        # Standalone builds keep bird-af's 4 dedicated banks untouched.
+        p_standalone = build_plan(profile='full', with_nfp=False)
+        self.assertFalse(p_standalone['bird_af_in_lut_banks'])
         bird_spans = [
             (b['name'], int(b['lo'], 16), int(b['hi'], 16))
-            for b in reg['modules']['bird-af']['banks']
+            for b in p_standalone['banks']
+            if b['owner'] == 'module:bird-af'
         ]
         self.assertEqual(bird_spans, [
             ('bird_af', 0x408C0000, 0x408C6000),
@@ -139,9 +150,42 @@ class CompatNfpTests(unittest.TestCase):
             ('bird_af_aux', 0x40A30000, 0x40A32000),
         ])
 
-        # 0x40B70000..0x40B7C000 is 100% zero in stock ROM, vacated by NFP R1/R2
-        # (0x40B70000..0x40B74000 -> 0x40955000 / 0x409FC000), and strictly below z8area (0x40B7C000)
-        # and disjoint from feat/usb-debug-diag hil_lab (0x40ADD000..0x40AE6000) & diag_d1 (0x40B7F000..0x40B8A000).
+        # With NFP v0.5.2, those 4 banks belong to NFP prores/anamorphic/quality/video_menu:
+        # full (lut-3d + bird-af) must fail fast with actionable guidance.
+        with self.assertRaisesRegex(ValueError, '--disable bird-af'):
+            build_plan(profile='full', with_nfp=True)
+
+        # Disabling bird-af keeps 3D LUT + full NFP v0.5.2 cleanly.
+        p_nfp_lut = build_plan(profile='full', disable=['bird-af'], with_nfp=True)
+        self.assertFalse(p_nfp_lut['bird_af_enabled'])
+        self.assertFalse(p_nfp_lut['bird_af_in_lut_banks'])
+
+        # Disabling lut-3d (or using core-no-lut / bird-only) folds bird-af into
+        # the freed core lut_menu/lut_core banks alongside full NFP v0.5.2.
+        for prof, dis in (('bird-only', []), ('core-no-lut', []), ('full', ['lut-3d'])):
+            plan = build_plan(profile=prof, disable=dis, with_nfp=True)
+            self.assertTrue(plan['bird_af_enabled'])
+            self.assertTrue(plan['bird_af_in_lut_banks'])
+            self.assertEqual([b for b in plan['banks'] if b['owner'] == 'module:bird-af'], [])
+            for b in plan['banks']:
+                blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
+                for ulabel, ulo, uhi in NFP_V052_UNRELOCATED_BANKS:
+                    self.assertFalse(
+                        blo < uhi and ulo < bhi,
+                        f'{b["owner"]}/{b["name"]} ({blo:#x}..{bhi:#x}) overlaps NFP v0.5.2 {ulabel} ({ulo:#x}..{uhi:#x})',
+                    )
+                for rel in man['relocations']:
+                    if 'new_range' not in rel or rel['id'] == 'str_tables_photo_tight':
+                        continue
+                    rlo, rhi = int(rel['new_range'][0], 16), int(rel['new_range'][1], 16)
+                    if b['owner'] == 'compat:nfp':
+                        continue
+                    self.assertFalse(
+                        blo < rhi and rlo < bhi,
+                        f'{b["owner"]}/{b["name"]} overlaps NFP relocation {rel["id"]}',
+                    )
+
+        # Standalone bird_af banks remain disjoint from hil_lab, z8area_geom, and diag_d1.
         for bname, blo, bhi in bird_spans:
             for rlabel, rlo, rhi in (
                 ('hil_lab',       0x40ADD000, 0x40AE6000),
@@ -151,41 +195,6 @@ class CompatNfpTests(unittest.TestCase):
                 self.assertFalse(
                     blo < rhi and rlo < bhi,
                     f'{bname} ({blo:#x}..{bhi:#x}) overlaps {rlabel} ({rlo:#x}..{rhi:#x})',
-                )
-
-        # Must have zero overlap with every NFP v0.5.2 relocated bank (excluding str_tables_photo_tight which share_tables zeroes)
-        for rel in man['relocations']:
-            if 'new_range' not in rel or rel['id'] == 'str_tables_photo_tight':
-                continue
-            rlo, rhi = int(rel['new_range'][0], 16), int(rel['new_range'][1], 16)
-            for bname, blo, bhi in bird_spans:
-                self.assertFalse(
-                    blo < rhi and rlo < bhi,
-                    f'{bname} ({blo:#x}..{bhi:#x}) overlaps NFP relocation {rel["id"]} ({rlo:#x}..{rhi:#x})',
-                )
-
-        # Must have zero overlap with upstream NFP v0.5.2 unrelocated code/data/RAM regions
-        upstream_nfp_v052_unrelocated = (
-            ('opengate_code',   0x40960000, 0x40968000),
-            ('anamorphic_code', 0x40970000, 0x40971000),
-            ('ap_state_ram',    0x4097F000, 0x40980000),
-            ('pixelshift_code', 0x40990000, 0x409B0000),
-            ('pixelshift_af',   0x409D8000, 0x409D9000),
-            ('pixelshift_ram',  0x409ED000, 0x409F0000),
-            ('precapture_code', 0x409F0000, 0x409FC000),
-            ('precapture_ram',  0x409FE000, 0x40A00000),
-            ('log_code',        0x40B00000, 0x40B01000),
-            ('log_lut_tables',  0x40B08000, 0x40B0B000),
-            ('log_workspace',   0x40B0E000, 0x40B10000),
-            ('log_submenu',     0x40B10000, 0x40B11000),
-            ('log_icon_table',  0x40B20000, 0x40B45000),
-            ('log_l2_pngs',     0x40B48000, 0x40B49000),
-        )
-        for bname, blo, bhi in bird_spans:
-            for ulabel, ulo, uhi in upstream_nfp_v052_unrelocated:
-                self.assertFalse(
-                    blo < uhi and ulo < bhi,
-                    f'{bname} ({blo:#x}..{bhi:#x}) overlaps upstream NFP v0.5.2 {ulabel} ({ulo:#x}..{uhi:#x})',
                 )
 
 

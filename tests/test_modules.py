@@ -21,7 +21,12 @@ class ModuleRegistryTests(unittest.TestCase):
 
         for prof in reg['profiles']:
             for with_nfp in (False, True):
-                plan = build_plan(profile=prof, with_nfp=with_nfp)
+                if with_nfp and prof == 'full':
+                    with self.assertRaises(ValueError):
+                        build_plan(profile=prof, with_nfp=True)
+                    plan = build_plan(profile=prof, disable=['bird-af'], with_nfp=True)
+                else:
+                    plan = build_plan(profile=prof, with_nfp=with_nfp)
                 missing = check_paths_for_plan(plan)
                 self.assertEqual(missing, [], f'Missing paths for {prof}/nfp={with_nfp}: {missing}')
 
@@ -131,8 +136,11 @@ class ModuleRegistryTests(unittest.TestCase):
         plan = build_plan(profile='bird-only')
         plan_nfp = build_plan(profile='bird-only', with_nfp=True)
         self.assertTrue(plan['bird_af_enabled'])
+        self.assertFalse(plan['bird_af_in_lut_banks'])
         self.assertFalse(plan['lut_3d_enabled'])
         self.assertFalse(plan['usb_diag_enabled'])
+        self.assertTrue(plan_nfp['bird_af_enabled'])
+        self.assertTrue(plan_nfp['bird_af_in_lut_banks'])
         self.assertIn('bird-af', plan['enabled_modules'])
         self.assertIn('lut-3d', plan['disabled_modules'])
         self.assertIn('usb-diag', plan['disabled_modules'])

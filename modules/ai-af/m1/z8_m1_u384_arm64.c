@@ -390,15 +390,26 @@ static int m1_ho_claim_stock(Z8Core2LoaderExtTelem *ext) {
     return 0;
 }
 
-static void m1_ho_release_stock(Z8Core2LoaderExtTelem *ext) {
+static void m1_ho_release_owner(Z8Core2LoaderExtTelem *ext, uint32_t part, uint32_t expect_owner) {
     if (!ext) return;
-    int locked = m1_ho_mutex_lock(ext, Z8_M1_HO_PART_STOCK);
+    /* Retry the Zero-LL/SC Bakery lock across brief scheduler yields so a
+     * preempted peer always exits its ~20-instruction critical section first. */
+    int locked = 0;
+    for (uint32_t tries = 0u; tries < 8u; ++tries) {
+        locked = m1_ho_mutex_lock(ext, part);
+        if (locked) break;
+        m1_handoff_wait_step();
+    }
     uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-    if ((hs & Z8_M1_HO_OWNER_MASK) == Z8_M1_HO_STOCK_ASYNC) {
+    if ((hs & Z8_M1_HO_OWNER_MASK) == expect_owner) {
         __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
                          hs & ~Z8_M1_HO_OWNER_MASK, __ATOMIC_SEQ_CST);
     }
-    if (locked) m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_STOCK);
+    if (locked) m1_ho_mutex_unlock(ext, part);
+}
+
+static void m1_ho_release_stock(Z8Core2LoaderExtTelem *ext) {
+    m1_ho_release_owner(ext, Z8_M1_HO_PART_STOCK, Z8_M1_HO_STOCK_ASYNC);
 }
 
 static void m1_ho_force_reset(Z8Core2LoaderExtTelem *ext) {
@@ -456,14 +467,7 @@ static int m1_ho_claim_active(Z8Core2LoaderExtTelem *ext) {
 }
 
 static void m1_ho_release_active(Z8Core2LoaderExtTelem *ext) {
-    if (!ext) return;
-    int locked = m1_ho_mutex_lock(ext, Z8_M1_HO_PART_ACTIVE);
-    uint32_t hs = __atomic_load_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE], __ATOMIC_SEQ_CST);
-    if ((hs & Z8_M1_HO_OWNER_MASK) == Z8_M1_HO_ACTIVE_WORKER) {
-        __atomic_store_n(&ext->reserved[Z8_C2_RES_HANDOFF_STATE],
-                         hs & ~Z8_M1_HO_OWNER_MASK, __ATOMIC_SEQ_CST);
-    }
-    if (locked) m1_ho_mutex_unlock(ext, Z8_M1_HO_PART_ACTIVE);
+    m1_ho_release_owner(ext, Z8_M1_HO_PART_ACTIVE, Z8_M1_HO_ACTIVE_WORKER);
 }
 
 static uint32_t m1_rd_u32_le(const uint8_t *p) {
@@ -2020,6 +2024,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *e
     uint32_t tot = 0u, pay_crc = 0u, bmagic = 0u, bver = 0u;
     uint32_t err = m1_stream_bundle(st, ext, target_model, (uint8_t *)0, &tot, &pay_crc, &bmagic, &bver);
     if (err != Z8_M1_LERR_OK) {
+        st->read_done_us = m1_now_us();
         st->load_err = err;
         st->last_err = err;
         m1_sync_summary_word(st, ext);
@@ -2044,6 +2049,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *e
     /* 5. Stage 2: IOMMU / Address Mapping Check ONLY (0 B QDATA write) */
     uint64_t pool_base = m1_get_dsp_pool();
     if (!m1_dram_ok(pool_base)) {
+        st->read_done_us = m1_now_us();
         st->load_err = Z8_M1_LERR_BAD_POOL;
         st->last_err = Z8_M1_LERR_BAD_POOL;
         m1_sync_summary_word(st, ext);
@@ -2054,6 +2060,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *e
     uint32_t b_dsp = 0u, s_dsp = 0u;
     if (!m1_arm_to_dsp32(dst_va, tot, &b_dsp) ||
         !m1_arm_to_dsp32((uint64_t)(uintptr_t)st, (uint32_t)sizeof(Z8M1U384ArmState), &s_dsp)) {
+        st->read_done_us = m1_now_us();
         st->load_err = Z8_M1_LERR_IOMMU;
         st->last_err = Z8_M1_LERR_IOMMU;
         m1_sync_summary_word(st, ext);
@@ -2141,6 +2148,7 @@ static void m1_run_diag_bootstrap(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *e
     }
 
     m1_cache_op(dst, tot, 0);
+    st->consec_err           = 0u;
     st->load_err             = Z8_M1_LERR_OK;
     st->last_err             = Z8_M1_LERR_OK;
     st->active               = 1u;
@@ -3059,20 +3067,33 @@ int z8_m1_u384_active_tick(uint32_t *out_sleep_ms) {
     }
 #endif
 
-    /* In menu-driven Auto/Auto480 mode, allow seamless re-bootstrap after returning from
-     * Birds/People (load_err == OK after restore or MODE_MISMATCH), NEVER after LERR_ABSENT
-     * or corrupt bundle (which previously caused a 30 Hz FAT32 open() storm when .BIN absent!). */
+    /* In menu-driven Auto/Auto480 mode:
+     * - Immediately re-bootstrap after returning from Birds/People (OK or MODE_MISMATCH).
+     * - Latch off permanently on ABSENT / corrupt bundle / SAFE.FLAG / DIAG_OFF (0 open storm).
+     * - Retry transient card/alloc/IOMMU errors up to 3 times with 1s/2s/4s exponential backoff. */
     if (st->load_attempted && !st->active && !st->qdata_clobbered &&
         !ext->restore_pending && !ext->restore_inflight && !st->safe_bypass_ping &&
         ext->active_model == Z8_C2_MODEL_NONE &&
-        (st->load_err == Z8_M1_LERR_OK || st->load_err == Z8_M1_LERR_MODE_MISMATCH) &&
         m1_get_subj_mode() == Z8_C2_SUBJ_AUTO) {
-        uint32_t mw_re = m1_read_menu_c2_word();
-        uint32_t cm_re = z8_nf_c2_word_mode(mw_re);
-        if ((mw_re & Z8_NF_C2_BIT_REQ_OVRD) == 0u &&
-            (cm_re == Z8_AF_C2_AUTO || cm_re == Z8_AF_C2_AUTO480)) {
-            st->load_attempted = 0u;
-            st->stage_done     = 0u;
+        int rearm = (st->load_err == Z8_M1_LERR_OK || st->load_err == Z8_M1_LERR_MODE_MISMATCH);
+        if (!rearm && st->consec_err < 3u &&
+            (st->load_err == Z8_M1_LERR_READ_IO || st->load_err == Z8_M1_LERR_NO_BOUNCE ||
+             st->load_err == Z8_M1_LERR_BAD_POOL || st->load_err == Z8_M1_LERR_IOMMU ||
+             st->load_err == Z8_M1_LERR_BUSY_SKIP)) {
+            uint64_t backoff_us = UINT64_C(1000000) << st->consec_err;
+            if (m1_elapsed_us(st->read_done_us) >= backoff_us) {
+                st->consec_err++;
+                rearm = 1;
+            }
+        }
+        if (rearm) {
+            uint32_t mw_re = m1_read_menu_c2_word();
+            uint32_t cm_re = z8_nf_c2_word_mode(mw_re);
+            if ((mw_re & Z8_NF_C2_BIT_REQ_OVRD) == 0u &&
+                (cm_re == Z8_AF_C2_AUTO || cm_re == Z8_AF_C2_AUTO480)) {
+                st->load_attempted = 0u;
+                st->stage_done     = 0u;
+            }
         }
     }
 

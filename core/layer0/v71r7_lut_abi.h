@@ -26,7 +26,7 @@
 #define V71R7_DRAM_HOST_MOD_VA      UINT64_C(0xA11640048) /* 4B host mock: 0=loaded, 1=disabled */
 #endif
 #define V71R7_DRAM_PV_TELEM_VA      UINT64_C(0xA11640180) /* 128 B 'PVTR' preview tear/jelly TLV  */
-#define V71R7_DRAM_PV_SCRATCH_VA    UINT64_C(0xA11640200) /* 192 B ring-dist & VSync flip scratch */
+#define V71R7_DRAM_PV_SCRATCH_VA    UINT64_C(0xA11640200) /* 224 B ring-dist & VSync flip scratch */
 #define V71R7_DRAM_POOL0_TAP_VA     UINT64_C(0xA11640300) /* 256 B lock-free completed Pool 0 tap (0x80..0xFF reserved for NEON sentinel!) */
 #define V71R7_DRAM_FLIGHT_RING_VA   UINT64_C(0xA11641000)
 #define V71R7_DRAM_FLIGHT_HEAD_VA   UINT64_C(0xA11641800) /* 64 * 32 B = 0x800 */
@@ -717,8 +717,8 @@ typedef struct {
 } V71r7PvScratch;
 
 _Static_assert(sizeof(V71r7PvScratch) == 224u &&
-               V71R7_DRAM_PV_SCRATCH_VA + sizeof(V71r7PvScratch) <= V71R7_DRAM_FLIGHT_RING_VA,
-               "V71r7PvScratch fits cleanly below V71R7_DRAM_FLIGHT_RING_VA");
+               V71R7_DRAM_PV_SCRATCH_VA + sizeof(V71r7PvScratch) <= V71R7_DRAM_POOL0_TAP_VA,
+               "V71r7PvScratch fits cleanly below V71R7_DRAM_POOL0_TAP_VA");
 
 static inline V71r7Pool0Tap *v71r7_pool0_tap(void) {
     return V71R7_DRAM_PTR(V71r7Pool0Tap, V71R7_DRAM_POOL0_TAP_VA);

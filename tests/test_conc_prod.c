@@ -113,9 +113,9 @@ static void test_t1_1_exhaustive_30_interleavings(void) {
                     for (int k = 0; k < 5; ++k) {
                         char ev = seq[k];
                         if (ev == 'A') {
-                            a_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_CPU1_BIRD, Z8_AI_RFLAG_SLOT3, &ep_a);
+                            a_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_RESERVED_0, Z8_AI_RFLAG_SLOT3, &ep_a);
                         } else if (ev == 'a') {
-                            if (a_held) { z8_ai_rg_release_reader(&g_conc.hub, Z8_AI_OWN_CPU1_BIRD); a_held = 0; }
+                            if (a_held) { z8_ai_rg_release_reader(&g_conc.hub, Z8_AI_OWN_RESERVED_0); a_held = 0; }
                         } else if (ev == 'B') {
                             b_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_CPU1_FACE, Z8_AI_RFLAG_SLOT3, &ep_b);
                         } else if (ev == 'b') {
@@ -351,7 +351,7 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
 
     /* Every Slot 3 / Core 2 owner MUST block Slot 3 commit */
     z8_ai_res_owner_t s3_owners[] = {
-        Z8_AI_OWN_CPU1_BIRD, Z8_AI_OWN_CPU1_FACE, Z8_AI_OWN_CPU1_ENROLL,
+        Z8_AI_OWN_RESERVED_0, Z8_AI_OWN_CPU1_FACE, Z8_AI_OWN_CPU1_ENROLL,
         Z8_AI_OWN_CPU2_ALBUM, Z8_AI_OWN_C2_DISPATCH, Z8_AI_OWN_C2_PROBE, Z8_AI_OWN_C2_M1
     };
     for (size_t i = 0; i < sizeof(s3_owners) / sizeof(s3_owners[0]); ++i) {

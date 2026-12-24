@@ -235,7 +235,7 @@ typedef enum z8_ai_slot_id {
 
 #define Z8_B1_RES_SLOT3_MAGIC            0u /* +0x00: 0 / 'Z8NP' active at +0x050000 */
 #define Z8_B1_RES_FACENP_V2_EYE_PUBS     4u /* +0x10: total FACENP_V2 'FN96' eye publishes    */
-#define Z8_B1_RES_SWAP_META              5u /* +0x14: [15:0]=cd, [16]=has_fnp, [31:24]=bird_hold */
+#define Z8_B1_RES_SWAP_META              5u /* +0x14: [15:0]=cd, [16]=has_fnp, [31:24] reserved */
 
 #define Z8_B1_SWAP_META_HAS_FACENP       (1u << 16)
 #define Z8_B1_SWAP_META_HAS_FACE_A1A     (1u << 20)

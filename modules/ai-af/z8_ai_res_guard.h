@@ -36,7 +36,7 @@ extern "C" {
 
 /* Fixed per-owner reader lease slots (disjoint writer per slot -> 0/30 lost-busy, 0 LL/SC!) */
 typedef enum z8_ai_res_owner {
-    Z8_AI_OWN_CPU1_BIRD   = 0u, /* bird step of the CPU1 worker                         */
+    Z8_AI_OWN_RESERVED_0  = 0u,
     Z8_AI_OWN_CPU1_FACE   = 1u, /* z8_faceprio_cpu1_worker_tick                         */
     Z8_AI_OWN_CPU1_ENROLL = 2u, /* z8_faceprio_enroll_tick                              */
     Z8_AI_OWN_CPU2_ALBUM  = 3u, /* pbf_infer / album playback enrollment                */
@@ -49,7 +49,7 @@ typedef enum z8_ai_res_owner {
 
 /* Worker workspace Bakery lock participants (protects a1a_ws / scratch_32k / crop_buf_16k / rois) */
 typedef enum z8_ai_ws_part {
-    Z8_AI_WS_PART_BIRD    = 0u,
+    Z8_AI_WS_PART_RESERVED_0 = 0u,
     Z8_AI_WS_PART_FACE    = 1u,
     Z8_AI_WS_PART_ENROLL  = 2u,
     Z8_AI_WS_PART_ALBUM   = 3u,

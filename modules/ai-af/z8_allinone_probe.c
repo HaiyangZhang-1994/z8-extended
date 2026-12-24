@@ -1226,8 +1226,7 @@ void z8_allinone_worker_step(void) {
     /* 4. Live Mode-Aware Face Backend Router + Slot 3 FACENP reload:
      *    Real Z8 detector_flags[0..4]:
      *      - Pure People: [1, 1, 0, 0, 0] -> Z8_SUBJ_MODE_PEOPLE (FACENP on Core 2)
-     *      - Pure Bird  : [0, *, 1, 0, 0] -> Z8_SUBJ_MODE_BIRD   (no Core 2 face work)
-     *      - Auto/Other : [1, 0, 1, 1, 0] -> Z8_SUBJ_MODE_AUTO   (CPU1 A1a fallback) */
+     *      - [2] or [3] set              -> Z8_SUBJ_MODE_AUTO   (CPU1 A1a fallback) */
     int32_t cv_w = 384, cv_h = 256;
     aio_get_cv_dims(&cv_w, &cv_h);
     int is_video = ((int64_t)cv_w * 25LL > (int64_t)cv_h * 41LL) ? 1 : 0;
@@ -1238,26 +1237,20 @@ void z8_allinone_worker_step(void) {
     const z8_subject_db_t *db = aio_get_subject_db();
 
     uint32_t meta = (afb1 && afb1->magic == Z8_AF_B1_MAGIC) ? Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] : 0u;
-    uint32_t bird_hold = (meta >> 24) & 0xFFu;
-    uint32_t swap_cd   = meta & 0xFFFFu;
+    uint32_t swap_cd = meta & 0xFFFFu;
     if (swap_cd > 0u) swap_cd--;
 
     /* 4.60: the worker lease is independent of the subject hold timer.
      * AIO alone mutates auto_hold. Readers take an acquire snapshot. */
     uint32_t auto_hold = __atomic_load_n(&hub->router_reserved[Z8_AI_ROUTER_RES_AUTO_HOLD], __ATOMIC_RELAXED);
     if (db && (db->detector_flags[2] | db->detector_flags[3]) != 0u) {
-        bird_hold = (!db->detector_flags[0] && db->detector_flags[2] && !db->detector_flags[3]) ? 30u : 0u;
         auto_hold = 30u;
-    } else {
-        if (db && db->detector_flags[0]) bird_hold = 0u;
-        else if (bird_hold) bird_hold--;
-        if (auto_hold) auto_hold--;
+    } else if (auto_hold) {
+        auto_hold--;
     }
     __atomic_store_n(&hub->router_reserved[Z8_AI_ROUTER_RES_AUTO_HOLD], auto_hold, __ATOMIC_RELEASE);
 
-    z8_subject_detect_mode_t subj_mode =
-        (bird_hold > 0u) ? Z8_SUBJ_MODE_BIRD :
-        ((auto_hold > 0u) ? Z8_SUBJ_MODE_AUTO : Z8_SUBJ_MODE_PEOPLE);
+    z8_subject_detect_mode_t subj_mode = (auto_hold > 0u) ? Z8_SUBJ_MODE_AUTO : Z8_SUBJ_MODE_PEOPLE;
 
 #ifndef Z8_AI_HUB_HOST_TEST
     /* r7 P0-2 fix: While photo/album face enrollment is active (or FACE_A1A/LAND5 were
@@ -1314,7 +1307,7 @@ void z8_allinone_worker_step(void) {
             }
         }
         Z8_B1_SLOT3_RES(afb1)[Z8_B1_RES_SWAP_META] =
-            ((bird_hold & 0xFFu) << 24) | (meta & 0x00FF0000u) | (swap_cd & 0xFFFFu);
+            (meta & 0x00FF0000u) | (swap_cd & 0xFFFFu);
     }
 }
 

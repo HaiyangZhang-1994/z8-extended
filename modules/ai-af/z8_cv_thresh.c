@@ -156,6 +156,11 @@ static inline int32_t cvt_clamp_th(int32_t v) {
     return v;
 }
 
+/* Birds always get the stock thresholds. */
+static inline uint32_t cvt_enabled_for(const volatile Z8CvThreshState *st, uint32_t subj_mode) {
+    return (subj_mode != Z8_CVT_SUBJ_BIRDS) ? __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE) : 0u;
+}
+
 static inline int32_t cvt_named_for_stage(int16_t raw_val, uint32_t is_s2) {
     int32_t v = (int32_t)raw_val;
     if (is_s2) {
@@ -331,7 +336,7 @@ int32_t z8_cv_thresh_eval_s1(int32_t stock_th,
                               : ((mode_row == 1u) ? (raw_afon ? 1u : 0u) : mode_row);
 
     int32_t cand_th = stock_th;
-    uint32_t en = (subj_mode != Z8_CVT_SUBJ_BIRDS) ? __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE) : 0u;
+    uint32_t en = cvt_enabled_for(st, subj_mode);
     if (en != 0u) {
         int32_t ovr = stock_th;
         if (cvt_resolve_rules(st, Z8_CVT_STAGE_S1, tbl_id, eff_row, subj_mode, part_type, idx,
@@ -446,7 +451,7 @@ int32_t z8_cv_thresh_eval_s2(int32_t stock_th,
     uint32_t raw_afon = cvt_read_birds_afon(0ULL) ? 1u : 0u;
     uint32_t is_track = (tbl_id == Z8_CVT_TBL_S2_176AD || tbl_id == Z8_CVT_TBL_S2_MATCH) ? 1u : 0u;
     int32_t cand_th = stock_th;
-    uint32_t en = (subj_mode != Z8_CVT_SUBJ_BIRDS) ? __atomic_load_n(&st->enabled, __ATOMIC_ACQUIRE) : 0u;
+    uint32_t en = cvt_enabled_for(st, subj_mode);
     if (en != 0u) {
         int32_t ovr = stock_th;
         if (cvt_resolve_rules(st, Z8_CVT_STAGE_S2, tbl_id, row, subj_mode, part_type, idx,

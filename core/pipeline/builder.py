@@ -678,7 +678,7 @@ def run_build(
     output_dir: Path,
     plan: dict,
     version: str = '04.71',
-    tag: str = 'd9',
+    tag: str = 'e0',
     live_clang_name: str = 'clang-21',
     movie_clang_name: str = 'clang-18',
     llvm_bin: Path | None = None,

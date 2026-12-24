@@ -1,18 +1,18 @@
 # z8-extended — Nikon Z8 模块化纯 EL1 固件扩展套件（`C 4.71`）
 
-[English](README.md) | **简体中文** · [USB 调试与黑匣子诊断指南（`04.71.d9`）](docs/usb-debug-and-diagnostics.zh-CN.md) · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md) · [贡献指南](CONTRIBUTING.zh-CN.md)
+[English](README.md) | **简体中文** · [USB 调试与黑匣子诊断指南（`04.71.e0`）](docs/usb-debug-and-diagnostics.zh-CN.md) · [完整功能与菜单手册](docs/features-and-usage.zh-CN.md) · [AI 一句话打包提示词](docs/ai-build-prompt.zh-CN.md) · [架构与 ROM Bank 地图](docs/architecture.md) · [外部 NFP `v0.5.2` 兼容说明](compat/nfp/README.md) · [macOS 图形打包器](compat/nfp/macos/README.zh-CN.md) · [贡献指南](CONTRIBUTING.zh-CN.md)
 
 `z8-extended` 是面向 **Nikon Z8** 的独立、模块化 **纯 EL1** 固件扩展套件（`C 4.71`），严格基于用户自备的尼康官方 `C 3.11`（`Z_8_0311.bin`）固件从源码编译生成。
 
 > [!IMPORTANT]
-> **诊断与 USB 调试分支说明（`feat/usb-debug-diag` / `04.71.d9`，`bcdDevice = 0x0471`）**
+> **诊断与 USB 调试分支说明（`feat/usb-debug-diag` / `04.71.e0`，`bcdDevice = 0x0471`）**
 >
 > 本分支开箱集成完整 `z8-extended` 固件以及两套端到端诊断子系统（详见 **[USB 调试与黑匣子诊断指南](docs/usb-debug-and-diagnostics.zh-CN.md)**）：
 > 1. **防拔电池故障黑匣子 + 照片联动对焦轨迹与配方回放（`core/diag/`）**：自动将带 CRC32 校验的故障包（`FWEXT\DIAG\ERR_0..7.BIN`、`SESS_0/1.BIN`、`LAST_OP.BIN`）与逐张照片对焦轨迹（`SHOTS_00..03.BIN`、`SHOT_IDX.CSV`）写入存储卡。**隐私保障**：`ERR_0..7.BIN` 绝不导出人脸特征向量、注册人名或照片像素，测试者可安全打包分享 `FWEXT\DIAG\` 提交 Issue。
 > 2. **洁净室纯 EL1 USB 调试与 HIL 引擎（`modules/usb-diag/`，本分支默认开启）**：提供只读 PTP 内存/寄存器探测（`0x95E0..0x95E3`、`0x95E5`）、高速 `0x95E4` USB 3.2 免拔卡写文件与 `update-fw` 升级、`<= 15 s` 硬件看门狗虚拟按键/快门控制，以及 9 处 USB 连接下回放/录影/升级解锁（严格硬拒绝任意内存写入 / AT / Shell）。传入 **`--disable usb-diag`** 即可彻底剥离全部 USB/解锁 Hook（`.hil_lab` 占 `0 B`），同时保留故障黑匣子与照片对焦回放。
 >
 > ```bash
-> # 编译默认诊断 + USB 调试固件（04.71.d9）；可按需附加 --with-nfp <目录> 或 --disable usb-diag
+> # 编译默认诊断 + USB 调试固件（04.71.e0）；可按需附加 --with-nfp <目录> 或 --disable usb-diag
 > python3 -B build.py --stock /path/to/Z_8_0311.bin --output-dir out/diag-full
 >
 > # 解码 FWEXT/DIAG/ 故障包或生成完全离线 HTML 照片对焦轨迹回放页
@@ -232,7 +232,7 @@ open "out/macos/Z8 Extended Packager.app"
 
 ## USB 调试、HIL 与离线诊断工具（`feat/usb-debug-diag`）
 
-本分支（`04.71.d9`）默认启用防拔电池故障黑匣子（`tools/z8_diag_decode.py`、`tools/z8_photo_af_replay.py`）与洁净室纯 EL1 USB 调试/HIL 模块（`0x95E0..0x95E5`；随时可传 `--disable usb-diag` 关闭全部 USB Hook）。完整说明见 [`docs/usb-debug-and-diagnostics.zh-CN.md`](docs/usb-debug-and-diagnostics.zh-CN.md)：
+本分支（`04.71.e0`）默认启用防拔电池故障黑匣子（`tools/z8_diag_decode.py`、`tools/z8_photo_af_replay.py`）与洁净室纯 EL1 USB 调试/HIL 模块（`0x95E0..0x95E5`；随时可传 `--disable usb-diag` 关闭全部 USB Hook）。完整说明见 [`docs/usb-debug-and-diagnostics.zh-CN.md`](docs/usb-debug-and-diagnostics.zh-CN.md)：
 
 ```bash
 # 离线故障黑匣子解码与照片联动对焦轨迹回放

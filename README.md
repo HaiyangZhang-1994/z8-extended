@@ -1,18 +1,18 @@
 # z8-extended — Modular Pure-EL1 Firmware Extensions for Nikon Z8 (`C 4.71`)
 
-**English** | [简体中文](README.zh-CN.md) · [USB Debug & Black-Box Diagnostics Guide (`04.71.d9`)](docs/usb-debug-and-diagnostics.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md) · [Contributing](CONTRIBUTING.md)
+**English** | [简体中文](README.zh-CN.md) · [USB Debug & Black-Box Diagnostics Guide (`04.71.e0`)](docs/usb-debug-and-diagnostics.md) · [Complete Features & Usage Manual](docs/features-and-usage.md) · [AI Agent Build Prompt](docs/ai-build-prompt.md) · [Architecture & ROM Bank Map](docs/architecture.md) · [External NFP `v0.5.2` Compatibility](compat/nfp/README.md) · [macOS App Packager](compat/nfp/macos/README.md) · [Contributing](CONTRIBUTING.md)
 
 `z8-extended` is a standalone, modular **Pure-EL1** firmware extension suite for the **Nikon Z8** (`C 4.71`), compiled strictly from your own official Nikon `C 3.11` (`Z_8_0311.bin`) firmware package.
 
 > [!IMPORTANT]
-> **Diagnostic & USB-Debug Branch (`feat/usb-debug-diag` / `04.71.d9`, `bcdDevice = 0x0471`)**
+> **Diagnostic & USB-Debug Branch (`feat/usb-debug-diag` / `04.71.e0`, `bcdDevice = 0x0471`)**
 >
 > This branch packages the complete `z8-extended` firmware together with two out-of-the-box diagnostic subsystems — see the **[USB Debug & Black-Box Diagnostics Guide](docs/usb-debug-and-diagnostics.md)** for full details:
 > 1. **Anti-Battery-Pull Fault/Crash Black-Box + Photo-Linked AF Trajectory & Recipe Replay (`core/diag/`)**: automatically writes CRC32-verified fault bundles (`FWEXT\DIAG\ERR_0..7.BIN`, `SESS_0/1.BIN`, `LAST_OP.BIN`) and per-shot AF trajectory logs (`SHOTS_00..03.BIN`, `SHOT_IDX.CSV`). **Privacy guarantee**: `ERR_0..7.BIN` contains **zero** face embeddings, **zero** registered person names, and **zero** photos/pixels, so testers can safely zip and share `FWEXT\DIAG\` in bug reports.
 > 2. **Clean-Room Pure-EL1 USB Debug & HIL Engine (`modules/usb-diag/`, default ON on this branch)**: read-only PTP memory/register inspection (`0x95E0..0x95E3`, `0x95E5`), high-speed `0x95E4` USB 3.2 card staging & hands-free `update-fw`, bounded `<= 15 s` virtual key/shutter control, and 9 USB-connected UI/recording unblock hooks (hard-rejects arbitrary RAM writes / AT / shell). Pass **`--disable usb-diag`** to strip all USB/unblock hooks (`0 B` `.hil_lab`) while keeping black-box diagnostics and photo AF replay.
 >
 > ```bash
-> # Build default diagnostic + USB-Debug firmware (04.71.d9); add --with-nfp <dir> or --disable usb-diag as needed
+> # Build default diagnostic + USB-Debug firmware (04.71.e0); add --with-nfp <dir> or --disable usb-diag as needed
 > python3 -B build.py --stock /path/to/Z_8_0311.bin --output-dir out/diag-full
 >
 > # Decode FWEXT/DIAG/ fault reports or generate an offline HTML photo AF trajectory replay
@@ -230,7 +230,7 @@ When both directories exist on the selected card, settings and the gallery stay 
 
 ## USB Debug, HIL & Offline Diagnostic Tools (`feat/usb-debug-diag`)
 
-On this branch (`04.71.d9`), both the anti-battery-pull diagnostic black-box (`tools/z8_diag_decode.py`, `tools/z8_photo_af_replay.py`) and the clean-room Pure-EL1 USB Debug/HIL module (`0x95E0..0x95E5`) are enabled by default (disable USB hooks anytime with `--disable usb-diag`). See [`docs/usb-debug-and-diagnostics.md`](docs/usb-debug-and-diagnostics.md) for the complete guide:
+On this branch (`04.71.e0`), both the anti-battery-pull diagnostic black-box (`tools/z8_diag_decode.py`, `tools/z8_photo_af_replay.py`) and the clean-room Pure-EL1 USB Debug/HIL module (`0x95E0..0x95E5`) are enabled by default (disable USB hooks anytime with `--disable usb-diag`). See [`docs/usb-debug-and-diagnostics.md`](docs/usb-debug-and-diagnostics.md) for the complete guide:
 
 ```bash
 # Offline black-box fault decoder & photo-linked AF trajectory replay

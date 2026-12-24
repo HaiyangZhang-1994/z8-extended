@@ -745,7 +745,7 @@ def build_packager_plan(
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
-    tag: str = 'd9',
+    tag: str = 'e0',
     stock: Path | None = None,
     output: Path | None = None,
     font: Path | None = None,
@@ -900,7 +900,7 @@ def execute_patch(
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
-    tag: str = 'd9',
+    tag: str = 'e0',
     font: Path | None = None,
     skip_fontzh: bool = False,
     no_xm6: bool = False,
@@ -1126,7 +1126,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
     # Firmware identity & build options
     ap.add_argument('--version', default='04.71', help='Public firmware version NN.NN (default: 04.71)')
-    ap.add_argument('--tag', default='d9', help='Internal 2-char build tag [a-z][0-9] (default: d9)')
+    ap.add_argument('--tag', default='e0', help='Internal 2-char build tag [a-z][0-9] (default: e0)')
     ap.add_argument('--font', type=Path, default=None, help='CJK TrueType font (.ttc/.ttf) for Stage 3')
     ap.add_argument('--skip-fontzh', action='store_true', help='Skip Stage 3 CJK font overlay (English UI only)')
     ap.add_argument('--no-xm6', action='store_true', help='Skip CEVA-XM6 DSP coexist overlay (pure ARM NEON)')

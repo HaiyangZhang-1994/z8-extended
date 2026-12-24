@@ -1183,7 +1183,7 @@ def test_all_11_hypotheses_c_to_python_e2e(
     inc = report["incidents"][0]
     assert inc["integrity"]["ok"] is True, inc["integrity"]
     assert inc["integrity"]["crc_ok"] is True
-    assert inc["header"]["fw_ver"].startswith("04.71.d")
+    assert inc["header"]["fw_ver"].startswith(("04.71.d", "04.71.e"))
     assert inc["header"]["build_id"] == "0x05BDE1A3"
     assert inc["header"]["af_area_mode"] == 0x8011
     assert "Auto-Area" in inc["header"]["af_area_mode_name"]
@@ -1615,7 +1615,7 @@ def test_pvtr_preview_tearing_and_jelly_diagnosis(c_fixtures: Dict[str, Path]) -
     assert inc["integrity"]["ok"] is True
     assert inc["privacy"]["ok"] is True
     assert inc["header"]["trigger_kind"] == dec.TRIG_WARN
-    assert inc["header"]["fw_ver"] == "04.71.d9"
+    assert inc["header"]["fw_ver"] == "04.71.e0"
 
     pv = inc["tlvs"]["PVTR"]
     assert pv["valid"] is True

@@ -379,6 +379,27 @@ class WindowsWpdPtpTransport:
     _WPD_COMMON_GUID = '{F0422A9C-5DC8-4440-B5BD-5DF28835658A}'
     _WPD_MTP_GUID    = '{4D545058-1A2E-4106-A357-771E0819FC56}'
 
+    # PIDs from the Windows SDK: PortableDevice.h (common) and WpdMtpExtensions.h (MTP)
+    _COMMON_COMMAND_CATEGORY = 1001
+    _COMMON_COMMAND_ID       = 1002
+    _COMMON_HRESULT          = 1003
+
+    _CMD_EXECUTE_NO_DATA    = 12
+    _CMD_EXECUTE_DATA_READ  = 13
+    _CMD_EXECUTE_DATA_WRITE = 14
+    _CMD_READ_DATA          = 15
+    _CMD_WRITE_DATA         = 16
+    _CMD_END_DATA_TRANSFER  = 17
+
+    _MTP_OPERATION_CODE     = 1001
+    _MTP_OPERATION_PARAMS   = 1002
+    _MTP_RESPONSE_CODE      = 1003
+    _MTP_TRANSFER_CONTEXT   = 1006
+    _MTP_TOTAL_DATA_SIZE    = 1007
+    _MTP_NUM_BYTES_TO_READ  = 1008
+    _MTP_NUM_BYTES_TO_WRITE = 1010
+    _MTP_TRANSFER_DATA      = 1012
+
     def __init__(self) -> None:
         import comtypes
         import comtypes.client
@@ -418,8 +439,9 @@ class WindowsWpdPtpTransport:
         )
         for v in vals:
             pv = self._api.tag_inner_PROPVARIANT()
-            pv.vt = 19  # VT_UI4
-            pv._.ulVal = int(v)
+            # VT_UI4 at offset 0, ulVal at offset 8 (the union's generated field name is not stable)
+            raw = struct.pack('<HHHHI', 19, 0, 0, 0, int(v))
+            ctypes.memmove(ctypes.byref(pv), raw, len(raw))
             col.Add(pv)
         return col
 
@@ -429,23 +451,22 @@ class WindowsWpdPtpTransport:
         )
         mgr.RefreshDeviceList()
         cnt = ctypes.c_ulong(0)
-        mgr.GetDevices(None, ctypes.byref(cnt))
+        # [in, out] arguments: comtypes needs pointer(), it raises TypeError on byref()
+        mgr.GetDevices(ctypes.POINTER(ctypes.c_wchar_p)(), ctypes.pointer(cnt))
         if cnt.value == 0:
             raise RuntimeError('No WPD portable devices detected')
         arr = (ctypes.c_wchar_p * cnt.value)()
-        mgr.GetDevices(arr, ctypes.byref(cnt))
+        mgr.GetDevices(arr, ctypes.pointer(cnt))
         nikon_pat = re.compile(r'VID_04B0&PID_[0-9A-F]{4}', re.I)
         candidates = [d for d in arr if d and nikon_pat.search(d)]
         if not candidates:
             raise RuntimeError('No Nikon WPD device found')
 
-        client_info = self._prop_list()
-        client_info.SetStringValue(self._pkey(2, self._WPD_COMMON_GUID), 'z8-usb-debug')
         for dev_id in candidates:
             dev = self._client.CreateObject(
                 self._api.PortableDevice, interface=self._api.IPortableDevice
             )
-            dev.Open(dev_id, client_info)
+            dev.Open(dev_id, self._prop_list())
             try:
                 self._device = dev
                 raw = self._wpd_read(PTP_OP_GET_DEVICE_INFO, (), 65536)
@@ -473,86 +494,78 @@ class WindowsWpdPtpTransport:
             finally:
                 self._device = None
 
-    def _wpd_read(self, opcode: int, params: tuple[int, ...], max_bytes: int) -> bytes:
-        cmd = self._prop_list()
-        cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 12)
-        cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
-        cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
-        res = self._device.SendCommand(0, cmd)
-        ctx = res.GetStringValue(self._pkey(1006))
-        total = res.GetUnsignedIntegerValue(self._pkey(1004))
-        if total > max_bytes:
-            raise RuntimeError(f'WPD read {total} B exceeds limit {max_bytes} B')
+    def _wpd_values(self, command: int, context: str | None = None):
+        vals = self._prop_list()
+        vals.SetGuidValue(
+            self._pkey(self._COMMON_COMMAND_CATEGORY, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID)
+        )
+        vals.SetUnsignedIntegerValue(self._pkey(self._COMMON_COMMAND_ID, self._WPD_COMMON_GUID), command)
+        if context is not None:
+            vals.SetStringValue(self._pkey(self._MTP_TRANSFER_CONTEXT), context)
+        return vals
 
-        out = bytearray()
-        while len(out) < total:
-            step = self._prop_list()
-            step.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-            step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 14)
-            step.SetStringValue(self._pkey(1006), ctx)
-            want = min(total - len(out), 262144)
-            step.SetBufferValue(self._pkey(1003), (ctypes.c_ubyte * want)(), want)
-            step.SetUnsignedIntegerValue(self._pkey(1004), want)
-            r = self._device.SendCommand(0, step)
-            buf_ptr, got = r.GetBufferValue(self._pkey(1003))
-            if got:
-                out.extend(ctypes.string_at(buf_ptr, got))
-            else:
-                break
+    def _wpd_execute(self, command: int, opcode: int, params: tuple[int, ...]):
+        vals = self._wpd_values(command)
+        vals.SetUnsignedIntegerValue(self._pkey(self._MTP_OPERATION_CODE), opcode)
+        vals.SetIPortableDevicePropVariantCollectionValue(
+            self._pkey(self._MTP_OPERATION_PARAMS), self._u32_list(params)
+        )
+        return vals
 
-        end = self._prop_list()
-        end.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)
-        end.SetStringValue(self._pkey(1006), ctx)
-        fin = self._device.SendCommand(0, end)
-        rc = fin.GetUnsignedIntegerValue(self._pkey(1005))
+    def _wpd_send(self, vals):
+        res = self._device.SendCommand(0, vals)
+        hr = res.GetErrorValue(self._pkey(self._COMMON_HRESULT, self._WPD_COMMON_GUID))
+        if hr != 0:
+            raise OSError(f'WPD driver error 0x{hr & 0xFFFFFFFF:08X}')
+        return res
+
+    def _wpd_check_response(self, res) -> None:
+        rc = res.GetUnsignedIntegerValue(self._pkey(self._MTP_RESPONSE_CODE))
         if rc != PTP_RC_OK:
             raise PtpError(rc)
+
+    def _wpd_read(self, opcode: int, params: tuple[int, ...], max_bytes: int) -> bytes:
+        res = self._wpd_send(self._wpd_execute(self._CMD_EXECUTE_DATA_READ, opcode, params))
+        ctx = res.GetStringValue(self._pkey(self._MTP_TRANSFER_CONTEXT))
+        out = bytearray()
+        try:
+            total = res.GetUnsignedIntegerValue(self._pkey(self._MTP_TOTAL_DATA_SIZE))
+            if total > max_bytes:
+                raise RuntimeError(f'WPD read {total} B exceeds limit {max_bytes} B')
+            while len(out) < total:
+                want = min(total - len(out), 262144)
+                step = self._wpd_values(self._CMD_READ_DATA, ctx)
+                step.SetBufferValue(self._pkey(self._MTP_TRANSFER_DATA), (ctypes.c_ubyte * want)(), want)
+                step.SetUnsignedIntegerValue(self._pkey(self._MTP_NUM_BYTES_TO_READ), want)
+                buf_ptr, got = self._wpd_send(step).GetBufferValue(self._pkey(self._MTP_TRANSFER_DATA))
+                if not got:
+                    break
+                out.extend(ctypes.string_at(buf_ptr, got))
+                ctypes.windll.ole32.CoTaskMemFree(ctypes.cast(buf_ptr, ctypes.c_void_p))
+        finally:
+            # Always close the transfer, or the next command on this device fails
+            end = self._wpd_send(self._wpd_values(self._CMD_END_DATA_TRANSFER, ctx))
+        self._wpd_check_response(end)
         return bytes(out)
 
     def _wpd_write(self, opcode: int, payload: bytes, params: tuple[int, ...]) -> None:
-        cmd = self._prop_list()
-        cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 13)
-        cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
-        cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
-        cmd.SetUnsignedIntegerValue(self._pkey(1004), len(payload))
-        res = self._device.SendCommand(0, cmd)
-        ctx = res.GetStringValue(self._pkey(1006))
-
-        pos = 0
-        while pos < len(payload):
-            chunk = payload[pos:pos + 262144]
-            step = self._prop_list()
-            step.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-            step.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 15)
-            step.SetStringValue(self._pkey(1006), ctx)
-            raw_arr = (ctypes.c_ubyte * len(chunk)).from_buffer_copy(chunk)
-            step.SetBufferValue(self._pkey(1003), raw_arr, len(chunk))
-            step.SetUnsignedIntegerValue(self._pkey(1004), len(chunk))
-            self._device.SendCommand(0, step)
-            pos += len(chunk)
-
-        end = self._prop_list()
-        end.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        end.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 16)
-        end.SetStringValue(self._pkey(1006), ctx)
-        fin = self._device.SendCommand(0, end)
-        rc = fin.GetUnsignedIntegerValue(self._pkey(1005))
-        if rc != PTP_RC_OK:
-            raise PtpError(rc)
+        cmd = self._wpd_execute(self._CMD_EXECUTE_DATA_WRITE, opcode, params)
+        cmd.SetUnsignedLargeIntegerValue(self._pkey(self._MTP_TOTAL_DATA_SIZE), len(payload))
+        ctx = self._wpd_send(cmd).GetStringValue(self._pkey(self._MTP_TRANSFER_CONTEXT))
+        try:
+            for pos in range(0, len(payload), 262144):
+                chunk = payload[pos:pos + 262144]
+                step = self._wpd_values(self._CMD_WRITE_DATA, ctx)
+                raw_arr = (ctypes.c_ubyte * len(chunk)).from_buffer_copy(chunk)
+                step.SetBufferValue(self._pkey(self._MTP_TRANSFER_DATA), raw_arr, len(chunk))
+                step.SetUnsignedIntegerValue(self._pkey(self._MTP_NUM_BYTES_TO_WRITE), len(chunk))
+                self._wpd_send(step)
+        finally:
+            end = self._wpd_send(self._wpd_values(self._CMD_END_DATA_TRANSFER, ctx))
+        self._wpd_check_response(end)
 
     def _wpd_command(self, opcode: int, params: tuple[int, ...]) -> None:
-        cmd = self._prop_list()
-        cmd.SetGuidValue(self._pkey(2, self._WPD_COMMON_GUID), self._com.GUID(self._WPD_MTP_GUID))
-        cmd.SetUnsignedIntegerValue(self._pkey(3, self._WPD_COMMON_GUID), 11)  # EXECUTE_NO_DATA
-        cmd.SetUnsignedIntegerValue(self._pkey(1001), opcode)
-        cmd.SetIPortableDevicePropVariantCollectionValue(self._pkey(1002), self._u32_list(params))
-        res = self._device.SendCommand(0, cmd)
-        rc = res.GetUnsignedIntegerValue(self._pkey(1005))
-        if rc != PTP_RC_OK:
-            raise PtpError(rc)
+        self._wpd_check_response(self._wpd_send(self._wpd_execute(self._CMD_EXECUTE_NO_DATA, opcode, params)))
 
     def read_op(self, opcode: int, params: Iterable[int] = (), max_bytes: int = FXP2_MAX_FRAME) -> bytes:
         pt = tuple(params)

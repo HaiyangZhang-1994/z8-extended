@@ -128,7 +128,8 @@ static const double EYE_NONE[2] = { .9, 1.5 };
 
 /* Sharp or not */
 #define SHARP (3 * PX)                  /* um of focus per f-number, both ways: a disk of 3 px */
-#define SURE 1.64                       /* scatters of its place that count against the bird before it is called sharp: one place in twenty lies farther off than that to one side */
+#define SURE 1.28                       /* scatters of its place that count against the bird before it is called sharp: one place in ten lies farther off than that to one side */
+#define SURE_STAYS .5                   /* ... and while it is called so: three in ten.  Well below the other, else the answer goes on and off with every reading */
 #define DEADBAND .2                     /* of it, for which the lens stays where it is: a disk of 0.6 px, which nobody sees */
 #define AGREES_MS 100.0                 /* ms: a reading that is older says nothing about now */
 

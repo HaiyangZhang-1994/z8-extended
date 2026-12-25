@@ -626,19 +626,19 @@ void bird_lens(struct bird_focus *f, double number, double large)
 
 /*
  * The part in the frame is in focus: the lens is off it by less than a sharp
- * picture allows, nineteen times of twenty.  What is not known about its place
+ * picture allows, nine times of ten.  What is not known about its place
  * counts against it once each: the scatter, which goes with every reading, the
  * shape, which does not, and by how much the readings show that the place is
  * late.  A lens that stands right there can be off to either side, as if it
  * stood .4 scatters away.  lens: where it is, um; was: the answer before, which
- * goes only when five times of six are not left, or with the third reading
+ * goes only when seven times of ten are not left, or with the third reading
  * elsewhere.
  */
 int bird_in_focus(const struct bird_focus *f, double ms, double lens, int was)
 {
     const double s = root(f->is.xx + f->blind + late(f));
 
-    return f->started && !f->side && f->doubts < (was ? 3 : 1) && ms - f->read <= AGREES_MS && max2(mag(f->is.x - lens), .4 * s) + (was ? 1 : SURE) * s <= f->sharp;
+    return f->started && !f->side && f->doubts < (was ? 3 : 1) && ms - f->read <= AGREES_MS && max2(mag(f->is.x - lens), .4 * s) + (was ? SURE_STAYS : SURE) * s <= f->sharp;
 }
 
 void bird_focus_start(struct bird_focus *f)

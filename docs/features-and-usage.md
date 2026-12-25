@@ -495,6 +495,45 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ---
 
+## C20: 20 fps RAW Pre-Capture (`--enable c20-precapture`)
+
+Optional and off by default. Tested briefly on one Z8 with 0.5 s of pre-capture (FX RAW, built with NFP): the remaining-shots number stays level and the photos from before the full press are saved. Half-presses of several minutes, heat and other settings have not been tested.
+
+**Why C20 and not only C30**: the autofocus gets more frames to work with in `CH`. One measurement on a Z8 (a build based on this project, pre-capture off, bright light, 6 s each) counted the frames the autofocus task processed:
+
+| | `CH` | `C30` |
+| :--- | :--- | :--- |
+| Half-press | 119.8 per second | 30.1 per second |
+| Burst | at least about 50 per second (few samples) | 30.1 per second |
+
+This counts processed frames, not focus accuracy. In dim light `CH` also falls to about 30. It was plain `CH`; C20 pre-capture itself has not been measured.
+
+**Use**: turn the release-mode dial to `C20` (it takes the place of `C15`), set `d3` pre-release burst to **0.5 s** (do not use 1 s for now, see Limits) and the image quality to RAW, and set the maximum shots per burst (`d2`) to no limit. Half-press: the PRE icon gets its green dot, the camera takes 20 photos a second without a sound and keeps none. Full press: the photos from the pre-capture time on are kept until the button is let go. Several full presses in one half-press work. With `d3` off, C20 is a plain burst of 20 photos a second. `CH` is unchanged at every speed.
+
+**How it works**
+
+| Step | Address | What happens |
+| :--- | :--- | :--- |
+| Shutter lines | `0x40FD901C` | The half-press gives the capture control a full press, so that the stock CH burst runs; the real full press only marks a time window |
+| Submit | `0x40E9CCF4` | Every photo of the half-press is stamped with its exposure time |
+| Gate | `0x40EA97D0` | In front of the development: a photo inside a window goes on, one that no press can reach any more leaves through the stock abort path (buffers freed, file number cancelled), the others wait |
+| Engine | `0x40D16CD4` | The stock engine asks a waiting photo again at once; while only photos of the gate wait, it sleeps until the next tick (50 ms), shutter edge or photo |
+
+**Limits**
+
+- The place of `C15` is taken, with NFP also that of its C15 RAW pre-capture. `C30`, `C60` and `C120` are unchanged.
+- A dropped photo has used a file number: about 1,200 a minute of half-press, so the numbers have gaps and a new folder starts every 8 minutes or so.
+- **Use 0.5 s; do not use the `1 s` setting for now.** The waiting photos are unprocessed RAW frames of about 80 MB, and the buffer takes 21 of them. On a Z8 (FX RAW) the remaining-shots number stayed at r09 with 0.5 s; 1 s would need 22, and there the number fell to 0 in about a second and the burst slowed down.
+- The sensor, the readout and the autofocus work as in a burst while the button is half-pressed, so battery use and heat are those of a burst.
+- In Safe Bypass C20 behaves as the stock `C15`. Its label and icon are part of the image and still say `C20`.
+- Do not flash another firmware with `C20` chosen without checking the release mode afterwards: the camera stores it as `CH` and a stock firmware shows `CH`.
+
+**Tests**: `tests/test_c20_precapture_host.c` (part of `tests/run_host_c_tests.sh`) checks the rules, and `python3 -B tests/check_c20_precapture_arm64.py <build directory>` runs half-presses through a finished build with the stock engine in Unicorn.
+
+The burst from the half-press and the C20 release mode are derived from [Born2Ski/NikonFirmwarePatch](https://github.com/Born2Ski/NikonFirmwarePatch) photo-tools v18.3 (GPL-3.0). There the photos are dropped after the image processing, just before the file is written.
+
+---
+
 ## 15. Flashing, Safe Bypass & Stock Rollback Checklist
 
 1. **Verify before copying**: Confirm `verify.py --check-package <output>/Z_8_0471.BIN` (or `compat/nfp/packager.py --verify <output>/Z_8_0471.BIN`) passes with exact `99,051,117` bytes, valid CRC-16, and valid SHA-1.

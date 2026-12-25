@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
+import struct
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.pipeline.builder import BASE, _verify_bird_layout, check_paths_for_plan
+from core.pipeline.builder import BASE, C20_BANK, _verify_bird_layout, check_paths_for_plan, load_mod
 from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_registry
 
 
@@ -105,6 +107,74 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertIn('usb-diag', p_diag['enabled_modules'])
         self.assertEqual(check_paths_for_plan(p_full), [])
         self.assertEqual(check_paths_for_plan(p_diag), [])
+
+    def test_c20_precapture_optional_default_off(self):
+        for profile in ('full', 'core-no-lut', 'bird-only'):
+            for nfp in (False, True):
+                off = build_plan(profile=profile, with_nfp=nfp, with_spaf=True)
+                on = build_plan(profile=profile, enable=['c20-precapture'], with_nfp=nfp, with_spaf=True)
+                self.assertFalse(off['c20_precapture_enabled'])
+                self.assertTrue(on['c20_precapture_enabled'])
+                self.assertNotIn('c20_precapture', {b['name'] for b in off['banks']})
+                banks = [(int(b['lo'], 16), int(b['hi'], 16)) for b in on['banks'] if b['owner'] == 'module:c20-precapture']
+                self.assertEqual(banks, [C20_BANK])
+                self.assertEqual(check_paths_for_plan(on), [])
+
+    def test_c20_dram_is_used_by_no_other_module(self):
+        """The two DRAM ranges hold no fixed address that another source names."""
+        own = REPO_ROOT / 'modules/c20-precapture'
+        text = (own / 'c20_fw.h').read_text(encoding='utf-8')
+        at = {k: int(v, 16) for k, v in re.findall(r'#define (C20_ST\w+)\s+UINT64_C\((0x\w+)\)', text)}
+        ranges = [(at['C20_STATE_VA'], at['C20_STATE_END']), (at['C20_STAMPS_VA'], at['C20_STAMPS_END'])]
+        for folder in ('core', 'modules', 'compat'):
+            for path in (REPO_ROOT / folder).rglob('*'):
+                if path.suffix not in ('.c', '.h', '.S', '.py', '.inc') or own in path.parents:
+                    continue
+                code = path.read_text(encoding='utf-8', errors='replace')
+                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', code, flags=re.S)
+                code = re.sub(r'_Static_assert\s*\(.*?;', '', code, flags=re.S)
+                for number in re.findall(r'0x0*(A1171[0-9A-F]{4})\b', code, flags=re.I):
+                    for lo, hi in ranges:
+                        self.assertFalse(lo <= int(number, 16) < hi, f'{path}: 0x{number}')
+
+    def test_c20_patch_checks_every_site(self):
+        """A synthetic image: every site is replaced once, and a changed site stops the build."""
+        c20 = load_mod('test_c20_patch', REPO_ROOT / 'modules/c20-precapture/c20_patch.py')
+        nfp_read = 0x40951228                                       # NFP's hook on the UI's settings read
+        image = bytearray(0x44F00000 - BASE)
+        put = lambda va, fmt, *v: struct.pack_into(fmt, image, va - BASE, *v)
+        for at, stock, _, link in c20.CALLS:
+            put(at, '<I', c20._branch(at, stock, link))
+        put(c20.UI_READ, '<I', c20._branch(c20.UI_READ, nfp_read, False))
+        for at in c20.PICTURE:
+            put(at, '<I', c20.LDR_PICTURE)
+        for at, gap, reg, stock, _ in c20.ADDRESSES:
+            put(at, '<I', c20._mov(False, reg, stock & 0xFFFF))
+            put(at + gap, '<I', c20._mov(True, reg, stock >> 16))
+        put(c20.SPEED_POINTER[0], '<Q', c20.SPEED_POINTER[1])
+        for at, fmt, old, _ in c20.ICONS:
+            put(at, fmt, *old)
+        for lang in range(c20.LANGUAGES):                           # languages 3 and up share one text
+            table, texts = 0x40A80000 + 13056 * lang, 0x40A50000 + 64 * min(lang, 3)
+            put(BASE + c20.LABEL_TABLES + 8 * lang, '<Q', table)
+            put(BASE + c20.LABEL_TEXTS + 8 * lang, '<Q', texts)
+            text = ('\u202bC15\u202c\0' if lang == 1 else 'C15\0').encode('utf-16le')
+            put(table + 4 * c20.LABEL, '<2i', 8, 8 + len(text))
+            image[texts + 8 - BASE:texts + 8 - BASE + len(text)] = text
+        symbols = {name: C20_BANK[0] + 16 * k for k, name in enumerate(c20.ENTRIES)}
+        symbols['c20_ui_next'] = c20.ui_read_target(image)
+        self.assertEqual(symbols['c20_ui_next'], nfp_read)
+        stock = image.copy()
+        self.assertEqual(c20.apply(image, symbols)['labels'], 4)
+        self.assertEqual(bytes(image[0x40A50000 + 72 - BASE:0x40A50000 + 84 - BASE]).decode('utf-16le'), '\u202bC20\u202c\0')
+        self.assertEqual(c20.ui_read_target(image), symbols['c20_ui_entry'])
+        sites = [at for at, *_ in c20.CALLS] + [c20.UI_READ, *c20.PICTURE, *(a[0] for a in c20.ADDRESSES)]
+        for at in (*sites, c20.SPEED_POINTER[0], c20.ICONS[0][0], 0x40A50000 + 8):
+            with self.subTest(site=hex(at)):
+                changed = stock.copy()
+                changed[at - BASE] ^= 4
+                with self.assertRaises(ValueError):
+                    c20.apply(changed, symbols)
 
     def test_bird_af_optional_default_on_and_nfp_clean(self):
         banks = {'bird_af'}

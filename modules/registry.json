@@ -139,6 +139,19 @@
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },
+    "c20-precapture": {
+      "name": "C20: 20 fps RAW Pre-Capture (Endless Half-Press, Default OFF)",
+      "path": "modules/c20-precapture",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "stub_source": null,
+      "depends": ["core", "live-photo"],
+      "banks": [
+        { "name": "c20_precapture", "lo": "0x40AE0000", "hi": "0x40AE2000" }
+      ],
+      "summary": "Release mode C20 (CH 20 fps) in the place of C15, with RAW pre-capture from the d3 setting (0.3 / 0.5 / 1 s). Photos of a half-press wait in front of the image processing and leave through the stock abort path unless a full press covers them, so the half-press has no time limit. Without the module no hook, label or icon is touched. Opt in via --enable c20-precapture."
+    },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",
       "path": "modules/ai-af",

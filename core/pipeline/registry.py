@@ -171,6 +171,7 @@ def build_plan(
         'lut_3d_enabled': lut_3d_enabled,
         'usb_diag_enabled': 'usb-diag' in enabled,
         'bird_af_enabled': bird_af_enabled,
+        'c20_precapture_enabled': 'c20-precapture' in enabled,
         'compat_nfp_enabled': with_nfp,
         'compat_spaf_enabled': with_spaf,
         'xm6_dsp_enabled': not no_xm6,

@@ -242,6 +242,11 @@ BIRD_AF_HOOKS = (
 )
 
 
+C20_DIR = REPO_ROOT / 'modules/c20-precapture'
+C20_UNITS = ('c20_mode.c', 'c20_session.c', 'c20_ui.c', 'c20_hooks.S')
+C20_BANK = (0x40AE0000, 0x40AE2000)
+
+
 def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
     """Later overlays must preserve the three banks and stock call sites."""
     if 'bird_af' not in bounds:
@@ -459,6 +464,8 @@ def required_paths_for_plan(plan: dict) -> list[Path]:
         req += [
             r / 'modules/bird-af/stub/bird_af_stub.c',
         ]
+    if plan.get('c20_precapture_enabled'):
+        req += [C20_DIR / name for name in (*C20_UNITS, 'c20_fw.h', 'c20_window.h', 'c20_patch.py')]
     if plan['compat_nfp_enabled']:
         req += [
             r / 'compat/nfp/manifest.json',
@@ -1411,6 +1418,13 @@ SECTIONS {
             '-c', str(REPO_ROOT / 'modules/bird-af' / name), '-o', str(o),
         ], o)
 
+    # C20 pre-capture (.c20_precapture): pure scalar integer, as the other EL1 hooks.
+    c20_objs: list[Path] = []
+    for name in C20_UNITS if plan.get('c20_precapture_enabled') else ():
+        o = obj / f'v71nf_c20_{name}.o'
+        c20_objs.append(o)
+        cc_pool.add([live_clang, *ext_flags, '-c', str(C20_DIR / name), '-o', str(o)], o)
+
     fp_neon_common = [f for f in fp_common if f != '-moutline'] + ['-mno-outline']
     bodynp_objs: list[Path] = []
     for src_p, flags_u in [
@@ -1501,7 +1515,7 @@ SECTIONS {
         '*filmsim_*.o *v71r7_b1_*.o *v71r7_b2_*.o *v71nf_ext_*.o '
         '*v71nf_fpf2_*.o *v71nf_reid_*.o *v71nf_uxgrid_*.o *v71nf_p0ux_*.o '
         '*v71nf_aicore_*.o *v71nf_aiext_*.o *v71nf_r10_*.o *v71nf_r10m_*.o '
-        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_fc2z_*.o'
+        '*v71nf_enrux_*.o *v71nf_fv_*.o *v71nf_c2hd_*.o *v71nf_bnp_*.o *v71nf_bird_*.o *v71nf_c20_*.o *v71nf_fc2z_*.o'
     )
     filmsim_inc_body = (filmsim_dir / 'filmsim_section.ld.inc').read_text(encoding='utf-8')
     filmsim_inc_body = filmsim_inc_body.replace(
@@ -1547,6 +1561,20 @@ SECTIONS {
     *v71nf_bird_*.o(.rodata*)
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
+"""
+
+    c20_section = ''
+    if plan.get('c20_precapture_enabled'):
+        c20_patch = load_mod('z8ext_c20_patch', C20_DIR / 'c20_patch.py')
+        if any(stage0_bytes[C20_BANK[0] - BASE:C20_BANK[1] - BASE]):
+            raise ValueError(f'c20_precapture bank {C20_BANK[0]:#x}..{C20_BANK[1]:#x} occupied before linking')
+        c20_section = f"""
+  .c20_precapture {C20_BANK[0]:#x} : {{
+    *v71nf_c20_*.o(.text*)
+    . = ALIGN(16);
+    *v71nf_c20_*.o(.rodata*)
+  }}
+  ASSERT(. <= {C20_BANK[1]:#x}, "c20_precapture bank {C20_BANK[0]:#x}..{C20_BANK[1]:#x} exhausted")
 """
 
     ld1_body = f"""
@@ -1881,6 +1909,7 @@ SECTIONS {{
   }}
   ASSERT(. <= 0x40a50000, "birdnp_v2 bank exhausted")
 
+{c20_section}
   .core2_hd_ext 0x40af3000 : {{
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.text.bhaf_ppl .core2_hd*)
     *v71nf_c2hd_z8_m1_u384_arm64.c.o(.core2_hd_ext*)
@@ -1996,7 +2025,8 @@ SECTIONS {{
         else 'PROVIDE(sq_imenu_tile0_chain = sq_imenu_tile0_default);\n'
     )
     ld1_path.write_text(
-        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def + ld1_body,
+        '\n'.join(f'{k} = {v:#x};' for k, v in defs.items()) + '\n' + tile0_chain_def
+        + (f'c20_ui_next = {c20_patch.ui_read_target(stage0_bytes):#x};\n' if c20_section else '') + ld1_body,
         encoding='utf-8',
     )
     elf1 = s1 / 'payload.elf'
@@ -2004,7 +2034,7 @@ SECTIONS {{
         live_objs + filmsim_objs + b1_objs + b2_objs + ext_objs
         + fpf2_objs + reid_p0_objs + aicore_objs + aiext_objs
         + r10_objs + r10m_objs + enrux_objs + fv_objs + core2_hd_objs
-        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs
+        + bodynp_objs + face_c2_zoom_objs + uxgrid_objs + p0ux_objs + bird_objs + c20_objs
     )
     exports_s1 = {
         # Live v37 + compose + review + duplex shutter + hangfix ROM hooks
@@ -2069,6 +2099,8 @@ SECTIONS {{
         exports_s1.update({'z8_nf_ptp_lookup', 'z8_nf_ptp_session', 'z8_nf_ptp_operations'})
     if plan.get('bird_af_enabled'):
         exports_s1.update({'z8_bird_hits', 'z8_bird_window', 'z8_bird_lens'})
+    if c20_section:
+        exports_s1.update(c20_patch.ENTRIES)
     defined_g = {
         r.split()[-1]
         for r in subprocess.check_output(['llvm-nm', '--defined-only', '-g', *map(str, all_s1_objs)], text=True).splitlines()
@@ -2146,6 +2178,8 @@ SECTIONS {{
     }
     if plan.get('bird_af_enabled'):
         bounds.update({b['name']: (int(b['lo'], 16), int(b['hi'], 16)) for b in plan['banks'] if b['owner'] == 'module:bird-af'})
+    if c20_section:
+        bounds['c20_precapture'] = C20_BANK
     symbols: dict[str, int] = {}
     regions: dict[str, list] = {k: [] for k in bounds}
     for name, h in zip(sec_names, hdrs):
@@ -2426,7 +2460,12 @@ SECTIONS {
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
+        if c20_section:
+            sname = c20_patch.SHARED.get(sname, sname)
         s1_img[at - BASE:at - BASE + 4] = enc_branch(at, symbols[sname], link=is_call)
+
+    if c20_section:
+        print(f'  [c20-precapture] {c20_patch.apply(s1_img, symbols)}', flush=True)
 
     evf_ptr_at = s0_syms['fx_native_display_profile'] + 0x100
     s1_img[evf_ptr_at - BASE:evf_ptr_at - BASE + 8] = struct.pack('<Q', symbols['live_ui_evf_submit'])
@@ -2557,6 +2596,8 @@ SECTIONS {
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
     _verify_bird_layout(bounds, s1_img, main_bytes)
+    if c20_section and main_bytes[C20_BANK[0] - BASE:C20_BANK[1] - BASE] != s1_img[C20_BANK[0] - BASE:C20_BANK[1] - BASE]:
+        raise ValueError('c20_precapture bank modified after linking')
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

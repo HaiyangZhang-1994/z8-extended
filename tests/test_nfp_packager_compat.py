@@ -183,6 +183,18 @@ class PackagerCliTests(unittest.TestCase):
         self.assertFalse(d_bird['plan']['lut_3d_enabled'])
         self.assertFalse(d_bird['plan']['usb_diag_enabled'])
 
+        # 2c. --with-spaf passthrough (coexists with full + bird-af + lut-3d)
+        r_spaf = self._run_py(
+            PACKAGER_PY, '--patch', '--profile', 'full',
+            '--with-spaf', '/tmp/z8-single-point', '--dry-run',
+        )
+        self.assertEqual(r_spaf.returncode, 0, r_spaf.stderr)
+        d_spaf = json.loads(r_spaf.stdout)
+        self.assertTrue(d_spaf['ok'])
+        self.assertTrue(d_spaf['spaf']['enabled'])
+        self.assertTrue(d_spaf['plan']['compat_spaf_enabled'])
+        self.assertIn('--with-spaf', d_spaf['build_command'])
+
         # 3. full + --disable lut-3d + --enable usb-diag
         r_opt = self._run_py(
             PACKAGER_PY, '--patch', '--profile', 'full',

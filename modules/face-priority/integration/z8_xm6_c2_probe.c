@@ -1768,7 +1768,7 @@ static int c2p_submit_custom_slot_sync(
     uint32_t start_epoch = 0u;
     if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_DISPATCH, Z8_AI_RFLAG_CORE2_HW, &start_epoch)) {
         z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
-        return -4;
+        return slot_id == 29u ? Z8_AI_C2_SLOT29_DEFERRED : -4;
     }
     if (__atomic_load_n(&slot->req_in_flight, __ATOMIC_SEQ_CST) != 0u ||
         z8_ai_rg_c2_is_quarantined(rg)) {

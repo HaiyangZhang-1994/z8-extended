@@ -12,7 +12,7 @@
  */
 #include "z8_bird_af.h"
 #include "bird_link.h"
-#include "rules/bird_math.h"
+#include "rules/bird_inside.h"
 #include "m1/z8_m1_u384_arm64.h"
 #include "z8_ai_hub_abi.h"
 #include "z8_c2_hd.h"
@@ -105,6 +105,7 @@ static void keep_picture(struct bird_memory *m, struct view *v)
         if (at >= OWN_H) {
             v->y = room;
             t->kept[to] = v->seq;
+            t->took[to] = v->ms;
             t->newest = to;
             return;
         }
@@ -116,14 +117,30 @@ static struct bird_plane plane(const struct view *v)
     return (struct bird_plane){ .y = v->y, .w = OWN_W, .h = OWN_H, .stride = OWN_W, .sx = OWN_W, .sy = OWN_H };
 }
 
-#define DETAIL .5                       /* how much the greys of a patch have to change from one to the next, across and down */
+#define DETAIL .5                       /* how much the greys of a patch have to change from one to the next, across and down.  They are whole numbers, and rounding alone, a variance of 1/12, leaves a fainter patch a fit below FIT at its own place, in any light */
 #define FIT .7                          /* how well it has to fit */
 #define GRASP .3                        /* lengths of the bird that the patch around its head takes in at least: a head at the edge of a wing alone slides along it */
-enum { LASTS = 150, COAST = 6 };        /* ms that a patch lasts without a network that sees the bird; turns for which the frame goes on at the last speed when the patch is not found */
+enum { LASTS = 150 };                   /* ms that a patch lasts without a network that sees the bird, and the frame without the patch: three looks of the examiner */
 enum { LOST, FOLLOWED, RECKONED };
 
+/*
+ * For so many ms the bird keeps its speed in the picture: of an eagle that beats
+ * its wings, in two recordings of a Z8, the speed is worth 70 to 110 ms, and
+ * after 130 ms the last place foretells better than it.  A bird that glides
+ * keeps it for longer; the next look, 50 ms on, says so.
+ */
+#define KEEPS 90.0
+
+/* The way of the bird within `ms`, while its speed fades. */
+static struct bird_point way_in(const struct bird_cut *c, double ms)
+{
+    const double n = KEEPS * (1 - ex(-ms / KEEPS));
+
+    return (struct bird_point){ c->speed.x * n, c->speed.y * n };
+}
+
 /* The image tracker takes the part that a network has just seen, the eye, else the head, else the body.  Never what it has followed itself: once it has slid to the ground it would keep to that.  A patch without detail, or with stripes alone, fits everywhere along them.  `by`: from where the rules have the bird to where it is in this picture. */
-static void cut_out(struct bird_pictures *pics, const struct bird *s, const struct view *v, struct bird_point by, int k)
+static void cut_out(struct bird_pictures *pics, const struct bird *s, const struct view *v, struct bird_point by)
 {
     const struct bird_part *p = s->part + BIRD_EYE_L, *big, *bird = s->part + BIRD_BODY;
     struct bird_cut *c = &pics->part;
@@ -143,19 +160,18 @@ static void cut_out(struct bird_pictures *pics, const struct bird *s, const stru
         down += i >= PATCH ? __builtin_abs(patch->t[i] - patch->t[i - PATCH]) : 0;
     }
     c->half = patch->half;
-    c->last = k;
-    c->ms = v->ms;
+    c->ms = c->was = v->ms;
     c->on = imin(across, down) > DETAIL * PATCH * PATCH;
 }
 
 /* How far the frame has to go for this picture.  A bird that is not found, behind a twig or because it has turned, flies on: for a moment the frame does too. */
-static int follow(struct bird_pictures *pics, const struct view *v, int k, struct bird_point *way)
+static int follow(struct bird_pictures *pics, const struct view *v, struct bird_point *way)
 {
     struct bird_cut *c = &pics->part;
     struct bird_patch *patch = &pics->patch;
     struct bird_plane p = plane(v);
-    const int n = k - c->last;
-    const struct bird_point on = { c->step.x * n, c->step.y * n };
+    const double ms = max2((int32_t)(v->ms - c->was), 1), new = 1 - ex(-ms / KEEPS);
+    const struct bird_point on = way_in(c, ms);
     struct bird_point to = { c->at.x + on.x, c->at.y + on.y }, seen;
     int found = 0;
 
@@ -167,17 +183,18 @@ static int follow(struct bird_pictures *pics, const struct view *v, int k, struc
     }
     if (found)
         to = seen;
-    else if (n > COAST)
+    else if (ms > LASTS)
         return LOST;
     *way = (struct bird_point){ to.x - c->at.x - c->gone.x, to.y - c->at.y - c->gone.y };
     if (!found) {
         c->gone = on;
         return RECKONED;
     }
-    c->step = (struct bird_point){ .5 * (c->step.x + (to.x - c->at.x) / n), .5 * (c->step.y + (to.y - c->at.y) / n) };
+    c->speed.x += new * ((to.x - c->at.x) / ms - c->speed.x);
+    c->speed.y += new * ((to.y - c->at.y) / ms - c->speed.y);
     c->at = to;
     c->gone = (struct bird_point){ 0, 0 };
-    c->last = k;
+    c->was = v->ms;
     return FOLLOWED;
 }
 
@@ -245,43 +262,45 @@ static void bring(const struct bird *s, struct bird_hit *hit, int n, struct bird
  * pictures a new bird goes on as fast as it went from look to look.  LOST and
  * RECKONED: not found, and the next turn looks for the same patch again.
  */
-static int catch_up(struct bird_memory *m, const struct view *v, uint32_t seq, int k, struct bird_point *way)
+static int catch_up(struct bird_memory *m, const struct view *v, uint32_t seq, struct bird_point *way)
 {
     struct bird_work *t = &m->work;
     struct bird_pictures *pics = bird_pics(m);
     struct bird_cut *c = &pics->part;
     const int new = m->rules.main != t->path.of;
     const struct bird_point fast = bird_speed(&m->rules);
-    struct bird_point step = c->step, by;
+    struct bird_point speed = c->speed, by;
     struct view then = *v;
     int at = t->newest, how;
 
     c->on = 0;
     if (new)
-        c->step = c->gone = step = (struct bird_point){ 0, 0 };
+        c->speed = c->gone = speed = (struct bird_point){ 0, 0 };
     if (!v->y)
         return LOST;
     if (t->kept[!at] && __builtin_abs((int32_t)(seq - t->kept[!at])) < __builtin_abs((int32_t)(seq - t->kept[at])))
         at = !at;
     then.y = room_of(m, at);
     then.seq = t->kept[at];
+    then.ms = t->took[at];
     by = since(&t->path, t->path.seq, then.seq);
     by = (struct bird_point){ -by.x, -by.y };
     if (new) {
         const double looks = t->apart ? clip((double)(int32_t)(then.seq - seq) / t->apart, -1, 1) : 0, turn = t->apart ? min2((double)(v->seq - then.seq) / t->apart, 1) : 0;
 
         by = (struct bird_point){ fast.x * looks, fast.y * looks };
-        step = (struct bird_point){ fast.x * turn, fast.y * turn };
+        if (v->ms != then.ms)
+            speed = (struct bird_point){ fast.x * turn / (v->ms - then.ms), fast.y * turn / (v->ms - then.ms) };
     }
-    cut_out(pics, &m->rules, &then, by, k);
-    c->step = step;
+    cut_out(pics, &m->rules, &then, by);
+    c->ms = v->ms;
+    c->speed = speed;
     *way = by;
     how = c->on ? FOLLOWED : RECKONED;
     went(&t->path, m->rules.main, &then, LOST, by);
     if (at != t->newest) {
-        c->last = k - 1;
         c->gone = (struct bird_point){ -by.x, -by.y };
-        how = follow(pics, v, k, way);
+        how = follow(pics, v, way);
         went(&t->path, m->rules.main, v, how, (struct bird_point){ way->x - by.x, way->y - by.y });
     }
     return how;
@@ -673,61 +692,149 @@ static struct bird_box box_of(const struct bird_shown *p)
     return hit_of(0, 0, p->x / 384, p->y / 256, p->w / 384, p->h / 256).b;
 }
 
-enum { KEEP = 330 };                    /* ms for which a part stays that no look shows */
-#define TAKES .25                       /* what one look counts against the image tracker ... */
-#define TAKES_ALONE .6                  /* ... and where that has lost the bird, or has followed something else */
-#define ASIDE .18                       /* lengths of the bird within which looks scatter: 0.05 each on the camera */
+/*
+ * The frame.  The image tracker carries every part from picture to picture;
+ * the looks of the networks say where it is, and scatter.
+ */
+#define CALM_MS 200.0                   /* the looks of so many ms count together.  Shorter than a bird holds its head still between two turns (0.3 s and more, an estimate), longer than two looks (0.1 s on the camera), else there is no mean */
+#define SURE_MS 100                     /* a look comes every 45 to 60 ms on the camera: one may miss the part, after two in a row nobody knows where it is */
+enum { TOLD = 30 };                     /* the last looks by which the networks are known: their share is right to a tenth then, and the bird about as large as now */
 
-/* A part moves towards where a look has just seen it, and hands back by how much, px. */
-static struct bird_point draw(struct bird_shown *q, const struct bird_part *p, double near, int followed, uint32_t ms)
+/*
+ * A part moves towards where a look has just seen it, and hands back by how
+ * much, px.  What the look counts follows from the last looks themselves (Trigg
+ * and Leach 1967): as long as they lie on all sides of the frame they scatter,
+ * and each counts little; once they lie on one side the frame is off, and they
+ * count in full.  So the scatter is that of this part of this bird, whatever
+ * its size, the lens and the light.  It is known from the looks before this
+ * one: a single look elsewhere counts as scatter, the next one there brings
+ * the frame over.  The first looks at a part count as a mean.
+ * Where the image tracker has not followed the bird nothing speaks for the
+ * frame: the nearer the look comes to half of the part, the more it counts, and
+ * from there on the frame is not on the part and it counts in full.
+ */
+static struct bird_point draw(struct bird_shown *q, const struct bird_part *p, int followed, uint32_t ms)
 {
-    const double x = p->x - q->x, y = p->y - q->y, off = hyp(x, y);
-    double way = off > near ? followed ? TAKES_ALONE : 1 : followed ? TAKES : TAKES_ALONE, size = mag(ln(max2(p->w * p->h, 1) / max2(q->w * q->h, 1))) < 1 ? TAKES : 1;
+    const double e[4] = { p->x - q->x, p->y - q->y, (p->w - q->w) / 2, (p->h - q->h) / 2 }, pace = 1 - ex(-(double)(ms - q->ms) / CALM_MS);
+    double way = 1. / (q->saw + 1), one = 0, all = 0;
 
-    if (!q->on)
-        way = size = 1;
-    q->w += size * (p->w - q->w);
-    q->h += size * (p->h - q->h);
-    q->x += way * x;
-    q->y += way * y;
+    for (int i = 0; i < 4; i++) {
+        all += q->lean[i] * q->lean[i];
+        q->lean[i] = q->on ? q->lean[i] + pace * (e[i] - q->lean[i]) : 0;
+        one += e[i] * e[i];
+    }
+    if (q->apart > 0)
+        way = max2(way, min2(root(all) / q->apart, 1));
+    if (!followed)
+        way = max2(way, min2(hyp(e[0], e[1]) / (max2(q->w, q->h) / 2), 1));
+    if (q->on)
+        q->apart += max2(pace, 1 / q->saw) * (root(one) - q->apart);
+    else {
+        way = 1;
+        q->open = 0;          /* what missed a part that was gone was right */
+    }
+    q->x += way * e[0];
+    q->y += way * e[1];
+    q->w += way * 2 * e[2];
+    q->h += way * 2 * e[3];
     q->on = 1;
     q->score = (int)p->score;
+    q->in = (1 - way) * mag(e[0]) <= q->w / 2 && (1 - way) * mag(e[1]) <= q->h / 2;
     q->ms = ms;
-    return (struct bird_point){ way * x, way * y };
+    q->saw++;
+    q->not += q->open;
+    q->open = 0;
+    if (q->saw + q->not > TOLD) {
+        q->saw /= 2;
+        q->not /= 2;
+    }
+    return (struct bird_point){ way * e[0], way * e[1] };
 }
 
-/* What the display and the focus get.  Every part goes along with the bird, and each look that sees it draws it to its place by and by.  A part that this look does not show goes along with the body, for a while and as long as it lies on it.  `followed`: the image tracker saw the bird go this way. */
-static void steady(struct bird_work *t, const struct bird *s, int followed, struct bird_point way, uint32_t ms)
+/*
+ * A look shows the bird and not its head.  Has something covered the head for
+ * good, or has the look missed it?  How often looks miss it on this bird is
+ * known, and so is how likely the bird has turned it away since it was seen
+ * last.  Misses come in runs, behind a wing or in a blur, so the second one says
+ * less than is reckoned here; and a head that is given up by mistake moves frame
+ * and lens there and back.  So 1 only when a turn is ten times as likely as a
+ * miss, an estimate.  A head that is seen in two looks of three or more could go
+ * after 0.15 to 0.2 s, and stays until nothing can cover it any longer, COVERED_MS;
+ * one that is seen in every other goes after 0.3 s; one that is seen in every
+ * third, on a small bird far away, after 0.4 s.
+ */
+static int gone(struct bird_shown *q, uint32_t ms)
+{
+    q->open++;
+    return 10 * ex(q->open * ln((q->not + 1) / (q->saw + q->not + 2))) < (ms - q->ms) / TURNS_MS;
+}
+
+/* The part that decides frame and focus: the eye, else the head, else the body. */
+static int decides(const struct bird_work *t) { return t->shown[t->side].on ? t->side : t->shown[BIRD_HEAD].on ? BIRD_HEAD : BIRD_BODY; }
+
+/* Until when, ms, that part counts as being in its box: a look has just shown it there, or the image tracker has found it again since and no look has missed it, nor the head that carries it.  A box that lags behind the bird does not count. */
+static uint32_t sure(struct bird_work *t, int followed, uint32_t ms)
+{
+    const struct bird_shown *q = t->shown + decides(t), *head = t->shown + BIRD_HEAD;
+
+    if (q->in && (q->ms == ms || (followed && !q->open && (q < head || !head->open))))
+        t->sure = ms;
+    return t->sure + SURE_MS;
+}
+
+/*
+ * What the display and the focus get.  Every part goes along with the bird, and
+ * the looks that see it draw it to its place.  p: what the last look of this
+ * turn that saw the bird has shown, or 0.  Whether the bird has turned its head,
+ * and whether it shows an eye, is for find_head() to say.  A look that shows no
+ * head, behind a wing or a twig, says nothing about the eye: that stays with the
+ * head for as long as something can cover it, and so does the focus, but nobody
+ * calls it in focus.
+ */
+static void steady(struct bird_work *t, const struct bird *s, const struct bird_part *p, int followed, struct bird_point way, uint32_t ms)
 {
     struct bird_shown *q = t->shown;
-    const struct bird_part *body = s->part + BIRD_BODY, *eye = s->part + (s->part[BIRD_EYE_L].on ? BIRD_EYE_L : BIRD_EYE_R);
-    const double near = max2(ASIDE * max2(body->w, body->h), 4);
 
+    if (s->main != t->shown_of)
+        clear(q, sizeof t->shown);
+    t->shown_of = s->main;
     for (int i = 0; i < BIRD_PARTS; i++) {
-        q[i].on &= s->main == t->shown_of;
         q[i].x += way.x * 384;
         q[i].y += way.y * 256;
     }
-    t->shown_of = s->main;
-    if (s->main && (s->seen_k == t->k || !q->on)) {
-        const int was = q->on;
-        const struct bird_point by = draw(q, body, near, followed, ms);
+    if (!s->main)
+        return;
+    if (!p && !q->on)
+        p = s->part;
+    if (p) {
+        const int was = q->on, eye = p[BIRD_EYE_L].on ? BIRD_EYE_L : p[BIRD_EYE_R].on ? BIRD_EYE_R : 0;
+        const struct bird_thing *o = s->pool + s->obj;
+        const struct bird_point on = draw(q, p, followed, ms);
 
-        if (eye->on && eye - s->part != t->side) {          /* the two networks do not always agree which eye it is */
-            q[eye - s->part] = q[t->side];
+        if (eye && eye != t->side) {          /* the two networks do not always agree which eye it is */
+            q[eye] = q[t->side];
             q[t->side].on = 0;
-            t->side = eye - s->part;
+            t->side = eye;
         }
-        for (int i = BIRD_HEAD; i < BIRD_PARTS; i++)
-            if (s->part[i].on)
-                draw(q + i, s->part + i, near, followed, ms);
-            else if (was && !followed) {
-                q[i].x += by.x;
-                q[i].y += by.y;
+        for (int i = BIRD_HEAD; i < BIRD_PARTS && was && !followed; i++) {
+            q[i].x += on.x;
+            q[i].y += on.y;
+        }
+        if (o->turned == s->ms)
+            q[BIRD_HEAD].on = q[t->side].on = 0;
+        if (p[BIRD_HEAD].on) {
+            draw(q + BIRD_HEAD, p + BIRD_HEAD, followed, ms);
+            if (eye)
+                draw(q + eye, p + eye, followed, ms);
+            else if (q[t->side].on) {
+                q[t->side].open++;
+                q[t->side].on = o->eye_on && has(box_of(q + BIRD_HEAD), mid(box_of(q + t->side)), 0);
             }
+        } else if (q[BIRD_HEAD].on)
+            q[BIRD_HEAD].on = !gone(q + BIRD_HEAD, ms) || ms - q[BIRD_HEAD].ms <= COVERED_MS;
     }
     for (int i = BIRD_HEAD; i < BIRD_PARTS; i++)
-        q[i].on &= ms - q[i].ms <= KEEP && mag(q[i].x - q->x) <= .5 * q->w && mag(q[i].y - q->y) <= .5 * q->h;
+        q[i].on &= q[BIRD_HEAD].on && mag(q[i].x - q->x) <= .5 * q->w && mag(q[i].y - q->y) <= .5 * q->h;
 }
 
 /* The distances that come in now were read some pictures ago: where the bird was then. */
@@ -748,11 +855,13 @@ static void tell(struct bird_memory *m, int k, const struct view *v)
 
     if (s->main && bird_in_area(s, box_of(p + (p[BIRD_HEAD].on && !bird_in_area(s, box_of(p + BIRD_BODY)) ? BIRD_HEAD : BIRD_BODY)))) {
         q.kind = BIRD_HELD;
-        q.id = q.shown = s->main;
-        q.sighted = q.beat - t->seen < LOOK;
+        q.id = s->main;
+        q.shown = bird_in_sight(s) ? s->main : 0;          /* no frame where nothing is seen; the focus waits */
         q.blur = (int32_t)(1000 * bird_blur(s));
         q.body = box_of(p + BIRD_BODY);
-        q.aim = box_of(p + (p[t->side].on ? t->side : p[BIRD_HEAD].on ? BIRD_HEAD : BIRD_BODY));
+        q.by = imin(decides(t), BIRD_EYE_R);
+        q.aim = box_of(p + decides(t));
+        q.till = sure(t, 0, q.ms);
         remember(&q, &t->path);
     } else if (!s->main && s->held && (t->area == AREA_AUTO || wide((int)t->area)) && !(lens->run == t->run && lens->rest) && bird_trial(s, (int)q.beat, 1000)) {          /* not while the focus waits for a bird that was just lost */
         q.kind = BIRD_TRIED;
@@ -771,7 +880,7 @@ static void tell(struct bird_memory *m, int k, const struct view *v)
 }
 
 /* Where the bird is now: display and focus need not wait for the rest of the turn. */
-static void tell_place(struct bird_memory *m, const struct view *v, struct bird_point way)
+static void tell_place(struct bird_memory *m, const struct view *v, int followed, struct bird_point way)
 {
     struct bird_target q = m->target;
 
@@ -781,6 +890,7 @@ static void tell_place(struct bird_memory *m, const struct view *v, struct bird_
     q.ms = v->ms;
     q.body = shifted(q.body, way.x, way.y);
     q.aim = shifted(q.aim, way.x, way.y);
+    q.till = sure(&m->work, followed, v->ms);
     remember(&q, &m->work.path);
     for (int i = 0; i < BIRD_PARTS; i++) {
         const struct bird_shown *p = m->work.shown + i;
@@ -813,7 +923,7 @@ static void start(struct bird_memory *m, uint32_t area)
     t->number = m->looks.number;
     t->used = t->seq = t->heard = 0;
     t->k = t->due = 0;
-    t->looked = t->seen = bird_ms() - LOOK;
+    t->looked = bird_ms() - LOOK;
     bird_pics(m)->part.on = 0;
     t->path.of = t->path.n = t->shown_of = 0;
     t->side = BIRD_EYE_R;
@@ -835,7 +945,7 @@ static int hits_of(const struct bird_looks *l, struct bird_hit *hit)
 }
 
 /* What the examiner says about its last look; its hits lie where the bird was then.  0, or the picture in which it saw the bird. */
-static uint32_t hear_examiner(struct bird_memory *m, int k)
+static uint32_t hear_examiner(struct bird_memory *m, uint32_t ms)
 {
     struct bird_hit hit[BIRD_HITS];
     const uint32_t seq = m->exam.picture;
@@ -844,11 +954,11 @@ static uint32_t hear_examiner(struct bird_memory *m, int k)
     if (n < 0)
         return 0;
     bring(&m->rules, hit, n, since(&m->work.path, m->work.path.seq, seq));
-    return bird_answer(&m->rules, hit, n, k) ? seq : 0;
+    return bird_answer(&m->rules, hit, n, ms) ? seq : 0;
 }
 
 /* The same for a look of the finder. */
-static uint32_t hear_finder(struct bird_memory *m, const struct bird_looks *l, int k)
+static uint32_t hear_finder(struct bird_memory *m, const struct bird_looks *l, uint32_t ms)
 {
     const struct bird_view win = { l->x / 393216., l->y / 262144., l->scale / 1024. };
     struct bird_hit hit[BIRD_HITS];
@@ -857,7 +967,7 @@ static uint32_t hear_finder(struct bird_memory *m, const struct bird_looks *l, i
     m->work.apart = m->work.heard ? l->picture - m->work.heard : 0;
     m->work.heard = l->picture;
     bring(&m->rules, hit, n, since(&m->work.path, m->work.path.seq, l->picture));
-    return bird_step(&m->rules, win, hit, n, k) ? l->picture : 0;
+    return bird_step(&m->rules, win, hit, n, ms) ? l->picture : 0;
 }
 
 /* A turn with the look `l` of the finder, or, without one, a turn between two looks. */
@@ -867,8 +977,9 @@ static void turn(struct bird_memory *m, const struct bird_looks *l, struct view 
     struct bird *s = &m->rules;
     struct bird_pictures *pics = bird_pics(m);
     struct bird_point way = { 0, 0 };
+    struct bird_part said[BIRD_PARTS];
     const int k = t->k;
-    int was, first, how, followed, along, looked = 0;
+    int was, first, how, followed, along, looked = 0, spoke = 0;
 
     if (l && l->held != (uint32_t)s->held) {          /* AF-ON: a proven bird that is seen stays, whoever lets go or presses again.  Else what was found before the first press counts, nothing more */
         if (!bird_stays(s) && (s->held || t->used)) {
@@ -883,31 +994,33 @@ static void turn(struct bird_memory *m, const struct bird_looks *l, struct view 
     first = !was;          /* without a bird the examiner speaks first: it has seen the candidates of the look before this one */
     if (v->w && (l || s->main || s->ncand))
         keep_picture(m, v);
-    how = s->main ? follow(pics, v, k, &way) : LOST;
+    how = s->main ? follow(pics, v, &way) : LOST;
     along = followed = how == FOLLOWED;
     bird_goes(s, followed, way);
     went(&t->path, s->main, v, how, way);
     if (how != LOST)
-        tell_place(m, v, way);
+        tell_place(m, v, followed, way);
     for (int i = 0; i < 2; i++) {
         const int by_examiner = i != first;
-        const uint32_t seq = by_examiner ? hear_examiner(m, k) : l ? hear_finder(m, l, k) : 0;
+        const uint32_t seq = by_examiner ? hear_examiner(m, v->ms) : l ? hear_finder(m, l, v->ms) : 0;
         struct bird_point on = { 0, 0 };
 
         if (!seq)
             continue;
-        t->seen = v->ms;
-        if (along && s->main == was) {
+        if (along && s->main == was)
             looked |= by_examiner;
-            continue;
+        else {
+            was = s->main;
+            along = catch_up(m, v, seq, &on) == FOLLOWED;
+            bird_goes(s, along, on);
         }
-        was = s->main;
-        along = catch_up(m, v, seq, k, &on) == FOLLOWED;
-        bird_goes(s, along, on);
+        spoke = 1;
+        for (int j = 0; j < BIRD_PARTS; j++)          /* a silent look after this one says nothing about its parts */
+            said[j] = s->part[j];
     }
-    steady(t, s, followed, way, v->ms);
+    steady(t, s, spoke ? said : 0, followed, way, v->ms);
     if (looked && s->main && s->main == was)          /* the examiner is the better judge of the place: what the finder saw is the second choice */
-        cut_out(pics, s, v, (struct bird_point){ 0, 0 }, k);
+        cut_out(pics, s, v, (struct bird_point){ 0, 0 });
     tell(m, k, v);
     if (l) {
         ask_finder(m);
@@ -1007,15 +1120,12 @@ static inline int lens_in_dram(uintptr_t at) { return (at >= 0xA00000000u && at 
 /* The stock routine 0x40E0F660 takes an order when the byte at 0xB00 is set.  It chooses its formula by the speed at 0xB04, and leads a slow order by one more picture with the finer speed at 0xB08; ours is for now already. */
 enum { LENS_STATES = 0x19F0, LENS_ORDER = 0xB00, LENS_SPEED = 0xB04, LENS_DRIFT = 0xB08, LENS_PLACE = 0x1900, LENS_NEW_PRESS = 200 };
 #define LENS_STATE_AT 0xA037DBF50u
-#define LENS_IN_FOCUS (75 * 256)
 #define LENS_BLIND 500                  /* ms without a distance after which the stock firmware goes on */
 #define LENS_ZOOMED 50                  /* the focal length has changed by a part of so many: what was measured before says nothing any more */
 #define LENS_FORGIVE 3000               /* ms that the focus waits where it was when the bird is lost, and no longer than it was right */
 #define LENS_FLIES 30                   /* m/s, or mm per ms: no bird flies away faster */
 #define LENS_ANYWHERE 1e12
 #define LENS_KNOWN 200                  /* ms in focus after which the bird is known */
-#define LENS_AWAY (200 * 256)           /* nearer than the bird by so much: the lens has left it */
-#define LENS_BEYOND (30 * 256)          /* beyond an end of the way of the lens by more than the readings scatter */
 #define LENS_BLURRED 100                /* 1/1000 of its length: true of 1 % of the birds in focus, of half of those with a disk of .15 to .25 and of 78 % of those with more */
 
 /* The box as it lies on the 29 x 17 cells of the full sensor: the rules know those, and a smaller part of the sensor has its own. */
@@ -1035,7 +1145,7 @@ enum { LENS_SET = 0x1188, SET_LIMITED = 0x2C, SET_WAIT = 0x48, SET_ERRATIC = 0x4
 static const short WAITS[5] = { 200, 300, 500, 700, 1000 };          /* ms, as the stock firmware has them */
 
 /* The camera state that the order is made from. */
-enum { LENS_FOCAL = 0x58, LENS_LOWEST = 0x70, LENS_HIGHEST = 0x78, LENS_FACTORS = 0x19C, LENS_ONE_TO_ONE = 256000, LENS_LEAST = 1000, LENS_TRIM = 0x11F8 };
+enum { LENS_NUMBER = 0x4E, LENS_FOCAL = 0x58, LENS_LOWEST = 0x70, LENS_HIGHEST = 0x78, LENS_FACTORS = 0x19C, LENS_ONE_TO_ONE = 256000, LENS_LEAST = 1000, LENS_TRIM = 0x11F8 };
 
 static double lens_um_of(uintptr_t camera, double steps) { return steps * 256 * LENS_ONE_TO_ONE / lens_word(camera + LENS_FACTORS + 8); }
 
@@ -1049,29 +1159,61 @@ static double lens_steps_of(uintptr_t camera, double um)
     return um * lens_word(camera + LENS_FACTORS + 8) / LENS_ONE_TO_ONE;
 }
 
-/* What the stock firmware adds to every distance: the shift of best focus with the aperture and the fine tuning, um x 256. */
-static int32_t lens_shift(uintptr_t camera, uintptr_t me)
+/* The zero of the exposure, um x 256: where the phase cells read a sharp picture at this aperture.  The stock firmware adds it, and the fine tuning at LENS_TRIM, to the phase of a cell (0x40E15E58). */
+static int32_t lens_shift(uintptr_t me)
 {
     uintptr_t table = (uintptr_t)LENS_STOCK(0x40DB2A1C)(0, 0, 0, 0, 0, 0, 0, 0);
 
-    return (lens_in_dram(table) ? lens_half(table + 0x20) * lens_word(me + 0x10) / 256 : 0) + lens_word(camera + LENS_TRIM);
+    return lens_in_dram(table) ? lens_half(table + 0x20) * lens_word(me + 0x10) / 256 : 0;
 }
 
 /*
- * The farthest place that a bird at `x` can have reached after `ms`, um x 256
- * on the scale of the rules.  How far away it is follows from the way of the
- * lens to its far end and the focal length: z = f * f / distance.  That end
- * lies a little beyond the infinite, so the bird counts as nearer than it is
- * and may go farther than it could.
+ * The zero that the stock firmware has put into cell i of its map, um x 256.
+ * 0x40DF2E18 writes phase + zero of the cell + fine tuning: a zero for the
+ * place in the picture, which makes the cells comparable among each other and
+ * is not that of the exposure.  0x40E047A8 takes it off again before it uses
+ * a cell, and so do we.  Each cell has an entry in one of two tables, whose
+ * addresses stand at the head of `me`; a flag says in which.
  */
+enum { MAP_FLAGS = 0, MAP_FIRST = 8, MAP_DENSE = 16, IS_DENSE = 8, NO_ENTRY = 0xFFFF, ENTRY = 0x3BC, ENTRY_ZERO = 0x50 };
+#define LENS_MAP_AT 0xA037D9720u          /* where the flags and both lists of entries are */
+
+static int32_t lens_cell_zero(uintptr_t me, uintptr_t flags, uintptr_t first, uintptr_t dense, int i)
+{
+    const int other = lens_byte(flags + (unsigned)i) & IS_DENSE;
+    const int entry = *(const volatile uint16_t *)((other ? dense : first) + 2u * (unsigned)i);
+
+    return entry == NO_ENTRY ? BIRD_INVALID : lens_word((uintptr_t)lens_wide(me + (other ? 8 : 0)) + (unsigned)entry * (uintptr_t)ENTRY + ENTRY_ZERO);
+}
+
+/*
+ * How large a bird that comes into focus at `x`, um x 256 on the scale of the
+ * rules, is on the sensor against its size in the hand: the way of the lens from
+ * there to its far end over the focal length.  That end lies a little beyond the
+ * infinite, so the bird counts as nearer and larger than it is.  0: the lens
+ * does not tell.
+ */
+static double lens_magnifies(uintptr_t camera, const struct bird_lens_place *p, double x)
+{
+    const int32_t low = lens_word(camera + LENS_LOWEST), f = lens_word(camera + LENS_FOCAL);
+
+    return low < lens_word(camera + LENS_HIGHEST) && f > 0 ? max2((p->um + lens_um_of(camera, p->steps - low) - x) / (2560 * (double)f), 0) : 0;
+}
+
+/* What the lens says to the rules: its f-number, and the magnification of what is at `x`; 1, more than any has, where that is not known. */
+static void lens_says(struct bird_focus *q, uintptr_t camera, const struct bird_lens_place *p, double x)
+{
+    const double m = lens_magnifies(camera, p, x);
+
+    bird_lens(q, *(const volatile uint16_t *)(camera + LENS_NUMBER) / 256., m > 0 ? m : 1);
+}
+
+/* The farthest place that a bird at `x` can have reached after `ms`, um x 256 on the scale of the rules: at the magnification m it is f / m away. */
 static double lens_reach(uintptr_t camera, const struct bird_lens_place *p, double x, int32_t ms)
 {
-    const int32_t low = lens_word(camera + LENS_LOWEST);
-    const double f = lens_word(camera + LENS_FOCAL) / 100., end = p->um + lens_um_of(camera, p->steps - low), z = (end - x) / 256000;          /* mm */
+    const double f = lens_word(camera + LENS_FOCAL) / 100., m = lens_magnifies(camera, p, x);          /* mm */
 
-    if (low >= lens_word(camera + LENS_HIGHEST) || f <= 0 || z <= 0)
-        return LENS_ANYWHERE;
-    return end - 256000 * z / (1 + z * LENS_FLIES * ms / (f * f));
+    return m > 0 ? x + 256000 * f * (m - m / (1 + m * LENS_FLIES * ms / f)) : LENS_ANYWHERE;
 }
 
 /* The ends of the way of the lens, steps, with what the limiter leaves of it: as 0x40E0F0D8 cuts the order. */
@@ -1110,11 +1252,12 @@ static struct bird_point gone_since(const struct bird_target *t, uint32_t ms)
     return (struct bird_point){ a.x + (steps - i) * (b.x - a.x), a.y + (steps - i) * (b.y - a.y) };
 }
 
-/* The distance that counts, um x 256 on the scale of the rules, read at `ms`; `zero`: where a distance of 0 lies on it. */
-static int lens_distance(struct bird_memory *m, struct bird_lens_state *s, const struct bird_target *t, int32_t v, int32_t zero, uint32_t ms)
+/* The distance that counts, um x 256 on the scale of the rules, read at `ms`; `zero`: where on it a cell lies that reads its own zero; v: the distance of the stock firmware on the same scale. */
+static int lens_distance(struct bird_memory *m, struct bird_lens_state *s, const struct bird_target *t, uintptr_t me, int32_t v, int32_t zero, uint32_t ms)
 {
     const volatile int32_t *d = (const volatile int32_t *)(uintptr_t)lens_wide(0xA037D9710);
     const volatile uint8_t *q = (const volatile uint8_t *)(uintptr_t)lens_wide(0xA037D9718);
+    const uintptr_t flags = (uintptr_t)lens_wide(LENS_MAP_AT + MAP_FLAGS), first = (uintptr_t)lens_wide(LENS_MAP_AT + MAP_FIRST), dense = (uintptr_t)lens_wide(LENS_MAP_AT + MAP_DENSE);
     const struct bird_point way = gone_since(t, ms);
     const struct bird_box body = lens_on_cells(shifted(t->body, -way.x, -way.y)), aim = lens_on_cells(shifted(t->aim, -way.x, -way.y));
     unsigned char rank[CELLS];
@@ -1122,13 +1265,15 @@ static int lens_distance(struct bird_memory *m, struct bird_lens_state *s, const
 
     if (t->kind == BIRD_FREE)
         return s->rest ? BIRD_INVALID : v;
-    if (!lens_in_dram((uintptr_t)d) || !lens_in_dram((uintptr_t)q))
+    if (!lens_in_dram((uintptr_t)d) || !lens_in_dram((uintptr_t)q) || !lens_in_dram(flags) || !lens_in_dram(first) || !lens_in_dram(dense) || !lens_in_dram((uintptr_t)lens_wide(me)) || !lens_in_dram((uintptr_t)lens_wide(me + 8)))
         return v;
     for (int i = 0; i < CELLS; i++) {
-        cell[i] = d[i] == BIRD_INVALID ? BIRD_INVALID : d[i] + zero;
+        const int32_t own = d[i] == BIRD_INVALID ? BIRD_INVALID : lens_cell_zero(me, flags, first, dense, i);
+
+        cell[i] = own == BIRD_INVALID ? BIRD_INVALID : d[i] - own + zero;
         rank[i] = q[i];
     }
-    return bird_read(&m->focus, t->kind == BIRD_TRIED ? -t->id : t->id, &body, &aim, cell, rank, t->kind == BIRD_TRIED ? BIRD_INVALID : v);
+    return bird_read(&m->focus, ms, t->kind == BIRD_TRIED ? -t->id : t->id, t->by, &body, &aim, cell, rank, t->kind == BIRD_TRIED ? BIRD_INVALID : v);
 }
 
 int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
@@ -1140,8 +1285,8 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     struct bird_focus *q = &m->focus;
     struct bird_lens_place *p = &m->place;
     uintptr_t at = LENS_STATE_AT + (lens_word(in + 0x18) & 0xFF) * (uintptr_t)LENS_STATES, camera = (uintptr_t)lens_wide(in);
-    int32_t now = lens_word(me + 0x24), steps = lens_word(me + 0x20), v = lens_word(me + 0x18), lens, zero, d, tried, sharp, anew, goal, low, high, held, same, known;
-    double to[2], forecast, speed, way, bird, most = LENS_ANYWHERE;
+    int32_t now = lens_word(me + 0x24), steps = lens_word(me + 0x20), v = lens_word(me + 0x18), lens, zero, d, tried, stands, anew, goal, low, high, held, same, known;
+    double to[2], forecast, speed, way, most = LENS_ANYWHERE;
 
     bird_get(t, &m->target, sizeof *t);          /* else that of the last reading */
     if (!t->area || !lens_in_dram(camera) || lens_word(camera + LENS_FACTORS + 8) < LENS_LEAST)
@@ -1150,13 +1295,13 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     if (anew) {
         p->focal = lens_word(camera + LENS_FOCAL);
         p->um = -lens_um_of(camera, steps);
-        p->ours = p->blind = p->left = p->focused = 0;
+        p->ours = p->blind = p->focused = 0;
     } else
         p->um -= lens_um_of(camera, steps - p->steps);
     p->steps = steps;
     lens = (int32_t)p->um;
-    zero = lens + lens_shift(camera, me);
-    v = lens_word(me + 0x14) || v == BIRD_INVALID ? BIRD_INVALID : v + zero;
+    zero = lens + lens_shift(me);
+    v = lens_word(me + 0x14) || v == BIRD_INVALID ? BIRD_INVALID : v + zero + lens_word(camera + LENS_TRIM);          /* a phase alone; the cells of the map hold the fine tuning already */
     if (anew) {
         bird_focus_start(q);
         s->run = t->run;
@@ -1172,41 +1317,32 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     s->tried = tried;
     if (s->fresh)
         bird_follow_start(q);
-    d = lens_distance(m, s, t, v, zero, (uint32_t)now);
+    lens_says(q, camera, p, q->started ? q->is.x * 256 : BIRD_INVALID);
+    d = lens_distance(m, s, t, me, v, zero, (uint32_t)now);
+    if (!q->started)
+        lens_says(q, camera, p, d);
     held = t->kind == BIRD_HELD;
     same = t->id == s->of;
     if (held && !same) {
         s->of = t->id;
         s->since = now;
-        p->left = 0;
+        q->side = 0;
     }
     if (held && t->blur < LENS_BLURRED && !s->lost && now - s->had < imin(LENS_FORGIVE, imin(s->good, s->had - s->since)))          /* this bird was in focus a moment ago: what lies farther than it can fly is the ground behind it.  For as long as it had been in focus, and not when it looks blurred there, for that may have been something else */
-        most = lens_reach(camera, p, q->x * 256, now - s->had);
-    if (p->left && now - p->left >= LENS_FORGIVE)
-        p->left = 0;
-    if (p->left)          /* back to where it was */
-        most = max2(most, lens_reach(camera, p, p->from, now - p->left));
+        most = lens_reach(camera, p, q->is.x * 256, now - s->had);
+    if (q->side && now - q->left >= LENS_FORGIVE)
+        q->side = 0;
+    if (q->side)          /* back to where it was */
+        most = max2(most, lens_reach(camera, p, q->from * 256, now - (int32_t)q->left));
     known = held && !s->lost && now - s->had < LENS_FORGIVE && s->good > LENS_KNOWN;
-    bird_follow_as(q, known ? WAITS[iclip(lens_byte(camera + LENS_SET + SET_WAIT), 0, 4)] : 0, p->left != 0, !lens_byte(camera + LENS_SET + SET_ERRATIC));
-    bird = (q->x + q->v * (now - q->t) / 1000) * 256;
-    if (s->fresh && d == BIRD_INVALID) {
-        s->z = forecast;
-        s->v *= .9;
-    } else {
-        s->fresh = 0;
-        bird_follow(q, now, forecast, d, most, to);          /* against the last order, not the lens: that is still on its way there, and to stop it where it was measured would turn it back */
-        s->z = to[0];
-        s->v = to[1];
-        if (known && !p->left && q->x * 256 < bird - LENS_AWAY) {          /* no bird comes nearer from one reading to the next */
-            p->from = bird;
-            p->left = now | 1;
-        } else if (q->x * 256 >= p->from - LENS_AWAY)
-            p->left = 0;
-    }
-    sharp = held && t->sighted && mag(s->z - lens) <= LENS_IN_FOCUS / 2 && bird_agrees(q, now);          /* the lens is where the readings are, and a network sees the bird: an order that is carried out says nothing yet */
+    bird_follow_as(q, known ? WAITS[iclip(lens_byte(camera + LENS_SET + SET_WAIT), 0, 4)] : 0, !lens_byte(camera + LENS_SET + SET_ERRATIC));
+    s->fresh = 0;
+    bird_follow(q, now, forecast, d, most, to);          /* against the last order, not the lens: that is still on its way there, and to stop it where it was measured would turn it back */
+    s->z = to[0];
+    s->v = to[1];
     s->t = now;
-    if (held && d != BIRD_INVALID && mag((double)d - lens) <= LENS_IN_FOCUS) {
-        s->good = !s->lost && now - s->had < 500 ? s->good + now - s->had : 0;
+    if (held && d != BIRD_INVALID && q->started && !q->doubts && mag(q->is.x * 256 - lens) <= q->sharp * 256) {
+        s->good = !s->lost && now - s->had < LENS_BLIND ? s->good + now - s->had : 0;
         s->had = now;
         s->lost = 0;
     }
@@ -1224,14 +1360,11 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     speed = -lens_steps_of(camera, s->v);
     way = -lens_steps_of(camera, s->z - lens) / 256;
     goal = steps + (int32_t)(way + (way > 0 ? .5 : -.5));
-    p->focused = held && p->ours && !p->blind && !p->left && bird_in_focus(q, now, (s->z - lens) / 256, same && p->focused);          /* the order as it is before the limiter */
+    p->focused = held && (int32_t)(t->till - now) >= 0 && p->ours && !p->blind && t->blur < LENS_BLURRED && bird_in_focus(q, now, lens / 256., same && p->focused);          /* two witnesses: the readings, which cannot tell the bird from the ground that it stands before, and the examiner, who sees the bird itself */
+    stands = p->focused && mag(s->z - lens) <= q->still * 256;          /* and the lens is where the bird is: an order that is carried out says nothing yet */
     lens_ends(camera, &low, &high);
     if (low < high && (goal < low || goal > high)) {
-        const int32_t end = iclip(goal, low, high);
-
-        if (mag(lens_um_of(camera, goal - end)) > LENS_BEYOND)          /* the bird lies where the lens may not go */
-            p->focused = 0;
-        goal = end;
+        goal = iclip(goal, low, high);
         speed = 0;
         s->z = lens - lens_um_of(camera, goal - steps);
         s->v = 0;
@@ -1245,6 +1378,6 @@ int z8_bird_lens_order(struct bird_memory *m, uintptr_t in, uintptr_t me)
     ((volatile int32_t *)(at + LENS_PLACE))[1] = (int32_t)speed;
     ((volatile int32_t *)(at + LENS_PLACE))[2] = goal;
     ((volatile int32_t *)(at + LENS_PLACE))[3] = now;
-    *(volatile uint8_t *)(in + 0x20) = !sharp;
+    *(volatile uint8_t *)(in + 0x20) = !stands;
     return t->kind == BIRD_FREE && !s->rest ? -1 : p->focused;          /* without a bird the readings are those of the stock firmware, and so is the answer */
 }

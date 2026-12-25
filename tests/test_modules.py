@@ -7,8 +7,9 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from core.pipeline.builder import check_paths_for_plan
+from core.pipeline.builder import BASE, _verify_bird_layout, check_paths_for_plan
 from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_registry
 
 
@@ -75,7 +76,7 @@ class ModuleRegistryTests(unittest.TestCase):
                     s.lo < ghi and s.hi > glo,
                     f'Bank {s.owner}/{s.name} ({s.lo:#x}..{s.hi:#x}) overlaps {gname} ({glo:#x}..{ghi:#x})',
                 )
-        # Guard contiguous NFP-protected bird_af (0x4093E000..0x4094B000, 52 KiB) and removal of static bird_memory/bird_pictures ROM banks.
+        # The 40 KiB bird_af bank ends at the SPAF boundary. Workspaces live on the heap.
         self.assertNotIn('bird_memory', names)
         self.assertNotIn('bird_pictures', names)
         by_name = {s.name: s for s in spans}
@@ -123,6 +124,28 @@ class ModuleRegistryTests(unittest.TestCase):
         self.assertNotIn('z8_bird_memory', builder_src)
         self.assertNotIn('z8_bird_pictures', builder_src)
         self.assertNotIn("'-mstrict-align')", builder_src)
+
+    @patch('core.pipeline.builder.BIRD_AF_HOOKS', ((BASE + 16, '88f8ff97', 'z8_bird_lens', True),))
+    def test_bird_layout_survives_later_overlays(self):
+        # Compact synthetic ranges, with SPAF immediately after bird_af.
+        bounds = {'core2_hd': (BASE, BASE + 4), 'bird_af': (BASE + 4, BASE + 8),
+                  'birdnp_v2': (BASE + 12, BASE + 16)}
+        linked = bytes(range(20))
+        final = bytearray(linked)
+        final[8:12] = b'SPAF'
+        _verify_bird_layout(bounds, linked, bytes(final))
+        for name, (lo, hi) in bounds.items():
+            for va in (lo, hi - 1):
+                with self.subTest(bank=name, va=va):
+                    changed = final.copy()
+                    changed[va - BASE] ^= 1
+                    with self.assertRaisesRegex(ValueError, name):
+                        _verify_bird_layout(bounds, linked, bytes(changed))
+        final[16] ^= 1
+        with self.assertRaisesRegex(ValueError, 'z8_bird_lens'):
+            _verify_bird_layout(bounds, linked, bytes(final))
+        del bounds['bird_af']
+        _verify_bird_layout(bounds, linked, bytes(final))
 
     def test_bird_only_profile_resolution(self):
         plan = build_plan(profile='bird-only')

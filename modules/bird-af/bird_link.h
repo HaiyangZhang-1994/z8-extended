@@ -47,9 +47,10 @@ enum { BIRD_FREE, BIRD_HELD, BIRD_TRIED };          /* no bird; the bird; a cand
 enum { BIRD_PAST = 4, BIRD_PAST_MS = 16 };
 struct bird_target {
     uint32_t seq, run, beat, area;      /* `run`: goes up at every start; `beat`: ms of the last turn */
-    int32_t kind, id, k, sighted;       /* `sighted`: a network has just seen the bird */
+    int32_t kind, id, k;
     uint32_t ms, shown;                 /* when the picture was taken in which all this lies; the bird that the display shows with these parts, or 0 */
-    int32_t blur, spare;                /* how far out of focus the examiner sees the bird, 1/1000 of its length */
+    int32_t blur, by;                   /* how far out of focus the examiner sees the bird, 1/1000 of its length; the part that decides frame and focus: BIRD_EYE_R for either eye, BIRD_HEAD or BIRD_BODY */
+    uint32_t till;                      /* ms: until then that part counts as being in its box */
     struct bird_box body, aim;
     struct { int32_t on, score; int16_t x, y, w, h; } part[BIRD_PARTS];          /* px of 384 x 256 */
     struct bird_point past[BIRD_PAST];  /* how far the bird has gone in the last 16, 32, 48 and 64 ms before that picture, as the image tracker saw it */
@@ -67,18 +68,26 @@ struct bird_lens_state {
 struct bird_lens_place {
     int32_t steps, focal, ours, blind;  /* last place and focal length as the firmware has them; 1: it goes by our order; ms: since when there is no distance, or 0 */
     double um;                          /* the same place, um x 256 */
-    double from;                        /* where the bird was when something nearer took the lens, um x 256 */
-    int32_t left, focused;              /* and when, ms, or 0: the lens is with the bird; 1: the bird is in focus */
+    int32_t focused;                    /* 1: the bird is in focus */
 };
 
-/* The part of the bird by which the image tracker goes: the last turn that showed it and when a network saw it, where it was in that turn, its way per turn, and how far the frame has gone on without it since. */
-struct bird_cut { int32_t on, last; uint32_t ms; struct bird_point at, step, gone; double half; unsigned char t[PATCH * PATCH]; };
+/* The part of the bird by which the image tracker goes: when a network saw it, and when the last picture was taken that showed it; where it was there, its way per ms, and how far the frame has gone on without it since. */
+struct bird_cut { int32_t on; uint32_t ms, was; struct bird_point at, speed, gone; double half; unsigned char t[PATCH * PATCH]; };
 
 /* The way of the held bird through the last pictures, all of it seen by the image tracker, the newest last: count and time of the picture, and how far the bird has gone since the first. */
 enum { BIRD_PATH = 8 };
 struct bird_path { int32_t of, n; uint32_t seq[BIRD_PATH], ms[BIRD_PATH]; struct bird_point at[BIRD_PATH]; };
 
-struct bird_shown { double x, y, w, h; int32_t on, score; uint32_t ms; };          /* a part on the display, and when a network last saw it */
+/* A part on the display. */
+struct bird_shown {
+    double x, y, w, h;                  /* middle and size, px */
+    int32_t on, score;
+    int32_t in;                         /* that look saw it in the frame as it stood then */
+    uint32_t ms;                        /* when a look last showed it */
+    int32_t open;                       /* the looks since, which have missed it */
+    double saw, not;                    /* those that showed it, and those that missed it while it was there */
+    double lean[4], apart;              /* how far the last ones lie off it, with their sign and without */
+};
 
 /* One look of the examiner: the worker asks, the examiner's task answers.  `state` says whose turn it is, and nobody else touches the rest. */
 enum { EXAM_FREE, EXAM_ASKED, EXAM_DONE };
@@ -94,14 +103,15 @@ struct bird_exam {
 struct bird_work {                      /* the worker's own */
     uint32_t on, epoch, run, area, number, used;          /* networks in place, since which wake; starts so far; AF area; last look of the finder; AF-ON has been pressed */
     uint32_t seq, done, tried, paused;  /* last picture; ms: last turn, last try to load, last failure of the examiner */
-    uint32_t kept[2];                   /* the pictures in our two planes, 0: none */
+    uint32_t kept[2], took[2];          /* the pictures in our two planes, 0: none, and when they were taken, ms */
     int32_t planes, newest;             /* how many there are; the one with the newer picture */
-    uint32_t looked, seen;              /* ms: last look of the finder, last time that a network saw the bird */
+    uint32_t looked;                    /* ms: last look of the finder */
     int32_t k, due;                     /* this turn; 1: a look of the finder that the examiner has not been asked about */
     uint32_t heard, apart;              /* the picture of the last look of the finder, and how many lie between it and the one before */
     struct bird_path path;
     struct bird_shown shown[BIRD_PARTS];
     int32_t shown_of, side;             /* the bird on the display, and which of its eyes */
+    uint32_t sure;                      /* when the part that decides was last certain to be in its box, ms */
     struct bird_net net;
 };
 

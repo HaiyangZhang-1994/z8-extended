@@ -2235,23 +2235,21 @@ static int m1_dispatch_recovery_slot29(Z8M1U384ArmState *st, Z8Core2LoaderExtTel
  * even when Nikon stops submitting stock Slot 31/32!
  * Caller already holds Z8_M1_HO_ACTIVE_WORKER (does NOT hold Z8_AI_OWN_C2_M1 yet). */
 __attribute__((noinline))
-static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *ext,
-                                             volatile Z8AiHubState *hub,
-                                             volatile Z8AiResGuardState *rg) {
+static uint32_t m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2LoaderExtTelem *ext,
+                                                  volatile Z8AiHubState *hub,
+                                                  volatile Z8AiResGuardState *rg) {
     if (!st->qdata_clobbered) {
         ext->restore_pending = 0u;
         m1_sync_summary_word(st, ext);
-        return 1;
+        return Z8_M1_RERR_OK;
     }
     if (z8_ai_rg_m1_is_quarantined(rg)) {
-        st->last_err = Z8_M1_LERR_BUSY_SKIP;
-        return 0;
+        return Z8_M1_LERR_BUSY_SKIP;
     }
 
     uint32_t ep = 0u;
     if (!z8_ai_rg_acquire_reader(hub, Z8_AI_OWN_C2_M1, Z8_AI_RFLAG_CORE2_HW, &ep)) {
-        st->last_err = Z8_M1_LERR_BUSY_SKIP;
-        return 0;
+        return Z8_M1_LERR_BUSY_SKIP;
     }
 
     uint32_t reason = ext->last_restore_reason ? ext->last_restore_reason : Z8_M1_RREASON_MANUAL_DISARM;
@@ -2264,7 +2262,7 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
             ext->restore_pending = 0u;
             m1_sync_summary_word(st, ext);
             z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
-            return 0;
+            return rerr;
         }
     }
 
@@ -2281,15 +2279,13 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
         st->last_err         = Z8_M1_LERR_RESTORE_FAIL;
         m1_sync_summary_word(st, ext);
         z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
-        return 0;
+        return Z8_M1_RERR_BAD_S29_PARAM;
     }
 
     /* Serialize s29_in ARM-VA normalization under CPU1 Core 2 Bakery lock (PART_DISPATCH),
      * then unlock BEFORE m1_submit_slot29_sync() (which acquires PART_DISPATCH internally). */
     if (!z8_ai_rg_c2_trylock(rg, Z8_AI_C2_PART_DISPATCH)) {
-        st->last_err = Z8_M1_LERR_BUSY_SKIP;
-        z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
-        return 0;
+        goto defer_after_copy;
     }
     z8_m1_slot29_to_arm(s29_in);
     z8_ai_rg_c2_unlock(rg, Z8_AI_C2_PART_DISPATCH);
@@ -2304,7 +2300,6 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
     ext->restore_inflight = 1u;
     ext->restore_pending  = 0u;
     ext->restore_state    = Z8_M1_RESTORE_SLOT29_INFLIGHT;
-    ext->restore_slot29_submits++;
     ext->restore_submit_us = m1_now_us();
 
     uint32_t dt_us = 0u, dsp_st = 0xDEADBEEFu;
@@ -2312,12 +2307,14 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
 
     uint64_t now = m1_now_us();
     ext->restore_inflight    = 0u;
+    __atomic_store_n(&rg->m1_inflight_seq, 0u, __ATOMIC_SEQ_CST);
+    if (s29_rc == Z8_AI_C2_SLOT29_DEFERRED) goto defer_after_copy;
+
+    ext->restore_slot29_submits++;
     ext->restore_complete_us = now;
     ext->t_restore_slot29_us = dt_us ? dt_us : m1_delta_u32(now, ext->restore_submit_us);
     ext->slot29_last_dsp_st  = dsp_st;
-    __atomic_store_n(&rg->m1_inflight_seq, 0u, __ATOMIC_SEQ_CST);
 
-    int ok = 0;
     if (s29_rc == 0 && dsp_st == 0u) {
         st->qdata_clobbered   = 0u;
         st->safe_bypass_ping  = 0u;
@@ -2339,7 +2336,6 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
         uint32_t next_ep = __atomic_load_n(&rg->m1_model_epoch, __ATOMIC_SEQ_CST) + 1u;
         if (next_ep == 0u) next_ep = 1u;
         __atomic_store_n(&rg->m1_model_epoch, next_ep, __ATOMIC_SEQ_CST);
-        ok = 1;
     } else {
         st->safe_bypass_ping = 1u;
         st->active           = 0u;
@@ -2353,7 +2349,18 @@ static int m1_active_execute_recovery_slot29(Z8M1U384ArmState *st, Z8Core2Loader
 
     m1_sync_summary_word(st, ext);
     z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
-    return ok;
+    return ext->restore_err;
+
+defer_after_copy:
+    /* The loader can start quiescing between the M1 lease and the dispatch
+     * lease. Stock QDATA is already in place, so the old model must stay
+     * inactive until Slot 29 finishes or a new model is loaded. */
+    st->active = st->rt_inited = st->dual_fresh = 0u;
+    ext->restore_state = Z8_M1_RESTORE_COPY_DONE;
+    ext->restore_pending = 1u;
+    m1_sync_summary_word(st, ext);
+    z8_ai_rg_release_reader(hub, Z8_AI_OWN_C2_M1);
+    return Z8_M1_LERR_BUSY_SKIP;
 }
 
 __attribute__((noinline))
@@ -3394,11 +3401,8 @@ uint32_t pb_c2_restore_slot29_sync(uint32_t reason, uint32_t *out_dsp_st) {
     volatile Z8AiHubState *hub = m1_get_hub();
     volatile Z8AiResGuardState *rg = z8_ai_rg_state();
     ext->last_restore_reason = reason ? reason : Z8_M1_RREASON_MANUAL_DISARM;
-    int ok = m1_active_execute_recovery_slot29(st, ext, hub, rg);
-    if (out_dsp_st) *out_dsp_st = ext->slot29_last_dsp_st;
-    uint32_t ret = ok ? Z8_M1_RERR_OK
-                      : (ext->restore_err ? ext->restore_err
-                                          : (st->last_err ? st->last_err : Z8_M1_RERR_SLOT29_FAIL));
+    uint32_t ret = m1_active_execute_recovery_slot29(st, ext, hub, rg);
+    if (out_dsp_st && ret != Z8_M1_LERR_BUSY_SKIP) *out_dsp_st = ext->slot29_last_dsp_st;
     m1_ho_release_active(ext);
     return ret;
 }

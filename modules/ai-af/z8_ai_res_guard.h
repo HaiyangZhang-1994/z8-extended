@@ -81,6 +81,10 @@ typedef enum z8_ai_ctx_part {
 #define Z8_AI_RFLAG_CORE2_HW     (1u << 2) /* XM6 Core 2 hardware (Slot 35 / Slot 36) */
 #define Z8_AI_RFLAG_ALL          (Z8_AI_RFLAG_SLOT3 | Z8_AI_RFLAG_CPU_MODELS | Z8_AI_RFLAG_CORE2_HW)
 
+/* Slot 29 only: the loader denied the dispatch lease before any DSP request.
+ * Keep this distinct from -4 (breaker, quarantine or other dispatch failure). */
+#define Z8_AI_C2_SLOT29_DEFERRED (-16)
+
 /* Exact 256-byte boot-zeroed DRAM state block */
 typedef struct z8_ai_res_guard_state {
     /* +0x00..+0x1F (32 B): Identity, Quarantine & Generation State */

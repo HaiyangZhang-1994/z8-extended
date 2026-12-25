@@ -234,6 +234,26 @@ def scan_physical_aliases_dual(img: bytes, banks: list[tuple[str, int, int]]) ->
 
 
 BIRD_AF_UNITS = ('rules/bird_all.c', 'bird_task.c', 'bird_hooks.c', 'bird_packet.c')
+BIRD_AF_BANKS = ('core2_hd', 'bird_af', 'birdnp_v2')
+BIRD_AF_HOOKS = (
+    (0x40FE9E8C, 'da130094', 'z8_bird_hits',   True),
+    (0x4103C954, '5ee10194', 'z8_bird_window', True),
+    (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
+)
+
+
+def _verify_bird_layout(bounds: dict[str, tuple[int, int]], linked: bytes | bytearray, final: bytes) -> None:
+    """Later overlays must preserve the three banks and stock call sites."""
+    if 'bird_af' not in bounds:
+        return
+    for name in BIRD_AF_BANKS:
+        lo, hi = bounds[name]
+        if final[lo - BASE:hi - BASE] != linked[lo - BASE:hi - BASE]:
+            raise ValueError(f'{name} bank modified after linking')
+    for va, _, name, _ in BIRD_AF_HOOKS:
+        off = va - BASE
+        if final[off:off + 4] != linked[off:off + 4]:
+            raise ValueError(f'{name} call site modified after linking')
 
 
 def required_paths_for_plan(plan: dict) -> list[Path]:
@@ -1518,15 +1538,13 @@ SECTIONS {
         if any(stage0_bytes[0x4093E000 - BASE:0x40948000 - BASE]):
             raise ValueError('bird_af bank 0x4093E000..0x40948000 occupied before linking')
         bird_af_section = """
-  /* Contiguous 40 KiB Bird AF bank carved cleanly from the NFP-protected cjk_ext_1 tail
-   * (0x4093E000..0x40948000, leaving 0x40948000..0x4094B000 for spaf_core):
-   * zero collision with NFP v0.5.2, 3D LUT, usb-diag, or SPAF. */
+  /* Collect remaining bird text and constants after .core2_hd takes the worker
+   * entry points. Keep the next 12 KiB for SPAF even when it is disabled.
+   * The separate .bird_pixels section still goes to .birdnp_v2. */
   .bird_af 0x4093e000 : {
-    *v71nf_bird_bird_hooks.c.o(.text*)
-    *v71nf_bird_bird_all.c.o(.text*)
+    *v71nf_bird_*.o(.text*)
     . = ALIGN(16);
-    *v71nf_bird_bird_hooks.c.o(.rodata*)
-    *v71nf_bird_bird_all.c.o(.rodata*)
+    *v71nf_bird_*.o(.rodata*)
   }
   ASSERT(. <= 0x40948000, "bird_af bank 0x4093E000..0x40948000 exhausted")
 """
@@ -1541,10 +1559,11 @@ SECTIONS {{
     *v71nf_ext_ext_cfg.c.o(.text.ext_cfg_clear_lut)
     *v71nf_aiext_z8_ai_async_loader.c.o(.text.z8_ai_loader_start_slot)
     *live_codec_mp_pack.c.o(.af_r113.r116.mp)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .text*)
+    /* Take the task entry points and inner loop first. The remaining helpers,
+     * packet and constants go to .bird_af to balance the two banks. */
+    *v71nf_bird_bird_task.c.o(.text.z8_bird_* .text.turn .text.turn.*)
     . = ALIGN(16);
     *v71nf_c2hd_z8_c2_hd.c.o(.core2_hd.rodata*)
-    *v71nf_bird_*.o(EXCLUDE_FILE(*v71nf_bird_bird_all.c.o *v71nf_bird_bird_hooks.c.o) .rodata*)
   }}
   ASSERT(. <= 0x40195000, "core2_hd bank 0x4018E000..0x40195000 exhausted")
 {bird_af_section}
@@ -2403,14 +2422,7 @@ SECTIONS {
         (0x40D51974, '7a9b0994', 'z8_enroll_s2_hook_entry',    True),
         (0x40FF033C, '327d8052', 'z8_cv_thresh_s1_trampoline', True),
         (0x40FF1194, '1f2d0094', 'z8_cv_thresh_s2_trampoline', True),
-        *(
-            [
-                (0x40FE9E8C, 'da130094', 'z8_bird_hits',   True),
-                (0x4103C954, '5ee10194', 'z8_bird_window', True),
-                (0x40E11440, '88f8ff97', 'z8_bird_lens',   True),
-            ]
-            if plan.get('bird_af_enabled') else []
-        ),
+        *(BIRD_AF_HOOKS if plan.get('bird_af_enabled') else ()),
     ]:
         if sname != 'live_writer_wrap':
             assert s1_img[at - BASE:at - BASE + 4].hex() == exp_hex, (hex(at), sname)
@@ -2529,8 +2541,10 @@ SECTIONS {
         spaf_receipt = spaf_mod.apply_spaf(img_s, stock, with_spaf_repo)
         bid_f = stamp_identity(img_s, version, tag)
         final_main.write_bytes(img_s)
-        alias_audit_spaf = scan_physical_aliases_dual(
-            bytes(img_s), [('spaf_core', spaf_mod.BANK_LO, spaf_mod.BANK_HI)])
+        spaf_banks = [('spaf_core', spaf_mod.BANK_LO, spaf_mod.BANK_HI)]
+        if 'bird_af' in bounds:
+            spaf_banks.extend((name, *bounds[name]) for name in BIRD_AF_BANKS)
+        alias_audit_spaf = scan_physical_aliases_dual(bytes(img_s), spaf_banks)
         assert alias_audit_spaf['total_hits'] == 0, (
             f"SPAF physical-alias collision: {alias_audit_spaf['literal_hits'][:5]} "
             f"{alias_audit_spaf['movz_movk_hits'][:5]}")
@@ -2542,8 +2556,7 @@ SECTIONS {
             raise ValueError(f'{name} modified after linking')
     if any(main_bytes[guard_lo - BASE:guard_hi - BASE]):
         raise ValueError('NFP Log recording workspace must be zero in final MAIN')
-    if 'bird_af' in bounds and main_bytes[bounds['bird_af'][0] - BASE:bounds['bird_af'][1] - BASE] != s1_img[bounds['bird_af'][0] - BASE:bounds['bird_af'][1] - BASE]:
-        raise ValueError('bird_af bank modified after linking')
+    _verify_bird_layout(bounds, s1_img, main_bytes)
     gen_sq.verify_video_parent(main_bytes, stage0_bytes, plan['compat_nfp_enabled'])
     core2_meta = core2.verify(main_bytes, plan['xm6_dsp_enabled'])
     start = CS_PATHS - BASE

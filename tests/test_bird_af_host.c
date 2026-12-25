@@ -2,7 +2,7 @@
 /*
  * Host C11 ASan + UBSan unit tests for modules/bird-af:
  *   1. bird_math.h: ex() / share() extreme-value guard (no IEEE-754 sign-flip, NaN, or Inf)
- *   2. bird_focus.c: bird_follow() with duplicate/backward timestamps, bird_agrees() & bird_read()
+ *   2. bird_focus.c: bird_follow() with duplicate/backward timestamps, bird_in_focus() & bird_read()
  *   3. bird_motion.c: bird_patch_cut() / bird_patch_find()
  *   4. bird_rules.c: bird_start() / bird_goes() / bird_step() / bird_answer() / bird_stays() / bird_proven() / bird_trial()
  *   5. bird_link.h: 16-byte DRAM anchor fail-closed behavior, 64B-aligned combined heap layout, seqlock
@@ -100,8 +100,8 @@ static void test_math_ex_and_share(void)
 static void check_filter(const struct bird_focus *f, const double *out)
 {
     assert(isfinite(out[0]) && isfinite(out[1]));
-    assert(isfinite(f->x) && isfinite(f->v) && isfinite(f->xv) && isfinite(f->off));
-    assert(isfinite(f->xx) && f->xx >= 0.0 && isfinite(f->vv) && f->vv >= 0.0);
+    assert(isfinite(f->is.x) && isfinite(f->is.v) && isfinite(f->is.xv) && isfinite(f->off));
+    assert(isfinite(f->is.xx) && f->is.xx >= 0.0 && isfinite(f->is.vv) && f->is.vv >= 0.0);
 }
 
 static void test_focus_duplicate_timestamps_and_read(void)
@@ -110,8 +110,9 @@ static void test_focus_duplicate_timestamps_and_read(void)
     double out[2] = { 0.0, 0.0 };
 
     bird_focus_start(&f);
+    bird_lens(&f, 5.6, 0.1);
     bird_follow_start(&f);
-    assert(bird_agrees(&f, 1000.0) == 0);
+    assert(bird_in_focus(&f, 1000.0, 0.0, 0) == 0);
 
     /* 1. The first reading is the order */
     bird_follow(&f, 1000.0, 0.0, 0, 1e12, out);
@@ -123,22 +124,26 @@ static void test_focus_duplicate_timestamps_and_read(void)
         bird_follow(&f, 1033.0, out[0], (5000 + i * 1000) * 256, 1e12, out);
         check_filter(&f, out);
     }
-    assert(bird_agrees(&f, 1033.0) == 0);
+    assert(bird_in_focus(&f, 1033.0, out[0] / 256.0, 0) == 0);
 
     /* 3. Backward timestamp (ms < f.t) must not produce negative variance or NaN */
     bird_follow(&f, 1020.0, out[0], 5500 * 256, 1e12, out);
     check_filter(&f, out);
 
-    /* 4. A bird that flies away steadily is followed at its speed (3 m/s on the image side), and the readings agree */
-    bird_follow_start(&f);
-    for (int i = 0; i <= 30; i++) {
-        bird_follow(&f, 2000.0 + i * 33.0, out[0] + out[1] * 33.0, (1000 + i * 99) * 256, 1e12, out);
-        check_filter(&f, out);
+    /* 4. A bird that flies away steadily is followed at its speed (3 m/s on the image side).  It is in focus where the lens is with it once its place is known: by readings of four cells (36 um), not by those of a single one (72 um) */
+    for (int four = 0; four < 2; four++) {
+        bird_follow_start(&f);
+        f.spread = four ? 36.0 : 72.0;
+        for (int i = 0; i <= 30; i++) {
+            bird_follow(&f, 2000.0 + i * 33.0, out[0] + out[1] * 33.0, (1000 + i * 99) * 256, 1e12, out);
+            check_filter(&f, out);
+        }
+        assert(fabs(out[0] / 256.0 - (1000 + 30 * 99)) < 40.0);
+        assert(fabs(out[1] / 256.0 - 3.0) < 0.5);
+        assert(bird_in_focus(&f, 2990.0, out[0] / 256.0, 0) == four);
     }
-    assert(fabs(out[0] / 256.0 - (1000 + 30 * 99)) < 40.0);
-    assert(fabs(out[1] / 256.0 - 3.0) < 0.5);
-    assert(bird_agrees(&f, 2990.0) == 1);
-    assert(bird_agrees(&f, 4000.0) == 0);          /* too old */
+    assert(bird_in_focus(&f, 2990.0, out[0] / 256.0 + 100.0, 1) == 0);          /* 13 um for each f-number */
+    assert(bird_in_focus(&f, 4000.0, out[0] / 256.0, 1) == 0);          /* too old */
 
     /* A gap in the readings keeps the order going */
     bird_follow(&f, 3023.0, out[0] + out[1] * 33.0, BIRD_INVALID, 1e12, out);
@@ -158,22 +163,33 @@ static void test_focus_duplicate_timestamps_and_read(void)
         }
     }
     bird_focus_start(&f);
-    int r1 = bird_read(&f, 1, &body, &aim, d, rank, 2000 * 256);
+    int r1 = bird_read(&f, 1000.0, 1, BIRD_HEAD, &body, &aim, d, rank, 2000 * 256);
     assert(r1 != BIRD_INVALID);
     assert(abs(r1 - 1000 * 256) < 100 * 256);
 
     /* Degenerate zero-size box must not NaN/crash */
     struct bird_box zero_box = { 0.50, 0.50, 0.50, 0.50 };
-    (void)bird_read(&f, 2, &zero_box, &zero_box, d, rank, 1000 * 256);
+    (void)bird_read(&f, 1000.0, 2, BIRD_HEAD, &zero_box, &zero_box, d, rank, 1000 * 256);
     assert(isfinite(f.spread) && isfinite(f.noise));
 
     /* Without any cell the first reading is that of the camera, and later there is none */
     for (int i = 0; i < CELLS; i++)
         d[i] = BIRD_INVALID;
     bird_focus_start(&f);
-    assert(bird_read(&f, 1, &body, &aim, d, rank, 1234) == 1234);
+    assert(bird_read(&f, 1000.0, 1, BIRD_HEAD, &body, &aim, d, rank, 1234) == 1234);
     bird_follow(&f, 1000.0, 0.0, 1234, 1e12, out);
-    assert(bird_read(&f, 1, &body, &aim, d, rank, 1234) == BIRD_INVALID);
+    assert(bird_read(&f, 1000.0, 1, BIRD_HEAD, &body, &aim, d, rank, 1234) == BIRD_INVALID);
+
+    /* The last picture shows the ground alone where those before had the bird, and the cell in the corner reads nothing: there is no bird, and an end to the search for it */
+    struct bird_box corner_box = { 0.0, 0.0, 0.25, 0.25 };
+    bird_focus_start(&f);
+    for (int k = 0; k < 5; k++) {
+        for (int i = 0; i < CELLS; i++)
+            d[i] = !i ? BIRD_INVALID : k < 4 && i % CELLS_X < 8 && i / CELLS_X < 5 ? 1000 * 256 : 4000 * 256;
+        int r = bird_read(&f, 1000.0 + k * 16.0, 1, BIRD_HEAD, &corner_box, &corner_box, d, rank, 0);
+        assert(r == BIRD_INVALID || abs(r - 1000 * 256) < 100 * 256 || k == 4);
+        bird_follow(&f, 1000.0 + k * 16.0, 0.0, r, 1e12, out);
+    }
 
     printf("PASS: test_focus_duplicate_timestamps_and_read\n");
 }
@@ -288,7 +304,7 @@ static void test_rules_lifecycle(void)
         bird_window(s);
         assert(isfinite(s->out[0]) && isfinite(s->out[1]) && isfinite(s->out[2]));
 
-        bird_step(s, win, finder_hits, 3, k);
+        bird_step(s, win, finder_hits, 3, 1000 + 50 * k);
 
         /* Exercise bird_trial while nothing is held */
         if (s->obj < 0 && bird_trial(s, k + 1, 30.0)) {
@@ -302,7 +318,7 @@ static void test_rules_lifecycle(void)
                 { .cls = 1, .out = 0, .score = 900.0, .b = { 0.42, 0.36, 0.50, 0.46 } },
                 { .cls = 2, .out = 0, .score = 910.0, .b = { 0.45, 0.39, 0.47, 0.42 } },
             };
-            bird_answer(s, exam_hits, 3, k);
+            bird_answer(s, exam_hits, 3, 1000 + 50 * k);
         }
 
         /* Between-turn step of the image tracker + between-turn examiner look */
@@ -318,7 +334,7 @@ static void test_rules_lifecycle(void)
                 { .cls = 1, .out = 0, .score = 900.0, .b = { 0.42, 0.36, 0.50, 0.46 } },
                 { .cls = 2, .out = 0, .score = 910.0, .b = { 0.45, 0.39, 0.47, 0.42 } },
             };
-            bird_answer(s, exam_hits, 3, k + 1);
+            bird_answer(s, exam_hits, 3, 1050 + 50 * k);
         }
 
         if (bird_proven(s))
@@ -341,11 +357,11 @@ static void test_rules_lifecycle(void)
 
         *gone = *s;
         while (gone->obj >= 0 && n < 90) {
-            bird_step(gone, win, 0, 0, 100 + 2 * n);
+            bird_step(gone, win, 0, 0, 2200 + 100 * n);
             if (bird_aim(gone) && answers)
-                bird_answer(gone, 0, 0, 100 + 2 * n);
+                bird_answer(gone, 0, 0, 2200 + 100 * n);
             if (bird_between(gone) && answers)
-                bird_answer(gone, 0, 0, 101 + 2 * n);
+                bird_answer(gone, 0, 0, 2250 + 100 * n);
             n++;
         }
         assert(gone->obj < 0);
@@ -360,7 +376,7 @@ static void test_rules_lifecycle(void)
         struct bird_hit weak_hits[1] = {
             { .cls = 4, .out = 0, .score = 450.0, .b = { 0.20, 0.20, 0.35, 0.40 } },
         };
-        bird_step(s, win, weak_hits, 1, k);
+        bird_step(s, win, weak_hits, 1, 3000 + 50 * k);
         if (s->obj < 0 && bird_trial(s, k + 1, 30.0))
             trial_seen = 1;
     }

@@ -72,7 +72,7 @@ python3 build.py \
   --output-dir build/z8-extended-plus-nfp
 ```
 
-*(Note: `bird-af` lives in a single contiguous 52 KiB bank at `0x4093E000..0x4094B000` carved cleanly from the NFP-protected `cjk_ext_1` tail, so `--profile full --with-nfp` preserves 3D LUT, Bird AF, full 4-group NFP `v0.5.2`, and 100% GB2312 Level-1 CJK coverage simultaneously with zero bank or physical-alias collisions.)*
+The 52 KiB after `cjk_ext_1` is split between Bird AF (40 KiB, `0x4093E000..0x40948000`) and optional SPAF (12 KiB, `0x40948000..0x4094B000`). Bird AF also shares `core2_hd` for task code and `birdnp_v2` for pixel routines. This layout supports `--with-spaf` alongside the full NFP v0.5.2 profile, 3D LUT and CJK fonts.
 
 *(Note: Upstream NFP `v0.5.2`'s own `patches/` modules require `capstone` in the Python environment when running `relocate_nfp.py`; `z8-extended`'s own auditor uses a zero-dependency pure-Python ARM64 decoder.)*
 

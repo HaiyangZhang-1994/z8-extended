@@ -265,6 +265,7 @@ typedef struct sim_env {
     /* Hardware concurrency overlap detector */
     uint32_t               c2_hw_busy;
     uint32_t               overlap_errors;
+    int                    slot29_fault;
     uint32_t               slot29_exec_count;
     uint32_t               slot29_saw_ginit_zero;
     uint32_t               slot29_pre_veh_crc;
@@ -695,7 +696,12 @@ static int op_submit_slot36_sync(void *u, uint32_t req_dsp, uint32_t resp_dsp,
 }
 
 static int op_submit_slot29_sync(void *u, uint64_t s29_in, uint32_t *out_us, uint32_t *out_dsp_st) {
-    return sim_execute_slot29((sim_env_t *)u, s29_in, out_us, out_dsp_st);
+    sim_env_t *e = (sim_env_t *)u;
+    if (e->slot29_fault) {
+        if (e->slot29_fault == -15) *out_dsp_st = 0x42u;
+        return e->slot29_fault;
+    }
+    return sim_execute_slot29(e, s29_in, out_us, out_dsp_st);
 }
 
 static void sim_env_init(sim_env_t *e) {
@@ -1201,6 +1207,61 @@ static void rearm_m1u480(sim_env_t *e) {
     assert_clobbered_active(e);
 }
 
+/* Reproduce the two quiesce windows when switching away from a custom model. */
+static void test_slot29_deferred_restore(void) {
+    sim_env_t env;
+    sim_env_init(&env);
+    rearm_m1u480(&env);
+    Z8Core2LoaderExtTelem *ext = &env.c2_ext;
+    uint32_t reason = Z8_M1_RREASON_MANUAL_DISARM, dsp = 0u;
+
+    /* A stale failure must not override this call's lease rejection. */
+    ext->restore_err = Z8_M1_RERR_SLOT29_FAIL;
+    env.hub.loader_state = Z8_AI_LDR_WAIT_QUIESCE_ROLLBACK;
+    assert(pb_c2_restore_slot29_sync(reason, &dsp) == Z8_M1_LERR_BUSY_SKIP);
+    assert(dsp == 0xDEADBEEFu && ext->restore_attempts == 0u);
+    assert_clobbered_active(&env);
+    env.hub.loader_state = Z8_AI_LDR_IDLE;
+
+    /* The second lease is requested after the copy. Repeated denials must
+     * neither recopy QDATA nor count a request that never reached the DSP. */
+    env.slot29_fault = Z8_AI_C2_SLOT29_DEFERRED;
+    for (int i = 0; i < 2; ++i) {
+        assert(pb_c2_restore_slot29_sync(reason, &dsp) == Z8_M1_LERR_BUSY_SKIP);
+        assert(!env.m1_st.active && !env.m1_st.rt_inited && !env.m1_st.dual_fresh);
+        assert(env.m1_st.qdata_clobbered && !env.m1_st.safe_bypass_ping);
+        assert(ext->restore_pending && !ext->restore_inflight);
+        assert(ext->restore_state == Z8_M1_RESTORE_COPY_DONE);
+        assert(ext->restore_attempts == 1u && !ext->restore_slot29_submits);
+        assert(!ext->restore_err && !ext->restore_err_cnt && !ext->restore_slot29_err);
+        assert(!env.rg.m1_inflight_seq && !env.rg.owner_lease[Z8_AI_OWN_C2_M1]);
+        assert(!env.slot29_exec_count && dsp == 0xDEADBEEFu);
+    }
+    env.slot29_fault = 0;
+    assert(pb_c2_restore_slot29_sync(reason, &dsp) == Z8_M1_RERR_OK);
+    assert_scheme_a_100pct_restored(&env, "delayed Slot 29");
+    assert(dsp == 0u && !ext->restore_pending && !ext->restore_inflight);
+    assert(ext->restore_attempts == 1u && ext->restore_slot29_submits == 1u);
+    assert(env.slot29_exec_count == 1u && ext->restore_slot29_ok == 1u);
+    sim_env_destroy(&env);
+
+    /* Breaker, reset, timeout and DSP errors must still fail closed. */
+    const int faults[] = { -4, -5, -14, -15 };
+    for (size_t i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i) {
+        sim_env_init(&env);
+        rearm_m1u480(&env);
+        env.slot29_fault = faults[i];
+        assert(pb_c2_restore_slot29_sync(reason, &dsp) == Z8_M1_RERR_SLOT29_FAIL);
+        assert(ext->restore_state == Z8_M1_RESTORE_FAILED && !ext->restore_pending);
+        assert(ext->restore_err_cnt == 1u && ext->restore_slot29_err == 1u);
+        assert(env.m1_st.safe_bypass_ping && env.m1_st.qdata_clobbered);
+        assert(!env.rg.m1_inflight_seq && !env.rg.owner_lease[Z8_AI_OWN_C2_M1]);
+        if (faults[i] == -15) assert(dsp == 0x42u);
+        sim_env_destroy(&env);
+    }
+    puts("[PASS] Slot 29 deferred recovery and hard failures");
+}
+
 static void run_test_c_lossless_scheme_a(track3_metrics_t *m) {
     sim_env_t env;
     sim_env_init(&env);
@@ -1331,6 +1392,7 @@ int main(int argc, char **argv) {
     run_test_a_g05_60s(&m);
     run_test_b_5000_concurrent_stress(&m);
     run_test_c_lossless_scheme_a(&m);
+    test_slot29_deferred_restore();
 
     if (json_out) {
         FILE *fp = fopen(json_out, "w");

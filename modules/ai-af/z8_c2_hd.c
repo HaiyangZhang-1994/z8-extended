@@ -708,6 +708,8 @@ void z8_c2_hd_restore_slot29(volatile z8_bhaf_state_t *st) {
     }
     uint32_t dsp_st = 0xDEADBEEFu;
     uint32_t rerr = pb_c2_restore_slot29_sync(Z8_M1_RREASON_MANUAL_DISARM, &dsp_st);
+    /* Leave the disarm request and last DSP result intact until recovery runs. */
+    if (rerr == Z8_M1_LERR_BUSY_SKIP) return;
     st->last_dsp_st = dsp_st;
     if (rerr == Z8_M1_RERR_OK) {
         st->restore_ok_cnt++;

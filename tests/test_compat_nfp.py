@@ -135,8 +135,7 @@ class CompatNfpTests(unittest.TestCase):
         reg = load_registry()
         man = load_nfp_manifest()
 
-        # Contiguous 52 KiB bird_af bank (0x4093E000..0x4094B000) carved from NFP-protected cjk_ext_1 tail
-        # coexists natively with full 3D LUT + full 4-group NFP v0.5.2 + SPAF + usb-diag!
+        # The 40 KiB bird_af limit stays fixed with or without NFP.
         for prof in ('full', 'core-no-lut', 'bird-only'):
             for with_nfp in (False, True):
                 plan = build_plan(profile=prof, with_nfp=with_nfp, with_spaf=True)
@@ -147,6 +146,9 @@ class CompatNfpTests(unittest.TestCase):
                     if b['owner'] == 'module:bird-af'
                 ]
                 self.assertEqual(bird_spans, [('bird_af', 0x4093E000, 0x40948000)])
+                spaf = next(b for b in plan['banks'] if b['name'] == 'spaf_core')
+                self.assertEqual(bird_spans[0][2], int(spaf['lo'], 16))
+                self.assertEqual(int(spaf['hi'], 16) - int(spaf['lo'], 16), 12 * 1024)
                 for b in plan['banks']:
                     blo, bhi = int(b['lo'], 16), int(b['hi'], 16)
                     if with_nfp:

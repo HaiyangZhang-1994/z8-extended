@@ -48,7 +48,7 @@
   - **照片拍摄菜单第 47 行** *（可选 `lut-3d`）*：`选择 LUT`（`Page 0x5D6`）
 - **本分支诊断与 USB 调试规范（`feat/usb-debug-diag`）**：本分支默认启用洁净室 `modules/usb-diag`（`0x95E0..0x95E5` 只读探测 + 有界 HIL 控制器 + 9 处 USB UI 解锁 Hook；任意 RAM 写入 / AT / Shell 保持硬拒绝），且支持通过 `--disable usb-diag` 一键关闭（链接零开销空桩，安装 **0 个 USB/解锁 ROM Hook** 且 `.hil_lab` 为 `0 B`）。如需不含 USB Hook 与黑匣子记录器的正式版，请使用 `main` 分支。
 - **非 Fork 外部 `NikonFirmwarePatch v0.5.2` 兼容（`compat/nfp/`）**：本仓库不 Fork、不内置任何上游 `NikonFirmwarePatch` 源码或成品。传入 `--with-nfp /path/to/NikonFirmwarePatch` 即可动态重定位外部未修改原版 [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`**（`b01d1a6`）至 `0x40B50000` 以下（原生 `.fp_f2_menu` 位于 `0x40B6B000..0x40B70000` 完整避让 NFP `precapture` + `FAIL_PAGE`；自动剔除 `About NFP` 保留设定菜单第 0 行；6 处共享 Hook 全部协调串联）。
-- **可选单点 AF 外部适配器（`compat/spaf/`）**：面向 South-Bridge `z8-single-point-subject-detection` `v36-lite`。使用 `--with-spaf <外部仓库路径>` 在构建时读取未修改的 `data/`，把 1,552 B core 和 7,600 B arena 重定位到已注册的物理别名安全的 `spaf_core` bank（`0x40ADD000..0x40AE0000`），动态串联 `live_ui_menu_text` 与 NFP Q3 钩子，并为运行期入口加 safe-bypass 门控。仓库不保存预生成二进制 diff。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。实验性，z8-extended 适配层尚未真机验证。
+- **可选单点 AF 外部适配器（`compat/spaf/`）**：面向 South-Bridge `z8-single-point-subject-detection` `v36-lite`。使用 `--with-spaf <外部仓库路径>` 在构建时读取未修改的 `data/`，把 1,552 B core 和 7,600 B arena 重定位到已注册的物理别名安全的 `spaf_core` bank（`0x40948000..0x4094B000`），动态串联 `live_ui_menu_text` 与 NFP Q3 钩子，并为运行期入口加 safe-bypass 门控。仓库不保存预生成二进制 diff。详见 [`compat/spaf/README.md`](compat/spaf/README.md)。实验性，z8-extended 适配层尚未真机验证。
 - **零跨仓编译依赖**：内置纯 Python 标准库 `.bin` 封包编解码器（`core/package/z8_package.py`）、原生 macOS SwiftUI 打包器（`compat/nfp/macos/`）及独立 C64/竖屏工具链，单仓即可独立完成构建。
 
 ### 关联仓库
@@ -170,17 +170,21 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
+# D. 可选：叠加外部单点 AF 主体侦测适配器（South-Bridge v36-lite，外部仓库，不内置数据）
+git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
+# 支持直接传给 build.py，也支持与 --with-nfp 一并传给 compat/nfp/packager.py：
+python3 -B compat/nfp/packager.py --patch \
+  --stock /path/to/Z_8_0311.bin \
+  --output build/z8-extended-plus-nfp-spaf/Z_8_0471.bin \
+  --profile full \
+  --with-nfp /tmp/NikonFirmwarePatch \
+  --with-spaf /tmp/z8-single-point \
+  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
+  --version 04.71 --tag e1
+
 # 校验成品固件包（CRC-16、外层 SHA-1、非 MAIN 原厂区一致性、机型标识与 build_id）
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 ```
-
-# D. 可选：单点 AF 主体侦测外部适配器（外部仓库，不内置数据）
-git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
-python3 -B build.py \
-  --stock /path/to/Z_8_0311.bin \
-  --output-dir build/z8-extended-full-spaf \
-  --profile full --with-spaf /tmp/z8-single-point \
-  --version 04.71 --tag p3
 
 ### 3. macOS 14+ 原生图形打包器（`Z8 Extended Packager.app`）
 

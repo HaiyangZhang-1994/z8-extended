@@ -742,6 +742,7 @@ def build_packager_plan(
     disable: list[str] | None = None,
     with_nfp: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_spaf: Path | None = None,
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
@@ -792,6 +793,7 @@ def build_packager_plan(
         enable=en_list,
         disable=dis_list,
         with_nfp=nfp_enabled,
+        with_spaf=bool(with_spaf),
         no_xm6=no_xm6,
         skip_fontzh=skip_fontzh,
     )
@@ -844,6 +846,8 @@ def build_packager_plan(
         cmd.extend(['--with-nfp', str(Path(with_nfp).expanduser().resolve())])
     if with_nfp_bundle is not None:
         cmd.extend(['--with-nfp-bundle', str(Path(with_nfp_bundle).expanduser().resolve())])
+    if with_spaf is not None:
+        cmd.extend(['--with-spaf', str(Path(with_spaf).expanduser().resolve())])
     if stock is not None:
         cmd.extend(['--stock', str(Path(stock).expanduser().resolve())])
     if output is not None:
@@ -882,6 +886,10 @@ def build_packager_plan(
         'missing_paths': missing_paths,
         'stock_check': stock_status,
         'nfp': nfp_selection,
+        'spaf': {
+            'enabled': bool(with_spaf),
+            'path': str(Path(with_spaf).expanduser().resolve()) if with_spaf is not None else None,
+        },
         'output': output_info,
         'toolchain': tc,
         'build_command': cmd,
@@ -897,6 +905,7 @@ def execute_patch(
     disable: list[str] | None = None,
     with_nfp: Path | None = None,
     with_nfp_bundle: Path | None = None,
+    with_spaf: Path | None = None,
     nfp_groups: list[str] | None = None,
     allow_nfp_superset: bool = False,
     version: str = '04.71',
@@ -920,6 +929,7 @@ def execute_patch(
         disable=disable,
         with_nfp=with_nfp,
         with_nfp_bundle=with_nfp_bundle,
+        with_spaf=with_spaf,
         nfp_groups=nfp_groups,
         allow_nfp_superset=allow_nfp_superset,
         version=version,
@@ -1117,6 +1127,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
                     help='Path to external unmodified upstream XinmiaoZhao/NikonFirmwarePatch checkout')
     ap.add_argument('--with-nfp-bundle', type=Path, default=None,
                     help='Path to pre-generated relocated NFP bundle directory')
+    ap.add_argument('--with-spaf', type=Path, default=None,
+                    help='Path to external unmodified upstream South-Bridge/z8-single-point-subject-detection checkout')
     ap.add_argument('--groups', action='append', default=[],
                     help='Comma-separated NFP feature groups (default: all 4 canonical groups)')
     ap.add_argument('--features', nargs='+', default=[],
@@ -1197,6 +1209,7 @@ def main(argv: list[str] | None = None) -> int:
             disable=args.disable,
             with_nfp=args.with_nfp,
             with_nfp_bundle=args.with_nfp_bundle,
+            with_spaf=args.with_spaf,
             nfp_groups=raw_groups or None,
             allow_nfp_superset=args.allow_nfp_superset,
             version=args.version,
@@ -1227,6 +1240,7 @@ def main(argv: list[str] | None = None) -> int:
             disable=args.disable,
             with_nfp=args.with_nfp,
             with_nfp_bundle=args.with_nfp_bundle,
+            with_spaf=args.with_spaf,
             nfp_groups=raw_groups or None,
             allow_nfp_superset=args.allow_nfp_superset,
             version=args.version,

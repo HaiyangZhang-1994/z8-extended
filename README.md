@@ -48,7 +48,7 @@ Follow https://github.com/YCX81/z8-extended/blob/main/docs/ai-build-prompt.md us
   - **Photo Shooting Menu Row 47** *(optional `lut-3d`)*: `Select LUT` (`Page 0x5D6`)
 - **Branch-Specific Diagnostic & USB Hygiene (`feat/usb-debug-diag`)**: On this diagnostic branch, `modules/usb-diag` (clean-room `0x95E0..0x95E5` read-only inspection + bounded HIL controller + 9 USB UI unblock hooks; arbitrary RAM writes / AT / shell remain hard-rejected) is **enabled by default** and cleanly removable with `--disable usb-diag` (links a zero-overhead stub with **0 USB/unblock ROM hooks** and `0 B` `.hil_lab`). For a release build without USB hooks or black-box recorders, use the `main` branch.
 - **Non-Fork External `NikonFirmwarePatch v0.5.2` Compatibility (`compat/nfp/`)**: Zero upstream `NikonFirmwarePatch` files are vendored or forked here. Pass `--with-nfp /path/to/NikonFirmwarePatch` to dynamically relocate unmodified upstream [`XinmiaoZhao/NikonFirmwarePatch`](https://github.com/XinmiaoZhao/NikonFirmwarePatch) **`v0.5.2`** (`b01d1a6`) strictly below `0x40B50000` (keeping `.fp_f2_menu` at `0x40B6B000..0x40B70000` so NFP `precapture` + `FAIL_PAGE` remain untouched, cleanly omitting `About NFP` so Setup Menu Row 0 stays intact, and chaining all 6 shared hook sites cleanly).
-- **Optional Single-Point AF Compatibility (`compat/spaf/`)**: An external adapter for South-Bridge `z8-single-point-subject-detection` `v36-lite` (GPL-3.0). Pass `--with-spaf /path/to/checkout` to read the unmodified external `data/` at build time and relocate the 1,552 B core + 7,600 B arena into the registered alias-free `spaf_core` bank (`0x40ADD000..0x40AE0000`), dynamically chain `live_ui_menu_text` and NFP Q3 hooks, and gate the runtime entries on safe bypass. No prebuilt binary diff is stored. See [`compat/spaf/README.md`](compat/spaf/README.md). Experimental; not real-camera validated on z8-extended yet.
+- **Optional Single-Point AF Compatibility (`compat/spaf/`)**: An external adapter for South-Bridge `z8-single-point-subject-detection` `v36-lite` (GPL-3.0). Pass `--with-spaf /path/to/checkout` to read the unmodified external `data/` at build time and relocate the 1,552 B core + 7,600 B arena into the registered alias-free `spaf_core` bank (`0x40948000..0x4094B000`), dynamically chain `live_ui_menu_text` and NFP Q3 hooks, and gate the runtime entries on safe bypass. No prebuilt binary diff is stored. See [`compat/spaf/README.md`](compat/spaf/README.md). Experimental; not real-camera validated on z8-extended yet.
 - **Zero Cross-Repo Build Dependencies**: Includes a pure Python-stdlib `.bin` container codec (`core/package/z8_package.py`), native macOS SwiftUI packager (`compat/nfp/macos/`), and self-contained C64/Portrait tooling — builds completely standalone from this repository.
 
 ### Companion Repositories
@@ -168,17 +168,21 @@ python3 -B compat/nfp/packager.py --patch \
   --groups video-recording,log-colour,still-photo-tools,raw-precapture \
   --version 04.71 --tag p3
 
+# D. Optional: add external single-point AF subject detection adapter (South-Bridge v36-lite, no vendored data)
+git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
+# Works with build.py directly OR combined with --with-nfp via compat/nfp/packager.py:
+python3 -B compat/nfp/packager.py --patch \
+  --stock /path/to/Z_8_0311.bin \
+  --output build/z8-extended-plus-nfp-spaf/Z_8_0471.bin \
+  --profile full \
+  --with-nfp /tmp/NikonFirmwarePatch \
+  --with-spaf /tmp/z8-single-point \
+  --groups video-recording,log-colour,still-photo-tools,raw-precapture \
+  --version 04.71 --tag e1
+
 # Verify built container (CRC-16, outer SHA-1, stock non-MAIN integrity, identity, build_id)
 python3 -B compat/nfp/packager.py --verify build/z8-extended-plus-nfp/Z_8_0471.bin
 ```
-
-# D. Optional single-point AF subject detection adapter (external checkout, no vendored data)
-git clone https://github.com/South-Bridge/z8-single-point-subject-detection.git /tmp/z8-single-point
-python3 -B build.py \
-  --stock /path/to/Z_8_0311.bin \
-  --output-dir build/z8-extended-full-spaf \
-  --profile full --with-spaf /tmp/z8-single-point \
-  --version 04.71 --tag p3
 
 ### 3. Native macOS GUI App Packager (`macOS 14+`)
 

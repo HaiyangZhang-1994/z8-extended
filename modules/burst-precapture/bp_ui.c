@@ -1,18 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /*
- * What the camera shows, sounds and allows while C20 buffers.
+ * What the camera shows, sounds and allows while CL or CH buffers.
  *
  * Derived from Born2Ski/NikonFirmwarePatch photo-tools v18.3 (z8nvme/nvme.c,
  * GPL-3.0).  Before the first full press a session looks like the pre-capture
  * of the C modes: no shutter sound, no release indicator, the PRE icon.
  */
-#include "c20_fw.h"
-
-extern uint32_t c20_phase(void);
+#include "bp_fw.h"
 
 enum { SOUND_NONE, SOUND_SHOT, SOUND_ENDED };
 enum { SHOT_STOCK = 0, SHOT_SILENT = 1, SHOT_END = 2, SHOT_NONE = 3 };
-#define SOUND_FRESH     C20_MS(1000)
+#define SOUND_FRESH     BP_MS(1500)      /* longer than the slowest frame, 1 per second */
 
 static int sound_fresh(uint64_t now) { return now >= S->t_sound && now - S->t_sound < SOUND_FRESH; }
 
@@ -20,10 +18,10 @@ static int sound_fresh(uint64_t now) { return now >= S->t_sound && now - S->t_so
  * silent shot after a loud one would cancel that end.  So shots are silent
  * only until the first full press; when the button is let go of later, the end
  * is posted once and nothing after it. */
-uint32_t c20_shot_sound(void)
+uint32_t bp_shot_sound(void)
 {
     uint64_t now = now_ticks();
-    uint32_t phase = c20_phase();
+    uint32_t phase = bp_phase();
 
     if (phase == 2u) { S->sound = SOUND_SHOT; S->t_sound = now; return SHOT_STOCK; }
     if (phase && !S->pressed) return SHOT_SILENT;
@@ -34,15 +32,15 @@ uint32_t c20_shot_sound(void)
 }
 
 /* 1 = no release indicator for this photo. */
-uint32_t c20_shot_dark(void)
+uint32_t bp_shot_dark(void)
 {
-    uint32_t phase = c20_phase();
+    uint32_t phase = bp_phase();
 
     return phase == 1u || (!phase && S->sound == SOUND_ENDED && sound_fresh(now_ticks()));
 }
 
 /* The end of the burst: 1 = without its sound, which has been posted already. */
-uint32_t c20_end_sound(uint32_t quiet)
+uint32_t bp_end_sound(uint32_t quiet)
 {
     if (S->sound == SOUND_ENDED && sound_fresh(now_ticks())) quiet = 1;
     S->sound = SOUND_NONE;
@@ -50,29 +48,29 @@ uint32_t c20_end_sound(uint32_t quiet)
 }
 
 /* PRE icon: 0 none, 2 white, 3 with the green dot. */
-uint32_t c20_icon(void)
+uint32_t bp_icon(void)
 {
     static const uint8_t icon[3] = { 2, 3, 0 };
     uint32_t v = fw_pre_icon();
 
-    return v || !c20_pre_ms() ? v : icon[c20_phase()];
+    return v || !bp_pre_ms(0) ? v : icon[bp_phase()];
 }
 
-/* The hand-off of the AF area by a button stays possible while C20 buffers;
+/* The hand-off of the AF area by a button stays possible during the pre-capture;
  * the stock firmware refuses it during a burst in three places. */
-uint32_t c20_area_busy(uint64_t caller)
+uint32_t bp_area_busy(uint64_t caller)
 {
     uint32_t busy = fw_area_busy();
 
-    return (busy & 1u) && (uint32_t)caller == AREA_HANDOFF_RETURN && c20_phase() == 1u ? 0u : busy;
+    return (busy & 1u) && (uint32_t)caller == AREA_HANDOFF_RETURN && bp_phase() == 1u ? 0u : busy;
 }
 
 /* A press of a button, `function` = what it is assigned to: 0 / 1 = ask the
  * stock check with this argument, 2 = refuse.  The stock flag has gaps of some
  * milliseconds between two photos, in which a dial would get through. */
-uint32_t c20_button(uint32_t allowed, uint32_t function)
+uint32_t bp_button(uint32_t allowed, uint32_t function)
 {
-    uint32_t phase = c20_phase();
+    uint32_t phase = bp_phase();
 
     allowed &= 1u;
     if (!phase) return allowed;
@@ -83,11 +81,11 @@ uint32_t c20_button(uint32_t allowed, uint32_t function)
 /* The settings are committed after every photo, but the AF area is frozen
  * until the burst ends: lift that when the button has changed it, once per
  * change and again after ten photos if it did not take. */
-void c20_photo_end(void)
+void bp_photo_end(void)
 {
     uint32_t wanted, key, n;
 
-    if (c20_phase() != 1u) return;
+    if (bp_phase() != 1u) return;
     wanted = R32(AREA_LIVE) != 0u;
     if (wanted == (uint32_t)(R32(AREA_LATCHED) == 1u)) { S->area = 0; return; }
     key = 0x100u | wanted;

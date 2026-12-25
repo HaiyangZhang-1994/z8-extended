@@ -144,7 +144,7 @@ def audit_source_tree(root: Path = REPO_ROOT) -> dict:
     for profile in reg['profiles']:
         for with_nfp in (False, True):
             for with_spaf in (False, True):
-                for extra_en, extra_dis in (([], []), (['usb-diag'], []), (['c20-precapture'], []), ([], ['bird-af']), ([], ['lut-3d'])):
+                for extra_en, extra_dis in (([], []), (['usb-diag'], []), (['burst-precapture'], []), ([], ['bird-af']), ([], ['lut-3d'])):
                     plan = build_plan(profile=profile, enable=extra_en, disable=extra_dis,
                                       with_nfp=with_nfp, with_spaf=with_spaf)
                     missing = check_paths_for_plan(plan)

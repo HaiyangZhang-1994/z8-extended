@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run half-presses in C20 through the final MAIN: the module's hooks and the stock
+"""Run half-presses in CL and CH through the final MAIN: the module's hooks and the stock
 still-pipeline engine, ready function and abort check, with mocked kernel calls.
 
-    python3 -B tests/check_c20_precapture_arm64.py <build directory> [--seconds 3600]
+    python3 -B tests/check_burst_precapture_arm64.py <build directory> [--seconds 3600]
 """
 import argparse
 from pathlib import Path
@@ -20,15 +20,15 @@ STOP, FINISHED = 0x30000000, 0x30000800
 STACK, ENGINE, TABLE, JOBS = 0x20100000, 0x21000000, 0x21010000, 0xA50000000
 STATE, STAMPS, CTRL = 0xA1171D080, 0xA1171D3A0, 0xA1171B090
 LINES, CONTACTS, CSC_FULL, CSC_HALF = 0x0D15100C, 0xA0320169C, 0xA03BD0560, 0xA03BD055C
-SAVED, TIMER = 0xA03D732A5, 0xA032B4860 + 0x2E * 32
+TIMER = 0xA032B4860 + 0x2E * 32
 HALF, FULL = 0x3B, 0x3C
 MS = 24000                                              # cntvct ticks
-PRE = {1: 300, 2: 500, 3: 1000}
+D3 = {1: 300, 2: 500, 3: 1000}
 JOB_SIZE, JOB_COUNT = 0x4000, 200                       # a job's memory is used again, as in the camera
 
 
 class Camera:
-    def __init__(self, build, pre):
+    def __init__(self, build, pre, speed=20, kind=1):
         self.sym = {}
         nm = subprocess.check_output(['llvm-nm', '--defined-only', str(build / 'stage1/payload.elf')], text=True)
         for line in nm.splitlines():
@@ -45,8 +45,11 @@ class Camera:
         cpu.reg_write(A.UC_ARM64_REG_CPACR_EL1, 3 << 20)
         self.pre, self.time, self.events, self.lines, self.timer, self.calls = pre, 0x7000000000, 0, [], False, 0
         self.developed, self.dropped, self.registered, self.work = [], [], {}, []
-        self.mode, self.kind = 1, 1
-        lo = self.sym['c20_chosen']
+        self.speed, self.frame = speed, 1000 // speed
+        self.settings = {0x2200: 1, 0x06000108: 1, 0x0600010A: kind, 0x02001C11: pre, 0x040021BE: speed - 1, 0x06000305: 0,
+                         0x04002B01: 0, 0x212B: 0, 0x0700050E: 0, 0x07000685: 0, 0x06006200: 0, 0x06001722: 200}
+        self.shutter = (24, 240)                        # 1/1000 s
+        lo = 0x40AE0000
         code = main[lo - BASE:lo - BASE + 0x2000]
         for at in range(0, len(code), 4):
             w = struct.unpack_from('<I', code, at)[0]
@@ -55,7 +58,7 @@ class Camera:
         for at, call in {
             0x40D2C674: lambda *a: 0, 0x40D2C660: lambda *a: 0,              # mutex
             0x40D2BC8C: self.set_event, 0x403D7084: self.start_timer, 0x40FD9350: self.line,
-            0x41012C84: self.setting, 0x40D17514: self.queue_stage, FINISHED: self.finished,
+            0x41012C84: self.setting, 0x41012D68: self.block, 0x40D17514: self.queue_stage, FINISHED: self.finished,
             0x40D162B0: lambda *a: 1, 0x40D15E2C: lambda *a: 1,              # hardware units are free
         }.items():
             cpu.hook_add(UC_HOOK_CODE, self.native, call, at, at)
@@ -68,7 +71,6 @@ class Camera:
                                                       1, 0, 0, 0, 0x40EA97C4, 0, 0, 0, 0, 0))
         self.write(TABLE, struct.pack('<2Q', TABLE + 0x1000, TABLE + 0x1050))
         self.poke(LINES, 0)
-        self.write(SAVED, bytes([0xC0]))                # C20 chosen
         self.half = self.full = 0
 
     def unmapped(self, cpu, access, address, size, value, data):
@@ -130,7 +132,7 @@ class Camera:
         return 0
 
     def start_timer(self, slot, ms, callback):
-        assert (slot & 0xFF, ms & 0xFFFF, callback) == (0x2E, 50, self.sym['c20_tick_entry'])
+        assert (slot & 0xFF, ms & 0xFFFF, callback) == (0x2E, 50, self.sym['bp_tick_entry'])
         self.timer = True
         self.write(TIMER, b'\1')
         return 1
@@ -141,7 +143,12 @@ class Camera:
         return 0
 
     def setting(self, ident, _a, _b):
-        return {0x06000108: self.mode, 0x0600010A: self.kind, 0x02001C11: self.pre}[ident & 0xFFFFFFFF]
+        return self.settings[ident & 0xFFFFFFFF]
+
+    def block(self, ident, to, size):
+        assert (ident & 0xFFFFFFFF, size & 0xFFFFFFFF) == (0x2108, 8)
+        self.write(to, struct.pack('<2i', *self.shutter))
+        return 0
 
     def queue_stage(self, resource, item, _):
         self.work.append(item)
@@ -161,7 +168,7 @@ class Camera:
         cpu.reg_write(A.UC_ARM64_REG_X0, ident)
         cpu.reg_write(A.UC_ARM64_REG_SP, STACK)
         cpu.reg_write(A.UC_ARM64_REG_LR, STOP)
-        cpu.emu_start(self.sym['c20_event_entry'], 0x40FA884C, count=3000000)
+        cpu.emu_start(self.sym['bp_event_entry'], 0x40FA884C, count=3000000)
         assert cpu.reg_read(A.UC_ARM64_REG_PC) == 0x40FA884C and cpu.reg_read(A.UC_ARM64_REG_X0) == ident
 
     def half_line(self, level):
@@ -169,19 +176,19 @@ class Camera:
         self.poke(LINES, level << 4)
         self.poke(CONTACTS, level << 31)
         before = self.peek(CSC_HALF)
-        self.call(self.sym['c20_line_entry'], HALF, level)
+        self.call(self.sym['bp_line_entry'], HALF, level)
         if level and not before:
             self.event(0x0408001A)
 
     def full_line(self, level):
         self.full = level
-        self.call(self.sym['c20_line_entry'], FULL, level)
+        self.call(self.sym['bp_line_entry'], FULL, level)
 
     def tick(self):
         if self.timer:
             self.timer = False
             self.write(TIMER, b'\0')
-            self.call(self.sym['c20_tick_entry'])
+            self.call(self.sym['bp_tick_entry'])
 
     def engine(self):
         """The engine and its workers until they sleep.  Returns the rounds it took."""
@@ -209,15 +216,20 @@ class Camera:
         self.write(info, bytes(0x2700))
         self.write(record + 0x790, struct.pack('<Q', info))
         self.registered[ctx] = photo
-        self.call(self.sym['c20_submit_entry'], base)
+        self.call(self.sym['bp_submit_entry'], base)
+
+
+def window(cam):
+    pre = 500 if cam.speed > 15 and D3[cam.pre] == 1000 else D3[cam.pre]
+    return max(pre, cam.frame + 50)
 
 
 def half_press(cam, seconds, presses, seed=1, first=0):
-    """Photos every 50 ms; `presses` = [(ms down, ms up)].  Returns what the photos had to become."""
+    """Photos at the camera's speed; `presses` = [(ms down, ms up)].  Returns what the photos had to become."""
     rng, start, n, most, rounds = random.Random(seed), cam.time, first, 0, 0
     at = lambda ms: start + int(ms * MS)
     todo = [(at(d), 1) for d, _ in presses] + [(at(u), 0) for _, u in presses]
-    todo += [(at(ms), 2) for ms in range(80, seconds * 1000, 50)]
+    todo += [(at(ms), 2) for ms in range(80, seconds * 1000, cam.frame)]
     todo += [(at(ms + rng.uniform(0, 8)), 3) for ms in range(50, seconds * 1000 + 3500, 50)]
     todo += [(at(seconds * 1000), 4)]
     cam.half_line(1)
@@ -234,41 +246,55 @@ def half_press(cam, seconds, presses, seed=1, first=0):
         r = cam.engine()
         rounds += r
         most = max(most, len(cam.registered))
-    pre = PRE[cam.pre]
-    want = {k for k, t in shots if any(at(d) / MS - pre <= t < at(u) / MS for d, u in presses)}
+    pre = window(cam)
+    want = {k for k, t in shots if any(at(d) / MS - pre <= t < at(u) / MS + 1 for d, u in presses)}
     return {k for k, _ in shots}, want, most, rounds
 
 
-def check(build, seconds):
-    for pre in PRE:
-        cam = Camera(build, pre)
-        everything, want, most, rounds = half_press(cam, seconds if pre == 2 else 60, [])
-        assert not want and set(cam.dropped) == everything and not cam.developed and not cam.registered
-        assert most <= (PRE[pre] - 75) / 50 + 2, most
-        assert rounds < 5 * len(everything), 'the engine is asked too often'
-        assert cam.lines[-2:] == [(FULL, 0), (HALF, 0)], cam.lines
-        assert not cam.timer, 'the tick outlives the session'
-        print(f'd3 {PRE[pre]} ms: {len(everything)} photos of a half-press dropped before the image processing, '
-              f'{most} waiting at most, {rounds / len(everything):.1f} engine rounds per photo')
+def long_and_short(build, seconds, d3, speed, kind):
+    cam = Camera(build, d3, speed, kind)
+    pre, name = window(cam), f"{('CL', 'CH')[kind]} {speed}/s, d3 {D3[d3]} ms"
+    everything, want, most, rounds = half_press(cam, seconds, [])
+    assert not want and set(cam.dropped) == everything and not cam.developed and not cam.registered
+    assert most <= pre / cam.frame + 2 and most <= 17, most
+    assert rounds < 5 * len(everything) + 25 * seconds, 'the engine is asked too often'
+    assert cam.lines[-2:] == [(FULL, 0), (HALF, 0)], cam.lines
+    assert not cam.timer, 'the tick outlives the session'
+    print(f'{name}: {pre} ms are kept; {len(everything)} photos of a half-press dropped before the image processing, '
+          f'{most} waiting at most, {rounds / len(everything):.1f} engine rounds per photo')
 
-        rng = random.Random(pre)
+    rng = random.Random(d3)
+    first = max(everything) + 1
+    for seed in range(4):
+        cam.time += rng.randrange(1000, 90000) * MS
+        cam.developed.clear(); cam.dropped.clear()
+        presses, ms = [], rng.randrange(1200, 4000)
+        while ms < 19000:
+            up = ms + rng.randrange(30, 3000)
+            presses.append((ms, min(up, 19900)))
+            ms = up + rng.randrange(150, 4000)
+        everything, want, most, _ = half_press(cam, 20, presses, seed, first)
         first = max(everything) + 1
-        for seed in range(6):
-            cam.time += rng.randrange(1000, 90000) * MS
-            cam.developed.clear(); cam.dropped.clear()
-            presses, ms = [], rng.randrange(100, 4000)
-            while ms < 19000:
-                up = ms + rng.randrange(30, 3000)
-                presses.append((ms, min(up, 19900)))
-                ms = up + rng.randrange(150, 4000)
-            everything, want, most, _ = half_press(cam, 20, presses, seed, first)
-            first = max(everything) + 1
-            assert cam.developed == sorted(want), 'wrong photos, or out of order'
-            assert cam.dropped == sorted(everything - want) and not cam.registered
-        print(f'd3 {PRE[pre]} ms: 6 half-presses with full presses kept the right photos, in order')
+        assert want and cam.developed == sorted(want), 'wrong photos, or out of order'
+        assert cam.dropped == sorted(everything - want) and not cam.registered
 
-    # CH, C20 without d3, and SAFE.FLAG: no session, the pipeline is stock.
-    for name, setup in (('CH', lambda c: c.write(SAVED, bytes([0x80]))), ('d3 off', lambda c: setattr(c, 'pre', 0)),
+
+def check(build, seconds):
+    for d3 in D3:
+        long_and_short(build, seconds if d3 == 2 else 60, d3, 20, 1)
+    for speed, kind in ((1, 0), (3, 0), (5, 0), (10, 0), (10, 1), (15, 1)):
+        for d3 in D3:
+            long_and_short(build, 60, d3, speed, kind)
+    print('half-presses with full presses kept the right photos, in order')
+
+    # No session, the pipeline is stock.
+    def on(ident, value=1): return lambda c: c.settings.__setitem__(ident, value)
+    for name, setup in (('d3 off', on(0x02001C11, 0)), ('C30', on(0x0600010A, 3)), ('C15', on(0x0600010A, 6)), ('S', on(0x06000108, 0)),
+                        ('video', on(0x2200, 0)), ('flash', on(0x04002B01)), ('bracketing', on(0x212B)), ('multiple exposure', on(0x0700050E)),
+                        ('HDR', on(0x07000685)), ('pixel shift', on(0x06006200)), ('bulb', on(0x06000305, 2)),
+                        ('1/6 s', lambda c: setattr(c, 'shutter', (24, 64))), ('30 s', lambda c: setattr(c, 'shutter', (6, -30))),
+                        ('interval timer', lambda c: c.poke(0xA03BC7628, 2)), ('focus shift', lambda c: c.poke(0xA03BC8060, 1)),
+                        ('time-lapse', lambda c: c.poke(0xA03BC7818, 1)),
                         ('SAFE.FLAG', lambda c: c.write(CTRL, struct.pack('<4I', 0x31464E5A, 3, 1, 2)))):
         cam = Camera(build, 2)
         setup(cam)
@@ -282,7 +308,32 @@ def check(build, seconds):
         cam.half_line(0)
         assert cam.lines == [(HALF, 1), (FULL, 1), (FULL, 0), (HALF, 0)] and not cam.timer
         assert cam.developed == list(range(20)) and not cam.dropped
+        assert cam.call(cam.sym['bp_max_shots_entry'], 0x06001722, 0, 0) == 200
         print(f'{name}: stock lines, 20 photos developed at once')
+
+    # From the menu or the playback the burst starts once the shooting screen is back.
+    for view in (1, 2):
+        cam = Camera(build, 2)
+        cam.write(0xA032280C8, struct.pack('<Q', 0xA02842828))
+        cam.poke(0xA02842828 + 0x54, view)
+        cam.poke(0xA03F31A6C, view == 2)
+        for held in (100, 2000):
+            cam.poke(0xA02842828 + 0x54, view)
+            cam.lines.clear()
+            start = cam.time
+            cam.half_line(1)
+            for ms in range(50, held, 50):
+                cam.time = start + ms * MS
+                if ms == 500:
+                    cam.poke(0xA02842828 + 0x54, 3)
+                cam.tick()
+                assert (cam.lines == [(HALF, 1)]) == (ms < 850), (ms, cam.lines)
+            cam.half_line(0)
+            for _ in range(60):
+                cam.time += 50 * MS
+                cam.tick()
+            assert cam.lines == [(HALF, 1), (FULL, 1), (FULL, 0), (HALF, 0)][::1 if held > 500 else 3] and not cam.timer
+    print('from the menu and the playback: starts when the shooting screen is back')
 
     # Photos submitted late, after the release, are dropped too; after the next press they are new ones.
     cam = Camera(build, 2)
@@ -295,7 +346,7 @@ def check(build, seconds):
         cam.shoot(first + k, k)
         cam.engine()
     assert cam.dropped == [0, 1, 2] and not cam.developed and not cam.registered
-    cam.pre = 0
+    cam.settings[0x02001C11] = 0
     cam.half_line(1)
     cam.full_line(1)
     cam.shoot(first + 3, 3)
@@ -303,15 +354,36 @@ def check(build, seconds):
     assert cam.developed == [3] and not cam.registered
     print('photos submitted after the release: dropped until the next press')
 
+    # 1/8 s: the photo that is being exposed when the button is let go is kept.
+    cam = Camera(build, 2, 8)
+    cam.shutter = (24, 72)
+    cam.half_line(1)
+    start = cam.time
+    for ms, what in ((1000, 'down'), (1100, 'shoot'), (1200, 'up'), (1300, 'shoot'), (1450, 'shoot'), (3000, 'release')):
+        while cam.time < start + ms * MS:
+            cam.time += 25 * MS
+            cam.tick()
+            cam.engine()
+        if what == 'shoot':
+            cam.shoot(ms, ms)
+        elif what == 'release':
+            cam.half_line(0)
+        else:
+            cam.full_line(what == 'down')
+        cam.engine()
+    assert cam.developed == [1100, 1300] and cam.dropped == [1450]
+    print('1/8 s: the last exposure of a press is kept')
+
     # Bouncing half-press line with the contact closed: the session goes on; a dead tick ends it.
     cam = Camera(build, 2)
     cam.half_line(1)
     cam.poke(LINES, 0)
-    cam.call(cam.sym['c20_line_entry'], HALF, 0)
+    cam.call(cam.sym['bp_line_entry'], HALF, 0)
     for _ in range(6):
         cam.time += 50 * MS
         cam.tick()
     assert cam.lines == [(HALF, 1), (FULL, 1)]
+    assert cam.call(cam.sym['bp_max_shots_entry'], 0x06001722, 0, 0) == 0x7FFFFFFF
     cam.time += 2500 * MS
     cam.full_line(1)
     assert cam.lines == [(HALF, 1), (FULL, 1), (FULL, 0), (HALF, 0), (FULL, 1)]

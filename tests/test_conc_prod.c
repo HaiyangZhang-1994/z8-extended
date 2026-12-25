@@ -21,7 +21,6 @@
  * ============================================================================ */
 
 #define CONC_SLOT3_MODEL_OFF  0x00050000u
-#define CONC_BIRDS_SLOT_CAP   0x00180000u
 
 static z8_ai_step_rc_t step_loader_quiesce(int max_steps) {
     z8_ai_step_rc_t rc = Z8_AI_STEP_WAITING_QUIESCE;
@@ -114,9 +113,9 @@ static void test_t1_1_exhaustive_30_interleavings(void) {
                     for (int k = 0; k < 5; ++k) {
                         char ev = seq[k];
                         if (ev == 'A') {
-                            a_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_CPU1_BIRD, Z8_AI_RFLAG_SLOT3, &ep_a);
+                            a_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_RESERVED_0, Z8_AI_RFLAG_SLOT3, &ep_a);
                         } else if (ev == 'a') {
-                            if (a_held) { z8_ai_rg_release_reader(&g_conc.hub, Z8_AI_OWN_CPU1_BIRD); a_held = 0; }
+                            if (a_held) { z8_ai_rg_release_reader(&g_conc.hub, Z8_AI_OWN_RESERVED_0); a_held = 0; }
                         } else if (ev == 'B') {
                             b_held = z8_ai_rg_acquire_reader(&g_conc.hub, Z8_AI_OWN_CPU1_FACE, Z8_AI_RFLAG_SLOT3, &ep_b);
                         } else if (ev == 'b') {
@@ -340,7 +339,7 @@ static void test_t1_3_ctx_init_single_publish(void) {
 }
 
 /* ============================================================================
- * GROUP 2: Loader commit / rollback / L744 vs Active Inference & Busy-After-Quiesce
+ * GROUP 2: Loader commit / rollback vs Active Inference & Busy-After-Quiesce
  * ============================================================================ */
 
 /* T2.1: Loader commit for Slot 3 (FACENP) AND CPU models (A1A/LAND5) blocked by EVERY owner */
@@ -352,7 +351,7 @@ static void test_t2_1_loader_quiesce_all_owners(void) {
 
     /* Every Slot 3 / Core 2 owner MUST block Slot 3 commit */
     z8_ai_res_owner_t s3_owners[] = {
-        Z8_AI_OWN_CPU1_BIRD, Z8_AI_OWN_CPU1_FACE, Z8_AI_OWN_CPU1_ENROLL,
+        Z8_AI_OWN_RESERVED_0, Z8_AI_OWN_CPU1_FACE, Z8_AI_OWN_CPU1_ENROLL,
         Z8_AI_OWN_CPU2_ALBUM, Z8_AI_OWN_C2_DISPATCH, Z8_AI_OWN_C2_PROBE, Z8_AI_OWN_C2_M1
     };
     for (size_t i = 0; i < sizeof(s3_owners) / sizeof(s3_owners[0]); ++i) {
@@ -429,7 +428,7 @@ static void t2_2_busy_inject_hook(uint32_t pt, uint32_t a0, uint32_t a1) {
 static void test_t2_2_r140_busy_after_quiesce(void) {
     uint32_t bsz = 0u, lsz = 0u;
     uint8_t *s3m = conc_make_z8m1_facenp(&bsz, 0x81u);
-    uint8_t *ipum = conc_make_z8m1_l744(&lsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0x82u); /* Normal <= 1.5 MiB IPU Birds */
+    uint8_t *ipum = conc_make_z8m1_bird744(&lsz, 0x82u);
 
     /* Case A: Core 2 mailbox flips busy on probe #1 / #2 / BEFORE_LIVE_WRITE during Slot 3 commit */
     for (int mode = 0; mode < 3; ++mode) {
@@ -507,67 +506,6 @@ static void test_t2_2_r140_busy_after_quiesce(void) {
 
     free(s3m); free(ipum);
     printf("[PASS] T2.2: r139/r140 busy-after-quiesce (Slot3/IPU commit + rollback) -> 0 B written, clean retry\n");
-}
-
-/* T2.3: Large-744 Busy-After-Quiesce + Post-Write Reboot-Fail Quiesce Rollback */
-static void test_t2_3_l744_mid_chunk_busy(void) {
-    conc_env_reset();
-    const uint32_t l744_pay_sz = CONC_BIRDS_SLOT_CAP + 65536u; /* 1,638,400 B (> 1.5 MiB triggers L744!) */
-    uint32_t lsz = 0u;
-    uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0x91u);
-    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 0u);
-    memset(g_conc.ipu_target, 0xEE, l744_pay_sz);
-
-    assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
-                                   Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
-    /* Run Pass-1 heap staging until WAIT_QUIESCE_L744 */
-    z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
-    for (int s = 0; s < 128; ++s) {
-        rc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
-        if (__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) == Z8_AI_LDR_WAIT_QUIESCE_L744) break;
-    }
-    assert(__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) == Z8_AI_LDR_WAIT_QUIESCE_L744);
-    assert(__atomic_load_n(&g_conc.hub.router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_SEQ_CST) == 1u);
-
-    /* Case 1: Inject IPU busy right at Z8_CONC_PT_LDR_BEFORE_LIVE_WRITE -> 0 B written to live target! */
-    g_t22_inject_pt = Z8_CONC_PT_LDR_BEFORE_LIVE_WRITE;
-    g_t22_fired = 0u; g_t22_flip_c2 = 0;
-    conc_set_inject_hook(t2_2_busy_inject_hook);
-    rc = step_loader_quiesce(8);
-    conc_set_inject_hook(NULL);
-    assert(g_t22_fired == 1u);
-    assert(rc == Z8_AI_STEP_WAITING_QUIESCE);
-    assert(g_conc.rg.loader_busy_aborts >= 1u);
-    assert(g_conc.ipu_target[0] == 0xEEu && g_conc.ipu_target[65536] == 0xEEu &&
-           "L744 busy-after-quiesce MUST write 0 bytes to live DRAM!");
-
-    /* Case 2: Clear busy, allow L744 write, but fail IPU reboot WHILE IPU flips busy ->
-     * MUST NOT clobber live DRAM during busy, MUST bump epoch & defer to WAIT_QUIESCE_ROLLBACK! */
-    __atomic_store_n(&g_conc.ipu_busy_mask, 0u, __ATOMIC_SEQ_CST);
-    g_conc.ldr_fail_ipu_reboot = 1u;
-    g_conc.ldr_flip_busy_on_reboot_fail = 1u;
-    uint32_t ep_before = z8_ai_rg_read_epoch(&g_conc.hub);
-    rc = step_loader_quiesce(8);
-    assert(rc == Z8_AI_STEP_WAITING_QUIESCE);
-    assert(__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) == Z8_AI_LDR_WAIT_QUIESCE_ROLLBACK);
-    assert(__atomic_load_n(&g_conc.hub.router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_SEQ_CST) == 1u);
-    assert(z8_ai_rg_read_epoch(&g_conc.hub) > ep_before && "Deferred L744 rollback MUST bump epoch!");
-
-    /* Clear IPU busy & reboot failure -> deferred rollback completes cleanly & restores ROM backup */
-    g_conc.ldr_fail_ipu_reboot = 0u;
-    g_conc.ldr_flip_busy_on_reboot_fail = 0u;
-    __atomic_store_n(&g_conc.ipu_busy_mask, 0u, __ATOMIC_SEQ_CST);
-    assert(step_loader_quiesce(8) == Z8_AI_STEP_ROLLED_BACK);
-    assert(__atomic_load_n(&g_conc.hub.loader_state, __ATOMIC_SEQ_CST) == Z8_AI_LDR_IDLE);
-    assert(__atomic_load_n(&g_conc.hub.router_reserved[Z8_AI_ROUTER_RES_LOADER_QUIESCE], __ATOMIC_SEQ_CST) == 0u);
-    assert(g_conc.ipu_target[0] == 0x5Au);
-
-    /* Now verify clean full L744 commit succeeds */
-    conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
-    assert((g_conc.hub.hub_flags & Z8_AI_HUB_FLAG_LARGE744_LOCKED) != 0u);
-
-    free(l744);
-    printf("[PASS] T2.3: L744 busy-after-quiesce (0 B written) & deferred reboot-fail rollback recover cleanly\n");
 }
 
 /* T2.4: Multi-Threaded Continuous Loader Hot-Swap Storm vs 3 Live Reader Threads */
@@ -1094,13 +1032,12 @@ static void test_t4_4_m1_stale_seq_and_epoch_reject(void) {
 
 static void test_t5_1_partial_write_error_and_rollback(void) {
     conc_env_reset();
-    const uint32_t l744_pay_sz = CONC_BIRDS_SLOT_CAP + 65536u;
     uint32_t lsz = 0u;
-    uint8_t *l744 = conc_make_z8m1_l744(&lsz, l744_pay_sz, 0xF1u);
+    uint8_t *ipum = conc_make_z8m1_bird744(&lsz, 0xF1u);
     /* Inject card read failure mid-stream (after 128 KiB staged) */
-    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", l744, lsz, 131072u);
+    conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", ipum, lsz, 131072u);
     assert(z8_ai_loader_start_slot(&g_conc.hub, &g_conc.ldr_ops, Z8_AI_SLOT_BIRD744, 'A', 0u,
-                                   Z8_AI_SFLAG_ALLOW_LARGE744 | Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
+                                   Z8_AI_SFLAG_FULL_PCNNP_CONTAINER) == 0);
     z8_ai_step_rc_t rc = Z8_AI_STEP_IN_PROGRESS;
     for (int s = 0; s < 32; ++s) {
         rc = z8_ai_loader_step(&g_conc.hub, &g_conc.ldr_ops);
@@ -1114,7 +1051,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
 
     /* Recover with clean file and then exercise explicit rollback */
     uint32_t nsz = 0u;
-    uint8_t *norm = conc_make_z8m1_l744(&nsz, Z8_IPU_PCNNP744_TOTAL_BYTES, 0xF2u);
+    uint8_t *norm = conc_make_z8m1_bird744(&nsz, 0xF2u);
     conc_vfs_put("A:\\FWEXT\\BIRDFIND.BIN", norm, nsz, 0u);
     conc_commit_slot_sync(Z8_AI_SLOT_BIRD744, Z8_AI_SFLAG_FULL_PCNNP_CONTAINER);
 
@@ -1132,7 +1069,7 @@ static void test_t5_1_partial_write_error_and_rollback(void) {
     assert(z8_ai_rg_read_epoch(&g_conc.hub) > ep1);
     assert(g_conc.ipu_target[0] == 0x5Au);
 
-    free(l744); free(norm);
+    free(ipum); free(norm);
     printf("[PASS] T5.1: Mid-stream I/O error cleans state; explicit rollback bumps epoch & restores ROM backup\n");
 }
 
@@ -1350,7 +1287,6 @@ int main(void) {
     test_t1_3_ctx_init_single_publish();
     test_t2_1_loader_quiesce_all_owners();
     test_t2_2_r140_busy_after_quiesce();
-    test_t2_3_l744_mid_chunk_busy();
     test_t2_4_multithread_loader_vs_readers_storm();
     test_t3_1_slot35_timeout_quarantine_and_late_cb();
     test_t3_2_slot35_stale_cb_no_pollution();
@@ -1365,6 +1301,6 @@ int main(void) {
     test_j10_video_router_neupro_xl();
     test_t5_5_pbf_trust_refresh_on_fp_off();
     conc_env_destroy();
-    printf("=== ALL 19 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
+    printf("=== ALL 18 PRODUCTION CONCURRENCY SCENARIOS PASSED (0 VIOLATIONS) ===\n");
     return 0;
 }

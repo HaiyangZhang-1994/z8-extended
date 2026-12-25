@@ -495,7 +495,9 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ## CL / CH RAW 预拍（`--enable burst-precapture`）
 
-可选模块，默认关闭。让照片等待和丢弃的部分在一台 Z8 上做过短测（每秒 20 张、0.5 秒、FX RAW，带 NFP）：剩余张数稳住，全按后存下了之前的画面。**其他速度和 `CL` 只在 Unicorn 和 QEMU 里跑过，还没有上相机。** 几分钟以上的半按、发热和其他设置也没有测过。
+可选模块，默认关闭。在一台 Z8 上做过短测（带 NFP）：`CL`、`CH` 每一档速度半按时，剩余张数都会停住不再下降，读数见下表。几分钟以上的半按、发热，以及和其他可选模块一起使用，还没有测过。
+
+> **每秒 20 张时，预拍最多只有 0.5 秒，`d3` 选 `1 秒`也一样。** 这个速度下缓存放不下 1 秒。其他速度选 1 秒就是完整的 1 秒。
 
 **有了 C30 为什么还要它**：`CH` 下对焦能用到的画面更多。在一台 Z8 上实测过一次（基于本项目的固件，预拍关闭，亮处，每段 6 秒），数的是对焦任务处理了多少帧：
 
@@ -517,6 +519,12 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 速度很低时，时间会延长到上一张照片，保证每次全按至少留下一张。每秒 20 张时，1 秒需要 22 张照片等待（还没处理的原始数据，每张约 80 MB），缓存最多放 21 张。
 
+下面是在一台 Z8 上、`d3` 设为 `1 秒`时，半按停住的剩余张数。每秒 15 张比 20 张剩得少，是因为它等的是 1 秒的照片，而 20 张只等 0.5 秒。
+
+| 每秒张数 | CH 20 | CH 15 | CH 12 | CH 10 | CL 10 | CL 8 | CL 6 | CL 5 | CL 4 | CL 3 | CL 2 | CL 1 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| r | 09 | 04 | 07 | 09 | 09 | 12 | 13 | 14 | 15 | 16 | 18 | 19 |
+
 **以下情况半按和原厂一样**：闪光灯就绪、自动包围、多重曝光、HDR 叠加、像素偏移，间隔拍摄、焦点偏移或延时视频正在进行，B 门、T 门，快门慢于 1/8 秒；安全旁路、单张和 C 系列也不受影响。这时不显示 PRE 图标。从菜单或回放里半按时，等取景画面回来 0.4 秒后才开始。
 
 **原理**
@@ -535,7 +543,7 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 **测试**：`tests/test_burst_precapture_host.c`（包含在 `tests/run_host_c_tests.sh` 里）检查判断规则；`python3 -B tests/check_burst_precapture_arm64.py <构建目录>` 在 Unicorn 里用编译好的固件和原厂调度代码跑半按。
 
-半按即连拍派生自 [Born2Ski/NikonFirmwarePatch](https://github.com/Born2Ski/NikonFirmwarePatch) photo-tools v18.3（GPL-3.0）。原版是在图像处理全部做完、写文件之前才丢弃照片。
+`CL`、`CH` 所有速度统一用半按预拍、由 `d3` 控制，这个思路来自 Hayes（[NNIIYYYX](https://github.com/NNIIYYYX)）的测试固件；哪些情况下半按保持原厂，也参考了它。没有使用其中的代码。半按即连拍派生自 [Born2Ski/NikonFirmwarePatch](https://github.com/Born2Ski/NikonFirmwarePatch) photo-tools v18.3（GPL-3.0）。原版是在图像处理全部做完、写文件之前才丢弃照片。
 
 ---
 

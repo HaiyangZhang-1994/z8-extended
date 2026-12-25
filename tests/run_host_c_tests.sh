@@ -569,6 +569,7 @@ for san_mode in asan tsan; do
     "$ROOT/tests/test_track5_vip_host.c" \
     "$ROOT/modules/face-priority/ui/p0_vault_auto_migrate.c" \
     "$ROOT/modules/face-priority/ui/z8_face_vault.c" \
+    "$ROOT/modules/face-priority/ui/z8_enroll_hud_card.c" \
     "$ROOT/modules/face-priority/ui/p0_enroll_plan.c" \
     "$ROOT/modules/face-priority/p0_reid_body_fsm.c" \
     "$ROOT/modules/face-priority/bodynp/z8_bodynp_runtime.c" \

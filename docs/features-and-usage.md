@@ -527,6 +527,8 @@ The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | r | 09 | 04 | 07 | 09 | 09 | 12 | 13 | 14 | 15 | 16 | 18 | 19 |
 
+**RAW recording**: HE★ and lossless compressed both work. The photos wait before they are compressed, so the format does not change how many fit. Tested on one Z8 at 20 frames per second with 0.5 s: with lossless compressed the number also stays at 09 during the half-press, and the photos play back normally. After the full press the burst slows down sooner: after a little over 2 s, with HE★ after about 4 to 5 s (by feel, not timed). Lossless at other speeds has not been tested, and the files have not been checked on a computer.
+
 **A half-press is stock** with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also in Safe Bypass and in `S` and the C modes. The PRE icon is not shown then. From the menu or the playback, the half-press starts 0.4 s after the shooting screen is back.
 
 **How it works**

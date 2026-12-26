@@ -157,10 +157,16 @@ bp_button_entry:                       /* w21 = the button's function */
         GOTO 0x40FBDD38
 
 /* ldr x8, [x19, #0x90] at 0x4103A75C and 0x4103B2D8: a picture without data is
- * no picture (x8 = 0), as the code behind expects.  x9 is free at both. */
+ * no picture (x8 = 0), as the code behind expects: one whose photo the gate has
+ * dropped.  Stock until the first session (S->t_start).  x9 is free at both. */
         ENTRY bp_picture_entry
         ldr x8, [x19, #0x90]
         cbz x8, 1f
+        movz x9, #0xD088
+        movk x9, #0x1171, lsl #16
+        movk x9, #0xA, lsl #32
+        ldr x9, [x9]
+        cbz x9, 1f
         ldr x9, [x8, #8]
         cmp x9, #0
         csel x8, x8, xzr, ne

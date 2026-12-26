@@ -515,11 +515,12 @@ This counts processed frames, not focus accuracy. In dim light `CH` also falls t
 | Speed | `0.3 s` | `0.5 s` | `1 s` |
 | :--- | :--- | :--- | :--- |
 | 1 frame per second | 1.05 s | 1.05 s | 1.05 s |
+| 2 frames per second | 0.55 s | 0.55 s | 1 s |
 | 3 frames per second | 0.38 s | 0.5 s | 1 s |
 | 5 to 15 frames per second | 0.3 s | 0.5 s | 1 s |
 | 20 frames per second | 0.3 s | 0.5 s | **0.5 s** |
 
-At low speeds the time reaches back to the last photo, so that every full press keeps at least one. At 20 frames per second 1 s would need 22 waiting photos (unprocessed RAW frames of about 80 MB), and the buffer takes 21.
+The limit at 20 frames per second goes by the chosen speed alone, also when a slow shutter makes the burst slower. At low speeds the time reaches back to the last photo, so that every full press keeps at least one. At 20 frames per second 1 s would need 22 waiting photos (unprocessed RAW frames of about 80 MB), and the buffer takes 21.
 
 The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It is lower at 15 than at 20 frames per second because more photos wait: 1 s against 0.5 s.
 
@@ -529,7 +530,7 @@ The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It
 
 **RAW recording**: HE★ and lossless compressed both work. The photos wait before they are compressed, so the format does not change how many fit. Tested on one Z8 at 20 frames per second with 0.5 s: with lossless compressed the number also stays at 09 during the half-press, and the photos play back normally. After the full press the burst slows down sooner: after a little over 2 s, with HE★ after about 4 to 5 s (by feel, not timed). Lossless at other speeds has not been tested, and the files have not been checked on a computer.
 
-**A half-press is stock** with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also in Safe Bypass and in `S` and the C modes. The PRE icon is not shown then. From the menu or the playback, the half-press starts 0.4 s after the shooting screen is back.
+**A half-press is stock** with a flash that is ready, auto bracketing, multiple exposure, HDR overlay, pixel shift, a running interval timer, focus shift or time-lapse, bulb, time, and shutter speeds slower than 1/8 s; also in Safe Bypass and in `S` and the C modes. The PRE icon is not shown then. From the menu, the playback or the review of a new photo, the pre-capture starts 0.4 s after the shooting screen is back (a review that stays up is waited for 1 s at most); from the `i` menu or another overlay, about 0.4 s after the half-press. After power-on nothing pre-captures until the cards have been searched for `SAFE.FLAG` (3 s at most) and the exposure is metered; a half-press held meanwhile starts then.
 
 **How it works**
 
@@ -537,8 +538,10 @@ The remaining-shots number at which it stays with `d3` = `1 s`, read on a Z8. It
 | :--- | :--- | :--- |
 | Shutter lines | `0x40FD901C` | The half-press gives the capture control a full press, so that the stock burst of `CL` or `CH` runs; the real full press only marks a time window |
 | Submit | `0x40E9CCF4` | Every photo of the half-press is stamped with its exposure time |
-| Gate | `0x40EA97D0` | In front of the development: a photo inside a window goes on, one that no press can reach any more leaves through the stock abort path (buffers freed, file number cancelled), the others wait |
+| Gate | `0x40EA97D0` | In front of the development: a photo inside a window goes on, one that no press can reach any more leaves through the stock abort path (the buffers are freed, the file number stays used), the others wait |
+| Release | `0x40FD901C`, 50 ms tick | The half-press line has dropped and, at least 150 ms later, its contact is open: the burst ends. A contact that opens late is waited for |
 | Engine | `0x40D16CD4` | The stock engine asks a waiting photo again at once; while only photos of the gate wait, it sleeps until the next tick (50 ms), shutter edge or photo |
+| Pictures | `0x4103A75C`, `0x4103B2D8` | Code behind the photo handles a picture record without data, which a dropped photo leaves, as no picture. Stock until the first pre-capture after power-on |
 
 **Limits**
 

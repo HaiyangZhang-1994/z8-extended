@@ -37,7 +37,8 @@
 #define BP_BARRIER()   __asm__ volatile("dmb ish" ::: "memory")
 #endif
 
-typedef struct { uint64_t from, to; } bp_window;        /* `to` is valid once the window is closed */
+typedef struct { uint64_t from, to; } bp_window;
+#define BP_NO_END      (UINT64_MAX / 2u)      /* `to` until the release */
 
 typedef struct {
     uint32_t count;             /* full presses so far, the ring keeps the last BP_WINDOWS */
@@ -59,49 +60,48 @@ static inline void bp_press(volatile bp_presses *p, uint64_t now, uint64_t pre)
 
     if (p->open) return;
     p->at[n % BP_WINDOWS].from = now > pre ? now - pre : 0;
+    p->at[n % BP_WINDOWS].to = BP_NO_END;
     BP_BARRIER();
+    p->count = n + 1u;                                  /* publishes the window */
     p->open = 1;
-    BP_BARRIER();
-    p->count = n + 1u;
 }
 
 static inline void bp_release(volatile bp_presses *p, uint64_t now)
 {
     if (!p->open || !p->count) return;
     p->at[(p->count - 1u) % BP_WINDOWS].to = now;
-    BP_BARRIER();
     p->open = 0;
 }
 
 /* The waiting photos are unprocessed RAW frames, and the buffer takes 21 of them
  * (FX): where the time of d3 needs more than this many, 0.5 s is used (1 s at
- * 20 frames per second).  The other way round a window always reaches back to
- * the last frame, so that every full press keeps one, however slow the burst. */
+ * 20 frames per second).  That goes by the speed alone: a slow shutter may slow
+ * the burst down, but it can get faster again during the half-press.  The other
+ * way round a window always reaches back to the last frame, so that every full
+ * press keeps one, however slow the burst. */
 #define BP_WAITING_MAX  15u
 
 static inline uint32_t bp_window_ms(uint32_t pre, uint32_t speed, uint32_t exposure)
 {
     uint32_t frame = 1000u / speed;
 
-    if (frame < exposure) frame = exposure;
     if (pre > BP_WAITING_MAX * frame + 100u) pre = 500;
+    if (frame < exposure) frame = exposure;
     return pre > frame + 50u ? pre : frame + 50u;
 }
 
 /* `t` = end of the exposure, which took `took` at most. */
 static inline int bp_covered(const volatile bp_presses *p, uint64_t t, uint64_t took)
 {
-    uint32_t open = p->open, n, left, k;
+    uint32_t n = p->count, left, k;
 
-    BP_BARRIER();
-    n = p->count;
     BP_BARRIER();
     left = n < BP_WINDOWS ? n : BP_WINDOWS;
     for (k = 1; k <= left; k++) {
         const volatile bp_window *w = &p->at[(n - k) % BP_WINDOWS];
 
         if (t < w->from) continue;
-        if ((k == 1u && open) || t < w->to + took) return 1;
+        if (t < w->to + took) return 1;
     }
     return 0;
 }
@@ -152,7 +152,8 @@ static inline void bp_stamp_put(volatile bp_stamps *s, uint32_t key, uint64_t t)
     s->at[best].key = key;
 }
 
-/* 1 and the time of the photo, or 0 when it has no stamp or an outdated one. */
+/* 1 and the time of the photo, or 0 when it has no stamp or an outdated one: then
+ * nothing says that no press covers it, and it is kept. */
 static inline int bp_stamp_get(const volatile bp_stamps *s, uint32_t key, uint64_t now, uint64_t *t)
 {
     uint32_t k = bp_stamp_find(s, key), ago;

@@ -28,6 +28,7 @@ extern "C" {
 /* ============================================================================
  * 1. Fixed Zero-Collision Boot-Cleared DRAM Placement (Exact 256 B)
  *    Gap 0x0A1171D080..0x0A1171D7FF (after FPST @ CF80..D07F, before CVT1 @ D800).
+ *    Beside it live burst-precapture (D080..D1FF, D3A0..D7FF) and bird-af (D380..D38F).
  * ============================================================================ */
 
 #define Z8_AI_RES_GUARD_VA       UINT64_C(0x0A1171D200) /* Exact 256 B: 0xD200..0xD2FF */

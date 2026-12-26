@@ -69,11 +69,15 @@ enum { CTX_ENGINE = 0x08, CTX_ABORT = 0x10, CTX_RECORD = 0x18, RECORD_PHOTO = 0x
 #define AREA_LIVE       0xA03B9921Cull      /* AF-area button: wanted now / latched by the burst */
 #define AREA_LATCHED    0xA03B99224ull
 
-/* The screen's current view: 1 menu, 2 playback or the review of a new photo, 3 shooting. */
+/* The screen's current view: 1 menu, 2 playback or the review of a new photo, 3 shooting, 0 while it changes. */
 #define VIEW_POINTER    0xA032280C8ull
 #define VIEW_ID         0x54u
+#define VIEW_READY      0xD0u               /* 1: the view is up */
 #define VIEW_MENU       1u
 #define VIEW_PLAYBACK   2u
+#define VIEW_SHOOTING   3u
+#define fw_page         FW(uint64_t (*)(void), 0x403DBDB4)      /* the topmost page; its first word: id << 16 */
+#define PAGE_SHOOTING   0x5D7u              /* others in the shooting view: the i menu 0x5D8, settings overlays */
 #define PLAYBACK_MEMORY 0xA03F31A6Cull      /* not 0: real playback, not the review */
 
 /* Session of one half-press.  Two free ranges of the boot-cleared block of
@@ -93,7 +97,8 @@ typedef struct {
     uint32_t tail;              /* photos of the last session may still be submitted */
     uint32_t reserved;
     uint64_t t_screen;          /* a half-press waits for the shooting screen: last seen without it */
-    uint32_t reserved2[4];
+    uint64_t t_half;            /* that half-press */
+    uint32_t reserved2[2];
     bp_presses presses;
 } bp_state;
 
@@ -108,8 +113,8 @@ _Static_assert(BP_STAMPS_VA + sizeof(bp_stamps) <= BP_STAMPS_END, "burst-precapt
 
 #define BP_MAGIC       0x42500000u         /* 'BP' */
 #define BP_ACTIVE      (BP_MAGIC | 1u)
-#define BP_RELEASING   (BP_MAGIC | 2u)    /* half-press line dropped, contact not checked yet */
-#define BP_CONTACT     (BP_MAGIC | 3u)    /* line dropped, contact still closed: not a release */
+#define BP_RELEASING   (BP_MAGIC | 2u)    /* half-press line dropped: a release once the contact is open */
+#define BP_STARTING    0x5354u             /* no session yet: one of two tasks is starting it */
 
 static inline uint64_t now_ticks(void)
 {
@@ -119,15 +124,8 @@ static inline uint64_t now_ticks(void)
     return v >> 4;
 }
 
-/* Safe Bypass: SAFE.FLAG, or no card with FWEXT. */
-static inline int bp_bypassed(void)
-{
-    const volatile Z8NfControlState *c = z8_nf_ctrl();
-
-    return __atomic_load_n(&c->magic, __ATOMIC_ACQUIRE) == Z8_NF_CTRL_MAGIC
-        && __atomic_load_n(&c->boot_phase, __ATOMIC_ACQUIRE) == Z8_NF_BOOT_BYPASS;
-}
-
+uint32_t bp_exposure_ms(void);
+int bp_too_early(void);
 uint32_t bp_pre_ms(uint32_t *exposure_ms);
 uint32_t bp_phase(void);            /* 0 = no session, 1 = buffering, 2 = the full press is held */
 

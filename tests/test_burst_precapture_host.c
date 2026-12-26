@@ -39,6 +39,17 @@ static void windows(void)
     bp_release(&p, 11 * s);
     assert(bp_covered(&p, 11 * s + BP_MS(99), BP_MS(100)) && !bp_covered(&p, 11 * s + BP_MS(100), BP_MS(100)));
 
+    /* A press is half recorded: until its count is there only the older windows count. */
+    memset(&p, 0, sizeof p);
+    bp_press(&p, 10 * s, pre);
+    bp_release(&p, 11 * s);
+    p.open = 1;
+    p.at[1].from = 12 * s;
+    p.at[1].to = BP_NO_END;
+    assert(!bp_covered(&p, 11 * s + s / 2, 0) && !bp_covered(&p, 13 * s, 0));
+    p.count = 2;
+    assert(!bp_covered(&p, 11 * s + s / 2, 0) && bp_covered(&p, 13 * s, 0));
+
     memset(&p, 0, sizeof p);
     assert(bp_verdict(&p, 10 * s, 0, 10 * s + pre - 1, pre, 1) == BP_HOLD);
     assert(bp_verdict(&p, 10 * s, 0, 10 * s + pre, pre, 1) == BP_DROP);
@@ -62,7 +73,10 @@ static void times(void)
         }
     assert(bp_window_ms(1000, 15, 1) == 1000 && bp_window_ms(1000, 20, 1) == 500);
     assert(bp_window_ms(300, 5, 1) == 300 && bp_window_ms(300, 1, 1) == 1050);
-    assert(bp_window_ms(1000, 20, 125) == 1000);        /* 1/8 s: 8 frames per second at most */
+    for (unsigned took = 1; took <= 125; took++) {      /* the shutter speed does not lift the limit */
+        assert(bp_window_ms(1000, 20, took) == 500 && bp_window_ms(1000, 15, took) == 1000);
+        assert(bp_window_ms(300, 20, took) == 300);
+    }
 }
 
 static void stamps(void)

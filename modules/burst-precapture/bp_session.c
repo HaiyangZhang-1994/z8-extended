@@ -5,14 +5,15 @@
  *
  * The burst from the half-press (shutter lines, release check, GUI tick) is
  * derived from Born2Ski/NikonFirmwarePatch photo-tools v18.3 (z8nvme/nvme.c,
- * GPL-3.0).  There a photo goes through the whole image processing and is
- * dropped when its file is about to be written, so the buffer drains during a
- * long half-press.  Here the decision comes before the image processing:
+ * GPL-3.0), changed for this module on 2026-12-25 and 2026-12-26.  There a photo
+ * goes through the whole image processing and is dropped when its file is about
+ * to be written, so the buffer drains during a long half-press.  Here the
+ * decision comes before the image processing:
  *
  *   submit   every photo of the session is stamped with its exposure time
  *   gate     ready check of the pipeline stage in front of the development:
- *            keep = go on, drop = the stock abort path (it frees the buffers
- *            and cancels the file number), hold = "not ready yet"
+ *            keep = go on, drop = the stock abort path (it frees the buffers;
+ *            the file number stays used), hold = "not ready yet"
  *   repost   the stock engine asks a stage that is not ready again at once;
  *            while nothing but held photos waits it sleeps until the next
  *            tick, shutter edge or photo
@@ -22,6 +23,7 @@
 #define RELEASE_CHECK   BP_MS(150)     /* the contact follows a real release by 42..110 ms */
 #define TICK_MS         50u
 #define SCREEN_BACK     BP_MS(400)      /* the live view has to run again */
+#define SCREEN_WAIT     BP_MS(1000)    /* for a review or an unknown view that stays */
 #define TICK_LOST       BP_MS(2000)
 #define TAIL            BP_MS(2000)    /* photos under way when the session ends */
 
@@ -61,9 +63,12 @@ static int timer(void)
 /* Safe in interrupt context: the stock call tells the two apart. */
 static void wake(void)
 {
-    uint64_t engine = S->engine;
+    uint64_t engine;
 
-    if (!S->waiting || !engine) return;
+    if (!S->waiting) return;
+    BP_BARRIER();                                       /* pairs with bp_gate() */
+    engine = S->engine;
+    if (!engine) return;
     S->n_wake++;
     fw_engine_event(engine, STAGE_EVENT);
 }
@@ -120,12 +125,13 @@ void bp_line(uint64_t pin, uint64_t level)
 
 static void start(void)
 {
-    uint32_t pre, exposure = 0;
+    uint32_t pre, exposure = 0, state = S->state;
     uint64_t now;
 
+    if (marked(state) || state == BP_STARTING) return;
     if (!(R32(LINES) >> 4 & 1u) || !(R32(CSC_HALF) & 1u) || (R32(CSC_FULL) & 1u)) return;
     pre = bp_pre_ms(&exposure);
-    if (!pre) return;
+    if (!pre || !swap(&S->state, state, BP_STARTING)) return;
     now = now_ticks();
     if (S->t_start > now || S->t_end > now) {           /* the counter has started again */
         for (uint32_t k = 0; k < BP_STAMPS; k++) STAMPS->at[k].key = 0;
@@ -141,32 +147,49 @@ static void start(void)
     S->pressed = 0;
     S->held = 0;
     bp_release(&S->presses, now);                      /* a window left open by a stop */
-    if (!timer()) return;                               /* without the tick nothing would end the session */
+    if (!timer()) { S->state = 0; return; }             /* without the tick nothing would end the session */
     BP_BARRIER();
     S->state = BP_ACTIVE;
     fw_line(PIN_FULL, 1);                               /* CSC sees a full press, as from the line */
 }
 
-/* The menu or the playback is on the screen; a half-press closes it. */
-static int elsewhere(void)
-{
-    uint64_t view = R64(VIEW_POINTER);
-    uint32_t id;
+/* What is on the screen when a half-press comes, which closes most of it. */
+enum { SCREEN_SHOOTING, SCREEN_OVERLAY, SCREEN_CHANGES, SCREEN_AWAY };
 
-    if (view < 0xA00000000ull || view >= 0xA40000000ull || (view & 7u)) return 0;
-    id = R32(view + VIEW_ID);
-    return id == VIEW_MENU || (id == VIEW_PLAYBACK && R8(PLAYBACK_MEMORY));
+static int in_ram(uint64_t p)
+{
+    return !(p & 3u) && ((p >= 0xA00000000ull && p < 0xA40000000ull) || (p >= 0xE00000000ull && p < 0xE40000000ull));
 }
 
-/* A half-press from there starts the burst when the shooting screen is back;
- * a release or a full press in between leaves everything to the stock firmware. */
+static int screen(void)
+{
+    uint64_t view = R64(VIEW_POINTER), page;
+    uint32_t id;
+
+    if (!in_ram(view)) return SCREEN_CHANGES;
+    id = R32(view + VIEW_ID);
+    if (id == VIEW_MENU || (id == VIEW_PLAYBACK && R8(PLAYBACK_MEMORY))) return SCREEN_AWAY;
+    if (id != VIEW_SHOOTING || R32(view + VIEW_READY) != 1u) return SCREEN_CHANGES;
+    page = fw_page();
+    return in_ram(page) && R32(page) >> 16 == PAGE_SHOOTING ? SCREEN_SHOOTING : SCREEN_OVERLAY;
+}
+
+/* A half-press that could not start the burst at once does so when the shooting
+ * screen has been back for SCREEN_BACK; a release or a full press in between
+ * leaves everything to the stock firmware.  The menu and the playback are waited
+ * for as long as they stay, everything else (the review of a new photo) for
+ * SCREEN_WAIT.  The live view runs on behind an overlay such as the i menu: the
+ * time of closing it is enough, and one that stays open does not matter. */
 static void from_screen(uint64_t now)
 {
+    int on;
+
     if (marked(S->state) || now < S->t_screen || !(R32(LINES) >> 4 & 1u) || !(R32(CSC_HALF) & 1u) || (R32(CSC_FULL) & 1u)) {
         S->t_screen = 0;
         return;
     }
-    if (elsewhere()) S->t_screen = now;
+    on = screen();
+    if (bp_too_early() || on == SCREEN_AWAY || (on == SCREEN_CHANGES && now - S->t_half < SCREEN_WAIT)) S->t_screen = now;
     else if (now - S->t_screen >= SCREEN_BACK) {
         S->t_screen = 0;
         start();
@@ -177,18 +200,21 @@ static void from_screen(uint64_t now)
 
 static void step(void)
 {
-    uint32_t state = S->state;
+    uint32_t state = S->state, exposure;
     uint64_t now = now_ticks();
 
     if (live(now)) {
         S->t_tick = now;
-        if (state == BP_RELEASING && now - S->t_release >= RELEASE_CHECK) {
-            if (R32(CONTACTS) >> 31 & 1u) swap(&S->state, state, BP_CONTACT);
-            else if (swap(&S->state, state, 0)) {
-                ended(now);
-                fw_line(PIN_FULL, 0);
-                fw_line(PIN_HALF, 0);
-            }
+        exposure = bp_exposure_ms();
+        if (exposure) S->exposure_ms = exposure;       /* the light has changed */
+        if (state == BP_ACTIVE && !(R32(LINES) >> 4 & 1u)) {
+            S->t_release = now;                         /* let go of while the session was starting */
+            swap(&S->state, state, BP_RELEASING);
+        } else if (state == BP_RELEASING && now - S->t_release >= RELEASE_CHECK
+                && !(R32(CONTACTS) >> 31 & 1u) && swap(&S->state, state, 0)) {
+            ended(now);
+            fw_line(PIN_FULL, 0);
+            fw_line(PIN_HALF, 0);
         }
         wake();
         timer();
@@ -208,8 +234,12 @@ void bp_event(uint32_t event)
         if (marked(S->state) && !ours(now_ticks())) S->state = 0;
         S->t_screen = 0;
         if (marked(S->state)) return;
-        if (!elsewhere()) start();
-        else if (bp_pre_ms(0) && timer()) S->t_screen = now_ticks();
+        if (!bp_too_early()) {
+            if (!bp_pre_ms(0)) return;
+            if (screen() == SCREEN_SHOOTING) { start(); return; }
+        }
+        S->t_half = now_ticks();
+        if (timer()) S->t_screen = S->t_half;
     } else if (event == EV_PHOTO_DONE && marked(S->state)) {
         step();
     }
@@ -260,6 +290,7 @@ uint32_t bp_gate(uint64_t ctx)
         case BP_HOLD:
             S->engine = R64(ctx + CTX_ENGINE);
             S->held = key;
+            BP_BARRIER();
             S->waiting = 1;
             return 2;
         case BP_DROP:

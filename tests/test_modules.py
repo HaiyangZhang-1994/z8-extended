@@ -152,7 +152,7 @@ class ModuleRegistryTests(unittest.TestCase):
         symbols = {name: BP_BANK[0] + 16 * k for k, name in enumerate(bp.ENTRIES)}
         stock = image.copy()
         bp.apply(image, symbols)
-        sites = [at for at, *_ in bp.CALLS] + [*bp.PICTURE, *(a[0] for a in bp.ADDRESSES)]
+        sites = [at for at, *_ in bp.CALLS] + [*bp.PICTURE, *(a[0] for a in bp.ADDRESSES), *(a[0] + a[1] for a in bp.ADDRESSES)]
         for at in sites:
             with self.subTest(site=hex(at)):
                 changed = stock.copy()

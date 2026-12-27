@@ -3,17 +3,63 @@
 from __future__ import annotations
 
 import json
+import re
+import struct
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.pipeline.builder import BASE, _verify_bird_layout, check_paths_for_plan
+from core.pipeline.builder import BASE, BF_BANK, _verify_bird_layout, check_paths_for_plan, load_mod
 from core.pipeline.registry import REPO_ROOT, audit_bank_overlaps, build_plan, collect_banks, load_registry
 
 
 class ModuleRegistryTests(unittest.TestCase):
+    def test_burst_focus_optional_default_off(self):
+        for profile in ('full', 'core-no-lut', 'bird-only'):
+            for nfp in (False, True):
+                off = build_plan(profile=profile, with_nfp=nfp, with_spaf=True)
+                on = build_plan(profile=profile, enable=['burst-focus'], with_nfp=nfp, with_spaf=True)
+                self.assertFalse(off['burst_focus_enabled'])
+                self.assertTrue(on['burst_focus_enabled'])
+                self.assertNotIn('burst_focus', {b['name'] for b in off['banks']})
+                banks = [(int(b['lo'], 16), int(b['hi'], 16)) for b in on['banks'] if b['owner'] == 'module:burst-focus']
+                self.assertEqual(banks, [BF_BANK])
+                self.assertEqual(check_paths_for_plan(on), [])
+        self.assertEqual(check_paths_for_plan(build_plan(enable=['burst-focus'], disable=['bird-af'])), [])
+
+    def test_burst_focus_dram_is_used_by_no_other_module(self):
+        own = REPO_ROOT / 'modules/burst-focus'
+        for folder in ('core', 'modules', 'compat'):
+            for path in (REPO_ROOT / folder).rglob('*'):
+                if path.suffix not in ('.c', '.h', '.S', '.py', '.inc') or own in path.parents:
+                    continue
+                code = path.read_text(encoding='utf-8', errors='replace')
+                code = re.sub(r'/\*.*?\*/|//[^\n]*', '', code, flags=re.S)
+                code = re.sub(r'_Static_assert\s*\(.*?;', '', code, flags=re.S)
+                for number in re.findall(r'0x0*(A1171[0-9A-F]{4})\b', code, flags=re.I):
+                    self.assertFalse(0xA1171E880 <= int(number, 16) < 0xA1171E8C0, f'{path}: 0x{number}')
+
+    def test_burst_focus_patch_checks_every_site(self):
+        """A synthetic image: every site is replaced once, and a changed site stops the build."""
+        bf = load_mod('test_burst_focus_patch', REPO_ROOT / 'modules/burst-focus/bf_patch.py')
+        image = bytearray(0x41100000 - BASE)
+        for at, stock, _, link in bf.SITES:
+            struct.pack_into('<I', image, at - BASE, bf._branch(at, stock, link))
+        symbols = {name: BF_BANK[0] + 16 * i for i, name in enumerate(bf.ENTRIES)}
+        done = bytearray(image)
+        self.assertEqual(bf.apply(done, symbols), {'hooks': 4})
+        for at, _, entry, link in bf.SITES:
+            word = struct.unpack_from('<I', done, at - BASE)[0]
+            self.assertEqual(word >> 26, 0x25 if link else 5)
+            offset = (word & 0x3FFFFFF) - ((word & 0x2000000) << 1)
+            self.assertEqual(at + 4 * offset, symbols[entry])
+            changed = bytearray(image)
+            changed[at - BASE] ^= 1
+            with self.assertRaisesRegex(ValueError, entry):
+                bf.apply(changed, symbols)
+
     def test_profiles_valid_and_disjoint(self):
         reg = load_registry()
         self.assertIn('full', reg['profiles'])

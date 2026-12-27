@@ -139,6 +139,19 @@
       ],
       "summary": "Bird recognition and focus in photo mode: BIRDFIND.BIN finds birds in the whole picture (main path), BIRDEXAM.BIN looks closer (Core 2, Slot 35), one set of rules holds the bird, and its distance is taken from the phase cells layer by layer. Runtime workspaces use lazy RAM heap allocation (zero NFP v0.5.2 pixelshift/log ROM bank overlap); without the files, or with --disable bird-af, birds are left to the stock firmware."
     },
+    "burst-focus": {
+      "name": "CL / CH Burst Focus (Faster Detection + No Dropped Focus Frames, Default OFF)",
+      "path": "modules/burst-focus",
+      "license": "GPL-3.0-only",
+      "optional": true,
+      "default_enabled": false,
+      "stub_source": null,
+      "depends": ["core"],
+      "banks": [
+        { "name": "burst_focus", "lo": "0x40AE2000", "hi": "0x40AE3000" }
+      ],
+      "summary": "In CL and CH, while the shutter button is held: subject detection runs in one sensor frame instead of four, and a frame that comes while the autofocus task is busy waits for it instead of being dropped. S, the C modes and video are stock. It also runs while bird-af leads. Without the module no hook is touched. Opt in via --enable burst-focus."
+    },
     "ai-af": {
       "name": "AI AF Policy v2, Hook B1, CVT1 Thresholds, FaceNP v3 & M1 U384",
       "path": "modules/ai-af",

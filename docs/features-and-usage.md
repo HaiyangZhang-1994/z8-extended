@@ -495,6 +495,56 @@ python3 modules/usb-diag/host/z8_nf_probe.py snap --count 5 --interval 1.0 --out
 
 ---
 
+## CL / CH Burst Focus (`--enable burst-focus`)
+
+Optional and off by default. While the shutter button is held (half or full) in `CL` or `CH`, at every speed, the subject detection and the autofocus get more of the frames that the sensor delivers. How they judge a frame and drive the lens is not changed. There is no menu row.
+
+| What | Stock | With the module |
+| :--- | :--- | :--- |
+| Subject detection at 120 sensor frames per second | one detection is spread over four frames, and none runs in the frames before a photo | every detection runs in one frame, also before a photo |
+| A frame that comes while the autofocus task is busy | dropped; the task sleeps until the next one | waits, and is worked on as soon as the task is done, if it is younger than 7 ms and the sensor driver has not begun the next one |
+
+**Measured** on one Z8 (`Birds` detected by the stock network, AF-C, 1/2000 s, f/4, 3 s bursts, one or two bursts each), with test builds that count inside the firmware:
+
+| Burst | Autofocus rounds per second | Longest gap | Detections per second |
+| :--- | :--- | :--- | :--- |
+| `CH` 20, stock | about 41 | 52 to 66 ms | 12 |
+| `CH` 20, with both | 60 | 30 to 40 ms | 21 to 25 |
+| `CH` 15, stock | about 55 | about 30 ms | 15 |
+| `CH` 15, with both | 71 to 72 | 30 to 40 ms | 44 |
+
+These are rounds, **not sharp photos**. In an indoor test (1,243 photos at 20 frames per second of a bird on a monitor, camera moved to and fro by hand, detection fast in both halves) 71% of the photos were sharp without the waiting frame and 73% with it: no proven difference.
+
+**Stock as before**: `S`, `C15`, `C30`, `C60`, `C120`, their pre-capture, video, `AF-ON` alone and Safe Bypass.
+
+**With `bird-af`**: both also run while it leads, and none of its files or values is changed. Measured on one Z8 with `bird-af` of `655781a`: `CH` 20, a bird film on a monitor, wide area L, the variant changing with every press, bursts of 3 to 7 s, records with gaps left out. Mean of the presses, lowest to highest in brackets:
+
+| `CH` 20 with `bird-af` | Both off (7 presses) | Waiting frame only (6) | Both on (6) |
+| :--- | :--- | :--- | :--- |
+| Autofocus rounds per second | 36 (33 to 37) | 44 (42 to 46) | 55 (54 to 57) |
+| Gaps over 25 ms, per second | 18.7 | 16.2 | 4.0 |
+| Share of the time with a bird held | 71% (54 to 88) | 71% (22 to 82) | 99% (97 to 100) |
+| Birds lost, per 10 s | 3.9 | 4.4 | 0.4 |
+| Finder looks used by its rules, per second | 3.7 | 4.3 | 4.2 |
+| Examiner looks, per second | 1.6 | 2.2 | 1.8 |
+
+In a half-press the finder gives it about 14 looks a second and the examiner 26 to 28, in all three. So the fast detection does **not** give its rules more looks in a burst; why the lock is steadier with it is not known. Whether the photos are sharper was not checked.
+
+**Not tested**: speeds other than `CH` 20 and 15, subjects other than `Birds`, use together with `M1U480.BIN`, `FACE_C2.BIN` or `BODYNP.BIN`, battery use and heat. **The camera went black twice during tests**, each time in a `CH` 20 burst through the viewfinder with a test build that counts, connected to a computer over USB, and worked again after a restart. The fast detection was on the first time and, by the order of the variants, very likely the second time. The cause is not known and the module cannot be ruled out. Four long bursts between the two, about 2,280 photos, did not show it. A build without the counting code has not been on a camera.
+
+| Hook | What happens |
+| :--- | :--- |
+| `0x410FA1BC` | the detection state for a frame: `0x206`, `0x20B` and `0x20C` become `0x208` |
+| `0x40DABAA0` | a frame has come: if the autofocus task is busy, its address is kept |
+| `0x40E2B594` | the task is done: it gets the kept frame |
+| `0x40DAEF80` | the sensor driver begins a new frame: a kept one is no longer valid |
+
+**Tests**: `python3 -B tests/check_burst_focus_arm64.py <build directory>` runs the four sites of a finished build in Unicorn.
+
+The fast detection is derived from "Detection 60/s" of [Born2Ski/NikonFirmwarePatch](https://github.com/Born2Ski/NikonFirmwarePatch) photo-tools v19.0 beta 2 (GPL-3.0). That version was withdrawn later; there it also covered `S` and the C modes and had a menu row.
+
+---
+
 ## 15. Flashing, Safe Bypass & Stock Rollback Checklist
 
 1. **Verify before copying**: Confirm `verify.py --check-package <output>/Z_8_0471.BIN` (or `compat/nfp/packager.py --verify <output>/Z_8_0471.BIN`) passes with exact `99,051,117` bytes, valid CRC-16, and valid SHA-1.

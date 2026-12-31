@@ -623,7 +623,7 @@ Optional and off by default. Needs a build with `--with-nfp`, which gives the C 
 | Remaining-shots number `r` | Rounded up to tens: 40, 30, 20, 10, 0 | Exact |
 | `r` in a half-press with pre-capture | Always the size of the buffer minus the pre-captured photos | The same, but the real room if photos of the last burst still fill the buffer |
 
-A burst still ends as in stock when the card is full, at the limit of 1, 2 or 3 seconds after the full press, and with JPEG only when the buffer is full. Stock counts that limit in photos, so a burst that had to wait for the buffer takes longer to reach it. The remaining-shots number is exact with JPEG only as well.
+A burst still ends as in stock when the card is full (also if the buffer is full at the same time), at the limit of 1, 2 or 3 seconds after the full press, and with JPEG only when the buffer is full. Stock counts that limit in photos, so a burst that had to wait for the buffer takes longer to reach it. The remaining-shots number is exact with JPEG only as well.
 
 **Speed when the buffer is full.** It is that of the stock write path, which decodes every RAW photo for its preview. The numbers of `C30` and of `C60` in HE★ were measured on a camera by the authors of NFP and Born2Ski. All others are calculated and also depend on the card.
 
@@ -639,12 +639,12 @@ The photos are not evenly spaced then: at `C30` the gaps are whole frames of 33 
 
 | Step | Address | What happens |
 | :--- | :--- | :--- |
-| Stop test | `0x40F80608`, `0x40F80668`, `0x40F8067C` | For every frame, stock stops when the free photos are not more than the photos that have not been submitted yet, or when flag `0x55` or `0x56` is set. With a full buffer the test now sees one free photo more, and no flag |
+| Stop test | `0x40F80608`, `0x40F80668`, `0x40F8067C` | For every frame, stock stops when the free photos are not more than the photos that have not been submitted yet, or when flag `0x55` or `0x56` is set. With a full buffer the test now sees one free photo more, and no flag, unless the card is full |
 | Choice of the frame | `0x40F80A2C` | A frame for which there is no room is skipped like the frames between two photos |
 | Sound | `0x40F80A2C` | Stock starts one endless sound per burst. The first skipped frame stops it through the stock function. After that each photo plays the sound that `CH` uses for one photo, if the last one ended at least 45 ms ago. It ends by itself, and the endless sound is not started again before the next burst |
 | Number | `0x40F99378` | The exact count, which stock keeps next to the rounded one. The stop test and the pre-capture do not read this number |
 
-`C120` keeps a margin of 4 photos, because a frame lasts 8 ms and the free count may be late, so `r` stays at 4 or 5 instead of 0 and 1.
+Stock's free count and flag may be some frames late, so the choice of the frame also asks the buffer itself, and keeps the photos of about 33 ms free: 1 in `C15` and `C30`, 2 in `C60`, 4 in `C120`. `r` stays at about that number when the buffer is full.
 
 **Tests**: `tests/test_c_burst_host.c` (part of `tests/run_host_c_tests.sh`) checks the rules, `tests/test_c_burst.py` the sites, and `python3 -B tests/check_c_burst_arm64.py <build directory>` runs whole bursts through the stock and the new code of a finished build in Unicorn.
 

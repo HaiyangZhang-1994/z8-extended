@@ -5,8 +5,8 @@
  *
  * Waiting for the buffer instead of stopping, and the four sites in the frame handler 0x40F80608, come from
  * Born2Ski/NikonFirmwarePatch photo-tools v18.3 (HN35, z8precapture/firmware.c, GPL-3.0). Written again for
- * this module and changed 2026-12-30: C15 and C120, the limit after the full press still ends the
- * burst, a margin for C120.
+ * this module and changed 2026-12-30 and 2026-12-31: C15 and C120, the limit after the full press still
+ * ends the burst, so does a full card, a margin, and the free photos are asked from the pool.
  */
 #include "cb_rules.h"
 #include "z8_features.h"
@@ -23,7 +23,7 @@
 #define LIMIT           0xA0292BB68ull
 #define ROOM            0xA0292BB90ull
 #define BUFFER          0xA0292BB9Cull
-#define FLAG_OBJECT     0xA03BC1E48ull      /* +0x20: reads a flag. 0x55: no room */
+#define FLAG_OBJECT     0xA03BC1E48ull      /* +0x20: reads a flag. 0x55, 0x56: no room */
 #define fw_room         FW(uint32_t (*)(void), 0x40F97A7C)
 #define fw_skip_frame   FW(uint32_t (*)(uint32_t, uint32_t), 0x40F84ECC)
 
@@ -46,8 +46,31 @@
 #define fw_micros       FW(void (*)(uint64_t *), 0x40C7C778)
 #define fw_setting(id)  FW(uint32_t (*)(uint32_t, uint64_t, uint32_t), 0x41012C84)(id, 0xA029CAE6C, 1)
 
-/* All of this runs on the task that handles the frames of a C burst. */
+/* The count of the remaining shots writes it, next to ROOM and BUFFER. 0 before the first count, as they are. */
+static volatile int32_t card_room;
+
+/* These belong to the task that handles the frames of a C burst. */
 static uint8_t was_full;                    /* the endless sound of this burst has been stopped */
+static uint32_t photo_sound;                /* from then on: the sound of one photo, 0 = none */
+
+/* Free photos of the pool now, for the picture size of the release mode. CB_NO_COUNT: cannot tell. */
+static int32_t pool_free(uint32_t mode)
+{
+    int32_t offset = cb_call_offset(R32(SIZE_CALL));
+    uint32_t units = offset ? FW(uint32_t (*)(uint32_t, uint32_t), SIZE_CALL + (int64_t)offset)(1, mode) : 0u;
+
+    return units ? (int32_t)fw_pool_free(POOL, units) : CB_NO_COUNT;
+}
+
+static uint32_t no_room_flags(void)
+{
+    uint64_t object = R64(FLAG_OBJECT);
+    uint32_t (*flag)(uint32_t);
+
+    if (!object) return 0;
+    flag = FW(uint32_t (*)(uint32_t), R64(object + 0x20u));
+    return (flag(0x55u) | flag(0x56u)) & 1u;
+}
 
 static int read_burst(cb_burst *b)
 {
@@ -57,6 +80,8 @@ static int read_burst(cb_burst *b)
     b->pending = (int32_t)R32(PENDING);
     b->room = (int32_t)R32(ROOM);
     b->buffer = (int32_t)R32(BUFFER);
+    b->card = card_room;
+    b->free = CB_NO_COUNT;
     b->limit = (int32_t)R32(LIMIT);
     return cb_waits(b);
 }
@@ -85,6 +110,7 @@ static void sound_of_full_buffer(void)
 {
     if (R32(BURST_PHASE) || R8(SOUND_C) != 1u || R32(SOUND_STATE) != 1u) return;
     was_full = 1;
+    photo_sound = cb_sound(fw_setting(SET_SOUND_TYPE));
     fw_sound_stop();
 }
 
@@ -93,29 +119,22 @@ static void sound_of_full_buffer(void)
 static void sound_of_photo(void)
 {
     uint64_t now = 0;
-    uint32_t sound;
 
-    if (R32(BURST_PHASE)) {
-        was_full = 0;
-        return;
-    }
-    if (!was_full || R8(SOUND_C) || R8(SOUND_LATE) || R32(SOUND_STATE)) return;
+    if (!was_full || !photo_sound || R8(SOUND_C) || R8(SOUND_LATE) || R32(SOUND_STATE)) return;
     fw_micros(&now);
-    if (!cb_sound_due(now, R64(SOUND_END))) return;
-    sound = cb_sound(fw_setting(SET_SOUND_TYPE));
-    if (sound) fw_sound_play(sound, 0);
+    if (cb_sound_due(now, R64(SOUND_END))) fw_sound_play(photo_sound, 0);
 }
 
 /* 0x40F80A2C: bit 0 = no photo of this frame. */
 uint32_t cb_frame(uint32_t rate, uint32_t mode)
 {
-    uint64_t object;
     uint32_t skip;
     cb_burst b;
 
+    if (R32(BURST_PHASE)) was_full = 0;     /* a burst starts or ends */
     if (!read_burst(&b)) return fw_skip_frame(rate, mode);
-    object = R64(FLAG_OBJECT);
-    if (cb_full(&b, object && (FW(uint32_t (*)(uint32_t), R64(object + 0x20u))(0x55u) & 1u))) {
+    b.free = pool_free(b.mode);
+    if (cb_full(&b, (int)no_room_flags())) {
         sound_of_full_buffer();
         return 1;
     }
@@ -124,17 +143,15 @@ uint32_t cb_frame(uint32_t rate, uint32_t mode)
     return skip;
 }
 
-/* 0x40F99378: the number of a C mode. `rounded` is the stock result. */
-uint32_t cb_number(uint32_t count, uint32_t rounded)
+/* 0x40F99378: the number of a C mode. `rounded` is the stock result, `card` the photos that the card takes. */
+uint32_t cb_number(uint32_t count, uint32_t rounded, uint32_t card)
 {
     int32_t free = -1;
 
+    card_room = (int32_t)card;
     if (z8_system_state() != Z8_SYSTEM_READY) return rounded;
     if (count && R8(HALF_PRESS) && !R8(COUNTED)) {
-        int32_t call = (int32_t)(R32(SIZE_CALL) << 6) >> 4;
-        uint32_t units = FW(uint32_t (*)(uint32_t, uint32_t), SIZE_CALL + (int64_t)call)(1, R32(MODE));
-
-        free = (int32_t)fw_pool_free(POOL, units);
+        free = pool_free(R32(MODE));
     }
     return (uint32_t)cb_shown((int32_t)count, free);
 }

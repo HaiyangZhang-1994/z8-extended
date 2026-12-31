@@ -179,9 +179,9 @@ class Camera:
             self.call(SOUND_ENDED, 0x4102005, MESSAGE)
 
     def burst(self, mode, units, history, drain, seconds, quality=1, limit=3, card=9999, silent=False, kind=0, held=0,
-              fresh=True, submit=2, late=0):
+              fresh=True, submit=2, late=0, flag_late=0, flag=0x55):
         """`drain`: photos per second that leave the buffer. `submit` and `late`: frames until a photo is
-        submitted, and by which the free count is late."""
+        submitted, and by which the free count is late. `flag_late`: the same for the flag. The pool itself is never late."""
         if fresh:
             self.cpu.mem_write(0xA03BC7000, bytes(0x20))
             self.playing.clear()
@@ -223,7 +223,7 @@ class Camera:
                     written, held, free = written - 1, held - 1, free + 1
             counts.append(free)
             self.free = counts[max(0, len(counts) - 1 - late)]
-            self.flags = {0x55} if free <= 0 else set()
+            self.flags = {flag} if counts[max(0, len(counts) - 1 - flag_late)] <= 0 else set()
             self.card = max(0, card - len(out['shots'])) if card < 9999 else 9999
             out['shown'].append(self.count())
             # As in 0x40F80598 and 0x40F80BD8: the endless sound starts two frames after the first photo.
@@ -242,6 +242,7 @@ class Camera:
             if self.stops():
                 out['stopped'] = round(i / rate, 2)
                 break
+            self.free = free
             if self.takes_photo():
                 out['shots'].append(round(self.time - begin, 4))
                 self.poke(PENDING, self.peek(PENDING) + 1)
@@ -269,7 +270,7 @@ def full_buffer(stock, new):
         for kind in range(5):
             r = new.burst(mode, units, history, drain, seconds, kind=kind)
             assert r['stopped'] is None and r['no_place'] == 0
-            before = len(old['shots']) - (8 if mode == C120 else 0)     # waits a little earlier, at its margin
+            before = len(old['shots']) - 2 * {C120: 4, C60: 2}.get(mode, 1)     # waits a little earlier, at its margin
             assert r['shots'][:before] == old['shots'][:before], 'the part before the buffer is full changed'
             what = [s[1] for s in r['sounds']]
             single = [s[0] for s in r['sounds'] if s[1] == 'single']
@@ -287,7 +288,43 @@ def full_buffer(stock, new):
             for late in (0, 1, 3):
                 r = new.burst(mode, units, history, drain, seconds, submit=submit, late=late)
                 assert r['stopped'] is None and r['no_place'] == 0, (mode, submit, late, r['no_place'])
-    print('full buffer: no photo without a place with a submission 2 to 5 frames and a count 0 to 3 frames late')
+                r = new.burst(mode, units, history, drain, seconds, submit=submit, late=late, flag_late=late or 99)
+                assert r['stopped'] is None and r['no_place'] == 0, (mode, submit, late, 'flag', r['no_place'])
+    print('full buffer: no photo without a place with a submission 2 to 5 frames, and a count and a flag 0 to 3 frames late')
+    for mode, units, history, drain in ((C15, 7, 8, 8.6), (C30, 7, 15, 8.6), (C60, 3, 30, 20), (C120, 2, 60, 30)):
+        for flag in (0x55, 0x56):                       # either flag alone: no stop, and no photo
+            r = new.burst(mode, units, history, drain, 5, flag=flag)
+            assert r['stopped'] is None and r['no_place'] == 0
+        new.flags = {0x56}
+        assert not new.stops() and not new.takes_photo()
+
+
+def fast(new):
+    """The same with hs-rate: C30 at 40 and C120 at 140 frames per second."""
+    for mode, rate, units, history, drain in ((C30, 40, 7, 15, 8.6), (C30, 40, 4, 15, 14), (C120, 140, 2, 60, 30), (C120, 140, 1, 60, 40)):
+        table = [new.peek(0xA029C9E40 + 4 * i) for i in range(10)]
+        at = 0xA029C9E40 + 4 * table.index(SENSOR[mode])
+        old, SENSOR[mode] = SENSOR[mode], rate
+        new.poke(at, rate)
+        for submit in (2, 3, 5):
+            for late in (0, 1, 3):
+                r = new.burst(mode, units, history, drain, 7, submit=submit, late=late, flag_late=late)
+                assert r['stopped'] is None and r['no_place'] == 0, (mode, rate, submit, late, r['no_place'])
+        SENSOR[mode] = old
+        new.poke(at, old)
+    print('full buffer: the same at 40 and 140 frames per second')
+
+
+def card_and_buffer_full(new):
+    """Both full, and nothing leaves the buffer any more: the burst ends."""
+    for mode, units, history in ((C15, 7, 8), (C30, 7, 15), (C60, 3, 30), (C120, 2, 60)):
+        waits = len(new.burst(mode, units, history, 0, 9)['shots'])
+        for card in range(history + waits - 6, history + waits + 1):
+            r = new.burst(mode, units, history, 0, 9, card=card)
+            assert r['stopped'] and len(r['shots']) <= waits, (mode, card)
+        r = new.burst(mode, units, history, 0, 9, card=history + waits + 9)
+        assert r['stopped'] is None and len(r['shots']) == waits, 'the card still has room'
+    print('card and buffer full at the same time: stops')
 
 
 def same_as_stock(stock, new, safe):
@@ -372,6 +409,8 @@ def main():
     sym = elf_symbols(args.build / 'stage1/payload.elf')
     stock, new, safe = Camera(bytes(old), sym), Camera(image, sym), Camera(image, sym, SAFE)
     full_buffer(stock, new)
+    fast(new)
+    card_and_buffer_full(new)
     same_as_stock(stock, new, safe)
     next_burst(new)
     number(stock, new, args.rounds)

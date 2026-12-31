@@ -7,6 +7,7 @@
  *  - 0x40F99378 is `csel w9, w0, w20, ne` in a function with a frame, which saves x30 and calls again at
  *    0x40F99390. Until then the code reads w9 and x8 of the caller-saved registers. The next instruction
  *    compares, so NZCV is free.
+ *    w23 is the room on the card there: 0x40F992DC has just cut ROOM to it.
  */
     .section .text.cb_hooks, "ax", %progbits
     .balign 4
@@ -27,6 +28,7 @@ cb_number_entry:
     csel w1, w0, w20, ne            /* the replaced instruction */
     stp  x8, x30, [sp, #-16]!
     mov  w0, w20
+    mov  w2, w23
     bl   cb_number
     mov  w9, w0
     ldp  x8, x30, [sp], #16

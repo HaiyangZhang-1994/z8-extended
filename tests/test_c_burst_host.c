@@ -12,7 +12,7 @@ static int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
 /* `free`: free photos of the pool. The camera cuts the buffer at the limit, and the room also at the card. */
 static cb_burst burst(uint32_t mode, uint32_t quality, int32_t pending, int32_t free, int32_t card, int32_t limit)
 {
-    cb_burst b = {mode, quality, pending, 0, least(free, limit), limit};
+    cb_burst b = {mode, quality, pending, 0, least(free, limit), card, free, limit};
 
     b.room = least(b.buffer, card);
     return b;
@@ -36,8 +36,8 @@ static void stops(void)
                                 assert(cb_room_seen(&b) == b.room);         /* stock */
                                 continue;
                             }
-                            if (free > pending) assert(stop == (card <= pending));   /* a full card stops */
-                            else assert(!stop && cb_full(&b, 0));           /* waits, and takes no photo */
+                            assert(stop == (card <= pending));              /* a full card stops, with a full buffer too */
+                            if (free <= pending) assert(cb_full(&b, 0));    /* no photo without a place */
                             if (!stop && !cb_full(&b, 0)) assert(b.room > pending);  /* a photo has its place */
                             assert(cb_full(&b, 1));
                         }
@@ -45,17 +45,33 @@ static void stops(void)
 
 static void margin(void)
 {
-    cb_burst b = burst(CB_C120, 1, 1, 5, 999, NO_LIMIT);
+    static const struct { uint32_t mode; int32_t margin; } modes[] = {{6, 1}, {CB_C30, 1}, {CB_C60, 2}, {CB_C120, 4}};
+    cb_burst b;
 
-    assert(cb_full(&b, 0));
-    b = burst(CB_C120, 1, 1, 6, 999, NO_LIMIT);
-    assert(!cb_full(&b, 0));
-    b = burst(CB_C30, 1, 1, 5, 999, NO_LIMIT);
-    assert(!cb_full(&b, 0));
+    for (unsigned i = 0; i < 4; i++) {
+        int32_t least = 1 + modes[i].margin;
+
+        b = burst(modes[i].mode, 1, 1, least, 999, NO_LIMIT);
+        assert(cb_full(&b, 0));
+        b = burst(modes[i].mode, 1, 1, least + 1, 999, NO_LIMIT);
+        assert(!cb_full(&b, 0));
+        b.free = least;                             /* the pool knows it before the count does */
+        assert(cb_full(&b, 0));
+        b.free = CB_NO_COUNT;
+        assert(!cb_full(&b, 0));
+        b.buffer = b.room = least;                  /* the pool cannot be asked: the count decides */
+        assert(cb_full(&b, 0));
+    }
     b = burst(CB_C120, 1, 1, 100, 999, 3);          /* the last photos before the limit are taken */
     assert(!cb_full(&b, 0));
     b = burst(CB_C120, 1, 1, 100, 3, NO_LIMIT);     /* and those before the card is full */
     assert(!cb_full(&b, 0));
+}
+
+static void calls(void)
+{
+    assert(cb_call_offset(0x94000001u) == 4 && cb_call_offset(0x97FFFFFFu) == -4);
+    assert(cb_call_offset(0x14000001u) == 0 && cb_call_offset(0xD503201Fu) == 0 && cb_call_offset(0) == 0);
 }
 
 static void sounds(void)
@@ -88,6 +104,7 @@ int main(void)
 {
     stops();
     margin();
+    calls();
     sounds();
     numbers();
     puts("c-burst: rules passed");
